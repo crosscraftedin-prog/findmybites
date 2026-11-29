@@ -69,6 +69,11 @@ const CakePricingKitModal = lazy(() =>
 const ClaimStoreModal = lazy(() =>
   import('./components/ClaimStoreModal').then((m) => ({ default: m.ClaimStoreModal }))
 );
+const CashfreeSubscriptionModal = lazy(() =>
+  import('./components/CashfreeSubscriptionModal').then((m) => ({
+    default: m.CashfreeSubscriptionModal,
+  }))
+);
 const ListBusinessModal = lazy(() =>
   import('./components/ListBusinessModal').then((m) => ({ default: m.ListBusinessModal }))
 );
@@ -166,10 +171,12 @@ import {
   subscribeOpenEventRequests,
   subscribeSiteSettings,
   subscribeVendorLeads,
+  refreshCloudVendors,
   syncSavedVendorsToCloud,
   updateBookingStatusInCloud,
   type BoxBiteCloudCatalog,
 } from './services/firestoreService';
+import { verifyCashfreeSubscription } from './services/cashfreeSubscriptionService';
 import { CustomMenuDish, mergeChristmasDishes } from './data/christmasMenu';
 import { requestBrowserGpsLocation, resolveRegionFromCoords } from './utils/geolocation';
 import {
@@ -586,6 +593,10 @@ export default function App() {
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : false
   );
   const [dashboardOpen, setDashboardOpen] = useState(false);
+  const [cashfreeCheckoutState, setCashfreeCheckoutState] = useState<{
+    vendor: Vendor;
+    billingCycle: BillingCycle;
+  } | null>(null);
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
   const [claimModalOpen, setClaimModalOpen] = useState(false);
   const [claimModalTab, setClaimModalTab] = useState<ClaimModalInitialTab>('claim');
@@ -1802,7 +1813,54 @@ export default function App() {
     setListModalOpen(true);
   };
 
-  const handleAddVendor = async (vendor: Vendor) => {
+  // Verify Cashfree subscription automatically when Cashfree redirects back to ?cf_sub_id=...
+  useEffect(() => {
+    if (!authReady || !authUser || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const cfSubId = params.get('cf_sub_id');
+    if (!cfSubId) return;
+
+    let cancelled = false;
+    setNotice('Verifying your Cashfree Business Plan subscription…');
+    verifyCashfreeSubscription(cfSubId, authUser)
+      .then((res) => {
+        if (cancelled) return;
+        refreshCloudVendors();
+        setNotice(res.message);
+        try {
+          sessionStorage.removeItem('fmb_pending_cf_sub');
+        } catch {
+          // ignore
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setNotice(
+          err instanceof Error
+            ? `Cashfree verification error: ${err.message}`
+            : 'Could not verify Cashfree subscription. Open Vendor Dashboard → Cashfree Billing to retry.'
+        );
+      })
+      .finally(() => {
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('cf_sub_id');
+          cleanUrl.searchParams.delete('vendor_id');
+          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+        } catch {
+          // ignore
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, authUser]);
+
+  const handleAddVendor = async (
+    vendor: Vendor,
+    options?: { wantsBusinessCheckout?: boolean; billingCycle?: BillingCycle }
+  ) => {
     let savedVendor = vendor;
     const requiresApproval = !isAdminUser && siteSettings.requireVendorApproval;
     if (authUser) {
@@ -1823,6 +1881,18 @@ export default function App() {
     setSelectedState('All');
     setNearMeAllEcosystems(false);
     const liveUrl = `findmybites.com/v/${savedVendor.slug}`;
+
+    if (authUser && !isAdminUser && options?.wantsBusinessCheckout) {
+      setCashfreeCheckoutState({
+        vendor: savedVendor,
+        billingCycle: options.billingCycle || 'monthly',
+      });
+      setNotice(
+        `${savedVendor.name} created! Complete Cashfree Auto-Pay below to activate your Business Plan.`
+      );
+      return;
+    }
+
     setNotice(
       savedVendor.status === 'pending_review'
         ? `"${savedVendor.name}" submitted for Admin Review! Your link (${liveUrl}) will go live once approved.`
@@ -3936,6 +4006,24 @@ export default function App() {
             }
             onOpenGrowthHub={openGrowthHub}
             onTrackShare={trackShare}
+            onNotify={setNotice}
+          />
+        )}
+
+        {cashfreeCheckoutState && (
+          <CashfreeSubscriptionModal
+            isOpen={Boolean(cashfreeCheckoutState)}
+            vendor={cashfreeCheckoutState.vendor}
+            user={authUser}
+            initialBillingCycle={cashfreeCheckoutState.billingCycle}
+            onClose={() => {
+              const createdVendor = cashfreeCheckoutState.vendor;
+              setCashfreeCheckoutState(null);
+              setActiveVendor(createdVendor);
+            }}
+            onSubscriptionUpdated={() => {
+              refreshCloudVendors();
+            }}
             onNotify={setNotice}
           />
         )}

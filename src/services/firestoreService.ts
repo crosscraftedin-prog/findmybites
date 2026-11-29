@@ -295,6 +295,10 @@ export async function updateVendorInCloud(
   emitTopics('vendors');
 }
 
+export function refreshCloudVendors(): void {
+  emitTopics('vendors');
+}
+
 export async function deleteVendorInCloud(vendorId: string): Promise<void> {
   await apiFetch(`/vendors/${encodeURIComponent(sanitizeId(vendorId))}`, {
     method: 'DELETE',

@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChefHat,
   Copy,
+  CreditCard,
   Crown,
   Edit3,
   ExternalLink,
@@ -92,6 +93,7 @@ import {
 } from '../data/vendors';
 import {
   deleteVendorInCloud,
+  refreshCloudVendors,
   submitEventQuoteInCloud,
   subscribeVendorMetric,
   updateBookingStatusInCloud,
@@ -99,6 +101,7 @@ import {
 } from '../services/firestoreService';
 import { requestBrowserGpsLocation } from '../utils/geolocation';
 import { compressDataUrlImage, compressImageFile } from '../utils/imageUpload';
+import { CashfreeSubscriptionModal } from './CashfreeSubscriptionModal';
 import { FoodTypeBadge, FoodTypeIcon } from './FoodTypeBadge';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
@@ -288,6 +291,8 @@ export function VendorDashboardModal({
   const [newLinkBadge, setNewLinkBadge] = useState('');
   const [editPlanTier, setEditPlanTier] = useState<PlanTier>('free');
   const [editBillingCycle, setEditBillingCycle] = useState<BillingCycle>('monthly');
+  const [cashfreeBillingVendor, setCashfreeBillingVendor] = useState<Vendor | null>(null);
+  const [cashfreeBillingCycle, setCashfreeBillingCycle] = useState<BillingCycle>('monthly');
   const [editLogo, setEditLogo] = useState('');
   const [editCover, setEditCover] = useState('');
   const [editGallery, setEditGallery] = useState<string[]>([]);
@@ -728,8 +733,19 @@ export function VendorDashboardModal({
           ? []
           : editServiceStates.filter((s) => s && s !== (editState.trim() || vendor.state)),
       });
+      const isRootAdmin = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
+      const needsCashfreeUpgrade =
+        !isRootAdmin && !isPaidPlanTier(vendor.planTier) && isPaidPlanTier(editPlanTier);
       setEditingVendorId(null);
-      onNotify(`Saved storefront, UPI & Direct Ordering updates for ${editName}!`);
+      if (needsCashfreeUpgrade) {
+        setCashfreeBillingCycle(editBillingCycle);
+        setCashfreeBillingVendor(vendor);
+        onNotify(
+          `Saved storefront updates for ${editName}. Complete Cashfree Auto-Pay to activate Business Plan!`
+        );
+      } else {
+        onNotify(`Saved storefront, UPI & Direct Ordering updates for ${editName}!`);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       onNotify(
@@ -822,6 +838,12 @@ export function VendorDashboardModal({
   };
 
   const handleUpgradePlan = async (vendor: Vendor, nextPlan: PlanTier) => {
+    const isRootAdmin = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
+    if (nextPlan !== 'free' && !isRootAdmin) {
+      setCashfreeBillingCycle('monthly');
+      setCashfreeBillingVendor(vendor);
+      return;
+    }
     setBusyId(vendor.id);
     try {
       await updateVendorInCloud(vendor.id, {
@@ -829,7 +851,7 @@ export function VendorDashboardModal({
         monthlyAutoPay: nextPlan !== 'free',
       });
       onNotify(
-        `${vendor.name} upgraded to ${nextPlan === 'free' ? 'Free Plan' : 'Business Plan (Direct Online Ordering unlocked)'}!`
+        `${vendor.name} updated to ${nextPlan === 'free' ? 'Free Plan' : 'Business Plan (Direct Online Ordering unlocked)'}!`
       );
     } finally {
       setBusyId(null);
@@ -1726,6 +1748,24 @@ export function VendorDashboardModal({
                                   : v.customBuilderEnabled
                                     ? 'Builder ON'
                                     : 'Custom Builder'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setCashfreeBillingCycle('monthly');
+                                  setCashfreeBillingVendor(v);
+                                }}
+                                className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
+                                  isPaidPlanTier(v.planTier)
+                                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
+                                    : 'border-brand bg-brand text-brand-foreground hover:bg-brand-hover'
+                                }`}
+                              >
+                                <CreditCard className="size-3.5" aria-hidden="true" />
+                                {isPaidPlanTier(v.planTier)
+                                  ? 'Cashfree Billing'
+                                  : 'Subscribe · Cashfree'}
                               </button>
                               <button
                                 type="button"
@@ -4351,6 +4391,17 @@ export function VendorDashboardModal({
         currency={currency}
         onClose={() => setPromoVendor(null)}
         onTrackShare={onTrackShare}
+      />
+      <CashfreeSubscriptionModal
+        isOpen={Boolean(cashfreeBillingVendor)}
+        vendor={cashfreeBillingVendor}
+        user={user}
+        initialBillingCycle={cashfreeBillingCycle}
+        onClose={() => setCashfreeBillingVendor(null)}
+        onSubscriptionUpdated={() => {
+          refreshCloudVendors();
+        }}
+        onNotify={onNotify}
       />
     </div>
   );

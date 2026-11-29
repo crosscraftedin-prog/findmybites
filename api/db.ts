@@ -14,10 +14,12 @@ type VercelResponseLike = ServerResponse & {
   json?: (payload: unknown) => unknown;
 };
 
-async function readJsonBody(req: VercelRequestLike): Promise<unknown> {
+async function readJsonBody(
+  req: VercelRequestLike
+): Promise<{ body: unknown; rawBody?: string }> {
   const method = (req.method || 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
-    return {};
+    return { body: {}, rawBody: '' };
   }
 
   // First check if the Vercel runtime already parsed req.body
@@ -26,14 +28,15 @@ async function readJsonBody(req: VercelRequestLike): Promise<unknown> {
     if (existing !== undefined && existing !== null) {
       if (typeof existing === 'string') {
         const trimmed = existing.trim();
-        return trimmed ? JSON.parse(trimmed) : {};
+        return { body: trimmed ? JSON.parse(trimmed) : {}, rawBody: existing };
       }
       if (Buffer.isBuffer(existing)) {
-        const text = existing.toString('utf8').trim();
-        return text ? JSON.parse(text) : {};
+        const text = existing.toString('utf8');
+        const trimmed = text.trim();
+        return { body: trimmed ? JSON.parse(trimmed) : {}, rawBody: text };
       }
       if (typeof existing === 'object') {
-        return existing;
+        return { body: existing, rawBody: JSON.stringify(existing) };
       }
     }
   } catch {
@@ -41,7 +44,7 @@ async function readJsonBody(req: VercelRequestLike): Promise<unknown> {
   }
 
   if (req.readableEnded) {
-    return {};
+    return { body: {}, rawBody: '' };
   }
 
   const chunks: Buffer[] = [];
@@ -55,11 +58,12 @@ async function readJsonBody(req: VercelRequestLike): Promise<unknown> {
     chunks.push(buf);
   }
 
-  if (chunks.length === 0) return {};
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
-  if (!raw) return {};
+  if (chunks.length === 0) return { body: {}, rawBody: '' };
+  const rawOriginal = Buffer.concat(chunks).toString('utf8');
+  const raw = rawOriginal.trim();
+  if (!raw) return { body: {}, rawBody: rawOriginal };
   try {
-    return JSON.parse(raw);
+    return { body: JSON.parse(raw), rawBody: rawOriginal };
   } catch {
     throw Object.assign(new Error('Invalid JSON request body.'), { status: 400 });
   }
@@ -110,7 +114,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const remainingQs = parsed.searchParams.toString();
     const normalizedUrl = `${targetPath}${remainingQs ? `?${remainingQs}` : ''}`;
 
-    const body = await readJsonBody(req);
+    const { body, rawBody } = await readJsonBody(req);
     const forwarded = req.headers['x-forwarded-for'];
     const ip =
       (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : undefined) ||
@@ -124,6 +128,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       params: {},
       query,
       body,
+      rawBody,
       ip,
     };
 

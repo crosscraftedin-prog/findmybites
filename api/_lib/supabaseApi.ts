@@ -3,6 +3,7 @@ import fs from 'fs';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { registerMysteryBoxRoutes } from './mysteryBoxApi.ts';
+import { registerCashfreeSubscriptionRoutes } from './cashfreeSubscriptionApi.ts';
 
 const ADMIN_EMAIL = 'crosscraftedin@gmail.com';
 const MEDIA_BUCKET = 'marketplace-media';
@@ -197,6 +198,7 @@ export interface ApiRequest {
   query: Record<string, unknown>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: any;
+  rawBody?: string;
   ip?: string;
   user?: DecodedIdToken;
 }
@@ -358,6 +360,7 @@ function createMicroRouter(): MicroRouter {
       params: (rawReq.params || {}) as Record<string, string>,
       query,
       body: rawReq.body ?? {},
+      rawBody: rawReq.rawBody,
       ip: rawReq.ip || rawReq.socket?.remoteAddress || 'unknown',
     };
     const apiRes = wrapNodeResponse(rawRes);
@@ -1393,9 +1396,12 @@ export function createSupabaseApiRouter(): MicroRouter {
         lat: Math.max(-90, Math.min(90, Number(vendor.lat) || 17.385)),
         lng: Math.max(-180, Math.min(180, Number(vendor.lng) || 78.4867)),
         whatsapp_number: sanitizeDigits(vendor.whatsappNumber),
+        // Non-admin storefronts start on Free until Cashfree subscription payment is verified
         plan_tier:
-          vendor.planTier === 'pro' || vendor.planTier === 'business' ? vendor.planTier : 'free',
-        monthly_auto_pay: Boolean(vendor.monthlyAutoPay),
+          admin && (vendor.planTier === 'pro' || vendor.planTier === 'business')
+            ? vendor.planTier
+            : 'free',
+        monthly_auto_pay: admin ? Boolean(vendor.monthlyAutoPay) : false,
         price_tier:
           vendor.priceTier === '$' ||
           vendor.priceTier === '$$' ||
@@ -1579,10 +1585,18 @@ export function createSupabaseApiRouter(): MicroRouter {
       if (updates.whatsappNumber !== undefined)
         patch.whatsapp_number = sanitizeDigits(updates.whatsappNumber);
       if (updates.planTier === 'free' || updates.planTier === 'pro' || updates.planTier === 'business') {
-        patch.plan_tier = updates.planTier;
+        const currentlyPaid = existing.plan_tier === 'business' || existing.plan_tier === 'pro';
+        const wantsPaid = updates.planTier === 'business' || updates.planTier === 'pro';
+        // Non-admin users can downgrade to free anytime, but upgrading to Business Plan requires verified Cashfree checkout
+        if (admin || !wantsPaid || currentlyPaid) {
+          patch.plan_tier = updates.planTier;
+        }
       }
-      if (updates.monthlyAutoPay !== undefined)
-        patch.monthly_auto_pay = Boolean(updates.monthlyAutoPay);
+      if (updates.monthlyAutoPay !== undefined) {
+        if (admin || updates.monthlyAutoPay === false) {
+          patch.monthly_auto_pay = Boolean(updates.monthlyAutoPay);
+        }
+      }
       if (updates.startingPriceUsd !== undefined) {
         patch.starting_price_usd = Math.max(
           0,
@@ -3504,6 +3518,14 @@ export function createSupabaseApiRouter(): MicroRouter {
     isRootAdmin,
     mediaBucket: MEDIA_BUCKET,
     uploadDataUrlIfNeeded,
+    handleApiError,
+  });
+
+  registerCashfreeSubscriptionRoutes(router, {
+    getSupabase,
+    requireAuth,
+    isRootAdmin,
+    mediaBucket: MEDIA_BUCKET,
     handleApiError,
   });
 

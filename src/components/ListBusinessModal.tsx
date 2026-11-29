@@ -85,7 +85,10 @@ interface ListBusinessModalProps {
   user: User | null;
   onSignIn: () => Promise<void>;
   onClose: () => void;
-  onAddVendor: (vendor: Vendor) => Promise<void> | void;
+  onAddVendor: (
+    vendor: Vendor,
+    options?: { wantsBusinessCheckout?: boolean; billingCycle?: BillingCycle }
+  ) => Promise<void> | void;
 }
 
 interface DraftProduct {
@@ -769,7 +772,10 @@ export function ListBusinessModal({
     };
 
     try {
-      await onAddVendor(newVendor);
+      await onAddVendor(newVendor, {
+        wantsBusinessCheckout: isPaidPlan,
+        billingCycle,
+      });
       setName('');
       setExtraCategories([]);
       setArea('');
@@ -2142,11 +2148,13 @@ export function ListBusinessModal({
                     <>
                       <p className="font-bold text-foreground">
                         {selectedPlanMeta.name} —{' '}
-                        {formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/month auto-pay
+                        {formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/month via
+                        Cashfree Auto-Pay
                       </p>
                       <p className="mt-0.5 text-muted-foreground">
                         Unlocks Direct Online Ordering, Direct UPI checkout &amp; priority ranking
-                        in {city}. Auto-renews monthly; cancel anytime with 0% commission.
+                        in {city}. Secured by Cashfree Payments (UPI AutoPay · Cards · eNACH) —
+                        cancel anytime with 0% commission.
                       </p>
                       <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 font-semibold text-foreground">
                         <input
@@ -2156,8 +2164,9 @@ export function ListBusinessModal({
                           className="size-4 accent-[#ef6c22]"
                         />
                         <span>
-                          Enable {formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo
-                          auto-pay (or switch to Yearly above for 2 months free)
+                          Continue to Cashfree{' '}
+                          {formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo auto-pay
+                          checkout after publishing (or switch to Yearly above for 2 months free)
                         </span>
                       </label>
                     </>
