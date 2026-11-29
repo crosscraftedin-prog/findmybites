@@ -243,9 +243,13 @@ async function cashfreeRequest<T>(
   if (!resp.ok) {
     const cfMsg =
       typeof parsed.message === 'string' && parsed.message.trim()
-        ? parsed.message
+        ? parsed.message.trim()
         : `Cashfree API error (${resp.status})`;
-    throw Object.assign(new Error(cfMsg), { status: resp.status >= 400 && resp.status < 500 ? 400 : 502 });
+    const cfCode =
+      typeof parsed.code === 'string' && parsed.code.trim() ? ` [${parsed.code.trim()}]` : '';
+    throw Object.assign(new Error(`${cfMsg}${cfCode}`), {
+      status: resp.status >= 400 && resp.status < 500 ? 400 : 502,
+    });
   }
 
   return parsed as T;
@@ -435,6 +439,53 @@ export function registerCashfreeSubscriptionRoutes(
       }
 
       const amountInr = BUSINESS_PLAN_PRICING_INR[billingCycle];
+      const planId =
+        billingCycle === 'annual' ? 'fmb_biz_annual_4990' : 'fmb_biz_monthly_499';
+      const planName =
+        billingCycle === 'annual'
+          ? 'FindMyBites Business Annual'
+          : 'FindMyBites Business Monthly';
+
+      // Ensure the reusable Cashfree Plan exists (idempotent: ignore if already created)
+      try {
+        await cashfreeRequest('/plans', {
+          method: 'POST',
+          body: {
+            plan_id: planId,
+            plan_name: planName,
+            plan_type: 'PERIODIC',
+            plan_currency: 'INR',
+            plan_recurring_amount: amountInr,
+            plan_max_amount: amountInr,
+            plan_max_cycles: billingCycle === 'annual' ? 10 : 60,
+            plan_intervals: 1,
+            plan_interval_type: billingCycle === 'annual' ? 'YEAR' : 'MONTH',
+            plan_note:
+              billingCycle === 'annual'
+                ? 'FindMyBites Business Plan Annual'
+                : 'FindMyBites Business Plan Monthly',
+          },
+        });
+      } catch (planErr) {
+        const msg = planErr instanceof Error ? planErr.message.toLowerCase() : '';
+        const alreadyExists =
+          msg.includes('already exist') ||
+          msg.includes('duplicate') ||
+          msg.includes('exists');
+        if (!alreadyExists) {
+          console.warn('[Cashfree Plan Create Note]:', planErr instanceof Error ? planErr.message : planErr);
+        }
+      }
+
+      const formatIstIso = (date: Date): string => {
+        const istMs = date.getTime() + 5.5 * 60 * 60 * 1000;
+        const d = new Date(istMs);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(
+          d.getUTCHours()
+        )}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}+05:30`;
+      };
+
       const shortVendor = vendorId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'store';
       const rand = crypto.randomBytes(4).toString('hex');
       const subscriptionId = `fmb_${shortVendor}_${Date.now().toString(36)}_${rand}`.slice(0, 48);
@@ -442,9 +493,16 @@ export function registerCashfreeSubscriptionRoutes(
       const origin = resolveSafeOrigin(req);
       const returnUrl = `${origin}/?cf_sub_id=${encodeURIComponent(subscriptionId)}&vendor_id=${encodeURIComponent(vendorId)}`;
 
-      // Set subscription expiry 5 years out so recurring auto-pay continues seamlessly
-      const expiryDate = new Date(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000).toISOString();
-      const firstChargeDate = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+      // First period is collected during mandate authorization (authorization_amount_refund: false);
+      // schedule first recurring auto-debit 1 month (or 1 year) later in IST (+05:30)
+      const firstCharge = new Date();
+      if (billingCycle === 'annual') {
+        firstCharge.setFullYear(firstCharge.getFullYear() + 1);
+      } else {
+        firstCharge.setMonth(firstCharge.getMonth() + 1);
+      }
+      const expiry = new Date();
+      expiry.setFullYear(expiry.getFullYear() + 5);
 
       const cfPayload = {
         subscription_id: subscriptionId,
@@ -454,31 +512,20 @@ export function registerCashfreeSubscriptionRoutes(
           customer_phone: customerPhone,
         },
         plan_details: {
-          plan_name:
-            billingCycle === 'annual'
-              ? 'FindMyBites Business Plan (Annual)'
-              : 'FindMyBites Business Plan (Monthly Auto-Pay)',
-          plan_type: 'PERIODIC',
-          plan_currency: 'INR',
-          plan_amount: amountInr,
-          plan_max_amount: amountInr,
-          plan_max_cycles: billingCycle === 'annual' ? 10 : 60,
-          plan_intervals: 1,
-          plan_interval_type: billingCycle === 'annual' ? 'YEAR' : 'MONTH',
-          plan_note: `FindMyBites Business Plan for ${String(vendor.name || 'Storefront').slice(0, 60)}`,
+          plan_id: planId,
         },
         authorization_details: {
           authorization_amount: amountInr,
           authorization_amount_refund: false,
-          payment_methods: ['upi', 'card', 'enach', 'pnach'],
+          payment_methods: ['upi', 'card', 'enach'],
         },
         subscription_meta: {
           return_url: returnUrl,
           notification_channel: ['EMAIL', 'SMS'],
         },
-        subscription_expiry_time: expiryDate,
-        subscription_first_charge_time: firstChargeDate,
-        subscription_note: `Storefront ID: ${vendorId}`,
+        subscription_expiry_time: formatIstIso(expiry),
+        subscription_first_charge_time: formatIstIso(firstCharge),
+        subscription_note: `Storefront ${String(vendor.name || vendorId).slice(0, 60)}`,
       };
 
       const cfData = await cashfreeRequest<CashfreeSubApiResponse>('/subscriptions', {

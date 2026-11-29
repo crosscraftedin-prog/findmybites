@@ -4385,24 +4385,26 @@ export function VendorDashboardModal({
         )}
       </div>
 
-      <QrPosterModal vendor={qrVendor} onClose={() => setQrVendor(null)} />
-      <PromoCardModal
-        vendor={promoVendor}
-        currency={currency}
-        onClose={() => setPromoVendor(null)}
-        onTrackShare={onTrackShare}
-      />
-      <CashfreeSubscriptionModal
-        isOpen={Boolean(cashfreeBillingVendor)}
-        vendor={cashfreeBillingVendor}
-        user={user}
-        initialBillingCycle={cashfreeBillingCycle}
-        onClose={() => setCashfreeBillingVendor(null)}
-        onSubscriptionUpdated={() => {
-          refreshCloudVendors();
-        }}
-        onNotify={onNotify}
-      />
+      <div onClick={(e) => e.stopPropagation()}>
+        <QrPosterModal vendor={qrVendor} onClose={() => setQrVendor(null)} />
+        <PromoCardModal
+          vendor={promoVendor}
+          currency={currency}
+          onClose={() => setPromoVendor(null)}
+          onTrackShare={onTrackShare}
+        />
+        <CashfreeSubscriptionModal
+          isOpen={Boolean(cashfreeBillingVendor)}
+          vendor={cashfreeBillingVendor}
+          user={user}
+          initialBillingCycle={cashfreeBillingCycle}
+          onClose={() => setCashfreeBillingVendor(null)}
+          onSubscriptionUpdated={() => {
+            refreshCloudVendors();
+          }}
+          onNotify={onNotify}
+        />
+      </div>
     </div>
   );
 }

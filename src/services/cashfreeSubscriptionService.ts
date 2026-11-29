@@ -239,9 +239,15 @@ export async function launchCashfreeSubscriptionCheckout(
     throw new Error('Cashfree JS SDK did not initialize properly.');
   }
   const cashfree = window.Cashfree({ mode });
+  let inIframe = false;
+  try {
+    inIframe = window.self !== window.top;
+  } catch {
+    inIframe = true;
+  }
   const result = await cashfree.subscriptionsCheckout({
     subsSessionId,
-    redirectTarget: '_self',
+    redirectTarget: inIframe ? '_blank' : '_self',
   });
   if (result?.error) {
     return { error: result.error.message || 'Cashfree checkout could not be opened.' };
