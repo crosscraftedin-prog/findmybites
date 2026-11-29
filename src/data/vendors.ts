@@ -665,6 +665,7 @@ export interface VendorOrderingConfig {
   upiId?: string;
   upiPayeeName?: string;
   paymentLinkUrl?: string;
+  cashfreeEnabled?: boolean;
   codEnabled?: boolean;
   promoCodes?: VendorPromoCode[];
   billingCycle?: BillingCycle;

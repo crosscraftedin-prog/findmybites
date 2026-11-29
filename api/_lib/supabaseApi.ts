@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { registerMysteryBoxRoutes } from './mysteryBoxApi.ts';
 import { registerCashfreeSubscriptionRoutes } from './cashfreeSubscriptionApi.ts';
+import { registerCashfreeOrderRoutes } from './cashfreeOrdersApi.ts';
 
 const ADMIN_EMAIL = 'crosscraftedin@gmail.com';
 const MEDIA_BUCKET = 'marketplace-media';
@@ -3526,6 +3527,13 @@ export function createSupabaseApiRouter(): MicroRouter {
     requireAuth,
     isRootAdmin,
     mediaBucket: MEDIA_BUCKET,
+    handleApiError,
+  });
+
+  registerCashfreeOrderRoutes(router, {
+    getSupabase,
+    mediaBucket: MEDIA_BUCKET,
+    adminEmail: ADMIN_EMAIL,
     handleApiError,
   });
 

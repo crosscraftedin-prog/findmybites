@@ -2,8 +2,10 @@ import { FormEvent, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Heart,
+  Loader2,
   Minus,
   Plus,
+  ShieldCheck,
   ShoppingBag,
   Tag,
   Trash2,
@@ -15,6 +17,12 @@ import {
   BoxBiteSampleOrder,
   CorporateBoxProduct,
 } from '../../data/boxAndBiteCatalog';
+import {
+  createCashfreePgOrder,
+  getCashfreeConfig,
+  launchCashfreeOrderCheckout,
+  verifyCashfreePgOrder,
+} from '../../services/cashfreeSubscriptionService';
 
 interface BoxBiteCartDrawerProps {
   open: boolean;
@@ -60,11 +68,28 @@ export function BoxBiteCartDrawer({
   const [cityPincode, setCityPincode] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<BoxBiteSampleOrder | null>(null);
+  const [cashfreeReady, setCashfreeReady] = useState(false);
+  const [cashfreeMode, setCashfreeMode] = useState<'sandbox' | 'production'>('sandbox');
+  const [cashfreeBusy, setCashfreeBusy] = useState(false);
+  const [pendingCashfreeOrder, setPendingCashfreeOrder] = useState<{
+    orderId: string;
+    paymentSessionId: string;
+    mode: 'sandbox' | 'production';
+    orderNumber: string;
+  } | null>(null);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
       setCheckoutError(null);
+      getCashfreeConfig()
+        .then((cfg) => {
+          setCashfreeReady(Boolean(cfg.configured));
+          setCashfreeMode(cfg.mode);
+        })
+        .catch(() => {
+          setCashfreeReady(false);
+        });
     }
   }, [open, initialTab]);
 
@@ -121,51 +146,148 @@ export function BoxBiteCartDrawer({
     setPromoFeedback(`Applied ${found.code} (${found.label}).`);
   };
 
-  const handleCheckoutSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    setCheckoutError(null);
-    if (cartItems.length === 0) return;
+  const buildSampleOrderObject = (
+    orderNumber: string,
+    paymentStatus: string
+  ): BoxBiteSampleOrder => ({
+    id: `order-${Date.now()}`,
+    orderNumber,
+    companyOrRecipient: companyOrRecipient.trim() || contactName.trim(),
+    contactName: contactName.trim(),
+    email: email.trim(),
+    phone: phone.trim(),
+    deliveryAddress: deliveryAddress.trim(),
+    cityPincode: cityPincode.trim(),
+    items: [...cartItems],
+    subtotalInr,
+    discountInr,
+    promoCode: promoEligible ? matchedPromo.code : undefined,
+    shippingEstimateInr,
+    totalInr: grandTotalInr,
+    paymentStatus,
+    createdAt: new Date().toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+  });
 
+  const validateCheckoutFields = (): boolean => {
+    setCheckoutError(null);
+    if (cartItems.length === 0) return false;
     if (!contactName.trim() || !email.trim() || phone.replace(/\D/g, '').length < 10) {
       setCheckoutError('Please provide Contact Name, Email, and a 10+ digit Phone number.');
-      return;
+      return false;
     }
     if (!deliveryAddress.trim() || !cityPincode.trim()) {
       setCheckoutError('Please enter your delivery street address and City / PIN code.');
-      return;
+      return false;
     }
+    return true;
+  };
 
-    const order: BoxBiteSampleOrder = {
-      id: `order-${Date.now()}`,
-      orderNumber: `BB-SMP-${Math.floor(1000 + Math.random() * 9000)}`,
-      companyOrRecipient: companyOrRecipient.trim() || contactName.trim(),
-      contactName: contactName.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      deliveryAddress: deliveryAddress.trim(),
-      cityPincode: cityPincode.trim(),
-      items: [...cartItems],
-      subtotalInr,
-      discountInr,
-      promoCode: promoEligible ? matchedPromo.code : undefined,
-      shippingEstimateInr,
-      totalInr: grandTotalInr,
-      paymentStatus: 'Demo Order (No Live Payment Gateway Connected)',
-      createdAt: new Date().toLocaleString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    };
-
+  const finalizeSampleOrder = (order: BoxBiteSampleOrder) => {
     onPlaceSampleOrder(order);
     setConfirmedOrder(order);
     setCheckoutOpen(false);
+    setPendingCashfreeOrder(null);
     setAppliedPromoCode(null);
     setPromoInput('');
     setPromoFeedback(null);
+  };
+
+  const handleCheckoutSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!validateCheckoutFields()) return;
+    const orderNumber = `BB-SMP-${Math.floor(1000 + Math.random() * 9000)}`;
+    const order = buildSampleOrderObject(
+      orderNumber,
+      'Sample Reservation Request (Pay on Confirmation)'
+    );
+    finalizeSampleOrder(order);
+  };
+
+  const handleVerifyPendingCashfree = async (
+    orderIdOverride?: string,
+    orderNumberOverride?: string
+  ) => {
+    const orderId = orderIdOverride || pendingCashfreeOrder?.orderId;
+    const orderNumber =
+      orderNumberOverride ||
+      pendingCashfreeOrder?.orderNumber ||
+      `BB-SMP-${Math.floor(1000 + Math.random() * 9000)}`;
+    if (!orderId) return;
+
+    setCashfreeBusy(true);
+    setCheckoutError(null);
+    try {
+      const verifyRes = await verifyCashfreePgOrder(orderId);
+      if (verifyRes.paid) {
+        const refText = verifyRes.cfOrderId ? `CF-${verifyRes.cfOrderId}` : verifyRes.orderId;
+        const order = buildSampleOrderObject(
+          orderNumber,
+          `Paid Online via Cashfree (Ref ${refText})`
+        );
+        finalizeSampleOrder(order);
+      } else {
+        setCheckoutError(verifyRes.message);
+      }
+    } catch (err) {
+      setCheckoutError(
+        err instanceof Error ? err.message : 'Unable to verify Cashfree payment status yet.'
+      );
+    } finally {
+      setCashfreeBusy(false);
+    }
+  };
+
+  const handlePayOnlineViaCashfree = async () => {
+    if (!validateCheckoutFields()) return;
+    setCashfreeBusy(true);
+    setCheckoutError(null);
+    try {
+      const orderNumber = `BB-SMP-${Math.floor(1000 + Math.random() * 9000)}`;
+      const pgOrder = await createCashfreePgOrder({
+        source: 'box_and_bite',
+        orderRef: orderNumber,
+        amountInr: Math.max(1, Math.round(grandTotalInr)),
+        customerName: contactName.trim(),
+        customerEmail: email.trim(),
+        customerPhone: phone.trim(),
+        note: `BOX & BITE Sample Order ${orderNumber} (${companyOrRecipient.trim() || contactName.trim()})`,
+      });
+
+      setPendingCashfreeOrder({
+        orderId: pgOrder.orderId,
+        paymentSessionId: pgOrder.paymentSessionId,
+        mode: pgOrder.mode,
+        orderNumber,
+      });
+
+      const checkoutRes = await launchCashfreeOrderCheckout(
+        pgOrder.paymentSessionId,
+        pgOrder.mode
+      );
+
+      if (checkoutRes.error) {
+        setCheckoutError(checkoutRes.error);
+        setCashfreeBusy(false);
+        return;
+      }
+
+      if (!checkoutRes.redirected) {
+        await handleVerifyPendingCashfree(pgOrder.orderId, orderNumber);
+      } else {
+        setCashfreeBusy(false);
+      }
+    } catch (err) {
+      setCheckoutError(
+        err instanceof Error ? err.message : 'Unable to start Cashfree online checkout.'
+      );
+      setCashfreeBusy(false);
+    }
   };
 
   return (
@@ -490,13 +612,61 @@ export function BoxBiteCartDrawer({
                       className="w-full rounded-lg border px-3 py-2 text-xs focus:outline-none"
                       style={{ borderColor: colors.hairline, backgroundColor: colors.cream }}
                     />
-                    <button
-                      type="submit"
-                      className="w-full cursor-pointer rounded-lg px-4 py-2.5 text-xs font-semibold"
-                      style={{ backgroundColor: colors.chocolate, color: colors.cream }}
-                    >
-                      Place Sample Order Request · {formatInr(grandTotalInr)}
-                    </button>
+                    {cashfreeReady ? (
+                      <div className="space-y-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={cashfreeBusy}
+                          onClick={() => void handlePayOnlineViaCashfree()}
+                          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold disabled:opacity-60"
+                          style={{ backgroundColor: colors.chocolate, color: colors.cream }}
+                        >
+                          {cashfreeBusy ? (
+                            <>
+                              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                              Processing Cashfree Checkout…
+                            </>
+                          ) : (
+                            <>
+                              <ShieldCheck className="size-3.5" aria-hidden="true" />
+                              Pay Online via Cashfree · {formatInr(grandTotalInr)}
+                              {cashfreeMode === 'sandbox' ? ' (Test)' : ''}
+                            </>
+                          )}
+                        </button>
+                        {pendingCashfreeOrder && (
+                          <button
+                            type="button"
+                            disabled={cashfreeBusy}
+                            onClick={() => void handleVerifyPendingCashfree()}
+                            className="w-full cursor-pointer rounded-lg border px-4 py-2 text-[11px] font-semibold"
+                            style={{
+                              borderColor: colors.olive,
+                              backgroundColor: colors.oliveSoft,
+                              color: colors.olive,
+                            }}
+                          >
+                            Already Paid via Cashfree? Verify &amp; Confirm Order
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={cashfreeBusy}
+                          className="w-full cursor-pointer rounded-lg border px-4 py-2 text-[11px] font-semibold opacity-85 hover:opacity-100"
+                          style={{ borderColor: colors.hairline, color: colors.chocolate }}
+                        >
+                          Or Submit Sample Request Without Paying Now
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="submit"
+                        className="w-full cursor-pointer rounded-lg px-4 py-2.5 text-xs font-semibold"
+                        style={{ backgroundColor: colors.chocolate, color: colors.cream }}
+                      >
+                        Place Sample Order Request · {formatInr(grandTotalInr)}
+                      </button>
+                    )}
                   </form>
                 )}
               </div>

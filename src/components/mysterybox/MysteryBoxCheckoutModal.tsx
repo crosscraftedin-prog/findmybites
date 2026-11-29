@@ -35,6 +35,7 @@ import {
   validateMysteryBoxCoupon,
   verifyMysteryBoxPayment,
 } from '../../services/mysteryBoxService';
+import { launchCashfreeOrderCheckout } from '../../services/cashfreeSubscriptionService';
 
 interface MysteryBoxCheckoutModalProps {
   pkg: MysteryBoxPackage | null;
@@ -98,6 +99,8 @@ export function MysteryBoxCheckoutModal({
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [cashfreeLaunching, setCashfreeLaunching] = useState(false);
+  const [showManualUtrFallback, setShowManualUtrFallback] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -113,6 +116,8 @@ export function MysteryBoxCheckoutModal({
     setSession(null);
     setUpiQrDataUrl('');
     setPaymentRefInput('');
+    setShowManualUtrFallback(false);
+    setCashfreeLaunching(false);
     setError(null);
     setIdempotencyKey(`mb-${pkg.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   }, [pkg?.id, initialIsGift, user?.displayName]);
@@ -224,6 +229,52 @@ export function MysteryBoxCheckoutModal({
     }
   };
 
+  const handleVerifyCashfreePayment = async () => {
+    if (!session?.cashfreeOrder || !user) return;
+    setError(null);
+    setVerifying(true);
+    try {
+      const res = await verifyMysteryBoxPayment(
+        session.order.id,
+        {
+          paymentSessionToken: session.paymentSessionToken,
+          paymentMethod: 'cashfree',
+          cashfreeOrderId: session.cashfreeOrder.orderId,
+        },
+        user
+      );
+      onNotify?.('Cashfree payment verified! Your Mystery Box is ready to unwrap.');
+      onOrderVerified(res.order);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Cashfree payment verification failed.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handlePayWithCashfree = async () => {
+    if (!session?.cashfreeOrder || !user) return;
+    setError(null);
+    setCashfreeLaunching(true);
+    try {
+      const checkoutRes = await launchCashfreeOrderCheckout(
+        session.cashfreeOrder.paymentSessionId,
+        session.cashfreeOrder.mode
+      );
+      if (checkoutRes.error) {
+        setError(checkoutRes.error);
+        return;
+      }
+      if (!checkoutRes.redirected) {
+        await handleVerifyCashfreePayment();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to open Cashfree checkout.');
+    } finally {
+      setCashfreeLaunching(false);
+    }
+  };
+
   const handleVerifyPayment = async (e: FormEvent) => {
     e.preventDefault();
     if (!session || !user) return;
@@ -268,9 +319,13 @@ export function MysteryBoxCheckoutModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Checkout ${pkg.name}`}
+      onClick={onClose}
       className="fixed inset-0 z-[85] flex items-center justify-center bg-neutral-950/75 p-3 backdrop-blur-sm sm:p-5"
     >
-      <div className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[#E9D8C8] bg-[#FFF8F0] shadow-2xl dark:border-purple-900/50 dark:bg-[#171020]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[#E9D8C8] bg-[#FFF8F0] shadow-2xl dark:border-purple-900/50 dark:bg-[#171020]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-[#EAD9C8] bg-white px-5 py-4 dark:border-purple-900/40 dark:bg-[#1E1529]">
           <div className="flex min-w-0 items-center gap-3">
@@ -623,8 +678,8 @@ export function MysteryBoxCheckoutModal({
               </button>
             </form>
           ) : (
-            /* STEP 2: SERVER-VERIFIED PAYMENT GATEWAY / UPI SESSION */
-            <form onSubmit={handleVerifyPayment} className="space-y-5">
+            /* STEP 2: SERVER-VERIFIED CASHFREE PAYMENT GATEWAY / UPI SESSION */
+            <div className="space-y-5">
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-800/40 dark:bg-emerald-950/30">
                 <p className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
                   <CheckCircle2 className="size-4" aria-hidden="true" />
@@ -636,127 +691,204 @@ export function MysteryBoxCheckoutModal({
                 </p>
               </div>
 
-              {/* Payment Method Tabs */}
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'upi' as const, label: 'UPI / QR', icon: Smartphone },
-                  { id: 'card' as const, label: 'Card', icon: CreditCard },
-                  { id: 'netbanking' as const, label: 'NetBanking', icon: ShieldCheck },
-                ].map(({ id, label, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setPaymentMethod(id)}
-                    className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition-colors ${
-                      paymentMethod === id
-                        ? 'border-[#6B21A8] bg-[#6B21A8] text-white'
-                        : 'border-[#E5D4C3] bg-white text-neutral-700 dark:border-purple-800/50 dark:bg-[#22182F] dark:text-neutral-200'
-                    }`}
-                  >
-                    <Icon className="size-3.5" aria-hidden="true" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              {/* UPI QR / Payment Instructions */}
-              <div className="rounded-2xl border border-[#EAD9C8] bg-white p-5 dark:border-purple-900/40 dark:bg-[#22182F]">
-                <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
-                  {upiQrDataUrl && (
-                    <img
-                      src={upiQrDataUrl}
-                      alt="Scan UPI QR to pay"
-                      className="size-36 shrink-0 rounded-xl border border-neutral-200 bg-white p-1.5"
-                    />
-                  )}
-                  <div className="flex-1 text-center sm:text-left">
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#6B21A8] dark:text-purple-300">
-                      Pay {formatInr(session?.order.totalPaidInr || grandTotalInr)} via{' '}
-                      {paymentMethod === 'upi' ? 'UPI' : paymentMethod === 'card' ? 'Card Gateway' : 'NetBanking'}
-                    </p>
-                    <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
-                      Pay to <strong>{session?.upiMerchantName}</strong> ({session?.upiHandle}) using Google Pay, PhonePe, Paytm, or your bank app.
-                    </p>
-                    <div className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!session?.upiHandle) return;
-                          void navigator.clipboard.writeText(session.upiHandle);
-                          setCopiedUpi(true);
-                          window.setTimeout(() => setCopiedUpi(false), 2000);
-                        }}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E5D4C3] px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-50 dark:border-purple-800/60 dark:text-purple-200"
-                      >
-                        {copiedUpi ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                        {copiedUpi ? 'UPI ID Copied' : `Copy ${session?.upiHandle}`}
-                      </button>
-                      {session?.upiUri && (
-                        <a
-                          href={session.upiUri}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#6B21A8]/10 px-3 py-1.5 text-xs font-bold text-[#6B21A8] hover:bg-[#6B21A8]/15 dark:bg-purple-500/20 dark:text-purple-200"
-                        >
-                          Open UPI App
-                        </a>
-                      )}
+              {session?.cashfreeOrder && (
+                <div className="rounded-2xl border-2 border-[#6B21A8]/35 bg-white p-5 shadow-xs dark:border-purple-500/40 dark:bg-[#22182F]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-extrabold uppercase tracking-wider text-[#6B21A8] dark:text-purple-300">
+                        Instant Online Checkout · Cashfree Payments
+                      </p>
+                      <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                        Pay securely with <strong>Google Pay, PhonePe, Paytm, UPI QR, Cards, or NetBanking</strong>. Unboxing unlocks automatically the moment payment completes.
+                      </p>
                     </div>
+                    {session.cashfreeOrder.mode === 'sandbox' && (
+                      <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                        Test Mode
+                      </span>
+                    )}
                   </div>
-                </div>
 
-                {/* Server-verified UTR / Payment Reference input */}
-                <div className="mt-5 border-t border-neutral-100 pt-4 dark:border-purple-900/40">
-                  <label className="mb-1.5 block text-xs font-bold text-neutral-700 dark:text-neutral-200">
-                    Transaction / UTR Reference Number *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    minLength={6}
-                    value={paymentRefInput}
-                    onChange={(e) => setPaymentRefInput(e.target.value)}
-                    placeholder="e.g. UTR432198765432 or Razorpay Pay ID"
-                    className="w-full rounded-xl border border-[#E5D4C3] bg-[#FFF8F0]/50 px-3.5 py-2.5 font-mono text-sm text-neutral-950 outline-none focus:border-[#6B21A8] dark:border-purple-800/50 dark:bg-[#171020] dark:text-white"
-                  />
-                  <p className="mt-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    Verified server-side with replay &amp; duplicate-order protection before unboxing unlocks.
-                  </p>
-                </div>
-              </div>
+                  {error && (
+                    <div className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                      <span>{error}</span>
+                    </div>
+                  )}
 
-              {error && (
-                <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <span>{error}</span>
+                  <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+                    <button
+                      type="button"
+                      onClick={() => void handlePayWithCashfree()}
+                      disabled={cashfreeLaunching || verifying}
+                      className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#FF6B35] to-[#6B21A8] px-5 py-3.5 text-sm font-extrabold text-white shadow-md hover:opacity-95 disabled:opacity-60"
+                    >
+                      {cashfreeLaunching ? (
+                        <>
+                          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                          Opening Cashfree Checkout...
+                        </>
+                      ) : verifying ? (
+                        <>
+                          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                          Verifying Payment &amp; Unlocking...
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck className="size-4" aria-hidden="true" />
+                          Pay {formatInr(session.order.totalPaidInr || grandTotalInr)} via Cashfree
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleVerifyCashfreePayment()}
+                      disabled={cashfreeLaunching || verifying}
+                      className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#6B21A8]/35 bg-[#6B21A8]/5 px-4 py-3 text-xs font-bold text-[#6B21A8] hover:bg-[#6B21A8]/10 disabled:opacity-60 dark:border-purple-500/40 dark:text-purple-200"
+                    >
+                      <Gift className="size-3.5" aria-hidden="true" />
+                      Already Paid? Verify &amp; Unwrap
+                    </button>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                    <span>Order ID: <code className="font-mono">{session.cashfreeOrder.orderId}</code></span>
+                    <button
+                      type="button"
+                      onClick={() => setShowManualUtrFallback((v) => !v)}
+                      className="cursor-pointer font-semibold underline hover:text-neutral-800 dark:hover:text-neutral-200"
+                    >
+                      {showManualUtrFallback ? 'Hide manual UPI UTR option' : 'Paid via direct UPI UTR instead?'}
+                    </button>
+                  </div>
                 </div>
               )}
 
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <button
-                  type="submit"
-                  disabled={verifying}
-                  className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#FF6B35] to-[#6B21A8] py-3.5 text-sm font-extrabold text-white shadow-md hover:opacity-95 disabled:opacity-60"
-                >
-                  {verifying ? (
-                    <>
-                      <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                      Verifying Payment...
-                    </>
-                  ) : (
-                    <>
-                      <Gift className="size-4" aria-hidden="true" />
-                      Verify Payment &amp; Unlock Unboxing
-                    </>
+              {(!session?.cashfreeOrder || showManualUtrFallback) && (
+                <form onSubmit={handleVerifyPayment} className="space-y-5">
+                  {/* Payment Method Tabs */}
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'upi' as const, label: 'UPI / QR', icon: Smartphone },
+                      { id: 'card' as const, label: 'Card', icon: CreditCard },
+                      { id: 'netbanking' as const, label: 'NetBanking', icon: ShieldCheck },
+                    ].map(({ id, label, icon: Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setPaymentMethod(id)}
+                        className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition-colors ${
+                          paymentMethod === id
+                            ? 'border-[#6B21A8] bg-[#6B21A8] text-white'
+                            : 'border-[#E5D4C3] bg-white text-neutral-700 dark:border-purple-800/50 dark:bg-[#22182F] dark:text-neutral-200'
+                        }`}
+                      >
+                        <Icon className="size-3.5" aria-hidden="true" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* UPI QR / Payment Instructions */}
+                  <div className="rounded-2xl border border-[#EAD9C8] bg-white p-5 dark:border-purple-900/40 dark:bg-[#22182F]">
+                    <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                      {upiQrDataUrl && (
+                        <img
+                          src={upiQrDataUrl}
+                          alt="Scan UPI QR to pay"
+                          className="size-36 shrink-0 rounded-xl border border-neutral-200 bg-white p-1.5"
+                        />
+                      )}
+                      <div className="flex-1 text-center sm:text-left">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#6B21A8] dark:text-purple-300">
+                          Pay {formatInr(session?.order.totalPaidInr || grandTotalInr)} via{' '}
+                          {paymentMethod === 'upi' ? 'UPI' : paymentMethod === 'card' ? 'Card Gateway' : 'NetBanking'}
+                        </p>
+                        <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                          Pay to <strong>{session?.upiMerchantName}</strong> ({session?.upiHandle}) using Google Pay, PhonePe, Paytm, or your bank app.
+                        </p>
+                        <div className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!session?.upiHandle) return;
+                              void navigator.clipboard.writeText(session.upiHandle);
+                              setCopiedUpi(true);
+                              window.setTimeout(() => setCopiedUpi(false), 2000);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E5D4C3] px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-50 dark:border-purple-800/60 dark:text-purple-200"
+                          >
+                            {copiedUpi ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                            {copiedUpi ? 'UPI ID Copied' : `Copy ${session?.upiHandle}`}
+                          </button>
+                          {session?.upiUri && (
+                            <a
+                              href={session.upiUri}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#6B21A8]/10 px-3 py-1.5 text-xs font-bold text-[#6B21A8] hover:bg-[#6B21A8]/15 dark:bg-purple-500/20 dark:text-purple-200"
+                            >
+                              Open UPI App
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Server-verified UTR / Payment Reference input */}
+                    <div className="mt-5 border-t border-neutral-100 pt-4 dark:border-purple-900/40">
+                      <label className="mb-1.5 block text-xs font-bold text-neutral-700 dark:text-neutral-200">
+                        Transaction / UTR Reference Number *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={6}
+                        value={paymentRefInput}
+                        onChange={(e) => setPaymentRefInput(e.target.value)}
+                        placeholder="e.g. UTR432198765432"
+                        className="w-full rounded-xl border border-[#E5D4C3] bg-[#FFF8F0]/50 px-3.5 py-2.5 font-mono text-sm text-neutral-950 outline-none focus:border-[#6B21A8] dark:border-purple-800/50 dark:bg-[#171020] dark:text-white"
+                      />
+                      <p className="mt-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+                        Verified server-side with replay &amp; duplicate-order protection before unboxing unlocks.
+                      </p>
+                    </div>
+                  </div>
+
+                  {!session?.cashfreeOrder && error && (
+                    <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                      <span>{error}</span>
+                    </div>
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleReportPaymentFailure}
-                  className="cursor-pointer rounded-xl border border-neutral-300 px-4 py-3 text-xs font-bold text-neutral-600 hover:bg-neutral-100 dark:border-purple-800/50 dark:text-neutral-300"
-                >
-                  Payment Failed?
-                </button>
-              </div>
-            </form>
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <button
+                      type="submit"
+                      disabled={verifying}
+                      className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#FF6B35] to-[#6B21A8] py-3.5 text-sm font-extrabold text-white shadow-md hover:opacity-95 disabled:opacity-60"
+                    >
+                      {verifying ? (
+                        <>
+                          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                          Verifying Payment...
+                        </>
+                      ) : (
+                        <>
+                          <Gift className="size-4" aria-hidden="true" />
+                          Verify UTR &amp; Unlock Unboxing
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleReportPaymentFailure}
+                      className="cursor-pointer rounded-xl border border-neutral-300 px-4 py-3 text-xs font-bold text-neutral-600 hover:bg-neutral-100 dark:border-purple-800/50 dark:text-neutral-300"
+                    >
+                      Payment Failed?
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           )}
         </div>
       </div>

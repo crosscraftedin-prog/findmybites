@@ -80,6 +80,54 @@ interface CashfreeSdkInstance {
     subsSessionId: string;
     redirectTarget?: '_self' | '_blank';
   }) => Promise<{ error?: { message?: string }; redirect?: boolean }>;
+  checkout: (options: {
+    paymentSessionId: string;
+    redirectTarget?: '_modal' | '_self' | '_blank';
+  }) => Promise<{
+    error?: { message?: string };
+    redirect?: boolean;
+    paymentDetails?: { paymentMessage?: string };
+  }>;
+}
+
+export interface StorefrontCashfreeEligibility {
+  cashfreeAvailable: boolean;
+  configured: boolean;
+  mode: 'sandbox' | 'production';
+}
+
+export interface CreateCashfreePgOrderInput {
+  source: 'storefront' | 'box_and_bite';
+  vendorId?: string;
+  vendorName?: string;
+  bookingId?: string;
+  orderRef?: string;
+  amountInr: number;
+  customerName: string;
+  customerEmail?: string;
+  customerPhone: string;
+  note?: string;
+}
+
+export interface CreateCashfreePgOrderResponse {
+  orderId: string;
+  cfOrderId?: string;
+  paymentSessionId: string;
+  status: string;
+  mode: 'sandbox' | 'production';
+  amountInr: number;
+}
+
+export interface VerifyCashfreePgOrderResponse {
+  paid: boolean;
+  status: string;
+  orderId: string;
+  cfOrderId?: string;
+  amountInr: number;
+  source: 'storefront' | 'box_and_bite';
+  vendorName?: string;
+  orderRef?: string;
+  message: string;
 }
 
 declare global {
@@ -138,6 +186,7 @@ async function cfFetch<T>(
     body?: unknown;
     requireAuth?: boolean;
     authUser?: User | null;
+    basePath?: string;
   } = {}
 ): Promise<T> {
   const headers: Record<string, string> = {};
@@ -153,7 +202,8 @@ async function cfFetch<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`/api/db/subscriptions/cashfree${path}`, {
+  const base = options.basePath || '/api/db/subscriptions/cashfree';
+  const res = await fetch(`${base}${path}`, {
     method: options.method || 'GET',
     headers,
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
@@ -182,6 +232,35 @@ async function cfFetch<T>(
 
 export async function getCashfreeConfig(): Promise<CashfreeConfigResponse> {
   return cfFetch<CashfreeConfigResponse>('/config');
+}
+
+export async function getStorefrontCashfreeEligibility(
+  vendorId: string
+): Promise<StorefrontCashfreeEligibility> {
+  return cfFetch<StorefrontCashfreeEligibility>(
+    `/store-eligibility/${encodeURIComponent(vendorId)}`,
+    { basePath: '/api/db/payments/cashfree' }
+  );
+}
+
+export async function createCashfreePgOrder(
+  input: CreateCashfreePgOrderInput
+): Promise<CreateCashfreePgOrderResponse> {
+  return cfFetch<CreateCashfreePgOrderResponse>('/create-order', {
+    method: 'POST',
+    body: input,
+    basePath: '/api/db/payments/cashfree',
+  });
+}
+
+export async function verifyCashfreePgOrder(
+  orderId: string
+): Promise<VerifyCashfreePgOrderResponse> {
+  return cfFetch<VerifyCashfreePgOrderResponse>('/verify-order', {
+    method: 'POST',
+    body: { orderId },
+    basePath: '/api/db/payments/cashfree',
+  });
 }
 
 export async function getVendorCashfreeSubscription(
@@ -253,4 +332,29 @@ export async function launchCashfreeSubscriptionCheckout(
     return { error: result.error.message || 'Cashfree checkout could not be opened.' };
   }
   return { redirected: Boolean(result?.redirect) };
+}
+
+export async function launchCashfreeOrderCheckout(
+  paymentSessionId: string,
+  mode: 'sandbox' | 'production'
+): Promise<{ error?: string; redirected?: boolean; completed?: boolean; paymentMessage?: string }> {
+  await loadCashfreeSdk();
+  if (typeof window.Cashfree !== 'function') {
+    throw new Error('Cashfree JS SDK did not initialize properly.');
+  }
+  const cashfree = window.Cashfree({ mode });
+  const result = await cashfree.checkout({
+    paymentSessionId,
+    redirectTarget: '_modal',
+  });
+  if (result?.error) {
+    return { error: result.error.message || 'Cashfree payment was cancelled or failed.' };
+  }
+  if (result?.redirect) {
+    return { redirected: true };
+  }
+  return {
+    completed: true,
+    paymentMessage: result?.paymentDetails?.paymentMessage,
+  };
 }

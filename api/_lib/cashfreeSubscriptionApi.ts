@@ -91,7 +91,7 @@ const TERMINATED_STATUSES = new Set([
   'FAILED',
 ]);
 
-function getCashfreeCredentials() {
+export function getCashfreeCredentials() {
   const appId = (process.env.CASHFREE_APP_ID || '').trim();
   const secretKey = (process.env.CASHFREE_SECRET_KEY || '').trim();
   const webhookSecret = (process.env.CASHFREE_WEBHOOK_SECRET || secretKey).trim();
@@ -117,14 +117,14 @@ export function isCashfreeConfigured(): boolean {
   return getCashfreeCredentials().configured;
 }
 
-function sanitizeId(raw: unknown): string {
+export function sanitizeId(raw: unknown): string {
   return String(raw || '')
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 80);
 }
 
-function sanitizePhone(raw: unknown): string {
+export function sanitizePhone(raw: unknown): string {
   const digits = String(raw || '').replace(/\D/g, '');
   if (digits.length >= 10) {
     return digits.slice(-10);
@@ -132,12 +132,12 @@ function sanitizePhone(raw: unknown): string {
   return '';
 }
 
-function sanitizeEmail(raw: unknown): string {
+export function sanitizeEmail(raw: unknown): string {
   const email = String(raw || '').trim().toLowerCase().slice(0, 120);
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
 }
 
-function resolveSafeOrigin(req: MicroReq): string {
+export function resolveSafeOrigin(req: { headers: Record<string, string | string[] | undefined> }): string {
   const appUrl = (process.env.APP_URL || '').trim();
   if (appUrl && !appUrl.includes('MY_APP_URL') && /^https?:\/\//i.test(appUrl)) {
     return appUrl.replace(/\/+$/, '');
@@ -205,7 +205,7 @@ async function upsertSubscriptionRecord(
   await writeSubscriptionsStore(supabase, bucket, existing.slice(0, 2000));
 }
 
-async function cashfreeRequest<T>(
+export async function cashfreeRequest<T>(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: unknown } = {}
 ): Promise<T> {
@@ -286,7 +286,7 @@ async function syncVendorPlanFromSubscription(
   }
 }
 
-function verifyCashfreeWebhookSignature(
+export function verifyCashfreeWebhookSignature(
   rawBody: string,
   timestamp: string,
   signature: string,

@@ -176,7 +176,11 @@ import {
   updateBookingStatusInCloud,
   type BoxBiteCloudCatalog,
 } from './services/firestoreService';
-import { verifyCashfreeSubscription } from './services/cashfreeSubscriptionService';
+import {
+  verifyCashfreePgOrder,
+  verifyCashfreeSubscription,
+} from './services/cashfreeSubscriptionService';
+import { verifyMysteryBoxPayment } from './services/mysteryBoxService';
 import { CustomMenuDish, mergeChristmasDishes } from './data/christmasMenu';
 import { requestBrowserGpsLocation, resolveRegionFromCoords } from './utils/geolocation';
 import {
@@ -1846,6 +1850,91 @@ export default function App() {
           const cleanUrl = new URL(window.location.href);
           cleanUrl.searchParams.delete('cf_sub_id');
           cleanUrl.searchParams.delete('vendor_id');
+          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+        } catch {
+          // ignore
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, authUser]);
+
+  // Verify Cashfree one-time payment automatically on full-page return (?cf_order_id=... or ?cf_mb_order_id=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const cfOrderId = params.get('cf_order_id');
+    if (!cfOrderId) return;
+
+    let cancelled = false;
+    setNotice('Verifying your Cashfree online payment…');
+    verifyCashfreePgOrder(cfOrderId)
+      .then((res) => {
+        if (cancelled) return;
+        setNotice(res.message);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setNotice(
+          err instanceof Error
+            ? `Cashfree payment check: ${err.message}`
+            : 'Could not verify Cashfree payment status.'
+        );
+      })
+      .finally(() => {
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('cf_order_id');
+          cleanUrl.searchParams.delete('cf_source');
+          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+        } catch {
+          // ignore
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !authUser || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const cfMbOrderId = params.get('cf_mb_order_id');
+    if (!cfMbOrderId) return;
+
+    let cancelled = false;
+    setNotice('Verifying your Mystery Box Cashfree payment…');
+    verifyMysteryBoxPayment(
+      cfMbOrderId,
+      {
+        paymentSessionToken: '',
+        paymentMethod: 'cashfree',
+        cashfreeOrderId: cfMbOrderId,
+      },
+      authUser
+    )
+      .then((res) => {
+        if (cancelled) return;
+        setMysteryBoxOpen(true);
+        setNotice(
+          `Payment verified for Mystery Box ${res.order.orderRef}! Open My Orders to unwrap your surprise.`
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setNotice(
+          err instanceof Error
+            ? `Mystery Box payment status: ${err.message}`
+            : 'Could not verify Mystery Box payment yet.'
+        );
+      })
+      .finally(() => {
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('cf_mb_order_id');
           window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
         } catch {
           // ignore

@@ -216,7 +216,7 @@ export interface MysteryBoxOrder {
   couponCode?: string;
   totalPaidInr: number;
   paymentStatus: MysteryBoxPaymentStatus;
-  paymentMethod: 'razorpay' | 'upi' | 'card' | 'netbanking';
+  paymentMethod: 'cashfree' | 'razorpay' | 'upi' | 'card' | 'netbanking';
   paymentProviderRef?: string;
   verifiedAt?: string;
   isGift: boolean;

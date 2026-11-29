@@ -164,7 +164,7 @@ export interface BoxBiteSampleOrder {
   promoCode?: string;
   shippingEstimateInr: number;
   totalInr: number;
-  paymentStatus: 'Demo Order (No Live Payment Gateway Connected)';
+  paymentStatus: string;
   createdAt: string;
 }
 

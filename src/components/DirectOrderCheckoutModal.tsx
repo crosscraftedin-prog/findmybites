@@ -6,12 +6,14 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
   ExternalLink,
   Gift,
   Loader2,
   MapPin,
   MessageCircle,
   QrCode,
+  ShieldCheck,
   ShoppingBag,
   Smartphone,
   Store,
@@ -32,6 +34,12 @@ import {
   sanitizeSafeHttpUrl,
 } from '../data/vendors';
 import { createDirectOrderInCloud } from '../services/firestoreService';
+import {
+  createCashfreePgOrder,
+  getStorefrontCashfreeEligibility,
+  launchCashfreeOrderCheckout,
+  verifyCashfreePgOrder,
+} from '../services/cashfreeSubscriptionService';
 
 export interface DirectCheckoutItem {
   key: string;
@@ -53,7 +61,7 @@ interface DirectOrderCheckoutModalProps {
 }
 
 type FulfillmentMode = 'delivery' | 'pickup';
-type PaymentChoice = 'upi' | 'payment_link' | 'cod';
+type PaymentChoice = 'cashfree' | 'upi' | 'payment_link' | 'cod';
 
 function getMinOrderDateIso(advanceHours: number): string {
   const now = new Date();
@@ -107,16 +115,27 @@ export function DirectOrderCheckoutModal({
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<VendorPromoCode | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
+  const [cashfreeAvailable, setCashfreeAvailable] = useState(false);
+  const [cashfreeMode, setCashfreeMode] = useState<'sandbox' | 'production'>('sandbox');
   const [paymentChoice, setPaymentChoice] = useState<PaymentChoice>(
     hasUpi ? 'upi' : safePaymentLink ? 'payment_link' : 'cod'
   );
   const [submitting, setSubmitting] = useState(false);
+  const [verifyingCashfree, setVerifyingCashfree] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<{
     order: BookingEnquiry;
     upiUri?: string;
     whatsappMessage: string;
     totalFormatted: string;
+    cashfree?: {
+      orderId: string;
+      paymentSessionId: string;
+      mode: 'sandbox' | 'production';
+      paid: boolean;
+      cfOrderId?: string;
+      statusMessage?: string;
+    };
   } | null>(null);
   const [upiQrDataUrl, setUpiQrDataUrl] = useState<string>('');
   const [copiedUpi, setCopiedUpi] = useState(false);
@@ -127,12 +146,30 @@ export function DirectOrderCheckoutModal({
     setOrderDate(minDateIso);
     setTimeSlot(timeSlots[0] || DEFAULT_ORDERING_TIME_SLOTS[0]);
     setPaymentChoice(hasUpi ? 'upi' : safePaymentLink ? 'payment_link' : 'cod');
+    setCashfreeAvailable(false);
     setAppliedPromo(null);
     setPromoInput('');
     setPromoError(null);
     setError(null);
     setConfirmedOrder(null);
     setUpiQrDataUrl('');
+
+    let active = true;
+    getStorefrontCashfreeEligibility(vendor.id)
+      .then((res) => {
+        if (!active) return;
+        if (res.cashfreeAvailable && res.configured) {
+          setCashfreeAvailable(true);
+          setCashfreeMode(res.mode);
+          setPaymentChoice('cashfree');
+        }
+      })
+      .catch(() => {
+        // Keep existing direct UPI / COD options if check fails
+      });
+    return () => {
+      active = false;
+    };
   }, [vendor, deliveryAllowed, minDateIso, timeSlots, hasUpi, safePaymentLink]);
 
   useEffect(() => {
@@ -173,6 +210,7 @@ export function DirectOrderCheckoutModal({
 
   const grandTotalUsd = Math.max(0, Number((subtotalUsd + deliveryFeeUsd - discountUsd).toFixed(2)));
   const grandTotalLocal = Math.round(grandTotalUsd * (CURRENCIES[currency]?.rate || 1));
+  const grandTotalInr = Math.max(1, Math.round(grandTotalUsd * (CURRENCIES.INR?.rate || 84)));
 
   useEffect(() => {
     if (!confirmedOrder?.upiUri) {
@@ -242,13 +280,21 @@ export function DirectOrderCheckoutModal({
       .map((i) => `${i.qty}× ${i.displayName} (${formatMoney(i.unitPriceUsd * i.qty, currency)})`)
       .join(', ');
     const paymentLabel =
-      paymentChoice === 'upi'
-        ? `Direct UPI (${cfg?.upiId})`
-        : paymentChoice === 'payment_link'
-          ? 'Online Payment Link'
-          : fulfillment === 'delivery'
-            ? 'Pay on Delivery'
-            : 'Pay on Pickup';
+      paymentChoice === 'cashfree'
+        ? 'Online Payment · Cashfree (UPI / Cards / NetBanking)'
+        : paymentChoice === 'upi'
+          ? `Direct UPI (${cfg?.upiId})`
+          : paymentChoice === 'payment_link'
+            ? 'Online Payment Link'
+            : fulfillment === 'delivery'
+              ? 'Pay on Delivery'
+              : 'Pay on Pickup';
+
+    if (paymentChoice === 'cashfree' && customerPhone.replace(/\D/g, '').length < 10) {
+      setError('Please enter a valid 10-digit Indian mobile number for Cashfree online payment.');
+      setSubmitting(false);
+      return;
+    }
 
     const structuredNotes = [
       `Type: ${fulfillment === 'delivery' ? 'Delivery' : 'Self Pickup'}`,
@@ -294,8 +340,6 @@ export function DirectOrderCheckoutModal({
       // Fallback to local order receipt if demo vendor or offline
     }
 
-    onOrderPlaced(savedOrder);
-
     const totalFormatted = formatMoney(grandTotalUsd, currency);
     const upiUri =
       paymentChoice === 'upi' && cfg?.upiId
@@ -306,36 +350,218 @@ export function DirectOrderCheckoutModal({
           )}`
         : undefined;
 
-    const waLines = [
-      `🛍️ *NEW DIRECT ORDER #${savedOrder.reference}*`,
-      `Store: ${vendor.name} (${vendor.city})`,
-      ``,
-      `*Items:*`,
-      ...items.map(
-        (i) => `• ${i.qty}× ${i.displayName} — ${formatMoney(i.unitPriceUsd * i.qty, currency)}`
-      ),
-      ``,
-      ...(deliveryFeeUsd > 0 ? [`Delivery Fee: ${formatMoney(deliveryFeeUsd, currency)}`] : []),
-      ...(discountUsd > 0 && appliedPromo
-        ? [`Promo (${appliedPromo.code}): -${formatMoney(discountUsd, currency)}`]
-        : []),
-      `*Grand Total: ${totalFormatted}*`,
-      ``,
-      `Fulfillment: ${fulfillment === 'delivery' ? 'Delivery' : 'Self Pickup'}`,
-      `Date & Slot: ${orderDate} (${timeSlot})`,
-      ...(fulfillment === 'delivery' ? [`Address: ${deliveryAddress.trim()}`] : []),
-      ...(cakeMessage.trim() ? [`Cake / Custom Note: ${cakeMessage.trim()}`] : []),
-      `Payment Method: ${paymentLabel}`,
-      `Customer: ${customerName.trim()} (${customerPhone.trim()})`,
-    ];
+    const buildWaMessage = (paymentLine: string) =>
+      [
+        `🛍️ *NEW DIRECT ORDER #${savedOrder.reference}*`,
+        `Store: ${vendor.name} (${vendor.city})`,
+        ``,
+        `*Items:*`,
+        ...items.map(
+          (i) => `• ${i.qty}× ${i.displayName} — ${formatMoney(i.unitPriceUsd * i.qty, currency)}`
+        ),
+        ``,
+        ...(deliveryFeeUsd > 0 ? [`Delivery Fee: ${formatMoney(deliveryFeeUsd, currency)}`] : []),
+        ...(discountUsd > 0 && appliedPromo
+          ? [`Promo (${appliedPromo.code}): -${formatMoney(discountUsd, currency)}`]
+          : []),
+        `*Grand Total: ${totalFormatted}*`,
+        ``,
+        `Fulfillment: ${fulfillment === 'delivery' ? 'Delivery' : 'Self Pickup'}`,
+        `Date & Slot: ${orderDate} (${timeSlot})`,
+        ...(fulfillment === 'delivery' ? [`Address: ${deliveryAddress.trim()}`] : []),
+        ...(cakeMessage.trim() ? [`Cake / Custom Note: ${cakeMessage.trim()}`] : []),
+        `Payment: ${paymentLine}`,
+        `Customer: ${customerName.trim()} (${customerPhone.trim()})`,
+      ].join('\n');
+
+    if (paymentChoice === 'cashfree') {
+      try {
+        const pgOrder = await createCashfreePgOrder({
+          source: 'storefront',
+          vendorId: vendor.id,
+          vendorName: vendor.name,
+          bookingId: savedOrder.id,
+          orderRef: savedOrder.reference,
+          amountInr: grandTotalInr,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          note: `${vendor.name} Order ${savedOrder.reference}`,
+        });
+
+        onOrderPlaced(savedOrder);
+
+        const baseReceipt = {
+          order: savedOrder,
+          whatsappMessage: buildWaMessage(`Cashfree Online Pending (${pgOrder.orderId})`),
+          totalFormatted,
+          cashfree: {
+            orderId: pgOrder.orderId,
+            paymentSessionId: pgOrder.paymentSessionId,
+            mode: pgOrder.mode,
+            paid: false,
+            cfOrderId: pgOrder.cfOrderId,
+            statusMessage: 'Opening Cashfree checkout…',
+          },
+        };
+        setConfirmedOrder(baseReceipt);
+        setSubmitting(false);
+
+        const checkoutRes = await launchCashfreeOrderCheckout(
+          pgOrder.paymentSessionId,
+          pgOrder.mode
+        );
+
+        if (checkoutRes.error) {
+          setConfirmedOrder((prev) =>
+            prev?.cashfree
+              ? {
+                  ...prev,
+                  cashfree: {
+                    ...prev.cashfree,
+                    statusMessage: checkoutRes.error,
+                  },
+                }
+              : prev
+          );
+          return;
+        }
+
+        if (!checkoutRes.redirected) {
+          setVerifyingCashfree(true);
+          try {
+            const verifyRes = await verifyCashfreePgOrder(pgOrder.orderId);
+            setConfirmedOrder((prev) =>
+              prev?.cashfree
+                ? {
+                    ...prev,
+                    order: verifyRes.paid ? { ...prev.order, status: 'Accepted' } : prev.order,
+                    whatsappMessage: verifyRes.paid
+                      ? buildWaMessage(
+                          `PAID Online via Cashfree (${verifyRes.cfOrderId ? `Ref CF-${verifyRes.cfOrderId}` : pgOrder.orderId})`
+                        )
+                      : prev.whatsappMessage,
+                    cashfree: {
+                      ...prev.cashfree,
+                      paid: verifyRes.paid,
+                      cfOrderId: verifyRes.cfOrderId || prev.cashfree.cfOrderId,
+                      statusMessage: verifyRes.message,
+                    },
+                  }
+                : prev
+            );
+          } catch (vErr) {
+            setConfirmedOrder((prev) =>
+              prev?.cashfree
+                ? {
+                    ...prev,
+                    cashfree: {
+                      ...prev.cashfree,
+                      statusMessage:
+                        vErr instanceof Error ? vErr.message : 'Tap "Verify Payment" to refresh status.',
+                    },
+                  }
+                : prev
+            );
+          } finally {
+            setVerifyingCashfree(false);
+          }
+        }
+        return;
+      } catch (cfErr) {
+        setError(
+          cfErr instanceof Error
+            ? cfErr.message
+            : 'Could not start Cashfree checkout. Try again or pick another payment method.'
+        );
+        setSubmitting(false);
+        return;
+      }
+    }
+
+    onOrderPlaced(savedOrder);
 
     setConfirmedOrder({
       order: savedOrder,
       upiUri,
-      whatsappMessage: waLines.join('\n'),
+      whatsappMessage: buildWaMessage(paymentLabel),
       totalFormatted,
     });
     setSubmitting(false);
+  };
+
+  const handleRetryCashfreePayment = async () => {
+    if (!confirmedOrder?.cashfree) return;
+    setError(null);
+    const { paymentSessionId, mode, orderId } = confirmedOrder.cashfree;
+    try {
+      const checkoutRes = await launchCashfreeOrderCheckout(paymentSessionId, mode);
+      if (checkoutRes.error) {
+        setConfirmedOrder((prev) =>
+          prev?.cashfree
+            ? { ...prev, cashfree: { ...prev.cashfree, statusMessage: checkoutRes.error } }
+            : prev
+        );
+        return;
+      }
+      if (!checkoutRes.redirected) {
+        await handleVerifyCashfreePayment(orderId);
+      }
+    } catch (err) {
+      setConfirmedOrder((prev) =>
+        prev?.cashfree
+          ? {
+              ...prev,
+              cashfree: {
+                ...prev.cashfree,
+                statusMessage: err instanceof Error ? err.message : 'Unable to launch Cashfree checkout.',
+              },
+            }
+          : prev
+      );
+    }
+  };
+
+  const handleVerifyCashfreePayment = async (orderIdOverride?: string) => {
+    const orderId = orderIdOverride || confirmedOrder?.cashfree?.orderId;
+    if (!orderId) return;
+    setVerifyingCashfree(true);
+    try {
+      const verifyRes = await verifyCashfreePgOrder(orderId);
+      setConfirmedOrder((prev) =>
+        prev?.cashfree
+          ? {
+              ...prev,
+              order: verifyRes.paid ? { ...prev.order, status: 'Accepted' } : prev.order,
+              whatsappMessage: verifyRes.paid
+                ? prev.whatsappMessage.replace(
+                    /Payment: .*/,
+                    `Payment: PAID Online via Cashfree (${verifyRes.cfOrderId ? `Ref CF-${verifyRes.cfOrderId}` : orderId})`
+                  )
+                : prev.whatsappMessage,
+              cashfree: {
+                ...prev.cashfree,
+                paid: verifyRes.paid,
+                cfOrderId: verifyRes.cfOrderId || prev.cashfree.cfOrderId,
+                statusMessage: verifyRes.message,
+              },
+            }
+          : prev
+      );
+    } catch (err) {
+      setConfirmedOrder((prev) =>
+        prev?.cashfree
+          ? {
+              ...prev,
+              cashfree: {
+                ...prev.cashfree,
+                statusMessage: err instanceof Error ? err.message : 'Could not verify payment status yet.',
+              },
+            }
+          : prev
+      );
+    } finally {
+      setVerifyingCashfree(false);
+    }
   };
 
   const handleCopyUpi = () => {
@@ -405,6 +631,78 @@ export function DirectOrderCheckoutModal({
                 </div>
               </div>
             </div>
+
+            {/* Cashfree Online Payment Status Card */}
+            {confirmedOrder.cashfree && (
+              <div
+                className={`rounded-xl border p-4 ${
+                  confirmedOrder.cashfree.paid
+                    ? 'border-emerald-500/40 bg-emerald-500/10'
+                    : 'border-amber-500/40 bg-amber-500/10'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck
+                      className={`mt-0.5 size-5 shrink-0 ${
+                        confirmedOrder.cashfree.paid ? 'text-emerald-600' : 'text-amber-600'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <p className="text-sm font-extrabold text-foreground">
+                        {confirmedOrder.cashfree.paid
+                          ? 'Paid & Verified via Cashfree Payments'
+                          : 'Complete Online Payment via Cashfree'}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {confirmedOrder.cashfree.statusMessage ||
+                          'Pay with GPay, PhonePe, Paytm, UPI QR, Cards, or NetBanking.'}
+                      </p>
+                      {confirmedOrder.cashfree.cfOrderId && (
+                        <p className="mt-1 font-mono text-[11px] font-semibold text-foreground">
+                          Cashfree Ref: CF-{confirmedOrder.cashfree.cfOrderId}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {confirmedOrder.cashfree.mode === 'sandbox' && (
+                    <span className="rounded-md bg-amber-200/80 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
+                      Test Mode
+                    </span>
+                  )}
+                </div>
+
+                {!confirmedOrder.cashfree.paid && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRetryCashfreePayment()}
+                      disabled={verifyingCashfree}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover disabled:opacity-60"
+                    >
+                      <CreditCard className="size-3.5" aria-hidden="true" />
+                      Pay ₹{grandTotalInr.toLocaleString('en-IN')} Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleVerifyCashfreePayment()}
+                      disabled={verifyingCashfree}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3.5 py-2 text-xs font-bold text-foreground hover:bg-accent disabled:opacity-60"
+                    >
+                      {verifyingCashfree ? (
+                        <>
+                          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                          Checking…
+                        </>
+                      ) : (
+                        <>I&apos;ve Paid — Verify Now</>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Direct UPI Payment QR / 1-Tap Pay */}
             {confirmedOrder.upiUri && cfg?.upiId && (
@@ -743,7 +1041,33 @@ export function DirectOrderCheckoutModal({
               <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                 4. Payment Method (Paid 100% Directly to {vendor.name})
               </p>
-              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {cashfreeAvailable && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentChoice('cashfree')}
+                    className={`cursor-pointer rounded-xl border p-3 text-left transition-colors ${
+                      paymentChoice === 'cashfree'
+                        ? 'border-brand bg-brand-soft/45 ring-2 ring-brand/20'
+                        : 'border-border bg-background hover:border-brand/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+                        <ShieldCheck className="size-3.5 text-brand" aria-hidden="true" />
+                        Pay Online · Cashfree
+                      </p>
+                      {cashfreeMode === 'sandbox' && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-800">
+                          Test
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      GPay, PhonePe, UPI QR, Cards &amp; NetBanking
+                    </p>
+                  </button>
+                )}
                 {hasUpi && (
                   <button
                     type="button"
@@ -863,7 +1187,12 @@ export function DirectOrderCheckoutModal({
                 {submitting ? (
                   <>
                     <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                    Placing Order…
+                    {paymentChoice === 'cashfree' ? 'Opening Cashfree…' : 'Placing Order…'}
+                  </>
+                ) : paymentChoice === 'cashfree' ? (
+                  <>
+                    <ShieldCheck className="size-4" aria-hidden="true" />
+                    Pay {formatMoney(grandTotalUsd, currency)} via Cashfree
                   </>
                 ) : (
                   <>Place Order · {formatMoney(grandTotalUsd, currency)}</>
