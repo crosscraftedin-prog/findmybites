@@ -81,7 +81,7 @@ function InstallGuideModal({
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-gradient-to-r from-[#ef6c22]/12 via-[#e11d74]/10 to-[#a21caf]/12 px-5 py-4">
           <div className="flex items-center gap-3">
             <img
-              src="/pwa-192x192.png?v=2"
+              src="/pwa-192x192.png?v=3"
               alt="FindMyBites App Icon"
               className="size-12 rounded-2xl bg-white p-0.5 shadow-sm ring-1 ring-black/10"
             />
@@ -397,7 +397,7 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 px-3 py-2 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-2.5">
               <img
-                src="/pwa-192x192.png?v=2"
+                src="/pwa-192x192.png?v=3"
                 alt="FindMyBites App"
                 className="size-9 shrink-0 rounded-xl bg-white p-0.5 shadow-sm ring-1 ring-white/20"
               />

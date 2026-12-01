@@ -91,7 +91,7 @@ export interface InitiateMysteryBoxOrderPayload {
   giftMessage?: string;
   dietaryPreference: 'any' | 'eggless_only';
   couponCode?: string;
-  paymentMethod: 'cashfree' | 'razorpay' | 'upi' | 'card' | 'netbanking';
+  paymentMethod: 'razorpay' | 'upi' | 'card' | 'netbanking';
 }
 
 export interface InitiateMysteryBoxOrderResponse {
@@ -100,13 +100,8 @@ export interface InitiateMysteryBoxOrderResponse {
   upiUri: string;
   upiHandle: string;
   upiMerchantName: string;
-  cashfreeOrder?: {
-    orderId: string;
-    cfOrderId?: string;
-    paymentSessionId: string;
-    mode: 'sandbox' | 'production';
-  } | null;
   razorpayKeyId: string | null;
+  razorpayMode?: 'test' | 'live';
   razorpayOrder: { id: string; amount: number; currency: string } | null;
 }
 
@@ -127,8 +122,7 @@ export async function verifyMysteryBoxPayment(
   payload: {
     paymentSessionToken: string;
     paymentProviderRef?: string;
-    paymentMethod?: 'cashfree' | 'razorpay' | 'upi' | 'card' | 'netbanking';
-    cashfreeOrderId?: string;
+    paymentMethod?: 'razorpay' | 'upi' | 'card' | 'netbanking';
     razorpay_order_id?: string;
     razorpay_payment_id?: string;
     razorpay_signature?: string;

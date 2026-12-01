@@ -20,27 +20,11 @@ import {
   type MysteryBoxVendorFulfillment,
   type MysteryBoxVendorSubmission,
 } from '../../src/data/mysteryBoxes.ts';
-import {
-  cashfreeRequest,
-  getCashfreeCredentials,
-  resolveSafeOrigin,
-  sanitizeEmail,
-  sanitizePhone,
-} from './cashfreeSubscriptionApi.ts';
-
-interface CashfreePgOrderApiResponse {
-  cf_order_id?: string | number;
-  order_id?: string;
-  order_status?: string;
-  order_amount?: number;
-  payment_session_id?: string;
-}
-
-export async function verifyMysteryBoxOrderFromCashfreeWebhook(
+export async function verifyMysteryBoxOrderFromRazorpayWebhook(
   supabase: SupabaseClient,
   mediaBucket: string,
   orderId: string,
-  cfOrderId: string,
+  razorpayPaymentRef: string,
   paidAmountInr: number
 ): Promise<boolean> {
   return withMysteryBoxLock(async () => {
@@ -78,8 +62,8 @@ export async function verifyMysteryBoxOrderFromCashfreeWebhook(
     orders[idx] = {
       ...order,
       paymentStatus: 'verified',
-      paymentMethod: 'cashfree',
-      paymentProviderRef: cfOrderId || order.id,
+      paymentMethod: 'razorpay',
+      paymentProviderRef: razorpayPaymentRef || order.id,
       verifiedAt: nowIso,
       deliveryStatus: 'confirmed',
       updatedAt: nowIso,
@@ -907,9 +891,8 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           ...(couponEval.coupon ? { couponCode: couponEval.coupon.code } : {}),
           totalPaidInr,
           paymentStatus: 'pending',
-          paymentMethod: getCashfreeCredentials().configured
-            ? 'cashfree'
-            : process.env.RAZORPAY_KEY_ID
+          paymentMethod:
+            process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
               ? 'razorpay'
               : paymentMethod,
           isGift,
@@ -948,73 +931,10 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         return { order: newOrder, paymentSessionToken, marketing };
       });
 
-      // Cashfree Payment Gateway one-time order creation (GPay / PhonePe / UPI QR / Cards / NetBanking)
-      let cashfreeOrder: {
-        orderId: string;
-        cfOrderId?: string;
-        paymentSessionId: string;
-        mode: 'sandbox' | 'production';
-      } | null = null;
-      const cfCreds = getCashfreeCredentials();
-      if (cfCreds.configured) {
-        const cfOrderIdParam = result.order.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 45);
-        const cfPhone = sanitizePhone(result.order.customerPhone) || '9999999999';
-        const cfEmail = sanitizeEmail(result.order.customerEmail || user.email) || 'orders@findmybites.com';
-        const cfCustomerId = `fmb_${user.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)}`;
-        const origin = resolveSafeOrigin(req);
-        const returnUrl = `${origin}/?cf_mb_order_id=${encodeURIComponent(result.order.id)}`;
-
-        try {
-          let cfData: CashfreePgOrderApiResponse | null = null;
-          try {
-            cfData = await cashfreeRequest<CashfreePgOrderApiResponse>('/orders', {
-              method: 'POST',
-              body: {
-                order_id: cfOrderIdParam,
-                order_amount: Number(result.order.totalPaidInr),
-                order_currency: 'INR',
-                customer_details: {
-                  customer_id: cfCustomerId,
-                  customer_name: result.order.customerName.slice(0, 80) || 'Mystery Box Buyer',
-                  customer_email: cfEmail,
-                  customer_phone: cfPhone,
-                },
-                order_meta: {
-                  return_url: returnUrl,
-                },
-                order_note: `Mystery Box ${result.order.orderRef} - ${result.order.packageName}`.slice(0, 120),
-              },
-            });
-          } catch (createErr) {
-            const msg = createErr instanceof Error ? createErr.message.toLowerCase() : '';
-            if (msg.includes('already exist') || msg.includes('duplicate')) {
-              cfData = await cashfreeRequest<CashfreePgOrderApiResponse>(
-                `/orders/${encodeURIComponent(cfOrderIdParam)}`,
-                { method: 'GET' }
-              );
-            } else {
-              throw createErr;
-            }
-          }
-
-          if (cfData?.payment_session_id) {
-            cashfreeOrder = {
-              orderId: cfOrderIdParam,
-              cfOrderId: cfData.cf_order_id ? String(cfData.cf_order_id) : undefined,
-              paymentSessionId: String(cfData.payment_session_id),
-              mode: cfCreds.mode,
-            };
-          }
-        } catch (cfErr) {
-          console.warn('[Cashfree Mystery Box Order Note]:', cfErr instanceof Error ? cfErr.message : cfErr);
-          cashfreeOrder = null;
-        }
-      }
-
-      // Optional real Razorpay order creation if credentials are configured in server env
+      // Razorpay Payment Gateway one-time order creation (GPay / PhonePe / UPI QR / Cards / NetBanking)
       let razorpayOrder: { id: string; amount: number; currency: string } | null = null;
-      const rzpKey = process.env.RAZORPAY_KEY_ID;
-      const rzpSecret = process.env.RAZORPAY_KEY_SECRET;
+      const rzpKey = (process.env.RAZORPAY_KEY_ID || '').trim();
+      const rzpSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
       if (rzpKey && rzpSecret) {
         try {
           const authHeader = Buffer.from(`${rzpKey}:${rzpSecret}`).toString('base64');
@@ -1025,7 +945,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              amount: result.order.totalPaidInr * 100,
+              amount: Math.round(result.order.totalPaidInr * 100),
               currency: 'INR',
               receipt: result.order.orderRef,
               notes: { orderId: result.order.id, packageId: result.order.packageId },
@@ -1051,8 +971,8 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         upiUri,
         upiHandle: result.marketing.upiHandle,
         upiMerchantName: result.marketing.upiMerchantName,
-        cashfreeOrder,
         razorpayKeyId: razorpayOrder ? rzpKey : null,
+        razorpayMode: rzpKey.startsWith('rzp_live_') ? 'live' : 'test',
         razorpayOrder,
       });
     } catch (err) {
@@ -1071,9 +991,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         const body = (req.body || {}) as Record<string, unknown>;
         const paymentSessionToken = clampStr(body.paymentSessionToken, 0, 600);
         const paymentProviderRef = clampStr(body.paymentProviderRef, 0, 120);
-        const cashfreeOrderId = clampStr(body.cashfreeOrderId, 0, 80);
         const paymentMethod =
-          body.paymentMethod === 'cashfree' ||
           body.paymentMethod === 'card' ||
           body.paymentMethod === 'netbanking' ||
           body.paymentMethod === 'razorpay'
@@ -1114,69 +1032,48 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           let verifiedMethod: MysteryBoxOrder['paymentMethod'] = paymentMethod;
           let verifiedRef = paymentProviderRef;
 
-          // 1. Authoritative server-side Cashfree Payment Gateway verification
-          if (paymentMethod === 'cashfree' || cashfreeOrderId) {
-            const cfCreds = getCashfreeCredentials();
-            if (!cfCreds.configured) {
-              throw new Error('Cashfree Payments is not configured on the server.');
+          // 1. Authoritative server-side Razorpay signature verification
+          const rzpSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+          if (rzpSecret && razorpayOrderId && razorpayPaymentId && razorpaySignature) {
+            const cleanSig = razorpaySignature.trim().toLowerCase();
+            if (!/^[0-9a-f]{64}$/.test(cleanSig)) {
+              throw new Error('Payment gateway signature verification failed.');
             }
-            const cfLookupId = order.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 45);
-            const cfData = await cashfreeRequest<CashfreePgOrderApiResponse>(
-              `/orders/${encodeURIComponent(cfLookupId)}`,
-              { method: 'GET' }
-            );
-            const cfStatus = String(cfData.order_status || '').toUpperCase();
-            const cfAmount = Number(cfData.order_amount || 0);
-            if (cfStatus !== 'PAID') {
-              throw new Error(
-                `Cashfree payment status is ${cfStatus || 'PENDING'}. Please complete payment first to unlock unboxing.`
-              );
+            const expectedRzpSig = crypto
+              .createHmac('sha256', rzpSecret)
+              .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+              .digest('hex');
+            const a = Buffer.from(cleanSig, 'hex');
+            const b = Buffer.from(expectedRzpSig, 'hex');
+            if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+              throw new Error('Payment gateway signature verification failed.');
             }
-            if (cfAmount + 0.5 < order.totalPaidInr) {
-              throw new Error('Verified Cashfree payment amount does not match this Mystery Box order total.');
-            }
-            verifiedMethod = 'cashfree';
-            verifiedRef = cfData.cf_order_id ? `CF-${cfData.cf_order_id}` : cfLookupId;
+            verifiedMethod = 'razorpay';
+            verifiedRef = razorpayPaymentId;
           } else {
-            // 2. Verify Razorpay signature if Razorpay is active
-            const rzpSecret = process.env.RAZORPAY_KEY_SECRET;
-            if (rzpSecret && razorpayOrderId && razorpayPaymentId && razorpaySignature) {
-              const expectedRzpSig = crypto
-                .createHmac('sha256', rzpSecret)
-                .update(`${razorpayOrderId}|${razorpayPaymentId}`)
-                .digest('hex');
-              const a = Buffer.from(razorpaySignature, 'hex');
-              const b = Buffer.from(expectedRzpSig, 'hex');
-              if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-                throw new Error('Payment gateway signature verification failed.');
-              }
-              verifiedMethod = 'razorpay';
-              verifiedRef = razorpayPaymentId;
-            } else {
-              // 3. Fallback: verify server-issued HMAC payment session token + valid transaction ref
-              const sessionValid = verifyPaymentSessionToken(
-                paymentSessionToken,
-                order.id,
-                order.userId,
-                order.totalPaidInr
-              );
-              if (!sessionValid) {
-                throw new Error('Invalid or expired payment verification session. Please retry checkout.');
-              }
-              if (!paymentProviderRef || paymentProviderRef.length < 6) {
-                throw new Error('Please enter a valid payment transaction / UTR reference (min 6 chars).');
-              }
-              // Prevent replay of same transaction ref across different orders
-              const duplicateRef = orders.find(
-                (o) =>
-                  o.id !== order.id &&
-                  o.paymentStatus === 'verified' &&
-                  o.paymentProviderRef &&
-                  o.paymentProviderRef.toLowerCase() === paymentProviderRef.toLowerCase()
-              );
-              if (duplicateRef) {
-                throw new Error('This payment reference has already been used for another order.');
-              }
+            // 2. Fallback: verify server-issued HMAC payment session token + valid transaction ref
+            const sessionValid = verifyPaymentSessionToken(
+              paymentSessionToken,
+              order.id,
+              order.userId,
+              order.totalPaidInr
+            );
+            if (!sessionValid) {
+              throw new Error('Invalid or expired payment verification session. Please retry checkout.');
+            }
+            if (!paymentProviderRef || paymentProviderRef.length < 6) {
+              throw new Error('Please enter a valid payment transaction / UTR reference (min 6 chars).');
+            }
+            // Prevent replay of same transaction ref across different orders
+            const duplicateRef = orders.find(
+              (o) =>
+                o.id !== order.id &&
+                o.paymentStatus === 'verified' &&
+                o.paymentProviderRef &&
+                o.paymentProviderRef.toLowerCase() === paymentProviderRef.toLowerCase()
+            );
+            if (duplicateRef) {
+              throw new Error('This payment reference has already been used for another order.');
             }
           }
 

@@ -101,7 +101,7 @@ import {
 } from '../services/firestoreService';
 import { requestBrowserGpsLocation } from '../utils/geolocation';
 import { compressDataUrlImage, compressImageFile } from '../utils/imageUpload';
-import { CashfreeSubscriptionModal } from './CashfreeSubscriptionModal';
+import { RazorpaySubscriptionModal } from './RazorpaySubscriptionModal';
 import { FoodTypeBadge, FoodTypeIcon } from './FoodTypeBadge';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
@@ -291,8 +291,8 @@ export function VendorDashboardModal({
   const [newLinkBadge, setNewLinkBadge] = useState('');
   const [editPlanTier, setEditPlanTier] = useState<PlanTier>('free');
   const [editBillingCycle, setEditBillingCycle] = useState<BillingCycle>('monthly');
-  const [cashfreeBillingVendor, setCashfreeBillingVendor] = useState<Vendor | null>(null);
-  const [cashfreeBillingCycle, setCashfreeBillingCycle] = useState<BillingCycle>('monthly');
+  const [razorpayBillingVendor, setRazorpayBillingVendor] = useState<Vendor | null>(null);
+  const [razorpayBillingCycle, setRazorpayBillingCycle] = useState<BillingCycle>('monthly');
   const [editLogo, setEditLogo] = useState('');
   const [editCover, setEditCover] = useState('');
   const [editGallery, setEditGallery] = useState<string[]>([]);
@@ -734,14 +734,14 @@ export function VendorDashboardModal({
           : editServiceStates.filter((s) => s && s !== (editState.trim() || vendor.state)),
       });
       const isRootAdmin = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
-      const needsCashfreeUpgrade =
+      const needsRazorpayUpgrade =
         !isRootAdmin && !isPaidPlanTier(vendor.planTier) && isPaidPlanTier(editPlanTier);
       setEditingVendorId(null);
-      if (needsCashfreeUpgrade) {
-        setCashfreeBillingCycle(editBillingCycle);
-        setCashfreeBillingVendor(vendor);
+      if (needsRazorpayUpgrade) {
+        setRazorpayBillingCycle(editBillingCycle);
+        setRazorpayBillingVendor(vendor);
         onNotify(
-          `Saved storefront updates for ${editName}. Complete Cashfree Auto-Pay to activate Business Plan!`
+          `Saved storefront updates for ${editName}. Complete Razorpay Auto-Pay to activate Business Plan!`
         );
       } else {
         onNotify(`Saved storefront, UPI & Direct Ordering updates for ${editName}!`);
@@ -840,8 +840,8 @@ export function VendorDashboardModal({
   const handleUpgradePlan = async (vendor: Vendor, nextPlan: PlanTier) => {
     const isRootAdmin = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
     if (nextPlan !== 'free' && !isRootAdmin) {
-      setCashfreeBillingCycle('monthly');
-      setCashfreeBillingVendor(vendor);
+      setRazorpayBillingCycle('monthly');
+      setRazorpayBillingVendor(vendor);
       return;
     }
     setBusyId(vendor.id);
@@ -1753,8 +1753,8 @@ export function VendorDashboardModal({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => {
-                                  setCashfreeBillingCycle('monthly');
-                                  setCashfreeBillingVendor(v);
+                                  setRazorpayBillingCycle('monthly');
+                                  setRazorpayBillingVendor(v);
                                 }}
                                 className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
                                   isPaidPlanTier(v.planTier)
@@ -1764,8 +1764,8 @@ export function VendorDashboardModal({
                               >
                                 <CreditCard className="size-3.5" aria-hidden="true" />
                                 {isPaidPlanTier(v.planTier)
-                                  ? 'Cashfree Billing'
-                                  : 'Subscribe · Cashfree'}
+                                  ? 'Razorpay Billing'
+                                  : 'Subscribe · Razorpay'}
                               </button>
                               <button
                                 type="button"
@@ -4393,12 +4393,12 @@ export function VendorDashboardModal({
           onClose={() => setPromoVendor(null)}
           onTrackShare={onTrackShare}
         />
-        <CashfreeSubscriptionModal
-          isOpen={Boolean(cashfreeBillingVendor)}
-          vendor={cashfreeBillingVendor}
+        <RazorpaySubscriptionModal
+          isOpen={Boolean(razorpayBillingVendor)}
+          vendor={razorpayBillingVendor}
           user={user}
-          initialBillingCycle={cashfreeBillingCycle}
-          onClose={() => setCashfreeBillingVendor(null)}
+          initialBillingCycle={razorpayBillingCycle}
+          onClose={() => setRazorpayBillingVendor(null)}
           onSubscriptionUpdated={() => {
             refreshCloudVendors();
           }}

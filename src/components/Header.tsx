@@ -1,7 +1,5 @@
 import type { User } from 'firebase/auth';
 import {
-  Briefcase,
-  Gift,
   KeyRound,
   LogIn,
   Moon,
@@ -22,14 +20,14 @@ interface HeaderProps {
   onChangeEcosystem: (eco: Ecosystem) => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
-  savedCount: number;
-  bookingsCount: number;
+  savedCount?: number;
+  bookingsCount?: number;
   user: User | null;
   isAdmin?: boolean;
   pendingTransferCount?: number;
   myVendorCount: number;
-  onOpenSaved: () => void;
-  onOpenBookings: () => void;
+  onOpenSaved?: () => void;
+  onOpenBookings?: () => void;
   onOpenListBusiness: () => void;
   onOpenDashboard: () => void;
   onOpenAdminPanel?: () => void;
@@ -45,26 +43,20 @@ export function Header({
   onChangeEcosystem,
   darkMode,
   onToggleDarkMode,
-  savedCount,
-  bookingsCount,
   user,
   isAdmin,
   pendingTransferCount = 0,
   myVendorCount,
-  onOpenSaved,
-  onOpenBookings,
   onOpenListBusiness,
   onOpenDashboard,
   onOpenAdminPanel,
   onOpenClaimStore,
-  onOpenBoxAndBite,
-  onOpenMysteryBoxes,
   onSignIn,
   onNotice,
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-50 w-full overflow-x-clip border-b border-border bg-background/90 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-4 lg:px-6">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-3 sm:h-16 sm:gap-4 sm:px-5 lg:px-8">
         {/* Exact FindMyBites × PimpMyParty dual-badge brand mark */}
         <a
           href="#top"
@@ -87,70 +79,34 @@ export function Header({
           </span>
         </a>
 
-        {/* Desktop & iPad Landscape navigation links — strictly contained so it never overlaps right controls */}
+        {/* Clean, spacious primary navigation */}
         <nav
           aria-label="Primary navigation"
-          className="hidden min-w-0 flex-1 items-center justify-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex"
+          className="hidden items-center gap-2 lg:flex"
         >
           <a
             href="#explore"
-            className="rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
+            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
           >
             Explore
           </a>
           <a
             href="#categories"
-            className="hidden rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-block whitespace-nowrap shrink-0"
+            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
           >
             Categories
           </a>
-          {onOpenMysteryBoxes && (
-            <button
-              type="button"
-              onClick={onOpenMysteryBoxes}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#991B1B]/10 px-2.5 py-1.5 text-xs font-extrabold text-[#991B1B] transition-colors hover:bg-[#991B1B]/18 dark:bg-[#991B1B]/25 dark:text-[#F3D58D] whitespace-nowrap shrink-0"
-              title="Explore FindMyBites Mystery Boxes"
-            >
-              <Gift className="size-3.5" aria-hidden="true" />
-              Mystery Boxes
-            </button>
-          )}
           <a
             href="#christmas-special"
-            className="inline-flex items-center gap-1 rounded-md bg-emerald-600/10 px-2 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/10 px-3 py-1.5 text-sm font-bold text-emerald-700 transition-colors hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap shrink-0"
           >
             <Snowflake className="size-3.5" aria-hidden="true" />
             Christmas
           </a>
-          <button
-            type="button"
-            onClick={onOpenSaved}
-            className="cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
-          >
-            Saved{savedCount > 0 ? ` (${savedCount})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={onOpenBookings}
-            className="hidden cursor-pointer rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-block whitespace-nowrap shrink-0"
-          >
-            Bookings{bookingsCount > 0 ? ` (${bookingsCount})` : ''}
-          </button>
-          {onOpenBoxAndBite && (
-            <button
-              type="button"
-              onClick={onOpenBoxAndBite}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#C58B55]/45 bg-[#38231E] px-2 py-1.5 text-xs font-semibold tracking-wide text-[#FFF8EF] transition-colors hover:bg-[#2A1915] whitespace-nowrap shrink-0"
-              title="Open BOX & BITE Corporate Gifting"
-            >
-              <Briefcase className="size-3 text-[#C58B55]" aria-hidden="true" />
-              BOX &amp; BITE
-            </button>
-          )}
         </nav>
 
         {/* Right controls: EcosystemToggle + Dark mode + Auth/Portal + List your business */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           <div
             role="tablist"
             aria-label="Switch marketplace ecosystem"
@@ -161,7 +117,7 @@ export function Header({
               role="tab"
               aria-selected={ecosystem === 'FINDMYBITES'}
               onClick={() => onChangeEcosystem('FINDMYBITES')}
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition-all sm:px-2.5 sm:text-xs whitespace-nowrap shrink-0 ${
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:text-xs whitespace-nowrap shrink-0 ${
                 ecosystem === 'FINDMYBITES'
                   ? 'bg-brand text-brand-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
@@ -175,7 +131,7 @@ export function Header({
               role="tab"
               aria-selected={ecosystem === 'PIMPMYPARTY'}
               onClick={() => onChangeEcosystem('PIMPMYPARTY')}
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition-all sm:px-2.5 sm:text-xs whitespace-nowrap shrink-0 ${
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:text-xs whitespace-nowrap shrink-0 ${
                 ecosystem === 'PIMPMYPARTY'
                   ? 'bg-brand text-brand-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
@@ -207,7 +163,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenAdminPanel}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-neutral-950 px-2 text-xs font-extrabold text-amber-300 shadow-sm transition-colors hover:bg-neutral-900 dark:bg-amber-500/15 dark:text-amber-300 sm:h-9 sm:gap-1.5 sm:px-2.5 whitespace-nowrap shrink-0"
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-neutral-950 px-2.5 text-xs font-extrabold text-amber-300 shadow-sm transition-colors hover:bg-neutral-900 dark:bg-amber-500/15 dark:text-amber-300 sm:h-9 sm:gap-1.5 sm:px-3 whitespace-nowrap shrink-0"
               title="Open Admin Concierge Panel"
             >
               <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
@@ -224,7 +180,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenDashboard}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/60 px-2 text-xs font-bold text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand sm:h-9 sm:px-2.5 whitespace-nowrap shrink-0"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/60 px-2.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand sm:h-9 sm:px-3 whitespace-nowrap shrink-0"
               title="Open Vendor Portal & Edit Storefronts"
             >
               {user.photoURL ? (
@@ -269,7 +225,7 @@ export function Header({
           <button
             type="button"
             onClick={onOpenListBusiness}
-            className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-semibold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover sm:inline-flex xl:px-3 whitespace-nowrap shrink-0"
+            className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover sm:inline-flex whitespace-nowrap shrink-0"
           >
             <Sparkles className="size-3.5" aria-hidden="true" />
             <span>List Store</span>
@@ -277,7 +233,7 @@ export function Header({
         </div>
       </div>
 
-      {/* Compact iPad / Tablet quick-jump bar (visible between sm and lg when desktop nav is hidden) */}
+      {/* Compact mobile / tablet quick-jump bar (visible below lg) */}
       <div className="flex items-center gap-2 overflow-x-auto border-t border-border/60 bg-background/70 px-3 py-1.5 text-xs lg:hidden">
         <a
           href="#explore"
@@ -291,16 +247,6 @@ export function Header({
         >
           Categories
         </a>
-        {onOpenMysteryBoxes && (
-          <button
-            type="button"
-            onClick={onOpenMysteryBoxes}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[#FF6B35]/40 bg-[#FF6B35] px-3 py-1 font-extrabold text-white"
-          >
-            <Gift className="size-3" aria-hidden="true" />
-            Mystery Boxes
-          </button>
-        )}
         <a
           href="#christmas-special"
           className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-bold text-emerald-700 dark:text-emerald-300"
@@ -308,23 +254,6 @@ export function Header({
           <Snowflake className="size-3" aria-hidden="true" />
           Christmas
         </a>
-        {onOpenBoxAndBite && (
-          <button
-            type="button"
-            onClick={onOpenBoxAndBite}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[#C58B55]/45 bg-[#38231E] px-3 py-1 font-semibold text-[#FFF8EF]"
-          >
-            <Briefcase className="size-3 text-[#C58B55]" aria-hidden="true" />
-            BOX &amp; BITE
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onOpenBookings}
-          className="shrink-0 cursor-pointer rounded-full border border-border bg-card px-3 py-1 font-semibold text-foreground hover:border-brand"
-        >
-          Bookings{bookingsCount > 0 ? ` (${bookingsCount})` : ''}
-        </button>
         {!user && onOpenClaimStore && (
           <button
             type="button"

@@ -35,11 +35,11 @@ import {
 } from '../data/vendors';
 import { createDirectOrderInCloud } from '../services/firestoreService';
 import {
-  createCashfreePgOrder,
-  getStorefrontCashfreeEligibility,
-  launchCashfreeOrderCheckout,
-  verifyCashfreePgOrder,
-} from '../services/cashfreeSubscriptionService';
+  createRazorpayOrder,
+  getStorefrontRazorpayEligibility,
+  launchRazorpayOrderCheckout,
+  verifyRazorpayOrder,
+} from '../services/razorpayService';
 
 export interface DirectCheckoutItem {
   key: string;
@@ -61,7 +61,7 @@ interface DirectOrderCheckoutModalProps {
 }
 
 type FulfillmentMode = 'delivery' | 'pickup';
-type PaymentChoice = 'cashfree' | 'upi' | 'payment_link' | 'cod';
+type PaymentChoice = 'razorpay' | 'upi' | 'payment_link' | 'cod';
 
 function getMinOrderDateIso(advanceHours: number): string {
   const now = new Date();
@@ -115,25 +115,27 @@ export function DirectOrderCheckoutModal({
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<VendorPromoCode | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
-  const [cashfreeAvailable, setCashfreeAvailable] = useState(false);
-  const [cashfreeMode, setCashfreeMode] = useState<'sandbox' | 'production'>('sandbox');
+  const [razorpayAvailable, setRazorpayAvailable] = useState(false);
+  const [razorpayMode, setRazorpayMode] = useState<'test' | 'live'>('test');
   const [paymentChoice, setPaymentChoice] = useState<PaymentChoice>(
     hasUpi ? 'upi' : safePaymentLink ? 'payment_link' : 'cod'
   );
   const [submitting, setSubmitting] = useState(false);
-  const [verifyingCashfree, setVerifyingCashfree] = useState(false);
+  const [verifyingRazorpay, setVerifyingRazorpay] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<{
     order: BookingEnquiry;
     upiUri?: string;
     whatsappMessage: string;
     totalFormatted: string;
-    cashfree?: {
+    razorpay?: {
       orderId: string;
-      paymentSessionId: string;
-      mode: 'sandbox' | 'production';
+      razorpayOrderId: string;
+      keyId: string;
+      amountPaise: number;
+      mode: 'test' | 'live';
       paid: boolean;
-      cfOrderId?: string;
+      razorpayPaymentId?: string;
       statusMessage?: string;
     };
   } | null>(null);
@@ -146,7 +148,7 @@ export function DirectOrderCheckoutModal({
     setOrderDate(minDateIso);
     setTimeSlot(timeSlots[0] || DEFAULT_ORDERING_TIME_SLOTS[0]);
     setPaymentChoice(hasUpi ? 'upi' : safePaymentLink ? 'payment_link' : 'cod');
-    setCashfreeAvailable(false);
+    setRazorpayAvailable(false);
     setAppliedPromo(null);
     setPromoInput('');
     setPromoError(null);
@@ -155,13 +157,13 @@ export function DirectOrderCheckoutModal({
     setUpiQrDataUrl('');
 
     let active = true;
-    getStorefrontCashfreeEligibility(vendor.id)
+    getStorefrontRazorpayEligibility(vendor.id)
       .then((res) => {
         if (!active) return;
-        if (res.cashfreeAvailable && res.configured) {
-          setCashfreeAvailable(true);
-          setCashfreeMode(res.mode);
-          setPaymentChoice('cashfree');
+        if (res.razorpayAvailable && res.configured) {
+          setRazorpayAvailable(true);
+          setRazorpayMode(res.mode);
+          setPaymentChoice('razorpay');
         }
       })
       .catch(() => {
@@ -280,8 +282,8 @@ export function DirectOrderCheckoutModal({
       .map((i) => `${i.qty}× ${i.displayName} (${formatMoney(i.unitPriceUsd * i.qty, currency)})`)
       .join(', ');
     const paymentLabel =
-      paymentChoice === 'cashfree'
-        ? 'Online Payment · Cashfree (UPI / Cards / NetBanking)'
+      paymentChoice === 'razorpay'
+        ? 'Online Payment · Razorpay (UPI / Cards / NetBanking)'
         : paymentChoice === 'upi'
           ? `Direct UPI (${cfg?.upiId})`
           : paymentChoice === 'payment_link'
@@ -290,8 +292,8 @@ export function DirectOrderCheckoutModal({
               ? 'Pay on Delivery'
               : 'Pay on Pickup';
 
-    if (paymentChoice === 'cashfree' && customerPhone.replace(/\D/g, '').length < 10) {
-      setError('Please enter a valid 10-digit Indian mobile number for Cashfree online payment.');
+    if (paymentChoice === 'razorpay' && customerPhone.replace(/\D/g, '').length < 10) {
+      setError('Please enter a valid 10-digit Indian mobile number for Razorpay online payment.');
       setSubmitting(false);
       return;
     }
@@ -374,9 +376,9 @@ export function DirectOrderCheckoutModal({
         `Customer: ${customerName.trim()} (${customerPhone.trim()})`,
       ].join('\n');
 
-    if (paymentChoice === 'cashfree') {
+    if (paymentChoice === 'razorpay') {
       try {
-        const pgOrder = await createCashfreePgOrder({
+        const pgOrder = await createRazorpayOrder({
           source: 'storefront',
           vendorId: vendor.id,
           vendorName: vendor.name,
@@ -392,32 +394,39 @@ export function DirectOrderCheckoutModal({
 
         const baseReceipt = {
           order: savedOrder,
-          whatsappMessage: buildWaMessage(`Cashfree Online Pending (${pgOrder.orderId})`),
+          whatsappMessage: buildWaMessage(`Razorpay Online Pending (${pgOrder.razorpayOrderId})`),
           totalFormatted,
-          cashfree: {
+          razorpay: {
             orderId: pgOrder.orderId,
-            paymentSessionId: pgOrder.paymentSessionId,
+            razorpayOrderId: pgOrder.razorpayOrderId,
+            keyId: pgOrder.keyId,
+            amountPaise: pgOrder.amountPaise,
             mode: pgOrder.mode,
             paid: false,
-            cfOrderId: pgOrder.cfOrderId,
-            statusMessage: 'Opening Cashfree checkout…',
+            statusMessage: 'Opening Razorpay checkout…',
           },
         };
         setConfirmedOrder(baseReceipt);
         setSubmitting(false);
 
-        const checkoutRes = await launchCashfreeOrderCheckout(
-          pgOrder.paymentSessionId,
-          pgOrder.mode
-        );
+        const checkoutRes = await launchRazorpayOrderCheckout({
+          keyId: pgOrder.keyId,
+          razorpayOrderId: pgOrder.razorpayOrderId,
+          amountPaise: pgOrder.amountPaise,
+          currency: pgOrder.currency,
+          name: vendor.name,
+          description: `Order #${savedOrder.reference}`,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.replace(/\D/g, '').slice(-10),
+        });
 
         if (checkoutRes.error) {
           setConfirmedOrder((prev) =>
-            prev?.cashfree
+            prev?.razorpay
               ? {
                   ...prev,
-                  cashfree: {
-                    ...prev.cashfree,
+                  razorpay: {
+                    ...prev.razorpay,
                     statusMessage: checkoutRes.error,
                   },
                 }
@@ -426,24 +435,44 @@ export function DirectOrderCheckoutModal({
           return;
         }
 
-        if (!checkoutRes.redirected) {
-          setVerifyingCashfree(true);
+        if (checkoutRes.cancelled) {
+          setConfirmedOrder((prev) =>
+            prev?.razorpay
+              ? {
+                  ...prev,
+                  razorpay: {
+                    ...prev.razorpay,
+                    statusMessage: 'Checkout closed. Tap Pay Now below to complete payment.',
+                  },
+                }
+              : prev
+          );
+          return;
+        }
+
+        if (checkoutRes.completed) {
+          setVerifyingRazorpay(true);
           try {
-            const verifyRes = await verifyCashfreePgOrder(pgOrder.orderId);
+            const verifyRes = await verifyRazorpayOrder({
+              orderId: pgOrder.orderId,
+              razorpayOrderId: checkoutRes.razorpay_order_id || pgOrder.razorpayOrderId,
+              razorpayPaymentId: checkoutRes.razorpay_payment_id,
+              razorpaySignature: checkoutRes.razorpay_signature,
+            });
             setConfirmedOrder((prev) =>
-              prev?.cashfree
+              prev?.razorpay
                 ? {
                     ...prev,
                     order: verifyRes.paid ? { ...prev.order, status: 'Accepted' } : prev.order,
                     whatsappMessage: verifyRes.paid
                       ? buildWaMessage(
-                          `PAID Online via Cashfree (${verifyRes.cfOrderId ? `Ref CF-${verifyRes.cfOrderId}` : pgOrder.orderId})`
+                          `PAID Online via Razorpay (${verifyRes.razorpayPaymentId || pgOrder.razorpayOrderId})`
                         )
                       : prev.whatsappMessage,
-                    cashfree: {
-                      ...prev.cashfree,
+                    razorpay: {
+                      ...prev.razorpay,
                       paid: verifyRes.paid,
-                      cfOrderId: verifyRes.cfOrderId || prev.cashfree.cfOrderId,
+                      razorpayPaymentId: verifyRes.razorpayPaymentId || prev.razorpay.razorpayPaymentId,
                       statusMessage: verifyRes.message,
                     },
                   }
@@ -451,11 +480,11 @@ export function DirectOrderCheckoutModal({
             );
           } catch (vErr) {
             setConfirmedOrder((prev) =>
-              prev?.cashfree
+              prev?.razorpay
                 ? {
                     ...prev,
-                    cashfree: {
-                      ...prev.cashfree,
+                    razorpay: {
+                      ...prev.razorpay,
                       statusMessage:
                         vErr instanceof Error ? vErr.message : 'Tap "Verify Payment" to refresh status.',
                     },
@@ -463,15 +492,15 @@ export function DirectOrderCheckoutModal({
                 : prev
             );
           } finally {
-            setVerifyingCashfree(false);
+            setVerifyingRazorpay(false);
           }
         }
         return;
-      } catch (cfErr) {
+      } catch (rzpErr) {
         setError(
-          cfErr instanceof Error
-            ? cfErr.message
-            : 'Could not start Cashfree checkout. Try again or pick another payment method.'
+          rzpErr instanceof Error
+            ? rzpErr.message
+            : 'Could not start Razorpay checkout. Try again or pick another payment method.'
         );
         setSubmitting(false);
         return;
@@ -489,31 +518,44 @@ export function DirectOrderCheckoutModal({
     setSubmitting(false);
   };
 
-  const handleRetryCashfreePayment = async () => {
-    if (!confirmedOrder?.cashfree) return;
+  const handleRetryRazorpayPayment = async () => {
+    if (!confirmedOrder?.razorpay) return;
     setError(null);
-    const { paymentSessionId, mode, orderId } = confirmedOrder.cashfree;
+    const { keyId, razorpayOrderId, amountPaise, orderId } = confirmedOrder.razorpay;
     try {
-      const checkoutRes = await launchCashfreeOrderCheckout(paymentSessionId, mode);
+      const checkoutRes = await launchRazorpayOrderCheckout({
+        keyId,
+        razorpayOrderId,
+        amountPaise,
+        currency: 'INR',
+        name: vendor.name,
+        description: `Order #${confirmedOrder.order.reference}`,
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.replace(/\D/g, '').slice(-10),
+      });
       if (checkoutRes.error) {
         setConfirmedOrder((prev) =>
-          prev?.cashfree
-            ? { ...prev, cashfree: { ...prev.cashfree, statusMessage: checkoutRes.error } }
+          prev?.razorpay
+            ? { ...prev, razorpay: { ...prev.razorpay, statusMessage: checkoutRes.error } }
             : prev
         );
         return;
       }
-      if (!checkoutRes.redirected) {
-        await handleVerifyCashfreePayment(orderId);
+      if (checkoutRes.completed) {
+        await handleVerifyRazorpayPayment(orderId, {
+          razorpayOrderId: checkoutRes.razorpay_order_id || razorpayOrderId,
+          razorpayPaymentId: checkoutRes.razorpay_payment_id,
+          razorpaySignature: checkoutRes.razorpay_signature,
+        });
       }
     } catch (err) {
       setConfirmedOrder((prev) =>
-        prev?.cashfree
+        prev?.razorpay
           ? {
               ...prev,
-              cashfree: {
-                ...prev.cashfree,
-                statusMessage: err instanceof Error ? err.message : 'Unable to launch Cashfree checkout.',
+              razorpay: {
+                ...prev.razorpay,
+                statusMessage: err instanceof Error ? err.message : 'Unable to launch Razorpay checkout.',
               },
             }
           : prev
@@ -521,27 +563,39 @@ export function DirectOrderCheckoutModal({
     }
   };
 
-  const handleVerifyCashfreePayment = async (orderIdOverride?: string) => {
-    const orderId = orderIdOverride || confirmedOrder?.cashfree?.orderId;
+  const handleVerifyRazorpayPayment = async (
+    orderIdOverride?: string,
+    rzpPayload?: {
+      razorpayOrderId?: string;
+      razorpayPaymentId?: string;
+      razorpaySignature?: string;
+    }
+  ) => {
+    const orderId = orderIdOverride || confirmedOrder?.razorpay?.orderId;
     if (!orderId) return;
-    setVerifyingCashfree(true);
+    setVerifyingRazorpay(true);
     try {
-      const verifyRes = await verifyCashfreePgOrder(orderId);
+      const verifyRes = await verifyRazorpayOrder({
+        orderId,
+        razorpayOrderId: rzpPayload?.razorpayOrderId || confirmedOrder?.razorpay?.razorpayOrderId,
+        razorpayPaymentId: rzpPayload?.razorpayPaymentId,
+        razorpaySignature: rzpPayload?.razorpaySignature,
+      });
       setConfirmedOrder((prev) =>
-        prev?.cashfree
+        prev?.razorpay
           ? {
               ...prev,
               order: verifyRes.paid ? { ...prev.order, status: 'Accepted' } : prev.order,
               whatsappMessage: verifyRes.paid
                 ? prev.whatsappMessage.replace(
                     /Payment: .*/,
-                    `Payment: PAID Online via Cashfree (${verifyRes.cfOrderId ? `Ref CF-${verifyRes.cfOrderId}` : orderId})`
+                    `Payment: PAID Online via Razorpay (${verifyRes.razorpayPaymentId || verifyRes.razorpayOrderId})`
                   )
                 : prev.whatsappMessage,
-              cashfree: {
-                ...prev.cashfree,
+              razorpay: {
+                ...prev.razorpay,
                 paid: verifyRes.paid,
-                cfOrderId: verifyRes.cfOrderId || prev.cashfree.cfOrderId,
+                razorpayPaymentId: verifyRes.razorpayPaymentId || prev.razorpay.razorpayPaymentId,
                 statusMessage: verifyRes.message,
               },
             }
@@ -549,18 +603,18 @@ export function DirectOrderCheckoutModal({
       );
     } catch (err) {
       setConfirmedOrder((prev) =>
-        prev?.cashfree
+        prev?.razorpay
           ? {
               ...prev,
-              cashfree: {
-                ...prev.cashfree,
+              razorpay: {
+                ...prev.razorpay,
                 statusMessage: err instanceof Error ? err.message : 'Could not verify payment status yet.',
               },
             }
           : prev
       );
     } finally {
-      setVerifyingCashfree(false);
+      setVerifyingRazorpay(false);
     }
   };
 
@@ -632,11 +686,11 @@ export function DirectOrderCheckoutModal({
               </div>
             </div>
 
-            {/* Cashfree Online Payment Status Card */}
-            {confirmedOrder.cashfree && (
+            {/* Razorpay Online Payment Status Card */}
+            {confirmedOrder.razorpay && (
               <div
                 className={`rounded-xl border p-4 ${
-                  confirmedOrder.cashfree.paid
+                  confirmedOrder.razorpay.paid
                     ? 'border-emerald-500/40 bg-emerald-500/10'
                     : 'border-amber-500/40 bg-amber-500/10'
                 }`}
@@ -645,40 +699,40 @@ export function DirectOrderCheckoutModal({
                   <div className="flex items-start gap-2.5">
                     <ShieldCheck
                       className={`mt-0.5 size-5 shrink-0 ${
-                        confirmedOrder.cashfree.paid ? 'text-emerald-600' : 'text-amber-600'
+                        confirmedOrder.razorpay.paid ? 'text-emerald-600' : 'text-amber-600'
                       }`}
                       aria-hidden="true"
                     />
                     <div>
                       <p className="text-sm font-extrabold text-foreground">
-                        {confirmedOrder.cashfree.paid
-                          ? 'Paid & Verified via Cashfree Payments'
-                          : 'Complete Online Payment via Cashfree'}
+                        {confirmedOrder.razorpay.paid
+                          ? 'Paid & Verified via Razorpay'
+                          : 'Complete Online Payment via Razorpay'}
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        {confirmedOrder.cashfree.statusMessage ||
+                        {confirmedOrder.razorpay.statusMessage ||
                           'Pay with GPay, PhonePe, Paytm, UPI QR, Cards, or NetBanking.'}
                       </p>
-                      {confirmedOrder.cashfree.cfOrderId && (
+                      {confirmedOrder.razorpay.razorpayPaymentId && (
                         <p className="mt-1 font-mono text-[11px] font-semibold text-foreground">
-                          Cashfree Ref: CF-{confirmedOrder.cashfree.cfOrderId}
+                          Razorpay Payment ID: {confirmedOrder.razorpay.razorpayPaymentId}
                         </p>
                       )}
                     </div>
                   </div>
-                  {confirmedOrder.cashfree.mode === 'sandbox' && (
+                  {confirmedOrder.razorpay.mode === 'test' && (
                     <span className="rounded-md bg-amber-200/80 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
                       Test Mode
                     </span>
                   )}
                 </div>
 
-                {!confirmedOrder.cashfree.paid && (
+                {!confirmedOrder.razorpay.paid && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => void handleRetryCashfreePayment()}
-                      disabled={verifyingCashfree}
+                      onClick={() => void handleRetryRazorpayPayment()}
+                      disabled={verifyingRazorpay}
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover disabled:opacity-60"
                     >
                       <CreditCard className="size-3.5" aria-hidden="true" />
@@ -686,11 +740,11 @@ export function DirectOrderCheckoutModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleVerifyCashfreePayment()}
-                      disabled={verifyingCashfree}
+                      onClick={() => void handleVerifyRazorpayPayment()}
+                      disabled={verifyingRazorpay}
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3.5 py-2 text-xs font-bold text-foreground hover:bg-accent disabled:opacity-60"
                     >
-                      {verifyingCashfree ? (
+                      {verifyingRazorpay ? (
                         <>
                           <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                           Checking…
@@ -1042,12 +1096,12 @@ export function DirectOrderCheckoutModal({
                 4. Payment Method (Paid 100% Directly to {vendor.name})
               </p>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {cashfreeAvailable && (
+                {razorpayAvailable && (
                   <button
                     type="button"
-                    onClick={() => setPaymentChoice('cashfree')}
+                    onClick={() => setPaymentChoice('razorpay')}
                     className={`cursor-pointer rounded-xl border p-3 text-left transition-colors ${
-                      paymentChoice === 'cashfree'
+                      paymentChoice === 'razorpay'
                         ? 'border-brand bg-brand-soft/45 ring-2 ring-brand/20'
                         : 'border-border bg-background hover:border-brand/50'
                     }`}
@@ -1055,9 +1109,9 @@ export function DirectOrderCheckoutModal({
                     <div className="flex items-center justify-between gap-1">
                       <p className="flex items-center gap-1.5 text-xs font-extrabold text-foreground">
                         <ShieldCheck className="size-3.5 text-brand" aria-hidden="true" />
-                        Pay Online · Cashfree
+                        Pay Online · Razorpay
                       </p>
-                      {cashfreeMode === 'sandbox' && (
+                      {razorpayMode === 'test' && (
                         <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-800">
                           Test
                         </span>
@@ -1187,12 +1241,12 @@ export function DirectOrderCheckoutModal({
                 {submitting ? (
                   <>
                     <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                    {paymentChoice === 'cashfree' ? 'Opening Cashfree…' : 'Placing Order…'}
+                    {paymentChoice === 'razorpay' ? 'Opening Razorpay…' : 'Placing Order…'}
                   </>
-                ) : paymentChoice === 'cashfree' ? (
+                ) : paymentChoice === 'razorpay' ? (
                   <>
                     <ShieldCheck className="size-4" aria-hidden="true" />
-                    Pay {formatMoney(grandTotalUsd, currency)} via Cashfree
+                    Pay {formatMoney(grandTotalUsd, currency)} via Razorpay
                   </>
                 ) : (
                   <>Place Order · {formatMoney(grandTotalUsd, currency)}</>

@@ -35,7 +35,7 @@ import {
   validateMysteryBoxCoupon,
   verifyMysteryBoxPayment,
 } from '../../services/mysteryBoxService';
-import { launchCashfreeOrderCheckout } from '../../services/cashfreeSubscriptionService';
+import { launchRazorpayOrderCheckout } from '../../services/razorpayService';
 
 interface MysteryBoxCheckoutModalProps {
   pkg: MysteryBoxPackage | null;
@@ -99,7 +99,7 @@ export function MysteryBoxCheckoutModal({
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [cashfreeLaunching, setCashfreeLaunching] = useState(false);
+  const [razorpayLaunching, setRazorpayLaunching] = useState(false);
   const [showManualUtrFallback, setShowManualUtrFallback] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -117,7 +117,7 @@ export function MysteryBoxCheckoutModal({
     setUpiQrDataUrl('');
     setPaymentRefInput('');
     setShowManualUtrFallback(false);
-    setCashfreeLaunching(false);
+    setRazorpayLaunching(false);
     setError(null);
     setIdempotencyKey(`mb-${pkg.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   }, [pkg?.id, initialIsGift, user?.displayName]);
@@ -229,49 +229,59 @@ export function MysteryBoxCheckoutModal({
     }
   };
 
-  const handleVerifyCashfreePayment = async () => {
-    if (!session?.cashfreeOrder || !user) return;
+  const handlePayWithRazorpay = async () => {
+    if (!session?.razorpayOrder || !session.razorpayKeyId || !user) return;
     setError(null);
-    setVerifying(true);
+    setRazorpayLaunching(true);
     try {
-      const res = await verifyMysteryBoxPayment(
-        session.order.id,
-        {
-          paymentSessionToken: session.paymentSessionToken,
-          paymentMethod: 'cashfree',
-          cashfreeOrderId: session.cashfreeOrder.orderId,
-        },
-        user
-      );
-      onNotify?.('Cashfree payment verified! Your Mystery Box is ready to unwrap.');
-      onOrderVerified(res.order);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Cashfree payment verification failed.');
-    } finally {
-      setVerifying(false);
-    }
-  };
-
-  const handlePayWithCashfree = async () => {
-    if (!session?.cashfreeOrder || !user) return;
-    setError(null);
-    setCashfreeLaunching(true);
-    try {
-      const checkoutRes = await launchCashfreeOrderCheckout(
-        session.cashfreeOrder.paymentSessionId,
-        session.cashfreeOrder.mode
-      );
+      const checkoutRes = await launchRazorpayOrderCheckout({
+        keyId: session.razorpayKeyId,
+        razorpayOrderId: session.razorpayOrder.id,
+        amountPaise: session.razorpayOrder.amount,
+        currency: session.razorpayOrder.currency || 'INR',
+        name: 'FindMyBites Mystery Boxes',
+        description: `${pkg.name} · Ref ${session.order.orderRef}`,
+        customerName: customerName.trim(),
+        customerEmail: user.email || '',
+        customerPhone: customerPhone.replace(/\D/g, '').slice(-10),
+      });
       if (checkoutRes.error) {
         setError(checkoutRes.error);
         return;
       }
-      if (!checkoutRes.redirected) {
-        await handleVerifyCashfreePayment();
+      if (checkoutRes.cancelled) {
+        setError('Razorpay checkout was closed. Tap Pay via Razorpay to retry.');
+        return;
+      }
+      if (
+        checkoutRes.completed &&
+        checkoutRes.razorpay_order_id &&
+        checkoutRes.razorpay_payment_id &&
+        checkoutRes.razorpay_signature
+      ) {
+        setVerifying(true);
+        try {
+          const res = await verifyMysteryBoxPayment(
+            session.order.id,
+            {
+              paymentSessionToken: session.paymentSessionToken,
+              paymentMethod: 'razorpay',
+              razorpay_order_id: checkoutRes.razorpay_order_id,
+              razorpay_payment_id: checkoutRes.razorpay_payment_id,
+              razorpay_signature: checkoutRes.razorpay_signature,
+            },
+            user
+          );
+          onNotify?.('Razorpay payment verified! Your Mystery Box is ready to unwrap.');
+          onOrderVerified(res.order);
+        } finally {
+          setVerifying(false);
+        }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to open Cashfree checkout.');
+      setError(err instanceof Error ? err.message : 'Unable to complete Razorpay checkout.');
     } finally {
-      setCashfreeLaunching(false);
+      setRazorpayLaunching(false);
     }
   };
 
@@ -678,7 +688,7 @@ export function MysteryBoxCheckoutModal({
               </button>
             </form>
           ) : (
-            /* STEP 2: SERVER-VERIFIED CASHFREE PAYMENT GATEWAY / UPI SESSION */
+            /* STEP 2: SERVER-VERIFIED RAZORPAY PAYMENT GATEWAY / UPI SESSION */
             <div className="space-y-5">
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-800/40 dark:bg-emerald-950/30">
                 <p className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
@@ -691,18 +701,18 @@ export function MysteryBoxCheckoutModal({
                 </p>
               </div>
 
-              {session?.cashfreeOrder && (
+              {session?.razorpayOrder && session.razorpayKeyId && (
                 <div className="rounded-2xl border-2 border-[#6B21A8]/35 bg-white p-5 shadow-xs dark:border-purple-500/40 dark:bg-[#22182F]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-xs font-extrabold uppercase tracking-wider text-[#6B21A8] dark:text-purple-300">
-                        Instant Online Checkout · Cashfree Payments
+                        Instant Online Checkout · Razorpay
                       </p>
                       <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
                         Pay securely with <strong>Google Pay, PhonePe, Paytm, UPI QR, Cards, or NetBanking</strong>. Unboxing unlocks automatically the moment payment completes.
                       </p>
                     </div>
-                    {session.cashfreeOrder.mode === 'sandbox' && (
+                    {session.razorpayMode === 'test' && (
                       <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
                         Test Mode
                       </span>
@@ -719,14 +729,14 @@ export function MysteryBoxCheckoutModal({
                   <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
                     <button
                       type="button"
-                      onClick={() => void handlePayWithCashfree()}
-                      disabled={cashfreeLaunching || verifying}
+                      onClick={() => void handlePayWithRazorpay()}
+                      disabled={razorpayLaunching || verifying}
                       className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#FF6B35] to-[#6B21A8] px-5 py-3.5 text-sm font-extrabold text-white shadow-md hover:opacity-95 disabled:opacity-60"
                     >
-                      {cashfreeLaunching ? (
+                      {razorpayLaunching ? (
                         <>
                           <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                          Opening Cashfree Checkout...
+                          Opening Razorpay Checkout...
                         </>
                       ) : verifying ? (
                         <>
@@ -736,23 +746,14 @@ export function MysteryBoxCheckoutModal({
                       ) : (
                         <>
                           <ShieldCheck className="size-4" aria-hidden="true" />
-                          Pay {formatInr(session.order.totalPaidInr || grandTotalInr)} via Cashfree
+                          Pay {formatInr(session.order.totalPaidInr || grandTotalInr)} via Razorpay
                         </>
                       )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleVerifyCashfreePayment()}
-                      disabled={cashfreeLaunching || verifying}
-                      className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#6B21A8]/35 bg-[#6B21A8]/5 px-4 py-3 text-xs font-bold text-[#6B21A8] hover:bg-[#6B21A8]/10 disabled:opacity-60 dark:border-purple-500/40 dark:text-purple-200"
-                    >
-                      <Gift className="size-3.5" aria-hidden="true" />
-                      Already Paid? Verify &amp; Unwrap
                     </button>
                   </div>
 
                   <div className="mt-3 flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    <span>Order ID: <code className="font-mono">{session.cashfreeOrder.orderId}</code></span>
+                    <span>Order ID: <code className="font-mono">{session.razorpayOrder.id}</code></span>
                     <button
                       type="button"
                       onClick={() => setShowManualUtrFallback((v) => !v)}
@@ -764,7 +765,7 @@ export function MysteryBoxCheckoutModal({
                 </div>
               )}
 
-              {(!session?.cashfreeOrder || showManualUtrFallback) && (
+              {(!session?.razorpayOrder || showManualUtrFallback) && (
                 <form onSubmit={handleVerifyPayment} className="space-y-5">
                   {/* Payment Method Tabs */}
                   <div className="grid grid-cols-3 gap-2">
@@ -853,7 +854,7 @@ export function MysteryBoxCheckoutModal({
                     </div>
                   </div>
 
-                  {!session?.cashfreeOrder && error && (
+                  {!session?.razorpayOrder && error && (
                     <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
                       <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                       <span>{error}</span>

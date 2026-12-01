@@ -2149,11 +2149,11 @@ export function ListBusinessModal({
                       <p className="font-bold text-foreground">
                         {selectedPlanMeta.name} —{' '}
                         {formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/month via
-                        Cashfree Auto-Pay
+                        Razorpay Auto-Pay
                       </p>
                       <p className="mt-0.5 text-muted-foreground">
                         Unlocks Direct Online Ordering, Direct UPI checkout &amp; priority ranking
-                        in {city}. Secured by Cashfree Payments (UPI AutoPay · Cards · eNACH) —
+                        in {city}. Secured by Razorpay (UPI AutoPay · Cards · eMandate) —
                         cancel anytime with 0% commission.
                       </p>
                       <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 font-semibold text-foreground">
@@ -2164,7 +2164,7 @@ export function ListBusinessModal({
                           className="size-4 accent-[#ef6c22]"
                         />
                         <span>
-                          Continue to Cashfree{' '}
+                          Continue to Razorpay{' '}
                           {formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo auto-pay
                           checkout after publishing (or switch to Yearly above for 2 months free)
                         </span>

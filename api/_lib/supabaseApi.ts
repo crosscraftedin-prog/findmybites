@@ -3,8 +3,7 @@ import fs from 'fs';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { registerMysteryBoxRoutes } from './mysteryBoxApi.ts';
-import { registerCashfreeSubscriptionRoutes } from './cashfreeSubscriptionApi.ts';
-import { registerCashfreeOrderRoutes } from './cashfreeOrdersApi.ts';
+import { registerRazorpayRoutes } from './razorpayApi.ts';
 
 const ADMIN_EMAIL = 'crosscraftedin@gmail.com';
 const MEDIA_BUCKET = 'marketplace-media';
@@ -1397,7 +1396,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         lat: Math.max(-90, Math.min(90, Number(vendor.lat) || 17.385)),
         lng: Math.max(-180, Math.min(180, Number(vendor.lng) || 78.4867)),
         whatsapp_number: sanitizeDigits(vendor.whatsappNumber),
-        // Non-admin storefronts start on Free until Cashfree subscription payment is verified
+        // Non-admin storefronts start on Free until Razorpay subscription payment is verified
         plan_tier:
           admin && (vendor.planTier === 'pro' || vendor.planTier === 'business')
             ? vendor.planTier
@@ -1588,7 +1587,7 @@ export function createSupabaseApiRouter(): MicroRouter {
       if (updates.planTier === 'free' || updates.planTier === 'pro' || updates.planTier === 'business') {
         const currentlyPaid = existing.plan_tier === 'business' || existing.plan_tier === 'pro';
         const wantsPaid = updates.planTier === 'business' || updates.planTier === 'pro';
-        // Non-admin users can downgrade to free anytime, but upgrading to Business Plan requires verified Cashfree checkout
+        // Non-admin users can downgrade to free anytime, but upgrading to Business Plan requires verified Razorpay checkout
         if (admin || !wantsPaid || currentlyPaid) {
           patch.plan_tier = updates.planTier;
         }
@@ -3522,16 +3521,10 @@ export function createSupabaseApiRouter(): MicroRouter {
     handleApiError,
   });
 
-  registerCashfreeSubscriptionRoutes(router, {
+  registerRazorpayRoutes(router, {
     getSupabase,
     requireAuth,
     isRootAdmin,
-    mediaBucket: MEDIA_BUCKET,
-    handleApiError,
-  });
-
-  registerCashfreeOrderRoutes(router, {
-    getSupabase,
     mediaBucket: MEDIA_BUCKET,
     adminEmail: ADMIN_EMAIL,
     handleApiError,

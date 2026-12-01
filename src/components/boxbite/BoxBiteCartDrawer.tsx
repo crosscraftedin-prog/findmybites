@@ -18,11 +18,11 @@ import {
   CorporateBoxProduct,
 } from '../../data/boxAndBiteCatalog';
 import {
-  createCashfreePgOrder,
-  getCashfreeConfig,
-  launchCashfreeOrderCheckout,
-  verifyCashfreePgOrder,
-} from '../../services/cashfreeSubscriptionService';
+  createRazorpayOrder,
+  getRazorpayConfig,
+  launchRazorpayOrderCheckout,
+  verifyRazorpayOrder,
+} from '../../services/razorpayService';
 
 interface BoxBiteCartDrawerProps {
   open: boolean;
@@ -68,13 +68,12 @@ export function BoxBiteCartDrawer({
   const [cityPincode, setCityPincode] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<BoxBiteSampleOrder | null>(null);
-  const [cashfreeReady, setCashfreeReady] = useState(false);
-  const [cashfreeMode, setCashfreeMode] = useState<'sandbox' | 'production'>('sandbox');
-  const [cashfreeBusy, setCashfreeBusy] = useState(false);
-  const [pendingCashfreeOrder, setPendingCashfreeOrder] = useState<{
+  const [razorpayReady, setRazorpayReady] = useState(false);
+  const [razorpayMode, setRazorpayMode] = useState<'test' | 'live'>('test');
+  const [razorpayBusy, setRazorpayBusy] = useState(false);
+  const [pendingRazorpayOrder, setPendingRazorpayOrder] = useState<{
     orderId: string;
-    paymentSessionId: string;
-    mode: 'sandbox' | 'production';
+    razorpayOrderId: string;
     orderNumber: string;
   } | null>(null);
 
@@ -82,13 +81,13 @@ export function BoxBiteCartDrawer({
     if (open) {
       setTab(initialTab);
       setCheckoutError(null);
-      getCashfreeConfig()
+      getRazorpayConfig()
         .then((cfg) => {
-          setCashfreeReady(Boolean(cfg.configured));
-          setCashfreeMode(cfg.mode);
+          setRazorpayReady(Boolean(cfg.configured));
+          setRazorpayMode(cfg.mode);
         })
         .catch(() => {
-          setCashfreeReady(false);
+          setRazorpayReady(false);
         });
     }
   }, [open, initialTab]);
@@ -192,7 +191,7 @@ export function BoxBiteCartDrawer({
     onPlaceSampleOrder(order);
     setConfirmedOrder(order);
     setCheckoutOpen(false);
-    setPendingCashfreeOrder(null);
+    setPendingRazorpayOrder(null);
     setAppliedPromoCode(null);
     setPromoInput('');
     setPromoFeedback(null);
@@ -209,26 +208,36 @@ export function BoxBiteCartDrawer({
     finalizeSampleOrder(order);
   };
 
-  const handleVerifyPendingCashfree = async (
+  const handleVerifyPendingRazorpay = async (
     orderIdOverride?: string,
-    orderNumberOverride?: string
+    orderNumberOverride?: string,
+    rzpPayload?: {
+      razorpayOrderId?: string;
+      razorpayPaymentId?: string;
+      razorpaySignature?: string;
+    }
   ) => {
-    const orderId = orderIdOverride || pendingCashfreeOrder?.orderId;
+    const orderId = orderIdOverride || pendingRazorpayOrder?.orderId;
     const orderNumber =
       orderNumberOverride ||
-      pendingCashfreeOrder?.orderNumber ||
+      pendingRazorpayOrder?.orderNumber ||
       `BB-SMP-${Math.floor(1000 + Math.random() * 9000)}`;
     if (!orderId) return;
 
-    setCashfreeBusy(true);
+    setRazorpayBusy(true);
     setCheckoutError(null);
     try {
-      const verifyRes = await verifyCashfreePgOrder(orderId);
+      const verifyRes = await verifyRazorpayOrder({
+        orderId,
+        razorpayOrderId: rzpPayload?.razorpayOrderId || pendingRazorpayOrder?.razorpayOrderId,
+        razorpayPaymentId: rzpPayload?.razorpayPaymentId,
+        razorpaySignature: rzpPayload?.razorpaySignature,
+      });
       if (verifyRes.paid) {
-        const refText = verifyRes.cfOrderId ? `CF-${verifyRes.cfOrderId}` : verifyRes.orderId;
+        const refText = verifyRes.razorpayPaymentId || verifyRes.razorpayOrderId;
         const order = buildSampleOrderObject(
           orderNumber,
-          `Paid Online via Cashfree (Ref ${refText})`
+          `Paid Online via Razorpay (Ref ${refText})`
         );
         finalizeSampleOrder(order);
       } else {
@@ -236,20 +245,20 @@ export function BoxBiteCartDrawer({
       }
     } catch (err) {
       setCheckoutError(
-        err instanceof Error ? err.message : 'Unable to verify Cashfree payment status yet.'
+        err instanceof Error ? err.message : 'Unable to verify Razorpay payment status yet.'
       );
     } finally {
-      setCashfreeBusy(false);
+      setRazorpayBusy(false);
     }
   };
 
-  const handlePayOnlineViaCashfree = async () => {
+  const handlePayOnlineViaRazorpay = async () => {
     if (!validateCheckoutFields()) return;
-    setCashfreeBusy(true);
+    setRazorpayBusy(true);
     setCheckoutError(null);
     try {
       const orderNumber = `BB-SMP-${Math.floor(1000 + Math.random() * 9000)}`;
-      const pgOrder = await createCashfreePgOrder({
+      const pgOrder = await createRazorpayOrder({
         source: 'box_and_bite',
         orderRef: orderNumber,
         amountInr: Math.max(1, Math.round(grandTotalInr)),
@@ -259,34 +268,48 @@ export function BoxBiteCartDrawer({
         note: `BOX & BITE Sample Order ${orderNumber} (${companyOrRecipient.trim() || contactName.trim()})`,
       });
 
-      setPendingCashfreeOrder({
+      setPendingRazorpayOrder({
         orderId: pgOrder.orderId,
-        paymentSessionId: pgOrder.paymentSessionId,
-        mode: pgOrder.mode,
+        razorpayOrderId: pgOrder.razorpayOrderId,
         orderNumber,
       });
 
-      const checkoutRes = await launchCashfreeOrderCheckout(
-        pgOrder.paymentSessionId,
-        pgOrder.mode
-      );
+      const checkoutRes = await launchRazorpayOrderCheckout({
+        keyId: pgOrder.keyId,
+        razorpayOrderId: pgOrder.razorpayOrderId,
+        amountPaise: pgOrder.amountPaise,
+        currency: pgOrder.currency,
+        name: 'BOX & BITE by FindMyBites',
+        description: `Sample Order ${orderNumber}`,
+        customerName: contactName.trim(),
+        customerEmail: email.trim(),
+        customerPhone: phone.replace(/\D/g, '').slice(-10),
+      });
 
       if (checkoutRes.error) {
         setCheckoutError(checkoutRes.error);
-        setCashfreeBusy(false);
+        setRazorpayBusy(false);
+        return;
+      }
+      if (checkoutRes.cancelled) {
+        setRazorpayBusy(false);
         return;
       }
 
-      if (!checkoutRes.redirected) {
-        await handleVerifyPendingCashfree(pgOrder.orderId, orderNumber);
+      if (checkoutRes.completed) {
+        await handleVerifyPendingRazorpay(pgOrder.orderId, orderNumber, {
+          razorpayOrderId: checkoutRes.razorpay_order_id,
+          razorpayPaymentId: checkoutRes.razorpay_payment_id,
+          razorpaySignature: checkoutRes.razorpay_signature,
+        });
       } else {
-        setCashfreeBusy(false);
+        setRazorpayBusy(false);
       }
     } catch (err) {
       setCheckoutError(
-        err instanceof Error ? err.message : 'Unable to start Cashfree online checkout.'
+        err instanceof Error ? err.message : 'Unable to start Razorpay online checkout.'
       );
-      setCashfreeBusy(false);
+      setRazorpayBusy(false);
     }
   };
 
@@ -612,33 +635,33 @@ export function BoxBiteCartDrawer({
                       className="w-full rounded-lg border px-3 py-2 text-xs focus:outline-none"
                       style={{ borderColor: colors.hairline, backgroundColor: colors.cream }}
                     />
-                    {cashfreeReady ? (
+                    {razorpayReady ? (
                       <div className="space-y-2 pt-1">
                         <button
                           type="button"
-                          disabled={cashfreeBusy}
-                          onClick={() => void handlePayOnlineViaCashfree()}
+                          disabled={razorpayBusy}
+                          onClick={() => void handlePayOnlineViaRazorpay()}
                           className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold disabled:opacity-60"
                           style={{ backgroundColor: colors.chocolate, color: colors.cream }}
                         >
-                          {cashfreeBusy ? (
+                          {razorpayBusy ? (
                             <>
                               <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                              Processing Cashfree Checkout…
+                              Processing Razorpay Checkout…
                             </>
                           ) : (
                             <>
                               <ShieldCheck className="size-3.5" aria-hidden="true" />
-                              Pay Online via Cashfree · {formatInr(grandTotalInr)}
-                              {cashfreeMode === 'sandbox' ? ' (Test)' : ''}
+                              Pay Online via Razorpay · {formatInr(grandTotalInr)}
+                              {razorpayMode === 'test' ? ' (Test)' : ''}
                             </>
                           )}
                         </button>
-                        {pendingCashfreeOrder && (
+                        {pendingRazorpayOrder && (
                           <button
                             type="button"
-                            disabled={cashfreeBusy}
-                            onClick={() => void handleVerifyPendingCashfree()}
+                            disabled={razorpayBusy}
+                            onClick={() => void handleVerifyPendingRazorpay()}
                             className="w-full cursor-pointer rounded-lg border px-4 py-2 text-[11px] font-semibold"
                             style={{
                               borderColor: colors.olive,
@@ -646,12 +669,12 @@ export function BoxBiteCartDrawer({
                               color: colors.olive,
                             }}
                           >
-                            Already Paid via Cashfree? Verify &amp; Confirm Order
+                            Already Paid via Razorpay? Verify &amp; Confirm Order
                           </button>
                         )}
                         <button
                           type="submit"
-                          disabled={cashfreeBusy}
+                          disabled={razorpayBusy}
                           className="w-full cursor-pointer rounded-lg border px-4 py-2 text-[11px] font-semibold opacity-85 hover:opacity-100"
                           style={{ borderColor: colors.hairline, color: colors.chocolate }}
                         >

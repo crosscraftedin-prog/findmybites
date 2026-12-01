@@ -69,9 +69,14 @@ const CakePricingKitModal = lazy(() =>
 const ClaimStoreModal = lazy(() =>
   import('./components/ClaimStoreModal').then((m) => ({ default: m.ClaimStoreModal }))
 );
-const CashfreeSubscriptionModal = lazy(() =>
-  import('./components/CashfreeSubscriptionModal').then((m) => ({
-    default: m.CashfreeSubscriptionModal,
+const RazorpaySubscriptionModal = lazy(() =>
+  import('./components/RazorpaySubscriptionModal').then((m) => ({
+    default: m.RazorpaySubscriptionModal,
+  }))
+);
+const LegalPoliciesModal = lazy(() =>
+  import('./components/LegalPoliciesModal').then((m) => ({
+    default: m.LegalPoliciesModal,
   }))
 );
 const ListBusinessModal = lazy(() =>
@@ -177,10 +182,11 @@ import {
   type BoxBiteCloudCatalog,
 } from './services/firestoreService';
 import {
-  verifyCashfreePgOrder,
-  verifyCashfreeSubscription,
-} from './services/cashfreeSubscriptionService';
-import { verifyMysteryBoxPayment } from './services/mysteryBoxService';
+  LEGAL_ENTITY_INFO,
+  LEGAL_POLICY_PATHS,
+  resolveLegalTabFromPath,
+  type LegalPolicyTab,
+} from './components/LegalPoliciesModal';
 import { CustomMenuDish, mergeChristmasDishes } from './data/christmasMenu';
 import { requestBrowserGpsLocation, resolveRegionFromCoords } from './utils/geolocation';
 import {
@@ -597,10 +603,13 @@ export default function App() {
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : false
   );
   const [dashboardOpen, setDashboardOpen] = useState(false);
-  const [cashfreeCheckoutState, setCashfreeCheckoutState] = useState<{
+  const [razorpayCheckoutState, setRazorpayCheckoutState] = useState<{
     vendor: Vendor;
     billingCycle: BillingCycle;
   } | null>(null);
+  const [legalPolicyTab, setLegalPolicyTab] = useState<LegalPolicyTab | null>(() =>
+    typeof window !== 'undefined' ? resolveLegalTabFromPath(window.location.pathname) : null
+  );
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
   const [claimModalOpen, setClaimModalOpen] = useState(false);
   const [claimModalTab, setClaimModalTab] = useState<ClaimModalInitialTab>('claim');
@@ -1817,134 +1826,35 @@ export default function App() {
     setListModalOpen(true);
   };
 
-  // Verify Cashfree subscription automatically when Cashfree redirects back to ?cf_sub_id=...
-  useEffect(() => {
-    if (!authReady || !authUser || typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const cfSubId = params.get('cf_sub_id');
-    if (!cfSubId) return;
-
-    let cancelled = false;
-    setNotice('Verifying your Cashfree Business Plan subscription…');
-    verifyCashfreeSubscription(cfSubId, authUser)
-      .then((res) => {
-        if (cancelled) return;
-        refreshCloudVendors();
-        setNotice(res.message);
-        try {
-          sessionStorage.removeItem('fmb_pending_cf_sub');
-        } catch {
-          // ignore
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setNotice(
-          err instanceof Error
-            ? `Cashfree verification error: ${err.message}`
-            : 'Could not verify Cashfree subscription. Open Vendor Dashboard → Cashfree Billing to retry.'
-        );
-      })
-      .finally(() => {
-        try {
-          const cleanUrl = new URL(window.location.href);
-          cleanUrl.searchParams.delete('cf_sub_id');
-          cleanUrl.searchParams.delete('vendor_id');
-          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
-        } catch {
-          // ignore
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, authUser]);
-
-  // Verify Cashfree one-time payment automatically on full-page return (?cf_order_id=... or ?cf_mb_order_id=...)
+  // Keep browser URL in sync when opening or navigating legal policy pages (/contact, /terms, /privacy, /refund-policy, /shipping-policy)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const cfOrderId = params.get('cf_order_id');
-    if (!cfOrderId) return;
-
-    let cancelled = false;
-    setNotice('Verifying your Cashfree online payment…');
-    verifyCashfreePgOrder(cfOrderId)
-      .then((res) => {
-        if (cancelled) return;
-        setNotice(res.message);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setNotice(
-          err instanceof Error
-            ? `Cashfree payment check: ${err.message}`
-            : 'Could not verify Cashfree payment status.'
-        );
-      })
-      .finally(() => {
-        try {
-          const cleanUrl = new URL(window.location.href);
-          cleanUrl.searchParams.delete('cf_order_id');
-          cleanUrl.searchParams.delete('cf_source');
-          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
-        } catch {
-          // ignore
-        }
-      });
-
-    return () => {
-      cancelled = true;
+    const onPopState = () => {
+      setLegalPolicyTab(resolveLegalTabFromPath(window.location.pathname));
     };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  useEffect(() => {
-    if (!authReady || !authUser || typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const cfMbOrderId = params.get('cf_mb_order_id');
-    if (!cfMbOrderId) return;
+  const openLegalPolicy = (tab: LegalPolicyTab) => {
+    setLegalPolicyTab(tab);
+    try {
+      window.history.pushState({}, '', LEGAL_POLICY_PATHS[tab]);
+    } catch {
+      // ignore
+    }
+  };
 
-    let cancelled = false;
-    setNotice('Verifying your Mystery Box Cashfree payment…');
-    verifyMysteryBoxPayment(
-      cfMbOrderId,
-      {
-        paymentSessionToken: '',
-        paymentMethod: 'cashfree',
-        cashfreeOrderId: cfMbOrderId,
-      },
-      authUser
-    )
-      .then((res) => {
-        if (cancelled) return;
-        setMysteryBoxOpen(true);
-        setNotice(
-          `Payment verified for Mystery Box ${res.order.orderRef}! Open My Orders to unwrap your surprise.`
-        );
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setNotice(
-          err instanceof Error
-            ? `Mystery Box payment status: ${err.message}`
-            : 'Could not verify Mystery Box payment yet.'
-        );
-      })
-      .finally(() => {
-        try {
-          const cleanUrl = new URL(window.location.href);
-          cleanUrl.searchParams.delete('cf_mb_order_id');
-          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
-        } catch {
-          // ignore
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, authUser]);
+  const closeLegalPolicy = () => {
+    setLegalPolicyTab(null);
+    try {
+      if (resolveLegalTabFromPath(window.location.pathname)) {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   const handleAddVendor = async (
     vendor: Vendor,
@@ -1972,12 +1882,12 @@ export default function App() {
     const liveUrl = `findmybites.com/v/${savedVendor.slug}`;
 
     if (authUser && !isAdminUser && options?.wantsBusinessCheckout) {
-      setCashfreeCheckoutState({
+      setRazorpayCheckoutState({
         vendor: savedVendor,
         billingCycle: options.billingCycle || 'monthly',
       });
       setNotice(
-        `${savedVendor.name} created! Complete Cashfree Auto-Pay below to activate your Business Plan.`
+        `${savedVendor.name} created! Complete Razorpay Auto-Pay below to activate your Business Plan.`
       );
       return;
     }
@@ -3885,18 +3795,91 @@ export default function App() {
             </div>
           </nav>
 
-          <div className="mt-8 flex flex-col items-center justify-between gap-4 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row">
-            <p>© 2026 FindMyBites × PimpMyParty. Phase 1: India, UAE, Sri Lanka, Pakistan, Bangladesh &amp; Nepal.</p>
-            <div className="flex flex-wrap items-center justify-center gap-4">
-              <span className="inline-flex items-center gap-1">
-                <Mail className="size-3.5" aria-hidden="true" /> hello@findmybites.com
-              </span>
-              <select
-                aria-label="Language"
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                className="cursor-pointer rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-              >
+          {/* Legal & Payment Gateway Compliance Bar */}
+          <div className="mt-8 border-t border-border pt-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="space-y-1 text-xs text-muted-foreground">
+                <p>
+                  © 2026 FindMyBites × PimpMyParty. Operated by{' '}
+                  <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> ({LEGAL_ENTITY_INFO.location}).
+                </p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <a
+                    href={`mailto:${LEGAL_ENTITY_INFO.email}`}
+                    className="inline-flex items-center gap-1 hover:text-brand"
+                  >
+                    <Mail className="size-3.5" aria-hidden="true" />
+                    {LEGAL_ENTITY_INFO.email}
+                  </a>
+                  <a
+                    href={`tel:+91${LEGAL_ENTITY_INFO.phoneDigits}`}
+                    className="font-mono hover:text-brand"
+                  >
+                    {LEGAL_ENTITY_INFO.phoneDisplay}
+                  </a>
+                  <span className="inline-flex items-center gap-1">
+                    <Mail className="size-3.5" aria-hidden="true" /> {LEGAL_ENTITY_INFO.supportEmail}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold text-muted-foreground">
+                <a
+                  href="/contact"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openLegalPolicy('contact');
+                  }}
+                  className="hover:text-brand hover:underline"
+                >
+                  Contact Us
+                </a>
+                <a
+                  href="/terms"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openLegalPolicy('terms');
+                  }}
+                  className="hover:text-brand hover:underline"
+                >
+                  Terms &amp; Conditions
+                </a>
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openLegalPolicy('privacy');
+                  }}
+                  className="hover:text-brand hover:underline"
+                >
+                  Privacy Policy
+                </a>
+                <a
+                  href="/refund-policy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openLegalPolicy('refund');
+                  }}
+                  className="hover:text-brand hover:underline"
+                >
+                  Refund &amp; Cancellation
+                </a>
+                <a
+                  href="/shipping-policy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openLegalPolicy('shipping');
+                  }}
+                  className="hover:text-brand hover:underline"
+                >
+                  Shipping &amp; Delivery
+                </a>
+                <select
+                  aria-label="Language"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value)}
+                  className="cursor-pointer rounded-md border border-border bg-background px-2 py-1 text-xs font-normal text-foreground"
+                >
                 {['English', 'हिन्दी', 'العربية', 'اردو', 'বাংলা', 'नेपाली', 'සිංහල'].map((lang) => (
                   <option key={lang} value={lang}>
                     {lang}
@@ -3916,6 +3899,7 @@ export default function App() {
                 ))}
               </select>
             </div>
+          </div>
           </div>
         </div>
       </footer>
@@ -4099,21 +4083,29 @@ export default function App() {
           />
         )}
 
-        {cashfreeCheckoutState && (
-          <CashfreeSubscriptionModal
-            isOpen={Boolean(cashfreeCheckoutState)}
-            vendor={cashfreeCheckoutState.vendor}
+        {razorpayCheckoutState && (
+          <RazorpaySubscriptionModal
+            isOpen={Boolean(razorpayCheckoutState)}
+            vendor={razorpayCheckoutState.vendor}
             user={authUser}
-            initialBillingCycle={cashfreeCheckoutState.billingCycle}
+            initialBillingCycle={razorpayCheckoutState.billingCycle}
             onClose={() => {
-              const createdVendor = cashfreeCheckoutState.vendor;
-              setCashfreeCheckoutState(null);
+              const createdVendor = razorpayCheckoutState.vendor;
+              setRazorpayCheckoutState(null);
               setActiveVendor(createdVendor);
             }}
             onSubscriptionUpdated={() => {
               refreshCloudVendors();
             }}
             onNotify={setNotice}
+          />
+        )}
+
+        {legalPolicyTab && (
+          <LegalPoliciesModal
+            activeTab={legalPolicyTab}
+            onSelectTab={openLegalPolicy}
+            onClose={closeLegalPolicy}
           />
         )}
 

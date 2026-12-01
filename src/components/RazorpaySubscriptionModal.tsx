@@ -15,34 +15,34 @@ import {
 } from 'lucide-react';
 import type { Vendor } from '../data/vendors';
 import {
-  cancelCashfreeSubscription,
-  createCashfreeSubscription,
-  getCashfreeConfig,
-  getVendorCashfreeSubscription,
-  launchCashfreeSubscriptionCheckout,
-  verifyCashfreeSubscription,
-  type CashfreeBillingCycle,
-  type CashfreeConfigResponse,
-  type CashfreeSubscriptionRecord,
-} from '../services/cashfreeSubscriptionService';
+  cancelRazorpaySubscription,
+  createRazorpaySubscription,
+  getRazorpayConfig,
+  getVendorRazorpaySubscription,
+  launchRazorpaySubscriptionCheckout,
+  verifyRazorpaySubscription,
+  type RazorpayBillingCycle,
+  type RazorpayConfigResponse,
+  type RazorpaySubscriptionRecord,
+} from '../services/razorpayService';
 
-interface CashfreeSubscriptionModalProps {
+interface RazorpaySubscriptionModalProps {
   isOpen: boolean;
   vendor: Vendor | null;
   user: User | null;
-  initialBillingCycle?: CashfreeBillingCycle;
+  initialBillingCycle?: RazorpayBillingCycle;
   onClose: () => void;
   onSubscriptionUpdated: () => Promise<void> | void;
   onNotify: (msg: string) => void;
 }
 
-const ACTIVE_STATUSES = new Set(['ACTIVE', 'BANK_APPROVAL_PENDING', 'AUTHENTICATED']);
+const ACTIVE_STATUSES = new Set(['active', 'authenticated']);
 
 function formatInr(amount: number): string {
   return `₹${amount.toLocaleString('en-IN')}`;
 }
 
-export function CashfreeSubscriptionModal({
+export function RazorpaySubscriptionModal({
   isOpen,
   vendor,
   user,
@@ -50,15 +50,15 @@ export function CashfreeSubscriptionModal({
   onClose,
   onSubscriptionUpdated,
   onNotify,
-}: CashfreeSubscriptionModalProps) {
-  const [billingCycle, setBillingCycle] = useState<CashfreeBillingCycle>(initialBillingCycle);
+}: RazorpaySubscriptionModalProps) {
+  const [billingCycle, setBillingCycle] = useState<RazorpayBillingCycle>(initialBillingCycle);
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [config, setConfig] = useState<CashfreeConfigResponse | null>(null);
-  const [existingSub, setExistingSub] = useState<CashfreeSubscriptionRecord | null>(null);
+  const [config, setConfig] = useState<RazorpayConfigResponse | null>(null);
+  const [existingSub, setExistingSub] = useState<RazorpaySubscriptionRecord | null>(null);
   const [pendingSubId, setPendingSubId] = useState<string | null>(null);
-  const [pendingAuthLink, setPendingAuthLink] = useState<string | null>(null);
+  const [pendingShortUrl, setPendingShortUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -79,13 +79,13 @@ export function CashfreeSubscriptionModal({
     setStatusMsg(null);
     setConfirmCancel(false);
     setPendingSubId(null);
-    setPendingAuthLink(null);
+    setPendingShortUrl(null);
 
     let cancelled = false;
     setLoading(true);
     Promise.all([
-      getCashfreeConfig(),
-      user ? getVendorCashfreeSubscription(vendor.id, user).catch(() => null) : Promise.resolve(null),
+      getRazorpayConfig(),
+      user ? getVendorRazorpaySubscription(vendor.id, user).catch(() => null) : Promise.resolve(null),
     ])
       .then(([cfg, subInfo]) => {
         if (cancelled) return;
@@ -93,16 +93,16 @@ export function CashfreeSubscriptionModal({
         setExistingSub(subInfo?.subscription ?? null);
         if (
           subInfo?.subscription &&
-          !ACTIVE_STATUSES.has(subInfo.subscription.status) &&
-          subInfo.subscription.status !== 'CANCELLED'
+          !ACTIVE_STATUSES.has(subInfo.subscription.status.toLowerCase()) &&
+          subInfo.subscription.status.toLowerCase() !== 'cancelled'
         ) {
           setPendingSubId(subInfo.subscription.subscriptionId);
-          setPendingAuthLink(subInfo.subscription.authLink || null);
+          setPendingShortUrl(subInfo.subscription.shortUrl || null);
         }
       })
       .catch((err) => {
         if (cancelled) return;
-        setErrorMsg(err instanceof Error ? err.message : 'Could not load Cashfree configuration.');
+        setErrorMsg(err instanceof Error ? err.message : 'Could not load Razorpay configuration.');
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -120,11 +120,12 @@ export function CashfreeSubscriptionModal({
   const selectedAmount = billingCycle === 'annual' ? annualInr : monthlyInr;
   const webhookUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/api/db/subscriptions/cashfree/webhook`
-      : 'https://www.findmybites.com/api/db/subscriptions/cashfree/webhook';
+      ? `${window.location.origin}/api/db/payments/razorpay/webhook`
+      : 'https://www.findmybites.com/api/db/payments/razorpay/webhook';
 
-  const isAlreadyActive =
-    Boolean(existingSub && ACTIVE_STATUSES.has(existingSub.status.toUpperCase()));
+  const isAlreadyActive = Boolean(
+    existingSub && ACTIVE_STATUSES.has(existingSub.status.toLowerCase())
+  );
 
   const handleCopyWebhook = async () => {
     try {
@@ -133,6 +134,37 @@ export function CashfreeSubscriptionModal({
       setTimeout(() => setCopiedWebhook(false), 2000);
     } catch {
       setStatusMsg(`Webhook URL: ${webhookUrl}`);
+    }
+  };
+
+  const handleVerifyStatus = async (
+    subIdToVerify?: string,
+    paymentId?: string,
+    signature?: string
+  ) => {
+    const targetSubId = subIdToVerify || pendingSubId || existingSub?.subscriptionId;
+    if (!targetSubId) return;
+    setErrorMsg(null);
+    setVerifying(true);
+    try {
+      const result = await verifyRazorpaySubscription(
+        {
+          subscriptionId: targetSubId,
+          razorpayPaymentId: paymentId,
+          razorpaySignature: signature,
+        },
+        user
+      );
+      setExistingSub(result.subscription);
+      setStatusMsg(result.message);
+      if (result.activated) {
+        await onSubscriptionUpdated();
+        onNotify(result.message);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not verify Razorpay subscription.');
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -150,13 +182,13 @@ export function CashfreeSubscriptionModal({
       return;
     }
     if (cleanPhone.length < 10) {
-      setErrorMsg('Please enter a valid 10-digit Indian mobile number for UPI AutoPay / eNACH.');
+      setErrorMsg('Please enter a valid 10-digit Indian mobile number for UPI AutoPay / Cards.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const created = await createCashfreeSubscription(
+      const created = await createRazorpaySubscription(
         {
           vendorId: vendor.id,
           billingCycle,
@@ -168,50 +200,44 @@ export function CashfreeSubscriptionModal({
       );
 
       setPendingSubId(created.subscriptionId);
-      setPendingAuthLink(created.authLink || null);
-      try {
-        sessionStorage.setItem(
-          'fmb_pending_cf_sub',
-          JSON.stringify({ subscriptionId: created.subscriptionId, vendorId: vendor.id })
-        );
-      } catch {
-        // ignore storage errors
+      setPendingShortUrl(created.shortUrl || null);
+      setStatusMsg('Opening Razorpay Subscriptions checkout…');
+
+      const checkoutRes = await launchRazorpaySubscriptionCheckout({
+        keyId: created.keyId,
+        subscriptionId: created.subscriptionId,
+        name: 'FindMyBites Business Plan',
+        description:
+          billingCycle === 'annual'
+            ? `${vendor.name} · Annual Plan (₹${annualInr}/yr)`
+            : `${vendor.name} · Monthly Auto-Pay (₹${monthlyInr}/mo)`,
+        customerName: customerName.trim(),
+        customerEmail: customerEmail.trim(),
+        customerPhone: cleanPhone.slice(-10),
+      });
+
+      if (checkoutRes.error) {
+        setErrorMsg(checkoutRes.error);
+        return;
+      }
+      if (checkoutRes.cancelled) {
+        setStatusMsg('Razorpay checkout closed. You can resume or verify anytime below.');
+        return;
       }
 
-      setStatusMsg('Opening Cashfree Subscriptions checkout…');
-      const launchRes = await launchCashfreeSubscriptionCheckout(
-        created.subsSessionId,
-        created.mode
-      );
-      if (launchRes.error) {
-        setErrorMsg(launchRes.error);
+      if (checkoutRes.completed) {
+        await handleVerifyStatus(
+          checkoutRes.razorpay_subscription_id || created.subscriptionId,
+          checkoutRes.razorpay_payment_id,
+          checkoutRes.razorpay_signature
+        );
       }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to start Cashfree subscription checkout.'
+        err instanceof Error ? err.message : 'Unable to start Razorpay subscription checkout.'
       );
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleVerifyStatus = async (subIdToVerify?: string) => {
-    const targetSubId = subIdToVerify || pendingSubId || existingSub?.subscriptionId;
-    if (!targetSubId) return;
-    setErrorMsg(null);
-    setVerifying(true);
-    try {
-      const result = await verifyCashfreeSubscription(targetSubId, user);
-      setExistingSub(result.subscription);
-      setStatusMsg(result.message);
-      if (result.activated) {
-        await onSubscriptionUpdated();
-        onNotify(result.message);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not verify Cashfree subscription.');
-    } finally {
-      setVerifying(false);
     }
   };
 
@@ -220,12 +246,12 @@ export function CashfreeSubscriptionModal({
     setErrorMsg(null);
     setCancelling(true);
     try {
-      const res = await cancelCashfreeSubscription(existingSub.subscriptionId, user);
+      const res = await cancelRazorpaySubscription(existingSub.subscriptionId, user);
       setExistingSub(res.subscription);
       setConfirmCancel(false);
       setStatusMsg(res.message);
       await onSubscriptionUpdated();
-      onNotify('Cashfree monthly auto-pay cancelled.');
+      onNotify('Razorpay recurring auto-pay cancelled.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to cancel subscription.');
     } finally {
@@ -238,7 +264,7 @@ export function CashfreeSubscriptionModal({
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="cf-sub-modal-title"
+      aria-labelledby="rzp-sub-modal-title"
       onClick={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget) {
@@ -253,7 +279,7 @@ export function CashfreeSubscriptionModal({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close Cashfree subscription checkout"
+          aria-label="Close Razorpay subscription checkout"
           className="absolute right-4 top-4 grid size-8 cursor-pointer place-items-center rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground"
         >
           <X className="size-4" />
@@ -262,14 +288,14 @@ export function CashfreeSubscriptionModal({
         <div className="pr-8">
           <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
             <ShieldCheck className="size-3.5" aria-hidden="true" />
-            Cashfree Payments · Recurring Auto-Pay
-            {config?.mode === 'sandbox' && (
+            Razorpay · Recurring Auto-Pay
+            {config?.mode === 'test' && (
               <span className="ml-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] uppercase text-amber-700 dark:text-amber-300">
-                Sandbox
+                Test Mode
               </span>
             )}
           </div>
-          <h2 id="cf-sub-modal-title" className="mt-2 text-lg font-extrabold text-foreground">
+          <h2 id="rzp-sub-modal-title" className="mt-2 text-lg font-extrabold text-foreground">
             Business Plan Subscription
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -281,7 +307,7 @@ export function CashfreeSubscriptionModal({
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-12 text-xs font-semibold text-muted-foreground">
             <Loader2 className="size-4 animate-spin text-brand" />
-            Loading Cashfree billing details…
+            Loading Razorpay billing details…
           </div>
         ) : (
           <div className="mt-4 space-y-4">
@@ -293,7 +319,7 @@ export function CashfreeSubscriptionModal({
                     <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                     <div className="text-xs">
                       <p className="font-extrabold text-emerald-800 dark:text-emerald-200">
-                        Active Cashfree Subscription ({existingSub.status})
+                        Active Razorpay Subscription ({existingSub.status.toUpperCase()})
                       </p>
                       <p className="mt-0.5 text-emerald-900/80 dark:text-emerald-200/80">
                         {existingSub.billingCycle === 'annual'
@@ -303,9 +329,9 @@ export function CashfreeSubscriptionModal({
                       <p className="mt-1 font-mono text-[11px] text-muted-foreground">
                         ID: {existingSub.subscriptionId}
                       </p>
-                      {existingSub.nextScheduleDate && (
+                      {existingSub.nextChargeAt && (
                         <p className="mt-0.5 text-[11px] text-muted-foreground">
-                          Next billing: {new Date(existingSub.nextScheduleDate).toLocaleDateString('en-IN')}
+                          Next billing: {new Date(existingSub.nextChargeAt).toLocaleDateString('en-IN')}
                         </p>
                       )}
                     </div>
@@ -354,21 +380,20 @@ export function CashfreeSubscriptionModal({
               </div>
             )}
 
-            {/* Setup Notice when Cashfree env vars are not yet added */}
+            {/* Setup Notice when Razorpay env vars are not yet added */}
             {config && !config.configured && (
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <div className="space-y-2">
                     <p className="font-extrabold text-foreground">
-                      Cashfree API Keys Not Configured Yet
+                      Razorpay API Keys Not Configured Yet
                     </p>
                     <p className="text-muted-foreground">
-                      Add <code className="rounded bg-background px-1 py-0.5 font-mono">CASHFREE_APP_ID</code>,{' '}
-                      <code className="rounded bg-background px-1 py-0.5 font-mono">CASHFREE_SECRET_KEY</code>,{' '}
-                      <code className="rounded bg-background px-1 py-0.5 font-mono">CASHFREE_WEBHOOK_SECRET</code>, and{' '}
-                      <code className="rounded bg-background px-1 py-0.5 font-mono">CASHFREE_ENV</code> in{' '}
-                      <strong>Settings → Secrets</strong> to activate live or sandbox Cashfree Auto-Pay checkout.
+                      Add <code className="rounded bg-background px-1 py-0.5 font-mono">RAZORPAY_KEY_ID</code>,{' '}
+                      <code className="rounded bg-background px-1 py-0.5 font-mono">RAZORPAY_KEY_SECRET</code>, and{' '}
+                      <code className="rounded bg-background px-1 py-0.5 font-mono">RAZORPAY_WEBHOOK_SECRET</code> in{' '}
+                      <strong>Vercel / Server Environment Variables</strong> to activate live Razorpay Subscriptions &amp; Payment Gateway.
                     </p>
                     <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
                       <span className="truncate font-mono text-[11px] text-foreground">
@@ -388,7 +413,7 @@ export function CashfreeSubscriptionModal({
               </div>
             )}
 
-            {/* Checkout Form (shown when not already active) */}
+            {/* Checkout Form */}
             {!isAlreadyActive && (
               <>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -407,7 +432,7 @@ export function CashfreeSubscriptionModal({
                       <span className="text-xs font-semibold text-muted-foreground">/mo</span>
                     </p>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      UPI AutoPay · Card · eNACH
+                      UPI AutoPay · Cards · eMandate
                     </p>
                   </button>
 
@@ -438,7 +463,7 @@ export function CashfreeSubscriptionModal({
 
                 <div className="space-y-2.5 rounded-xl border border-border bg-background p-3.5">
                   <p className="text-xs font-extrabold text-foreground">
-                    Billing Contact (for Cashfree Mandate &amp; Receipts)
+                    Billing Contact (for Razorpay Mandate &amp; Receipts)
                   </p>
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     <label className="block text-xs">
@@ -505,7 +530,7 @@ export function CashfreeSubscriptionModal({
             {pendingSubId && !isAlreadyActive && (
               <div className="rounded-xl border border-brand-border bg-brand-soft/30 p-3 text-xs">
                 <p className="font-bold text-foreground">
-                  Already approved the Cashfree Auto-Pay mandate?
+                  Already approved the Razorpay Auto-Pay mandate?
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <button
@@ -515,16 +540,16 @@ export function CashfreeSubscriptionModal({
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
                     <RefreshCw className={`size-3.5 ${verifying ? 'animate-spin' : ''}`} />
-                    {verifying ? 'Verifying with Cashfree…' : 'Verify & Activate Business Plan'}
+                    {verifying ? 'Verifying with Razorpay…' : 'Verify & Activate Business Plan'}
                   </button>
-                  {pendingAuthLink && /^https:\/\//i.test(pendingAuthLink) && (
+                  {pendingShortUrl && /^https:\/\//i.test(pendingShortUrl) && (
                     <a
-                      href={pendingAuthLink}
+                      href={pendingShortUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:border-brand"
                     >
-                      Open Cashfree Link
+                      Open Razorpay Link
                       <ExternalLink className="size-3" />
                     </a>
                   )}
@@ -551,12 +576,12 @@ export function CashfreeSubscriptionModal({
                   {submitting ? (
                     <>
                       <Loader2 className="size-3.5 animate-spin" />
-                      Creating Subscription…
+                      Opening Razorpay…
                     </>
                   ) : (
                     <>
                       <CreditCard className="size-3.5" />
-                      Pay {formatInr(selectedAmount)} &amp; Enable Cashfree Auto-Pay
+                      Pay {formatInr(selectedAmount)} via Razorpay
                     </>
                   )}
                 </button>

@@ -83,7 +83,7 @@ export const BOX_AND_BITE_CONFIG: BoxAndBiteConfig = {
   samplePriceNotice:
     'All listed INR rates are illustrative sample/demo prices. Final corporate quotations are confirmed based on volume, branding finish, and delivery schedule.',
   paymentGatewayNotice:
-    'Pay securely online via Cashfree (GPay, PhonePe, UPI QR, Cards & NetBanking) or submit a free sample reservation request for manual corporate confirmation.',
+    'Pay securely online via Razorpay (GPay, PhonePe, UPI QR, Cards & NetBanking) or submit a free sample reservation request for manual corporate confirmation.',
   colors: {
     chocolate: '#38231E',
     chocolateDeep: '#2A1915',
