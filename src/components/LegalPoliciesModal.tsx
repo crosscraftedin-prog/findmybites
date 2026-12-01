@@ -16,9 +16,12 @@ export const LEGAL_ENTITY_INFO = {
   legalName: 'JOSHUASUSHEEL KUMAR GOWADA',
   brandName: 'FindMyBites (FindMyBites × PimpMyParty · BOX & BITE)',
   email: 'bookingjosh@gmail.com',
+  secondaryEmail: 'govadafc@gmail.com',
   supportEmail: 'hello@findmybites.com',
   phoneDisplay: '+91 90526 81374',
   phoneDigits: '9052681374',
+  secondaryPhoneDisplay: '+91 77998 74374',
+  secondaryPhoneDigits: '7799874374',
   location: 'Hyderabad, Telangana, India',
   website: 'https://www.findmybites.com',
   lastUpdated: 'December 2026',
@@ -170,26 +173,44 @@ export function LegalPoliciesModal({
                   <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                     Phone / WhatsApp Support
                   </p>
-                  <a
-                    href={`tel:+91${LEGAL_ENTITY_INFO.phoneDigits}`}
-                    className="mt-1 flex items-center gap-1.5 font-mono text-sm font-bold text-brand hover:underline"
-                  >
-                    <Phone className="size-4" aria-hidden="true" />
-                    {LEGAL_ENTITY_INFO.phoneDisplay}
-                  </a>
+                  <div className="mt-1 space-y-1">
+                    <a
+                      href={`tel:+91${LEGAL_ENTITY_INFO.phoneDigits}`}
+                      className="flex items-center gap-1.5 font-mono text-sm font-bold text-brand hover:underline"
+                    >
+                      <Phone className="size-4" aria-hidden="true" />
+                      {LEGAL_ENTITY_INFO.phoneDisplay}
+                    </a>
+                    <a
+                      href={`tel:+91${LEGAL_ENTITY_INFO.secondaryPhoneDigits}`}
+                      className="flex items-center gap-1.5 font-mono text-sm font-bold text-brand hover:underline"
+                    >
+                      <Phone className="size-4" aria-hidden="true" />
+                      {LEGAL_ENTITY_INFO.secondaryPhoneDisplay}
+                    </a>
+                  </div>
                 </div>
 
                 <div className="rounded-xl border border-border bg-background p-4">
                   <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                     Official Email Support
                   </p>
-                  <a
-                    href={`mailto:${LEGAL_ENTITY_INFO.email}`}
-                    className="mt-1 flex items-center gap-1.5 text-sm font-bold text-brand hover:underline"
-                  >
-                    <Mail className="size-4" aria-hidden="true" />
-                    {LEGAL_ENTITY_INFO.email}
-                  </a>
+                  <div className="mt-1 space-y-1">
+                    <a
+                      href={`mailto:${LEGAL_ENTITY_INFO.email}`}
+                      className="flex items-center gap-1.5 text-sm font-bold text-brand hover:underline"
+                    >
+                      <Mail className="size-4" aria-hidden="true" />
+                      {LEGAL_ENTITY_INFO.email}
+                    </a>
+                    <a
+                      href={`mailto:${LEGAL_ENTITY_INFO.secondaryEmail}`}
+                      className="flex items-center gap-1.5 text-sm font-bold text-brand hover:underline"
+                    >
+                      <Mail className="size-4" aria-hidden="true" />
+                      {LEGAL_ENTITY_INFO.secondaryEmail}
+                    </a>
+                  </div>
                   <p className="mt-1 text-xs text-muted-foreground">
                     General inquiries: {LEGAL_ENTITY_INFO.supportEmail}
                   </p>
@@ -243,9 +264,20 @@ export function LegalPoliciesModal({
                 <a href={`mailto:${LEGAL_ENTITY_INFO.email}`} className="text-brand underline">
                   {LEGAL_ENTITY_INFO.email}
                 </a>{' '}
+                /{' '}
+                <a href={`mailto:${LEGAL_ENTITY_INFO.secondaryEmail}`} className="text-brand underline">
+                  {LEGAL_ENTITY_INFO.secondaryEmail}
+                </a>{' '}
                 or{' '}
                 <a href={`tel:+91${LEGAL_ENTITY_INFO.phoneDigits}`} className="text-brand underline">
                   {LEGAL_ENTITY_INFO.phoneDisplay}
+                </a>{' '}
+                /{' '}
+                <a
+                  href={`tel:+91${LEGAL_ENTITY_INFO.secondaryPhoneDigits}`}
+                  className="text-brand underline"
+                >
+                  {LEGAL_ENTITY_INFO.secondaryPhoneDisplay}
                 </a>
                 .
               </p>
@@ -377,7 +409,9 @@ export function LegalPoliciesModal({
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-background px-5 py-3 text-xs text-muted-foreground">
           <span>
-            {LEGAL_ENTITY_INFO.legalName} · {LEGAL_ENTITY_INFO.email} · {LEGAL_ENTITY_INFO.phoneDisplay}
+            {LEGAL_ENTITY_INFO.legalName} · {LEGAL_ENTITY_INFO.email} ·{' '}
+            {LEGAL_ENTITY_INFO.secondaryEmail} · {LEGAL_ENTITY_INFO.phoneDisplay} ·{' '}
+            {LEGAL_ENTITY_INFO.secondaryPhoneDisplay}
           </span>
           <button
             type="button"

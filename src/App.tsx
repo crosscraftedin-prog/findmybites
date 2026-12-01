@@ -3812,10 +3812,23 @@ export default function App() {
                     {LEGAL_ENTITY_INFO.email}
                   </a>
                   <a
+                    href={`mailto:${LEGAL_ENTITY_INFO.secondaryEmail}`}
+                    className="inline-flex items-center gap-1 hover:text-brand"
+                  >
+                    <Mail className="size-3.5" aria-hidden="true" />
+                    {LEGAL_ENTITY_INFO.secondaryEmail}
+                  </a>
+                  <a
                     href={`tel:+91${LEGAL_ENTITY_INFO.phoneDigits}`}
                     className="font-mono hover:text-brand"
                   >
                     {LEGAL_ENTITY_INFO.phoneDisplay}
+                  </a>
+                  <a
+                    href={`tel:+91${LEGAL_ENTITY_INFO.secondaryPhoneDigits}`}
+                    className="font-mono hover:text-brand"
+                  >
+                    {LEGAL_ENTITY_INFO.secondaryPhoneDisplay}
                   </a>
                   <span className="inline-flex items-center gap-1">
                     <Mail className="size-3.5" aria-hidden="true" /> {LEGAL_ENTITY_INFO.supportEmail}
