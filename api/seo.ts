@@ -3,6 +3,8 @@
 // while human browsers continue loading the fast interactive React SPA.
 
 const SITE_ORIGIN = 'https://www.findmybites.com';
+const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-cover.png`;
+const DEFAULT_OG_IMAGE_ALT = 'FindMyBites - custom cakes and party vendors in Hyderabad';
 
 const COUNTRY_ISO: Record<string, string> = {
   India: 'IN',
@@ -91,6 +93,7 @@ interface VendorRecord {
   seoKeywords?: string;
   googleMapsUrl?: string;
   instagramUrl?: string;
+  isDemo?: boolean;
   products: Array<{
     id: string;
     name: string;
@@ -99,6 +102,44 @@ interface VendorRecord {
     inStock?: boolean;
     image?: string;
   }>;
+}
+
+const DEMO_VENDOR_SLUGS = new Set([
+  'saffron-crumb-mumbai',
+  'saffron-crumb-atelier-mumbai',
+  'saffron-crumb',
+  'royal-chaat-live-delhi',
+  'chaat-royal-live-delhi',
+  'chaat-royal-live',
+  'botanical-bar-dubai',
+  'marigold-decor-dubai',
+  'velvet-petal-decor-dubai',
+  'velvet-petal-decor',
+  'festive-hamper-bengaluru',
+  'ceylon-feast-colombo',
+  'cinnamon-coast-caterers-colombo',
+  'cinnamon-coast-caterers',
+  'lahore-shahi-caterers',
+  'shahi-tandoor-lahore',
+  'dhaka-velvet-bakes',
+  'himalayan-bloom-kathmandu',
+  'marigold-house-kathmandu',
+  'pulse-nights-mumbai',
+  'karachi-sweet-home-baker',
+  'colombo-moments-photo',
+  'pastel-pop-balloons-bengaluru',
+  'pop-and-twirl-balloons-bengaluru',
+  'pop-twirl-balloons',
+  'qasr-dates-mithai-dubai',
+  'oasis-mocktail-cart-dubai',
+  'oasis-mocktail-cart',
+  'chhatarpur-villa-lawns-delhi',
+  'spin360-booths-mumbai',
+]);
+
+function isDemoVendorKey(raw: string): boolean {
+  const clean = raw.trim().toLowerCase().replace(/^\/+|\/+$/g, '');
+  return Boolean(clean && DEMO_VENDOR_SLUGS.has(clean));
 }
 
 const PARTY_CATEGORY_SLUGS = new Set([
@@ -230,6 +271,11 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       typeof row.instagram_url === 'string' && row.instagram_url.trim()
         ? row.instagram_url.trim()
         : undefined,
+    isDemo:
+      row.is_demo === true ||
+      row.isDemo === true ||
+      isDemoVendorKey(slug) ||
+      (typeof row.bio_handle === 'string' && isDemoVendorKey(row.bio_handle)),
     products,
   };
 }
@@ -276,9 +322,10 @@ async function queryActiveVendors(
 }
 
 function safePublicImage(img?: string): string {
-  if (!img || img.startsWith('data:')) return `${SITE_ORIGIN}/og-cover.png`;
-  if (img.startsWith('https://') || img.startsWith('http://')) return img;
-  return `${SITE_ORIGIN}${img.startsWith('/') ? img : `/${img}`}`;
+  const trimmed = img?.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return DEFAULT_OG_IMAGE;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
+  return `${SITE_ORIGIN}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
 }
 
 function buildServesCuisine(vendor: VendorRecord): string[] {
@@ -307,22 +354,32 @@ function renderHtml(params: {
   keywords: string;
   canonical: string;
   ogImage: string;
+  ogImageAlt?: string;
   breadcrumbsHtml: string;
   h1: string;
   introParagraph: string;
   bodyHtml: string;
   jsonLdList: unknown[];
   isParty?: boolean;
+  noIndex?: boolean;
 }): string {
   const jsonLdTags = params.jsonLdList
     .map((schema) => `<script type="application/ld+json">${safeJsonLd(schema)}</script>`)
     .join('\n  ');
   const isParty = Boolean(params.isParty);
+  const robotsContent = params.noIndex
+    ? 'noindex, nofollow'
+    : 'index, follow, max-image-preview:large';
   const siteName = isParty ? 'PimpMyParty by FindMyBites' : 'FindMyBites';
   const brandColor = isParty ? '#db2777' : '#d95b16';
   const headerText = isParty
     ? 'PimpMyParty by FindMyBites — 0% Commission Event Planners, Decor & Party Vendors in India'
     : 'FindMyBites × PimpMyParty — 0% Commission Home Bakers, Caterers & Event Vendors in India';
+  const resolvedOgImage = params.ogImage || DEFAULT_OG_IMAGE;
+  const resolvedOgImageAlt =
+    params.ogImageAlt && resolvedOgImage !== DEFAULT_OG_IMAGE
+      ? params.ogImageAlt
+      : DEFAULT_OG_IMAGE_ALT;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -332,18 +389,22 @@ function renderHtml(params: {
   <title>${escapeHtml(params.title)}</title>
   <meta name="description" content="${escapeHtml(params.description)}" />
   <meta name="keywords" content="${escapeHtml(params.keywords)}" />
-  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="robots" content="${robotsContent}" />
   <link rel="canonical" href="${escapeHtml(params.canonical)}" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="${escapeHtml(siteName)}" />
   <meta property="og:title" content="${escapeHtml(params.title)}" />
   <meta property="og:description" content="${escapeHtml(params.description)}" />
   <meta property="og:url" content="${escapeHtml(params.canonical)}" />
-  <meta property="og:image" content="${escapeHtml(params.ogImage)}" />
+  <meta property="og:image" content="${escapeHtml(resolvedOgImage)}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="${escapeHtml(resolvedOgImageAlt)}" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="${escapeHtml(params.title)}" />
   <meta name="twitter:description" content="${escapeHtml(params.description)}" />
-  <meta name="twitter:image" content="${escapeHtml(params.ogImage)}" />
+  <meta name="twitter:image" content="${escapeHtml(resolvedOgImage)}" />
+  <meta name="twitter:image:alt" content="${escapeHtml(resolvedOgImageAlt)}" />
   ${jsonLdTags}
 </head>
 <body style="font-family:system-ui,-apple-system,sans-serif;max-width:960px;margin:0 auto;padding:24px;color:#111;line-height:1.6;">
@@ -427,6 +488,29 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const rawKey = isAtHandle ? segments[0].slice(1) : segments[1];
     const key = rawKey.replace(/[^a-z0-9-]/g, '');
     const isBioMode = isAtHandle || segments[0] === 'fmb';
+
+    // Immediately return noindex for any hardcoded demo vendor slug/handle
+    if (isDemoVendorKey(key)) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      const demoHtml = renderHtml({
+        title: 'Storefront Unavailable | FindMyBites',
+        description:
+          'This sample storefront preview is not publicly indexed. Browse verified local home bakers, caterers, and event vendors on FindMyBites.',
+        keywords: 'FindMyBites, home bakers, local caterers',
+        canonical: `${SITE_ORIGIN}/`,
+        ogImage: DEFAULT_OG_IMAGE,
+        breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a></nav>`,
+        h1: 'Sample Storefront Preview',
+        introParagraph:
+          'This page is an internal demo preview and is not listed for public customers. Explore verified local home bakers, caterers, and party vendors on FindMyBites.',
+        bodyHtml: `<p><a href="${SITE_ORIGIN}/">Browse verified local vendors on FindMyBites</a></p>`,
+        jsonLdList: [],
+        noIndex: true,
+      });
+      res.status(200).send(demoHtml);
+      return;
+    }
+
     const fieldPath = isBioMode ? 'bioHandle' : 'slug';
     let matches = await queryActiveVendors({ fieldPath, value: key }, 2);
     if (matches.length === 0 && isBioMode) {
@@ -449,6 +533,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
     const vendor = matches[0];
     if (vendor) {
+      if (vendor.isDemo) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      }
       const rawItemParam = req.query?.item;
       const itemId = (Array.isArray(rawItemParam) ? rawItemParam[0] : rawItemParam || '').trim();
       const matchedProduct = itemId ? vendor.products.find((p) => p.id === itemId) : undefined;
@@ -592,6 +679,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         keywords,
         canonical,
         ogImage,
+        ogImageAlt: `${vendor.name} – ${vendor.category} in ${vendor.area}, ${vendor.city}`,
         breadcrumbsHtml,
         h1: matchedProduct
           ? `${matchedProduct.name} by ${vendor.name} (${vendor.area}, ${vendor.city})`
@@ -603,7 +691,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
             : 'Order directly on WhatsApp with 0% commission'
         }</a></p>`,
         isParty,
-        jsonLdList: [
+        noIndex: Boolean(vendor.isDemo),
+        jsonLdList: vendor.isDemo
+          ? []
+          : [
           businessJsonLd,
           {
             '@context': 'https://schema.org',
@@ -696,7 +787,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     /^(cakes-near-me|birthday-cakes|custom-birthday-cakes|eggless-cakes|bento-cakes|brownies|brownies-near-me|custom-cakes|wedding-cakes|home-bakers|cupcakes-and-desserts)$/.test(
       catSlug
     );
-  const activeVendors = await queryActiveVendors(undefined, 100);
+  const activeVendors = (await queryActiveVendors(undefined, 100)).filter((v) => !v.isDemo);
   const cityMatching = activeVendors.filter((v) => {
     const cityOk =
       !cityLabel ||
@@ -896,7 +987,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     description,
     keywords,
     canonical,
-    ogImage: `${SITE_ORIGIN}/og-cover.png`,
+    ogImage: DEFAULT_OG_IMAGE,
     breadcrumbsHtml,
     h1,
     introParagraph,

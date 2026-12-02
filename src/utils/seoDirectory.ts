@@ -58,7 +58,7 @@ export function humanizeSeoSegment(slug: string): string {
     .split('-')
     .filter(Boolean)
     .map((w) => {
-      if (w === 'ncr' || w === 'hsr' || w === 'jp' || w === 'btm' || w === 'dlf') {
+      if (w === 'ncr' || w === 'hsr' || w === 'jp' || w === 'btm' || w === 'dlf' || w === 'kphb') {
         return w.toUpperCase();
       }
       return w.charAt(0).toUpperCase() + w.slice(1);
@@ -83,14 +83,15 @@ const RESERVED_TOP_LEVEL_SLUGS = new Set([
 // Curated popular hyper-local Indian neighborhoods for internal linking & programmatic sitemap
 export const POPULAR_LOCALITIES_BY_CITY: Record<string, string[]> = {
   hyderabad: [
-    'Jubilee Hills',
-    'Banjara Hills',
-    'Gachibowli',
-    'Madhapur',
-    'Kondapur',
-    'Hitech City',
     'Kukatpally',
-    'Begumpet',
+    'KPHB',
+    'Madhapur',
+    'Gachibowli',
+    'Kondapur',
+    'Banjara Hills',
+    'Jubilee Hills',
+    'Miyapur',
+    'Secunderabad',
   ],
   secunderabad: [
     'Bolarum',

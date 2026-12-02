@@ -40,6 +40,7 @@ interface VendorCardProps {
   onSelect: (vendor: Vendor) => void;
   onShare?: (vendor: Vendor) => void;
   onEdit?: (vendor: Vendor) => void;
+  onTrackWhatsAppClick?: (vendorId: string) => void;
 }
 
 export function VendorCard({
@@ -54,6 +55,7 @@ export function VendorCard({
   onSelect,
   onShare,
   onEdit,
+  onTrackWhatsAppClick,
 }: VendorCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const isPaid = vendor.planTier === 'business' || vendor.planTier === 'pro';
@@ -362,7 +364,10 @@ export function VendorCard({
               href={buildWhatsAppUrl(vendor, cardWaText)}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTrackWhatsAppClick?.(vendor.id);
+              }}
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
             >
               <MessageCircle className="size-3.5" aria-hidden="true" />

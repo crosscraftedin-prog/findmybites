@@ -162,7 +162,12 @@ export function useSeoMeta({
       description = seoDirectoryRoute.description;
       keywords = seoDirectoryRoute.keywords;
       canonical = `${origin}${seoDirectoryRoute.canonicalPath}`;
-    } else if (selectedCategory !== 'All' || selectedState !== 'All' || ecosystem === 'PIMPMYPARTY') {
+    } else if (
+      selectedCategory !== 'All' ||
+      (selectedState !== 'All' && selectedState !== 'Telangana') ||
+      (selectedCountry !== 'All' && selectedCountry !== 'India') ||
+      ecosystem === 'PIMPMYPARTY'
+    ) {
       const isPartyMode = ecosystem === 'PIMPMYPARTY';
       const subject =
         selectedCategory !== 'All'
@@ -186,24 +191,43 @@ export function useSeoMeta({
       canonical = `${origin}/`;
     }
 
+    const DEFAULT_OG_IMAGE = 'https://www.findmybites.com/og-cover.png';
+    const DEFAULT_OG_IMAGE_ALT = 'FindMyBites - custom cakes and party vendors in Hyderabad';
+
     const resolvePublicImage = (img?: string) => {
-      if (!img || img.startsWith('data:')) return `${origin}/og-cover.png`;
-      if (img.startsWith('http://') || img.startsWith('https://')) return img;
-      return `${origin}${img.startsWith('/') ? img : `/${img}`}`;
+      const trimmed = img?.trim();
+      if (!trimmed || trimmed.startsWith('data:')) return DEFAULT_OG_IMAGE;
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+      return `${origin}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
     };
 
-    const ogImage = activeVendor ? resolvePublicImage(activeVendor.image) : `${origin}/og-cover.png`;
+    const ogImage = activeVendor ? resolvePublicImage(activeVendor.image) : DEFAULT_OG_IMAGE;
+    const ogImageAlt =
+      activeVendor && ogImage !== DEFAULT_OG_IMAGE
+        ? `${activeVendor.name} – ${activeVendor.category} in ${activeVendor.area}, ${activeVendor.city}`
+        : DEFAULT_OG_IMAGE_ALT;
 
     document.title = title;
+    upsertMeta(
+      'name',
+      'robots',
+      activeVendor?.isDemo
+        ? 'noindex, nofollow'
+        : 'index, follow, max-image-preview:large, max-snippet:-1'
+    );
     upsertMeta('name', 'description', description);
     upsertMeta('name', 'keywords', keywords);
     upsertMeta('property', 'og:title', title);
     upsertMeta('property', 'og:description', description);
     upsertMeta('property', 'og:url', canonical);
     upsertMeta('property', 'og:image', ogImage);
+    upsertMeta('property', 'og:image:width', '1200');
+    upsertMeta('property', 'og:image:height', '630');
+    upsertMeta('property', 'og:image:alt', ogImageAlt);
     upsertMeta('name', 'twitter:title', title);
     upsertMeta('name', 'twitter:description', description);
     upsertMeta('name', 'twitter:image', ogImage);
+    upsertMeta('name', 'twitter:image:alt', ogImageAlt);
     upsertCanonical(canonical);
 
     // 1. Vendor Bakery / LocalBusiness + Product Offers (INR) + BreadcrumbList JSON-LD

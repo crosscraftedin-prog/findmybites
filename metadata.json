@@ -1,6 +1,6 @@
 {
   "name": "FindMyBites × PimpMyParty",
-  "description": "Find bakers, live counters, catering, mocktail bars, snack boxes, gifting & wedding decor near you in India, Dubai, Sri Lanka, Pakistan, Bangladesh & Nepal.",
+  "description": "Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.",
   "requestFramePermissions": ["geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

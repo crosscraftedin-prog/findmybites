@@ -6,7 +6,30 @@ import {
   LaunchCountry,
   STATES_BY_COUNTRY,
 } from '../data/vendors';
-import { requestBrowserGpsLocation, resolveRegionFromCoords } from '../utils/geolocation';
+import {
+  DEFAULT_LAUNCH_LOCATION,
+  requestBrowserGpsLocation,
+  resolveRegionFromCoords,
+} from '../utils/geolocation';
+
+function getDefaultRegionForCountry(country: Exclude<LaunchCountry, 'All'>): {
+  state: string;
+  city: string;
+} {
+  const list = STATES_BY_COUNTRY[country];
+  if (country === 'India') {
+    const telangana = list.find((s) => s.name === DEFAULT_LAUNCH_LOCATION.state);
+    if (telangana) {
+      return {
+        state: telangana.name,
+        city: telangana.cities.includes(DEFAULT_LAUNCH_LOCATION.city)
+          ? DEFAULT_LAUNCH_LOCATION.city
+          : telangana.cities[0],
+      };
+    }
+  }
+  return { state: list[0].name, city: list[0].cities[0] };
+}
 
 export interface SelectedLocation {
   country: Exclude<LaunchCountry, 'All'>;
@@ -32,8 +55,9 @@ export function LocationPickerModal({
 }: LocationPickerModalProps) {
   const [country, setCountry] = useState<Exclude<LaunchCountry, 'All'>>(defaultCountry);
   const statesForCountry = STATES_BY_COUNTRY[country];
-  const [selectedStateName, setSelectedStateName] = useState<string>(statesForCountry[0].name);
-  const [selectedCity, setSelectedCity] = useState<string>(statesForCountry[0].cities[0]);
+  const initialRegion = getDefaultRegionForCountry(defaultCountry);
+  const [selectedStateName, setSelectedStateName] = useState<string>(initialRegion.state);
+  const [selectedCity, setSelectedCity] = useState<string>(initialRegion.city);
   const [customArea, setCustomArea] = useState('');
   const [locatingGps, setLocatingGps] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -41,9 +65,9 @@ export function LocationPickerModal({
   useEffect(() => {
     if (!isOpen) return;
     setCountry(defaultCountry);
-    const initialStates = STATES_BY_COUNTRY[defaultCountry];
-    setSelectedStateName(initialStates[0].name);
-    setSelectedCity(initialStates[0].cities[0]);
+    const nextRegion = getDefaultRegionForCountry(defaultCountry);
+    setSelectedStateName(nextRegion.state);
+    setSelectedCity(nextRegion.city);
     setCustomArea('');
     setGpsError(null);
   }, [isOpen, defaultCountry]);
@@ -64,9 +88,9 @@ export function LocationPickerModal({
 
   const handleCountryChange = (nextCountry: Exclude<LaunchCountry, 'All'>) => {
     setCountry(nextCountry);
-    const list = STATES_BY_COUNTRY[nextCountry];
-    setSelectedStateName(list[0].name);
-    setSelectedCity(list[0].cities[0]);
+    const nextRegion = getDefaultRegionForCountry(nextCountry);
+    setSelectedStateName(nextRegion.state);
+    setSelectedCity(nextRegion.city);
     setCustomArea('');
   };
 

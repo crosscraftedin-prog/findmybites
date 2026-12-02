@@ -69,9 +69,15 @@ export function CityCategorySeoBanner({
 
   const relatedCities = SEO_CITIES.filter(
     (c) => PRIORITY_SEO_CITY_SLUGS.includes(c.slug) && c.slug !== activeCity?.slug
-  ).slice(0, 10);
+  )
+    .sort(
+      (a, b) => PRIORITY_SEO_CITY_SLUGS.indexOf(a.slug) - PRIORITY_SEO_CITY_SLUGS.indexOf(b.slug)
+    )
+    .slice(0, 10);
 
-  const cityLocalities = activeCity ? POPULAR_LOCALITIES_BY_CITY[activeCity.slug] || [] : [];
+  const localitiesCitySlug = activeCity ? activeCity.slug : 'hyderabad';
+  const localitiesCityLabel = activeCity ? activeCity.city : 'Hyderabad';
+  const cityLocalities = POPULAR_LOCALITIES_BY_CITY[localitiesCitySlug] || [];
 
   // Compute live starting price range in INR (or active currency) from matched vendors
   const liveMinPriceUsd =
@@ -210,18 +216,18 @@ export function CityCategorySeoBanner({
           </div>
         </div>
 
-        {/* Hyper-Local Neighbourhood Links for Active City (Pattern 2: /[city]/[locality]/[category]) */}
-        {activeCity && cityLocalities.length > 0 && (
+        {/* Hyper-Local Neighbourhood Links (Hyderabad areas first by default) */}
+        {cityLocalities.length > 0 && (
           <div className="mt-5 rounded-2xl border border-border bg-card p-4">
             <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
               <MapPin className="size-3.5 text-brand" aria-hidden="true" />
-              Popular Localities in {activeCity.city}
+              Popular Localities in {localitiesCityLabel}
             </p>
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {cityLocalities.map((loc) => {
                 const locSlug = slugifySeoSegment(loc);
                 const catSlug = activeCategory?.slug || 'home-bakers';
-                const path = `/${activeCity.slug}/${locSlug}/${catSlug}`;
+                const path = `/${localitiesCitySlug}/${locSlug}/${catSlug}`;
                 const isCurrent = activeLocalitySlug === locSlug;
                 return (
                   <a

@@ -116,7 +116,7 @@ export function SnowfallOverlay({ enabled, onToggle }: SnowfallOverlayProps) {
         onClick={onToggle}
         aria-label={enabled ? 'Turn off festive snow animation' : 'Turn on festive snow animation'}
         title={enabled ? 'Snow: ON (click to disable)' : 'Snow: OFF (click to enable)'}
-        className={`fixed bottom-20 left-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-bold shadow-md backdrop-blur-md transition-all sm:px-3 lg:bottom-6 lg:left-6 ${
+        className={`fixed bottom-[116px] left-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-bold shadow-md backdrop-blur-md transition-all sm:px-3 lg:bottom-6 lg:left-6 ${
           enabled
             ? 'border-sky-300/60 bg-slate-900/80 text-sky-100 hover:bg-slate-900'
             : 'border-border bg-card/90 text-muted-foreground hover:border-brand hover:text-foreground'

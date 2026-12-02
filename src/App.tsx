@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Crown,
+  Gift,
   Globe2,
   Heart,
   Home,
@@ -25,6 +26,7 @@ import {
   Quote,
   RefreshCw,
   Search,
+  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Snowflake,
@@ -187,8 +189,17 @@ import {
   resolveLegalTabFromPath,
   type LegalPolicyTab,
 } from './components/LegalPoliciesModal';
-import { CustomMenuDish, mergeChristmasDishes } from './data/christmasMenu';
-import { requestBrowserGpsLocation, resolveRegionFromCoords } from './utils/geolocation';
+import {
+  CHRISTMAS_BOOKING_WHATSAPP,
+  CustomMenuDish,
+  mergeChristmasDishes,
+} from './data/christmasMenu';
+import {
+  DEFAULT_LAUNCH_LOCATION,
+  isLocationInHyderabad,
+  requestBrowserGpsLocation,
+  resolveRegionFromCoords,
+} from './utils/geolocation';
 import {
   POPULAR_LOCALITIES_BY_CITY,
   ResolvedSeoDirectoryRoute,
@@ -217,6 +228,30 @@ const POPULAR_LOCAL_SEARCHES: Array<{
   state: string;
   cityHint: string;
 }> = [
+  {
+    label: 'Home Bakers & Custom Cakes in Hyderabad',
+    category: 'Bakers & Cakes',
+    ecosystem: 'FINDMYBITES',
+    country: 'India',
+    state: 'Telangana',
+    cityHint: 'Hyderabad',
+  },
+  {
+    label: 'Party Catering & Live Counters in Hyderabad',
+    category: 'Catering Services',
+    ecosystem: 'FINDMYBITES',
+    country: 'India',
+    state: 'Telangana',
+    cityHint: 'Hyderabad',
+  },
+  {
+    label: 'Birthday & Wedding Decor in Hyderabad',
+    category: 'Wedding & Party Decor',
+    ecosystem: 'PIMPMYPARTY',
+    country: 'India',
+    state: 'Telangana',
+    cityHint: 'Hyderabad',
+  },
   {
     label: 'Bakers & Wedding Cakes in Mumbai',
     category: 'Bakers & Cakes',
@@ -348,9 +383,9 @@ const SEO_FAQS = [
       'Start free forever on our Free Plan (₹0) with your one-page storefront, bio-link, QR poster, and direct WhatsApp chat. Upgrade anytime to the Business Plan at ₹499/month (monthly auto-pay) or ₹4,990/year (pay for 10 months, get 2 months free) for Direct Online Ordering, UPI checkout, Live Order Board, Promo Codes, and top search ranking — always with 0% commission.',
   },
   {
-    question: 'Which countries does FindMyBites × PimpMyParty serve?',
+    question: 'Which cities does FindMyBites × PimpMyParty serve?',
     answer:
-      'Phase 1 covers India, Dubai / UAE, Sri Lanka, Pakistan, Bangladesh, and Nepal across all major states, emirates, provinces, and cities, with global expansion planned next.',
+      'We are launching first in Hyderabad & Secunderabad (Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur & nearby areas), with other Indian and international cities also available via the city picker.',
   },
   {
     question: 'How does Plan your Event work?',
@@ -368,9 +403,9 @@ const STORAGE_CUSTOM_VENDORS = 'fmb_custom_vendors_v2';
 const STORAGE_ANALYTICS = 'fmb_vendor_analytics_v1';
 
 const TRUST_ITEMS = [
-  { icon: Navigation, label: 'Instant Near Me', desc: 'Local vendors by area' },
+  { icon: Navigation, label: 'Hyderabad First', desc: 'Kukatpally to Jubilee Hills' },
   { icon: MessageCircle, label: 'Direct WhatsApp', desc: 'Chat with zero middlemen' },
-  { icon: Globe2, label: '6 Launch Countries', desc: 'India, UAE, SL, PK, BD, NP' },
+  { icon: Globe2, label: '0% Commission', desc: 'Pay bakers & vendors direct' },
   { icon: Crown, label: 'Paid On Top SaaS', desc: 'Monthly auto-pay priority' },
   { icon: Sparkles, label: 'AI Event Planner', desc: 'Chatbot builds your plan' },
   { icon: BadgeCheck, label: 'Vendor Mini-Sites', desc: 'Full catalog on 1 page' },
@@ -399,8 +434,8 @@ const VENDOR_BENEFITS = [
   },
   {
     icon: TrendingUp,
-    title: '6-country regional reach',
-    desc: 'Launching across India, Dubai/UAE, Sri Lanka, Pakistan, Bangladesh & Nepal — expanding globally next.',
+    title: 'Hyper-local Hyderabad reach',
+    desc: 'Reach celebration shoppers across Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur & Secunderabad.',
   },
   {
     icon: BarChart3,
@@ -435,12 +470,12 @@ const HOW_IT_WORKS_STEPS = [
 
 const HERO_META = {
   FINDMYBITES: {
-    eyebrow: 'FindMyBites India · 0% Commission Direct WhatsApp Ordering',
-    headlineLead: 'Order custom cakes from',
-    headlineAccent: 'local home bakers across India',
+    eyebrow: 'Christmas & New Year 2026 · Hyderabad · 0% Commission WhatsApp Ordering',
+    headlineLead: 'Christmas cakes, mystery boxes',
+    headlineAccent: '& party catering in Hyderabad',
     subtitle:
-      'Discover top-rated home bakers, 100% eggless birthday cakes, bento cakes, fudgy brownies, party caterers, live counters & mocktail bars near you in Hyderabad, Bengaluru, Mumbai & across India — order directly on WhatsApp with 0% commission.',
-    searchPlaceholder: 'Search eggless cakes, bento cakes, brownies, home bakers, caterers…',
+      'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.',
+    searchPlaceholder: 'Search custom cakes, Christmas boxes, brownies, catering in Hyderabad…',
     image: HERO_FOOD_IMAGE,
     overlay: 'from-amber-950/85 via-orange-950/70 to-rose-950/45',
     chips: [
@@ -454,12 +489,12 @@ const HERO_META = {
     ],
   },
   PIMPMYPARTY: {
-    eyebrow: 'PimpMyParty · 12 Decor, Balloon, Venue, DJ, Photo Booth & Celebration Categories',
-    headlineLead: 'Every wedding decor, DJ &',
-    headlineAccent: 'party professional near you',
+    eyebrow: 'PimpMyParty Hyderabad · Decor, Balloon, Venue, DJ, Photo Booth & Celebration Vendors',
+    headlineLead: 'Every party decor, DJ &',
+    headlineAccent: 'event vendor in Hyderabad',
     subtitle:
-      'Press Near Me for wedding decor, balloon birthday themes, farmhouses, DJs, photographers, 360 photo booths, mehendi artists & event planners across India, Dubai, Sri Lanka, Pakistan, Bangladesh & Nepal — chat straight on WhatsApp.',
-    searchPlaceholder: 'Search wedding decor, balloon themes, DJs, venues, 360 booths…',
+      'Find trusted wedding decor, balloon birthday themes, farmhouses, DJs, photographers, 360 photo booths, mehendi artists & event planners in Hyderabad and nearby cities — chat straight on WhatsApp with 0% commission.',
+    searchPlaceholder: 'Search party decor, balloon themes, DJs, venues in Hyderabad…',
     image: HERO_PARTY_IMAGE,
     overlay: 'from-fuchsia-950/85 via-purple-950/70 to-pink-950/45',
     chips: [
@@ -474,7 +509,7 @@ const HERO_META = {
 } as const;
 
 const COUNTRY_COVERAGE_STATS = [
-  { country: 'India' as const, cities: 'Mumbai · Delhi NCR · Bengaluru · Hyderabad · Jaipur', count: 680 },
+  { country: 'India' as const, cities: 'Hyderabad · Secunderabad · Bengaluru · Mumbai · Delhi NCR', count: 680 },
   { country: 'Dubai / UAE' as const, cities: 'Dubai · Abu Dhabi · Sharjah', count: 310 },
   { country: 'Pakistan' as const, cities: 'Lahore · Karachi · Islamabad', count: 245 },
   { country: 'Sri Lanka' as const, cities: 'Colombo · Kandy · Galle', count: 160 },
@@ -499,9 +534,9 @@ export default function App() {
   const [savedIds, setSavedIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_SAVED);
-      return raw ? (JSON.parse(raw) as string[]) : ['saffron-crumb-mumbai'];
+      return raw ? (JSON.parse(raw) as string[]) : [];
     } catch {
-      return ['saffron-crumb-mumbai'];
+      return [];
     }
   });
 
@@ -523,38 +558,16 @@ export default function App() {
   });
   const [locationQuery, setLocationQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [selectedCountry, setSelectedCountry] = useState<LaunchCountry>(() => {
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-      if (tz.includes('Dubai') || tz.includes('Muscat') || tz.includes('Abu_Dhabi')) return 'Dubai / UAE';
-      if (tz.includes('Colombo')) return 'Sri Lanka';
-      if (tz.includes('Karachi')) return 'Pakistan';
-      if (tz.includes('Dhaka')) return 'Bangladesh';
-      if (tz.includes('Kathmandu') || tz.includes('Katmandu')) return 'Nepal';
-    } catch {
-      // default below
-    }
-    return 'India';
-  });
-  const [selectedState, setSelectedState] = useState<string>('All');
+  const [selectedCountry, setSelectedCountry] = useState<LaunchCountry>(
+    DEFAULT_LAUNCH_LOCATION.country
+  );
+  const [selectedState, setSelectedState] = useState<string>(DEFAULT_LAUNCH_LOCATION.state);
   const [selectedTierFilter, setSelectedTierFilter] = useState<'all' | 'paid' | 'free'>('all');
   const [selectedQuickTag, setSelectedQuickTag] = useState<QuickFilterTag | 'All'>('All');
   const [selectedPrice, setSelectedPrice] = useState<PriceTier | 'All'>('All');
   const [minRating, setMinRating] = useState<number>(0);
   const [sortBy, setSortBy] = useState<SortOption>('featured');
-  const [currency, setCurrency] = useState<CurrencyCode>(() => {
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-      if (tz.includes('Dubai') || tz.includes('Muscat') || tz.includes('Abu_Dhabi')) return 'AED';
-      if (tz.includes('Colombo')) return 'LKR';
-      if (tz.includes('Karachi')) return 'PKR';
-      if (tz.includes('Dhaka')) return 'BDT';
-      if (tz.includes('Kathmandu') || tz.includes('Katmandu')) return 'NPR';
-    } catch {
-      // default below
-    }
-    return 'INR';
-  });
+  const [currency, setCurrency] = useState<CurrencyCode>('INR');
   const [language, setLanguage] = useState('English');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
@@ -567,13 +580,18 @@ export default function App() {
     }
   });
 
-  // Near Me Location State
+  // Near Me Location State — defaults to Hyderabad, Telangana
   const [userCoords, setUserCoords] = useState<{
     lat: number;
     lng: number;
     label: string;
     country?: Exclude<LaunchCountry, 'All'>;
-  } | null>(null);
+  } | null>({
+    lat: DEFAULT_LAUNCH_LOCATION.lat,
+    lng: DEFAULT_LAUNCH_LOCATION.lng,
+    label: DEFAULT_LAUNCH_LOCATION.label,
+    country: DEFAULT_LAUNCH_LOCATION.country,
+  });
   const [nearMeRadiusKm, setNearMeRadiusKm] = useState<RadiusOption>(0);
   const [nearMeAllEcosystems, setNearMeAllEcosystems] = useState(false);
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
@@ -630,6 +648,7 @@ export default function App() {
     DEFAULT_MARKETING_CONFIG
   );
   const [notice, setNotice] = useState<string | null>(null);
+  const [shareFriendToastOpen, setShareFriendToastOpen] = useState(false);
 
   // Firebase Auth & Live Cloud Firestore State
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
@@ -843,6 +862,7 @@ export default function App() {
       };
     });
     void incrementVendorMetricInCloud(vendorId, 'whatsappClicks');
+    setShareFriendToastOpen(true);
   };
 
   const trackShare = (vendorId: string) => {
@@ -863,33 +883,47 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  const allVendors = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: Vendor[] = [];
-    for (const v of [...cloudVendors, ...customVendors, ...INITIAL_VENDORS]) {
-      if (!seen.has(v.id)) {
-        seen.add(v.id);
-        merged.push(v);
-      }
-    }
-    return merged;
-  }, [cloudVendors, customVendors]);
-
-  const resolvedActiveVendor = useMemo(() => {
-    if (!activeVendor) return null;
-    return allVendors.find((v) => v.id === activeVendor.id) ?? activeVendor;
-  }, [activeVendor, allVendors]);
-
-  const resolvedBioVendor = useMemo(() => {
-    if (!bioVendor) return null;
-    return allVendors.find((v) => v.id === bioVendor.id) ?? bioVendor;
-  }, [bioVendor, allVendors]);
+  useEffect(() => {
+    if (!shareFriendToastOpen) return;
+    const t = window.setTimeout(() => setShareFriendToastOpen(false), 10000);
+    return () => window.clearTimeout(t);
+  }, [shareFriendToastOpen]);
 
   const isAdminUser = Boolean(
     authUser?.emailVerified &&
       authUser?.email &&
       authUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
+
+  const allVendors = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: Vendor[] = [];
+    const sources = isAdminUser
+      ? [...cloudVendors, ...customVendors, ...INITIAL_VENDORS]
+      : [...cloudVendors, ...customVendors];
+    for (const v of sources) {
+      if (!isAdminUser && v.isDemo === true) continue;
+      if (!seen.has(v.id)) {
+        seen.add(v.id);
+        merged.push(v);
+      }
+    }
+    return merged;
+  }, [cloudVendors, customVendors, isAdminUser]);
+
+  const resolvedActiveVendor = useMemo(() => {
+    if (!activeVendor) return null;
+    const match = allVendors.find((v) => v.id === activeVendor.id) ?? activeVendor;
+    if (!isAdminUser && match.isDemo === true) return null;
+    return match;
+  }, [activeVendor, allVendors, isAdminUser]);
+
+  const resolvedBioVendor = useMemo(() => {
+    if (!bioVendor) return null;
+    const match = allVendors.find((v) => v.id === bioVendor.id) ?? bioVendor;
+    if (!isAdminUser && match.isDemo === true) return null;
+    return match;
+  }, [bioVendor, allVendors, isAdminUser]);
 
   useEffect(() => {
     if (!authReady || !isAdminUser) {
@@ -1394,17 +1428,7 @@ export default function App() {
 
   const detectDefaultCountry = (): Exclude<LaunchCountry, 'All'> => {
     if (selectedCountry !== 'All') return selectedCountry;
-    try {
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-      if (tz.includes('Dubai') || tz.includes('Muscat') || tz.includes('Abu_Dhabi')) return 'Dubai / UAE';
-      if (tz.includes('Colombo')) return 'Sri Lanka';
-      if (tz.includes('Karachi')) return 'Pakistan';
-      if (tz.includes('Dhaka')) return 'Bangladesh';
-      if (tz.includes('Kathmandu') || tz.includes('Katmandu')) return 'Nepal';
-    } catch {
-      // default below
-    }
-    return 'India';
+    return DEFAULT_LAUNCH_LOCATION.country;
   };
 
   const handleCountrySelect = (nextCountry: LaunchCountry) => {
@@ -1463,19 +1487,32 @@ export default function App() {
     try {
       const coords = await requestBrowserGpsLocation();
       const resolved = await resolveRegionFromCoords(coords.lat, coords.lng);
+      const inHyderabad = isLocationInHyderabad(
+        coords.lat,
+        coords.lng,
+        resolved.label,
+        resolved.city,
+        resolved.state
+      );
+
+      // During automatic startup geolocation, never auto-switch away from Hyderabad, Telangana.
+      // Only refine coordinates if the visitor is in Hyderabad; users outside Hyderabad can still
+      // manually pick another city via the Location Picker.
+      if (options?.autoStartup && !inHyderabad) {
+        setLocationBannerDismissed(true);
+        return;
+      }
+
       setUserCoords({
         lat: coords.lat,
         lng: coords.lng,
         label: resolved.label,
         country: resolved.exactCountryMatched ? resolved.country : undefined,
       });
-      // Always isolate vendors to the visitor's real detected country (e.g., Pakistan, Nepal, India, UAE)
       if (resolved.exactCountryMatched) {
         setSelectedCountry(resolved.country);
         setCurrency(COUNTRY_DEFAULT_CURRENCY[resolved.country]);
-        if (!options?.autoStartup) {
-          setSelectedState(resolved.state);
-        }
+        setSelectedState(resolved.state);
       }
       if (!options?.autoStartup) {
         setNearMeRadiusKm(0);
@@ -1743,26 +1780,32 @@ export default function App() {
 
   const hasActiveFilters =
     selectedCategory !== 'All' ||
-    selectedCountry !== 'All' ||
-    selectedState !== 'All' ||
+    selectedCountry !== DEFAULT_LAUNCH_LOCATION.country ||
+    selectedState !== DEFAULT_LAUNCH_LOCATION.state ||
     selectedTierFilter !== 'all' ||
     selectedQuickTag !== 'All' ||
     selectedPrice !== 'All' ||
     minRating > 0 ||
     searchQuery.trim().length > 0 ||
-    locationQuery.trim().length > 0 ||
-    Boolean(userCoords);
+    locationQuery.trim().length > 0;
 
   const resetFilters = () => {
     setSearchQuery('');
     setLocationQuery('');
     setSelectedCategory('All');
-    setSelectedState('All');
+    setSelectedCountry(DEFAULT_LAUNCH_LOCATION.country);
+    setSelectedState(DEFAULT_LAUNCH_LOCATION.state);
+    setCurrency('INR');
     setSelectedTierFilter('all');
     setSelectedQuickTag('All');
     setSelectedPrice('All');
     setMinRating(0);
-    setUserCoords(null);
+    setUserCoords({
+      lat: DEFAULT_LAUNCH_LOCATION.lat,
+      lng: DEFAULT_LAUNCH_LOCATION.lng,
+      label: DEFAULT_LAUNCH_LOCATION.label,
+      country: DEFAULT_LAUNCH_LOCATION.country,
+    });
     setNearMeRadiusKm(0);
     setNearMeAllEcosystems(false);
     setSortBy('featured');
@@ -1933,7 +1976,7 @@ export default function App() {
       suffix: '+',
       icon: Users,
     },
-    { label: 'Launch Countries', value: 6, suffix: '', icon: Globe2 },
+    { label: 'Hyderabad Areas', value: 25, suffix: '+', icon: MapPin },
     { label: 'Direct WhatsApp', value: 100, suffix: '%', icon: MessageCircle },
     { label: 'AI Plans Built', value: 4280 + effectiveBookings.length, suffix: '+', icon: Sparkles },
   ];
@@ -1950,7 +1993,7 @@ export default function App() {
         onChangeEcosystem={handleChangeEcosystem}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((d) => !d)}
-        savedCount={savedIds.length}
+        savedCount={savedVendors.length}
         bookingsCount={effectiveBookings.length}
         user={authUser}
         isAdmin={isAdminUser}
@@ -2030,9 +2073,50 @@ export default function App() {
       {notice && (
         <div
           role="status"
-          className="fixed bottom-24 right-4 z-50 max-w-sm rounded-xl border border-border bg-foreground px-4 py-3 text-sm text-background shadow-xl lg:bottom-24"
+          className="fixed bottom-44 right-4 z-50 max-w-sm rounded-xl border border-border bg-foreground px-4 py-3 text-sm text-background shadow-xl lg:bottom-24"
         >
           {notice}
+        </div>
+      )}
+
+      {shareFriendToastOpen && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed left-3 right-3 z-50 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-card px-3.5 py-2.5 text-foreground shadow-2xl sm:left-auto sm:right-4 sm:max-w-sm ${
+            notice ? 'bottom-60 lg:bottom-40' : 'bottom-[168px] lg:bottom-24'
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#25D366]/15 text-[#25D366]">
+              <Share2 className="size-3.5" aria-hidden="true" />
+            </span>
+            <p className="truncate text-xs font-semibold text-foreground">
+              Share FindMyBites with a friend
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(
+                'Check out FindMyBites for Christmas cakes, mystery boxes & party catering in Hyderabad: https://www.findmybites.com'
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShareFriendToastOpen(false)}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-2.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+            >
+              <MessageCircle className="size-3" aria-hidden="true" />
+              Share
+            </a>
+            <button
+              type="button"
+              aria-label="Dismiss share prompt"
+              onClick={() => setShareFriendToastOpen(false)}
+              className="grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -2163,6 +2247,34 @@ export default function App() {
                 {hero.subtitle}
               </p>
 
+              {/* Christmas & New Year 2026 Primary Campaign CTAs */}
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => openMysteryBoxes('shop')}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-extrabold text-neutral-950 shadow-xl transition-transform hover:scale-[1.02] hover:bg-amber-300"
+                >
+                  <Gift className="size-4" aria-hidden="true" />
+                  Get a Mystery Box from ₹499
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCountry('India');
+                    setSelectedState('Telangana');
+                    setCurrency('INR');
+                    setOpenDinnerSignal((s) => s + 1);
+                    document
+                      .getElementById('christmas-special')
+                      ?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/35 bg-white/15 px-6 py-3 text-sm font-extrabold text-white shadow-xl backdrop-blur-md transition-colors hover:bg-white/25"
+                >
+                  <UtensilsCrossed className="size-4" aria-hidden="true" />
+                  Plan Christmas catering
+                </button>
+              </div>
+
               {/* 4-segment frosted white search box — crisp on mobile, iPad & desktop */}
               <form onSubmit={handleHeroSearch} className="mx-auto mt-7 max-w-3xl">
                 <div className="grid grid-cols-1 gap-2 rounded-2xl border border-white/20 bg-white/95 p-2 shadow-2xl backdrop-blur-xl sm:grid-cols-2 lg:flex lg:flex-row lg:items-center dark:bg-neutral-900/95">
@@ -2281,23 +2393,46 @@ export default function App() {
                 </div>
               </form>
 
-              {/* 6 Launch Countries Quick Switcher */}
+              {/* Hyderabad Popular Areas Quick Switcher + Other Cities */}
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                <span className="text-xs font-semibold text-white/75">Launch Regions:</span>
-                {LAUNCH_COUNTRIES.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => jumpToCountry(c)}
-                    className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold backdrop-blur-md transition-colors ${
-                      selectedCountry === c
-                        ? 'border-white bg-white text-neutral-950'
-                        : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-                    }`}
-                  >
-                    {c === 'All' ? 'All 6 Countries' : c}
-                  </button>
-                ))}
+                <span className="text-xs font-semibold text-white/75">Hyderabad Areas:</span>
+                {(POPULAR_LOCALITIES_BY_CITY.hyderabad || []).map((areaName) => {
+                  const isActiveArea =
+                    locationQuery.trim().toLowerCase() === areaName.toLowerCase();
+                  return (
+                    <button
+                      key={areaName}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCountry('India');
+                        setSelectedState('Telangana');
+                        setCurrency('INR');
+                        setLocationQuery(isActiveArea ? '' : areaName);
+                        setUserCoords({
+                          lat: DEFAULT_LAUNCH_LOCATION.lat,
+                          lng: DEFAULT_LAUNCH_LOCATION.lng,
+                          label: `${areaName}, Hyderabad`,
+                          country: 'India',
+                        });
+                        document.getElementById('explore')?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold backdrop-blur-md transition-colors ${
+                        isActiveArea
+                          ? 'border-white bg-white text-neutral-950'
+                          : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+                      }`}
+                    >
+                      {areaName}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setLocationPickerOpen(true)}
+                  className="cursor-pointer rounded-full border border-white/30 bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
+                >
+                  Other Cities
+                </button>
               </div>
 
               {/* 4-column translucent stats cards inside hero */}
@@ -2726,7 +2861,7 @@ export default function App() {
                   >
                     {LAUNCH_COUNTRIES.map((c) => (
                       <option key={c} value={c}>
-                        {c === 'All' ? 'All 6 Countries' : c}
+                        {c === 'All' ? 'All Countries' : c}
                       </option>
                     ))}
                   </select>
@@ -2966,7 +3101,7 @@ export default function App() {
                     >
                       {LAUNCH_COUNTRIES.map((c) => (
                         <option key={c} value={c}>
-                          {c === 'All' ? 'All 6 Countries' : c}
+                          {c === 'All' ? 'All Countries' : c}
                         </option>
                       ))}
                     </select>
@@ -3132,6 +3267,7 @@ export default function App() {
                         onSelect={setActiveVendor}
                         onEdit={handleEditStorefront}
                         onShare={setShareVendor}
+                        onTrackWhatsAppClick={trackWhatsAppClick}
                       />
                     ))}
                   </div>
@@ -3146,14 +3282,14 @@ export default function App() {
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
             <div className="mx-auto max-w-2xl text-center">
               <p className="flex items-center justify-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand">
-                <Globe2 className="size-4" aria-hidden="true" /> Phase 1 Launch Regions
+                <Globe2 className="size-4" aria-hidden="true" /> Launching in Hyderabad &amp; Expanding
               </p>
               <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
-                Starting strong in 6 countries, scaling globally
+                Hyderabad first, with other cities ready to explore
               </h2>
               <p className="mt-2 text-muted-foreground">
-                Built first for high-celebration markets across India, Dubai / UAE, Sri Lanka,
-                Pakistan, Bangladesh &amp; Nepal — with international expansion next.
+                Start with trusted home bakers, caterers, and party vendors in Hyderabad &amp;
+                Secunderabad, or switch to another city anytime.
               </p>
             </div>
 
@@ -3457,8 +3593,8 @@ export default function App() {
                 Explore bakers, caterers &amp; event vendors by city
               </h2>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                Jump directly to top-rated local food artisans and party professionals across
-                India, Dubai / UAE, Sri Lanka, Pakistan, Bangladesh &amp; Nepal.
+                Jump directly to top-rated home bakers, caterers, and party professionals in
+                Hyderabad and other cities.
               </p>
 
               <div className="mt-6 flex flex-wrap gap-2.5">
@@ -3916,6 +4052,21 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* Sticky Mobile WhatsApp Button for Christmas Orders */}
+      {!resolvedActiveVendor && !resolvedBioVendor && !boxAndBiteOpen && !mysteryBoxOpen && (
+        <a
+          href={`https://wa.me/${CHRISTMAS_BOOKING_WHATSAPP}?text=${encodeURIComponent(
+            'Hi, I want to know about Christmas orders'
+          )}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="fixed bottom-[64px] left-3 right-3 z-40 flex items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-lg ring-1 ring-white/25 transition-colors hover:bg-[#1ebe5d] lg:hidden"
+        >
+          <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
+          <span>WhatsApp for Christmas Orders</span>
+        </a>
+      )}
 
       {/* Mobile Bottom Nav */}
       <nav

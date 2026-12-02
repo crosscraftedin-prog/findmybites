@@ -27,14 +27,15 @@ const PRIORITY_CITIES = [
 
 const POPULAR_LOCALITIES_BY_CITY: Record<string, string[]> = {
   hyderabad: [
-    'jubilee-hills',
-    'banjara-hills',
-    'gachibowli',
-    'madhapur',
-    'kondapur',
-    'hitech-city',
     'kukatpally',
-    'begumpet',
+    'kphb',
+    'madhapur',
+    'gachibowli',
+    'kondapur',
+    'banjara-hills',
+    'jubilee-hills',
+    'miyapur',
+    'secunderabad',
   ],
   secunderabad: ['bolarum', 'sainikpuri', 'yapral', 'trimulgherry', 'alwal', 'marredpally'],
   bengaluru: ['indiranagar', 'koramangala', 'whitefield', 'hsr-layout', 'jayanagar', 'jp-nagar'],
@@ -93,16 +94,38 @@ const LOCALITY_CATEGORIES = [
   'photographers-and-videographers',
 ];
 
-const BUILTIN_VENDOR_SLUGS = [
-  { slug: 'saffron-crumb-atelier-mumbai', bio: 'saffron-crumb' },
-  { slug: 'chaat-royal-live-delhi', bio: 'chaat-royal-live' },
-  { slug: 'velvet-petal-decor-dubai', bio: 'velvet-petal-decor' },
-  { slug: 'pop-and-twirl-balloons-bengaluru', bio: 'pop-twirl-balloons' },
-  { slug: 'oasis-mocktail-cart-dubai', bio: 'oasis-mocktail-cart' },
-  { slug: 'cinnamon-coast-caterers-colombo', bio: 'cinnamon-coast-caterers' },
-  { slug: 'shahi-tandoor-lahore', bio: 'shahi-tandoor-lahore' },
-  { slug: 'marigold-house-kathmandu', bio: 'marigold-house-kathmandu' },
-];
+const DEMO_VENDOR_SLUGS = new Set([
+  'saffron-crumb-mumbai',
+  'saffron-crumb-atelier-mumbai',
+  'saffron-crumb',
+  'royal-chaat-live-delhi',
+  'chaat-royal-live-delhi',
+  'chaat-royal-live',
+  'botanical-bar-dubai',
+  'marigold-decor-dubai',
+  'velvet-petal-decor-dubai',
+  'velvet-petal-decor',
+  'festive-hamper-bengaluru',
+  'ceylon-feast-colombo',
+  'cinnamon-coast-caterers-colombo',
+  'cinnamon-coast-caterers',
+  'lahore-shahi-caterers',
+  'shahi-tandoor-lahore',
+  'dhaka-velvet-bakes',
+  'himalayan-bloom-kathmandu',
+  'marigold-house-kathmandu',
+  'pulse-nights-mumbai',
+  'karachi-sweet-home-baker',
+  'colombo-moments-photo',
+  'pastel-pop-balloons-bengaluru',
+  'pop-and-twirl-balloons-bengaluru',
+  'pop-twirl-balloons',
+  'qasr-dates-mithai-dubai',
+  'oasis-mocktail-cart-dubai',
+  'oasis-mocktail-cart',
+  'chhatarpur-villa-lawns-delhi',
+  'spin360-booths-mumbai',
+]);
 
 function escapeXml(str: string): string {
   return str
@@ -167,8 +190,9 @@ async function fetchActiveCloudVendors(): Promise<ActiveCloudVendor[]> {
     const out: ActiveCloudVendor[] = [];
     for (const row of rows) {
       const slug = sanitizeSlugSegment(row.slug || '');
-      if (!slug) continue;
+      if (!slug || DEMO_VENDOR_SLUGS.has(slug)) continue;
       const bio = sanitizeSlugSegment(row.bio_handle || '');
+      if (bio && DEMO_VENDOR_SLUGS.has(bio)) continue;
       const citySlug = sanitizeSlugSegment(row.city || '');
       const areaSlug = sanitizeSlugSegment(row.area || '');
       const categorySlug = sanitizeSlugSegment(row.category || '');
@@ -229,13 +253,7 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
     }
   }
 
-  // 4. Built-in Showcase Vendors
-  for (const v of BUILTIN_VENDOR_SLUGS) {
-    pushUrl(`${siteOrigin}/v/${v.slug}`, '0.9', 'weekly');
-    pushUrl(`${siteOrigin}/fmb/${v.bio}`, '0.75', 'weekly');
-  }
-
-  // 5. Live Cloud Supabase Vendors + Auto-Discovered Cities, Localities & Categories
+  // 4. Live Cloud Supabase Vendors + Auto-Discovered Cities, Localities & Categories
   for (const v of cloudVendors) {
     const lm = v.lastmod || today;
     pushUrl(`${siteOrigin}/v/${encodeURIComponent(v.slug)}`, '0.95', 'daily', lm);

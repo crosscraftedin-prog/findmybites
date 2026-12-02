@@ -313,7 +313,7 @@ export function JoshPlannerDrawer({
           type="button"
           onClick={() => onOpenChange(true)}
           aria-label="Open Plan your Event"
-          className="fixed bottom-20 right-3 z-40 inline-flex cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-[#FF6B35] to-[#EC4899] px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg transition-transform hover:scale-105 sm:px-4 sm:py-3 sm:text-sm lg:bottom-6 lg:right-6"
+          className="fixed bottom-[116px] right-3 z-40 inline-flex cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-[#FF6B35] to-[#EC4899] px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg transition-transform hover:scale-105 sm:px-4 sm:py-3 sm:text-sm lg:bottom-6 lg:right-6"
         >
           <Sparkles className="size-4" aria-hidden="true" />
           <span className="hidden sm:inline">Plan your Event</span>

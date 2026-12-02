@@ -69,12 +69,12 @@ export const COUNTRY_REGION_LABEL: Record<Exclude<LaunchCountry, 'All'>, string>
 
 export const STATES_BY_COUNTRY: Record<Exclude<LaunchCountry, 'All'>, StateRegion[]> = {
   India: [
+    { name: 'Telangana', cities: ['Hyderabad', 'Secunderabad', 'Warangal', 'Nizamabad'], lat: 17.385, lng: 78.4867 },
     { name: 'Maharashtra', cities: ['Mumbai', 'Pune', 'Nagpur', 'Nashik', 'Thane'], lat: 19.076, lng: 72.8777 },
     { name: 'Karnataka', cities: ['Bengaluru', 'Mysuru', 'Mangaluru', 'Hubballi'], lat: 12.9716, lng: 77.5946 },
     { name: 'Delhi NCR', cities: ['Delhi NCR', 'New Delhi', 'Gurugram', 'Noida', 'Ghaziabad', 'Faridabad'], lat: 28.6139, lng: 77.209 },
     { name: 'Kerala', cities: ['Kochi', 'Thiruvananthapuram', 'Kozhikode', 'Thrissur'], lat: 9.9312, lng: 76.2673 },
     { name: 'Tamil Nadu', cities: ['Chennai', 'Coimbatore', 'Madurai', 'Tiruchirappalli'], lat: 13.0827, lng: 80.2707 },
-    { name: 'Telangana', cities: ['Hyderabad', 'Secunderabad', 'Warangal', 'Nizamabad'], lat: 17.385, lng: 78.4867 },
     { name: 'Gujarat', cities: ['Ahmedabad', 'Surat', 'Vadodara', 'Rajkot'], lat: 23.0225, lng: 72.5714 },
     { name: 'West Bengal', cities: ['Kolkata', 'Siliguri', 'Howrah', 'Durgapur'], lat: 22.5726, lng: 88.3639 },
     { name: 'Rajasthan', cities: ['Jaipur', 'Udaipur', 'Jodhpur', 'Kota'], lat: 26.9124, lng: 75.7873 },
@@ -149,12 +149,12 @@ export interface LaunchCityPreset {
 }
 
 export const LAUNCH_CITY_PRESETS: LaunchCityPreset[] = [
+  { city: 'Hyderabad', state: 'Telangana', country: 'India', lat: 17.385, lng: 78.4867 },
   { city: 'Mumbai', state: 'Maharashtra', country: 'India', lat: 19.076, lng: 72.8777 },
   { city: 'Bengaluru', state: 'Karnataka', country: 'India', lat: 12.9716, lng: 77.5946 },
   { city: 'Delhi NCR', state: 'Delhi NCR', country: 'India', lat: 28.6139, lng: 77.209 },
   { city: 'Kochi', state: 'Kerala', country: 'India', lat: 9.9312, lng: 76.2673 },
   { city: 'Chennai', state: 'Tamil Nadu', country: 'India', lat: 13.0827, lng: 80.2707 },
-  { city: 'Hyderabad', state: 'Telangana', country: 'India', lat: 17.385, lng: 78.4867 },
   { city: 'Dubai', state: 'Dubai', country: 'Dubai / UAE', lat: 25.2048, lng: 55.2708 },
   { city: 'Abu Dhabi', state: 'Abu Dhabi', country: 'Dubai / UAE', lat: 24.4539, lng: 54.3773 },
   { city: 'Colombo', state: 'Western Province', country: 'Sri Lanka', lat: 6.9271, lng: 79.8612 },
@@ -633,6 +633,7 @@ export interface Vendor {
   seoKeywords?: string;
   orderingConfig?: VendorOrderingConfig;
   isCloud?: boolean;
+  isDemo?: boolean;
 }
 
 export function isPaidPlanTier(planTier?: PlanTier): boolean {
@@ -1007,11 +1008,11 @@ export interface SiteSettings {
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteTitle: 'FindMyBites | Order Custom Cakes from Local Home Bakers in India (0% Commission)',
+  siteTitle: 'FindMyBites Hyderabad | Order Custom Cakes, Christmas Boxes, Party Catering & Decor',
   siteDescription:
-    'Discover top-rated home bakers, eggless birthday cakes, brownies, and party caterers near you in Hyderabad, Bengaluru, Mumbai & across India. Chat & order directly on WhatsApp with zero middleman fees.',
+    'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.',
   siteKeywords:
-    'cakes, cakes near me, eggless cakes, home bakers, custom birthday cakes, bento cakes, brownies near me, wedding cakes, party caterers, FindMyBites',
+    'custom cakes hyderabad, home bakers hyderabad, christmas boxes hyderabad, party catering hyderabad, party decor hyderabad, eggless cakes kukatpally, cakes kphb, madhapur, gachibowli, kondapur, banjara hills, jubilee hills, miyapur, secunderabad, FindMyBites',
   promoEnabled: true,
   promoText:
     'Christmas & New Year 2026 Baker Spotlight — Plum Cakes, Yule Logs, Hampers & NYE Party Catering!',
@@ -1546,6 +1547,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'saffron-crumb-mumbai',
     slug: 'saffron-crumb-mumbai',
+    isDemo: true,
     name: 'Saffron & Crumb Bakehouse',
     marketplace: 'food',
     category: 'Bakers & Cakes',
@@ -1615,6 +1617,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'royal-chaat-live-delhi',
     slug: 'royal-chaat-live-delhi',
+    isDemo: true,
     name: 'Royal Chaat & Tandoor Live Counters',
     marketplace: 'food',
     category: 'Live Counters & Food Stalls',
@@ -1682,6 +1685,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'botanical-bar-dubai',
     slug: 'botanical-bar-dubai',
+    isDemo: true,
     name: 'Saffron Pour Mobile Bar & Mocktails',
     marketplace: 'food',
     category: 'Bar, Mocktails & Beverage Carts',
@@ -1743,6 +1747,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'marigold-decor-dubai',
     slug: 'marigold-decor-dubai',
+    isDemo: true,
     name: 'Marigold & Silk Event Decor',
     marketplace: 'party',
     category: 'Wedding & Party Decor',
@@ -1800,6 +1805,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'festive-hamper-bengaluru',
     slug: 'festive-hamper-bengaluru',
+    isDemo: true,
     name: 'The Festive Box — Snack Boxes & Gifting',
     marketplace: 'food',
     category: 'Snack Boxes & Party Platters',
@@ -1860,6 +1866,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'ceylon-feast-colombo',
     slug: 'ceylon-feast-colombo',
+    isDemo: true,
     name: 'Ceylon Spice & Hopper Catering',
     marketplace: 'food',
     category: 'Catering Services',
@@ -1917,6 +1924,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'lahore-shahi-caterers',
     slug: 'lahore-shahi-caterers',
+    isDemo: true,
     name: 'Shahi Dastarkhwan Catering & Live BBQ',
     marketplace: 'food',
     category: 'Live Counters & Food Stalls',
@@ -1974,6 +1982,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'dhaka-velvet-bakes',
     slug: 'dhaka-velvet-bakes',
+    isDemo: true,
     name: 'Velvet Crumb Dhaka & Gift Boxes',
     marketplace: 'food',
     category: 'Gifting, Hampers & Return Favors',
@@ -2033,6 +2042,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'himalayan-bloom-kathmandu',
     slug: 'himalayan-bloom-kathmandu',
+    isDemo: true,
     name: 'Himalayan Bloom Wedding & Party Decor',
     marketplace: 'party',
     category: 'Wedding & Party Decor',
@@ -2090,6 +2100,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'pulse-nights-mumbai',
     slug: 'pulse-nights-mumbai',
+    isDemo: true,
     name: 'Pulse Nights DJ & Sangeet Sound',
     marketplace: 'party',
     category: 'DJs, Sound & Live Bands',
@@ -2147,6 +2158,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'karachi-sweet-home-baker',
     slug: 'karachi-sweet-home-baker',
+    isDemo: true,
     name: 'Noor’s Home Bakery & Bento Cakes',
     marketplace: 'food',
     category: 'Home Bakers & Cloud Kitchens',
@@ -2205,6 +2217,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'colombo-moments-photo',
     slug: 'colombo-moments-photo',
+    isDemo: true,
     name: 'Lanka Frame Event Photography',
     marketplace: 'party',
     category: 'Photographers & Videographers',
@@ -2253,6 +2266,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'pastel-pop-balloons-bengaluru',
     slug: 'pastel-pop-balloons-bengaluru',
+    isDemo: true,
     name: 'Pastel Pop Balloon & Birthday Studio',
     marketplace: 'party',
     category: 'Balloon & Theme Birthday Decor',
@@ -2312,6 +2326,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'qasr-dates-mithai-dubai',
     slug: 'qasr-dates-mithai-dubai',
+    isDemo: true,
     name: 'Qasr Al-Mithai, Baklava & Stuffed Dates',
     marketplace: 'food',
     category: 'Mithai, Chocolatiers & Dates',
@@ -2369,6 +2384,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'chhatarpur-villa-lawns-delhi',
     slug: 'chhatarpur-villa-lawns-delhi',
+    isDemo: true,
     name: 'Amaltas Courtyard Villa & Event Lawns',
     marketplace: 'party',
     category: 'Venues, Farmhouses & Villas',
@@ -2426,6 +2442,7 @@ export const INITIAL_VENDORS: Vendor[] = [
   {
     id: 'spin360-booths-mumbai',
     slug: 'spin360-booths-mumbai',
+    isDemo: true,
     name: 'Flash360 Photo Booths & Mirror Kiosks',
     marketplace: 'party',
     category: 'Photo Booths & 360 Spinners',

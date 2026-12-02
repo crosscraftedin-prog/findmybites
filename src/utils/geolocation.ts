@@ -15,6 +15,30 @@ export interface ResolvedGpsLocation {
   exactCountryMatched: boolean;
 }
 
+export const DEFAULT_LAUNCH_LOCATION = {
+  country: 'India' as Exclude<LaunchCountry, 'All'>,
+  state: 'Telangana',
+  city: 'Hyderabad',
+  lat: 17.385,
+  lng: 78.4867,
+  label: 'Hyderabad, Telangana',
+};
+
+export function isLocationInHyderabad(
+  lat: number,
+  lng: number,
+  label?: string,
+  city?: string,
+  state?: string
+): boolean {
+  const distKm = haversineKm(lat, lng, DEFAULT_LAUNCH_LOCATION.lat, DEFAULT_LAUNCH_LOCATION.lng);
+  if (distKm <= 75) return true;
+  const hay = `${label || ''} ${city || ''} ${state || ''}`.toLowerCase();
+  return /hyderabad|secunderabad|kukatpally|kphb|madhapur|gachibowli|kondapur|banjara hills|jubilee hills|miyapur/.test(
+    hay
+  );
+}
+
 const COUNTRY_CODE_MAP: Record<string, Exclude<LaunchCountry, 'All'>> = {
   in: 'India',
   ae: 'Dubai / UAE',
@@ -62,9 +86,9 @@ function findNearestKnownRegion(lat: number, lng: number): {
   city: string;
   distanceKm: number;
 } {
-  let bestCountry: Exclude<LaunchCountry, 'All'> = 'India';
-  let bestState = STATES_BY_COUNTRY.India[0].name;
-  let bestCity = STATES_BY_COUNTRY.India[0].cities[0];
+  let bestCountry: Exclude<LaunchCountry, 'All'> = DEFAULT_LAUNCH_LOCATION.country;
+  let bestState = DEFAULT_LAUNCH_LOCATION.state;
+  let bestCity = DEFAULT_LAUNCH_LOCATION.city;
   let bestDist = Infinity;
 
   (Object.keys(STATES_BY_COUNTRY) as Exclude<LaunchCountry, 'All'>[]).forEach((country) => {
@@ -167,7 +191,9 @@ export async function resolveRegionFromCoords(
           const fallbackForCountry =
             nearest.country === mappedCountry
               ? nearest.state
-              : STATES_BY_COUNTRY[mappedCountry][0].name;
+              : mappedCountry === 'India'
+                ? DEFAULT_LAUNCH_LOCATION.state
+                : STATES_BY_COUNTRY[mappedCountry][0].name;
           state = matchStateName(mappedCountry, rawState || rawCity, fallbackForCountry);
           city = rawCity || nearest.city;
           area = rawArea && rawArea.toLowerCase() !== city.toLowerCase() ? rawArea : '';
