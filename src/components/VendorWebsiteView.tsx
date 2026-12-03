@@ -56,6 +56,7 @@ import {
   getVendorStartingPriceLabel,
   getVendorStartingPriceUnit,
   isCustomBuilderActive,
+  isVendorFssaiVerified,
   localizeProductNameForLocation,
   sanitizeSafeHttpUrl,
   suggestBuilderModeForCategory,
@@ -313,7 +314,7 @@ export function VendorWebsiteView({
           }
         : {}),
       ...(sameAs.length > 0 ? { sameAs } : {}),
-      ...(vendor.reviewCount > 0
+      ...(vendor.reviewCount > 0 && vendor.rating > 0
         ? {
             aggregateRating: {
               '@type': 'AggregateRating',
@@ -607,15 +608,17 @@ export function VendorWebsiteView({
   const mergedReviews = [...cloudReviews, ...vendor.reviews];
   const effectiveReviewCount = vendor.reviewCount + cloudReviews.length;
   const effectiveRating =
-    cloudReviews.length > 0
-      ? Number(
-          (
-            (vendor.rating * Math.max(1, vendor.reviewCount) +
-              cloudReviews.reduce((s, r) => s + r.rating, 0)) /
-            (Math.max(1, vendor.reviewCount) + cloudReviews.length)
-          ).toFixed(2)
-        )
-      : vendor.rating;
+    effectiveReviewCount === 0
+      ? 0
+      : cloudReviews.length > 0
+        ? Number(
+            (
+              ((vendor.reviewCount > 0 ? vendor.rating : 0) * vendor.reviewCount +
+                cloudReviews.reduce((s, r) => s + r.rating, 0)) /
+              effectiveReviewCount
+            ).toFixed(2)
+          )
+        : vendor.rating;
 
   const displayViews = Math.max(metrics?.views ?? 0, cloudMetric?.views ?? 0);
   const displayWaClicks = Math.max(metrics?.whatsappClicks ?? 0, cloudMetric?.whatsappClicks ?? 0);
@@ -825,8 +828,18 @@ export function VendorWebsiteView({
                   <h1 className="text-lg font-extrabold text-foreground sm:text-xl">
                     {vendor.name}
                   </h1>
-                  {vendor.verified && (
-                    <BadgeCheck className="size-4 text-[#25D366]" aria-label="Verified" />
+                  {(vendor.verified || isVendorFssaiVerified(vendor)) && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
+                      title={
+                        isVendorFssaiVerified(vendor)
+                          ? `Phone verified · FSSAI ${vendor.orderingConfig?.fssaiNumber}`
+                          : 'Verified vendor'
+                      }
+                    >
+                      <BadgeCheck className="size-3.5 text-[#25D366]" aria-hidden="true" />
+                      {isVendorFssaiVerified(vendor) ? 'Verified · FSSAI' : 'Verified'}
+                    </span>
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground">
@@ -915,6 +928,11 @@ export function VendorWebsiteView({
 
           <div className="max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-xs text-white/90">
+              {vendor.isDemo && (
+                <span className="inline-flex items-center rounded-full bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-neutral-950">
+                  DEMO
+                </span>
+              )}
               {isPaid && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-1 font-bold text-brand-foreground">
                   <Crown className="size-3" aria-hidden="true" />
@@ -938,7 +956,7 @@ export function VendorWebsiteView({
               })()}
             </div>
 
-            <div className="mt-3 flex items-center gap-3">
+            <div className="mt-3 flex flex-wrap items-center gap-3">
               {vendor.logo && (
                 <img
                   src={vendor.logo}
@@ -952,8 +970,22 @@ export function VendorWebsiteView({
               <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:text-5xl">
                 {vendor.name}
               </h1>
-              {vendor.verified && (
-                <BadgeCheck className="size-7 shrink-0 text-[#25D366]" aria-label="Verified" />
+              {(vendor.verified || isVendorFssaiVerified(vendor)) && (
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-100 backdrop-blur-md"
+                  title={
+                    isVendorFssaiVerified(vendor)
+                      ? `Phone Verified · FSSAI Lic. ${vendor.orderingConfig?.fssaiNumber}`
+                      : 'Verified vendor'
+                  }
+                >
+                  <BadgeCheck className="size-4 shrink-0 text-[#25D366]" aria-hidden="true" />
+                  <span>
+                    {isVendorFssaiVerified(vendor)
+                      ? `Verified · FSSAI ${vendor.orderingConfig?.fssaiNumber}`
+                      : 'Verified'}
+                  </span>
+                </span>
               )}
             </div>
 
@@ -961,19 +993,36 @@ export function VendorWebsiteView({
               {vendor.tagline}
             </p>
 
-            {vendor.promoBanner && (
-              <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-amber-300/40 bg-amber-400/20 px-3.5 py-2 text-xs font-bold text-amber-100 backdrop-blur-md">
-                <Sparkles className="size-4 shrink-0 text-amber-300" aria-hidden="true" />
-                <span>Special Offer: {vendor.promoBanner}</span>
-              </div>
-            )}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              {isPaid && vendor.orderingConfig?.festivalPreorderOpen && (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-300/45 bg-gradient-to-r from-red-700/90 to-emerald-700/90 px-3.5 py-2 text-xs font-extrabold text-white shadow-md backdrop-blur-md">
+                  <Sparkles className="size-4 shrink-0 text-amber-300" aria-hidden="true" />
+                  <span>
+                    {vendor.orderingConfig.festivalName || 'Christmas'} Pre-Orders Open — Book Your
+                    Slot Early!
+                  </span>
+                </div>
+              )}
+              {vendor.promoBanner && (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-amber-300/40 bg-amber-400/20 px-3.5 py-2 text-xs font-bold text-amber-100 backdrop-blur-md">
+                  <Sparkles className="size-4 shrink-0 text-amber-300" aria-hidden="true" />
+                  <span>Special Offer: {vendor.promoBanner}</span>
+                </div>
+              )}
+            </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-white/85">
-              <span className="inline-flex items-center gap-1.5">
-                <Star className="size-4 fill-amber-400 text-amber-400" aria-hidden="true" />
-                <strong className="font-mono text-white">{effectiveRating.toFixed(2)}</strong>
-                <span>({effectiveReviewCount} verified reviews)</span>
-              </span>
+              {effectiveReviewCount > 0 ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Star className="size-4 fill-amber-400 text-amber-400" aria-hidden="true" />
+                  <strong className="font-mono text-white">{effectiveRating.toFixed(2)}</strong>
+                  <span>({effectiveReviewCount} verified reviews)</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-full border border-emerald-300/45 bg-emerald-500/25 px-2.5 py-0.5 text-xs font-bold text-emerald-100">
+                  New
+                </span>
+              )}
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="size-4 text-[#25D366]" aria-hidden="true" />
                 {vendor.responseTime}

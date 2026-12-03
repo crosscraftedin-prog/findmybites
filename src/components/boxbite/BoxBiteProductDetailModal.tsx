@@ -120,7 +120,7 @@ export function BoxBiteProductDetailModal({
   const avgRating =
     reviews.length > 0
       ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)
-      : '5.0';
+      : null;
 
   const handleSelectTier = (tierId: string, minQty: number) => {
     setSelectedTierId(tierId);
@@ -399,14 +399,26 @@ export function BoxBiteProductDetailModal({
                   {product.dietaryBadgeText}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 tabular-nums">
-                  <Star
-                    className="size-3.5"
-                    style={{ color: colors.caramel, fill: colors.caramel }}
-                    aria-hidden="true"
-                  />
-                  {avgRating} ({reviews.length})
-                </span>
+                {avgRating ? (
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <Star
+                      className="size-3.5"
+                      style={{ color: colors.caramel, fill: colors.caramel }}
+                      aria-hidden="true"
+                    />
+                    {avgRating} ({reviews.length})
+                  </span>
+                ) : (
+                  <span
+                    className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+                    style={{
+                      backgroundColor: 'rgba(181, 101, 29, 0.14)',
+                      color: colors.caramel,
+                    }}
+                  >
+                    New
+                  </span>
+                )}
               </div>
 
               <h2
@@ -702,15 +714,27 @@ export function BoxBiteProductDetailModal({
                 >
                   Corporate Buyer Reviews ({reviews.length})
                 </h3>
-                <span className="font-mono text-xs font-semibold tabular-nums">
-                  {avgRating} / 5.0
-                </span>
+                {avgRating ? (
+                  <span className="font-mono text-xs font-semibold tabular-nums">
+                    {avgRating} / 5.0
+                  </span>
+                ) : (
+                  <span
+                    className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+                    style={{
+                      backgroundColor: 'rgba(181, 101, 29, 0.14)',
+                      color: colors.caramel,
+                    }}
+                  >
+                    New
+                  </span>
+                )}
               </div>
 
               <div className="mt-4 space-y-3">
                 {reviews.length === 0 ? (
                   <p className="text-xs opacity-70">
-                    Be the first team to leave feedback on this corporate box.
+                    No reviews yet. Be the first team to leave feedback on this corporate box.
                   </p>
                 ) : (
                   reviews.map((rev) => (

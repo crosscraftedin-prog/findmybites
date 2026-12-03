@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
+  Crown,
   ExternalLink,
   Loader2,
   MapPin,
@@ -22,6 +23,7 @@ import {
   buildWhatsAppUrl,
   formatMoney,
   getVendorBioHandle,
+  hasActiveBusinessPlan,
 } from '../data/vendors';
 
 interface ChatMessage {
@@ -50,6 +52,7 @@ interface JoshPlannerDrawerProps {
   onOpenListBusiness?: () => void;
   onJumpToChristmas?: () => void;
   onTrackWhatsAppClick?: (vendorId: string) => void;
+  footerVisible?: boolean;
 }
 
 function buildQuickPrompts(country?: LaunchCountry, locationLabel?: string): string[] {
@@ -150,13 +153,43 @@ export function JoshPlannerDrawer({
   onOpenListBusiness,
   onJumpToChristmas,
   onTrackWhatsAppClick,
+  footerVisible = false,
 }: JoshPlannerDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(() =>
     createInitialMessages(selectedCountry, userLocationLabel)
   );
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [collapsedOnScroll, setCollapsedOnScroll] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let idleTimer: number | undefined;
+    const handleScroll = () => {
+      if (window.scrollY > 120) {
+        setCollapsedOnScroll(true);
+        if (idleTimer) window.clearTimeout(idleTimer);
+        idleTimer = window.setTimeout(() => {
+          if (window.scrollY <= 120) {
+            setCollapsedOnScroll(false);
+          }
+        }, 900);
+      } else {
+        setCollapsedOnScroll(false);
+      }
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (idleTimer) window.clearTimeout(idleTimer);
+    };
+  }, []);
+
+  const publicVendors = useMemo(
+    () => vendors.filter((v) => !v.isDemo),
+    [vendors]
+  );
 
   const quickPrompts = useMemo(
     () => buildQuickPrompts(selectedCountry, userLocationLabel),
@@ -198,8 +231,8 @@ export function JoshPlannerDrawer({
     setLoading(true);
 
     try {
-      // Feed ALL active vendors with full menus, dietary tags, coverage & Christmas offers
-      const vendorPayload = vendors
+      // Feed ONLY active non-demo vendors with full menus, dietary tags, coverage & Christmas offers
+      const vendorPayload = publicVendors
         .filter((v) => v.status !== 'paused' && v.status !== 'pending_review')
         .map((v) => ({
           id: v.id,
@@ -307,17 +340,21 @@ export function JoshPlannerDrawer({
 
   return (
     <>
-      {/* Floating launcher pill matching FindMyBites × PimpMyParty branding */}
-      {!isOpen && (
+      {/* Compact floating launcher (desktop only — mobile bottom nav already has AI Plan) */}
+      {!isOpen && !footerVisible && (
         <button
           type="button"
           onClick={() => onOpenChange(true)}
           aria-label="Open Plan your Event"
-          className="fixed bottom-[116px] right-3 z-40 inline-flex cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-[#FF6B35] to-[#EC4899] px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg transition-transform hover:scale-105 sm:px-4 sm:py-3 sm:text-sm lg:bottom-6 lg:right-6"
+          title="Plan your Event"
+          className={`fixed bottom-6 right-6 z-40 hidden cursor-pointer items-center justify-center rounded-full bg-gradient-to-r from-[#FF6B35] to-[#EC4899] text-xs font-semibold text-white shadow-lg transition-all duration-200 hover:scale-105 lg:inline-flex ${
+            collapsedOnScroll ? 'size-10 p-0' : 'gap-1.5 px-3 py-2'
+          }`}
         >
-          <Sparkles className="size-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Plan your Event</span>
-          <span className="sm:hidden">Plan Event</span>
+          <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+          {!collapsedOnScroll && (
+            <span className="whitespace-nowrap">Plan your Event</span>
+          )}
         </button>
       )}
 
@@ -418,7 +455,9 @@ export function JoshPlannerDrawer({
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                           Verified Local Matches
                         </p>
-                        {matchedVendors.map((v) => (
+                        {matchedVendors
+                          .filter((v) => !v.isDemo)
+                          .map((v) => (
                           <div
                             key={v.id}
                             className="flex flex-col gap-2 rounded-xl border border-border bg-background p-2.5 transition-all hover:border-brand hover:shadow-sm"
@@ -440,9 +479,22 @@ export function JoshPlannerDrawer({
                                 className="size-13 shrink-0 rounded-lg object-cover"
                               />
                               <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-bold text-foreground">
-                                  {v.name}
-                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="truncate text-sm font-bold text-foreground">
+                                    {v.name}
+                                  </p>
+                                  {hasActiveBusinessPlan(v) && (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-extrabold text-brand-foreground">
+                                      <Crown className="size-2.5" aria-hidden="true" />
+                                      Featured partner
+                                    </span>
+                                  )}
+                                  {v.reviewCount === 0 && (
+                                    <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                      New
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
                                   <MapPin className="size-3 shrink-0 text-brand" aria-hidden="true" />
                                   {v.area ? `${v.area}, ` : ''}

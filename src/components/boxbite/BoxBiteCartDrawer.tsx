@@ -261,7 +261,15 @@ export function BoxBiteCartDrawer({
       const pgOrder = await createRazorpayOrder({
         source: 'box_and_bite',
         orderRef: orderNumber,
-        amountInr: Math.max(1, Math.round(grandTotalInr)),
+        items: cartItems.map((item) => ({
+          productId: item.productId,
+          variantLabel: item.variantLabel,
+          qty: item.quantity,
+          kind: item.kind,
+          builderSizeId: item.builderSizeId,
+          builderItems: item.builderItems,
+        })),
+        promoCode: appliedPromoCode || undefined,
         customerName: contactName.trim(),
         customerEmail: email.trim(),
         customerPhone: phone.trim(),

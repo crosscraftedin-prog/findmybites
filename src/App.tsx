@@ -1,4 +1,4 @@
-import { FormEvent, Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { FormEvent, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -23,6 +23,8 @@ import {
   MessageSquareHeart,
   Navigation,
   PartyPopper,
+  Phone,
+  Plus,
   Quote,
   RefreshCw,
   Search,
@@ -39,9 +41,6 @@ import {
   X,
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
-import { ChristmasSpotlightSection } from './components/ChristmasSpotlightSection';
-import { MysteryBoxHomepageSection } from './components/mysterybox/MysteryBoxHomepageSection';
-import { MysteryBoxPortal } from './components/mysterybox/MysteryBoxPortal';
 import {
   DEFAULT_MARKETING_CONFIG,
   DEFAULT_MYSTERY_BOX_PACKAGES,
@@ -52,7 +51,6 @@ import { fetchMysteryBoxCatalog } from './services/mysteryBoxService';
 import { CityCategorySeoBanner } from './components/CityCategorySeoBanner';
 import type { ClaimModalInitialTab } from './components/ClaimStoreModal';
 import { Ecosystem, Header } from './components/Header';
-import { JoshPlannerDrawer } from './components/JoshPlannerDrawer';
 import type { SelectedLocation } from './components/LocationPickerModal';
 import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
 import { SnowfallOverlay } from './components/SnowfallOverlay';
@@ -61,7 +59,27 @@ import type { VendorMetrics } from './components/VendorWebsiteView';
 import { BOXBITE_IMAGES } from './data/boxAndBiteCatalog';
 import { BOX_AND_BITE_CONFIG } from './data/boxAndBiteConfig';
 
-// Lazy-load heavy modals & portals so the initial customer storefront loads instantaneously
+// Lazy-load heavy campaign sections, modals & portals so the initial customer storefront loads fast
+const ChristmasSpotlightSection = lazy(() =>
+  import('./components/ChristmasSpotlightSection').then((m) => ({
+    default: m.ChristmasSpotlightSection,
+  }))
+);
+const MysteryBoxHomepageSection = lazy(() =>
+  import('./components/mysterybox/MysteryBoxHomepageSection').then((m) => ({
+    default: m.MysteryBoxHomepageSection,
+  }))
+);
+const MysteryBoxPortal = lazy(() =>
+  import('./components/mysterybox/MysteryBoxPortal').then((m) => ({
+    default: m.MysteryBoxPortal,
+  }))
+);
+const JoshPlannerDrawer = lazy(() =>
+  import('./components/JoshPlannerDrawer').then((m) => ({
+    default: m.JoshPlannerDrawer,
+  }))
+);
 const AdminPanelModal = lazy(() =>
   import('./components/AdminPanelModal').then((m) => ({ default: m.AdminPanelModal }))
 );
@@ -133,7 +151,6 @@ import {
   LAUNCH_COUNTRIES,
   LaunchCountry,
   PARTY_CATEGORIES,
-  PLATFORM_TESTIMONIALS,
   PlanTier,
   PriceTier,
   QUICK_FILTER_TAGS,
@@ -148,6 +165,7 @@ import {
   getVendorAllCategories,
   getVendorBioHandle,
   getVendorQuickTags,
+  hasActiveBusinessPlan,
   haversineKm,
   planRankWeight,
   vendorCoversLocationQuery,
@@ -161,6 +179,7 @@ import {
   createBookingInCloud,
   createVendorInCloud,
   ensureUserProfile,
+  fetchRecentPublicReviews,
   incrementVendorMetricInCloud,
   subscribeActiveVendors,
   subscribeAdminStoreClaims,
@@ -182,6 +201,7 @@ import {
   syncSavedVendorsToCloud,
   updateBookingStatusInCloud,
   type BoxBiteCloudCatalog,
+  type PublicHomepageReview,
 } from './services/firestoreService';
 import {
   LEGAL_ENTITY_INFO,
@@ -380,7 +400,7 @@ const SEO_FAQS = [
   {
     question: 'How much does it cost for bakers and event vendors to list their business?',
     answer:
-      'Start free forever on our Free Plan (₹0) with your one-page storefront, bio-link, QR poster, and direct WhatsApp chat. Upgrade anytime to the Business Plan at ₹499/month (monthly auto-pay) or ₹4,990/year (pay for 10 months, get 2 months free) for Direct Online Ordering, UPI checkout, Live Order Board, Promo Codes, and top search ranking — always with 0% commission.',
+      'Start free forever on our Free Plan (₹0) with your one-page storefront, bio-link, QR poster, and direct WhatsApp chat. Upgrade anytime to the Business Plan at ₹299/month (Founding Vendor offer: ₹199/month for the first 50 vendors) or ₹2,990/year (2 months free) — including a 30-day free trial — for Direct Online Ordering, UPI checkout, Live Order Board, Promo Codes, and top search ranking, always with 0% commission.',
   },
   {
     question: 'Which cities does FindMyBites × PimpMyParty serve?',
@@ -400,7 +420,7 @@ type RadiusOption = 5 | 15 | 35 | 100 | 0; // 0 = Any distance
 const STORAGE_SAVED = 'fmb_saved_ids_v2';
 const STORAGE_BOOKINGS = 'fmb_bookings_v2';
 const STORAGE_CUSTOM_VENDORS = 'fmb_custom_vendors_v2';
-const STORAGE_ANALYTICS = 'fmb_vendor_analytics_v1';
+const STORAGE_ANALYTICS = 'fmb_vendor_analytics_v2';
 
 const TRUST_ITEMS = [
   { icon: Navigation, label: 'Hyderabad First', desc: 'Kukatpally to Jubilee Hills' },
@@ -415,7 +435,7 @@ const VENDOR_BENEFITS = [
   {
     icon: Crown,
     title: 'Paid listings rank #1 on top',
-    desc: 'Pro & Business monthly auto-pay partners appear above Free listings in every search & Near Me.',
+    desc: 'Business Plan monthly auto-pay partners appear above Free Plan listings in every search & Near Me.',
   },
   {
     icon: Globe2,
@@ -508,13 +528,13 @@ const HERO_META = {
   },
 } as const;
 
-const COUNTRY_COVERAGE_STATS = [
-  { country: 'India' as const, cities: 'Hyderabad · Secunderabad · Bengaluru · Mumbai · Delhi NCR', count: 680 },
-  { country: 'Dubai / UAE' as const, cities: 'Dubai · Abu Dhabi · Sharjah', count: 310 },
-  { country: 'Pakistan' as const, cities: 'Lahore · Karachi · Islamabad', count: 245 },
-  { country: 'Sri Lanka' as const, cities: 'Colombo · Kandy · Galle', count: 160 },
-  { country: 'Bangladesh' as const, cities: 'Dhaka · Chattogram · Sylhet', count: 185 },
-  { country: 'Nepal' as const, cities: 'Kathmandu · Lalitpur · Pokhara', count: 115 },
+const COUNTRY_COVERAGE_MARKETS = [
+  { country: 'India' as const, cities: 'Hyderabad · Secunderabad · Bengaluru · Mumbai · Delhi NCR' },
+  { country: 'Dubai / UAE' as const, cities: 'Dubai · Abu Dhabi · Sharjah' },
+  { country: 'Pakistan' as const, cities: 'Lahore · Karachi · Islamabad' },
+  { country: 'Sri Lanka' as const, cities: 'Colombo · Kandy · Galle' },
+  { country: 'Bangladesh' as const, cities: 'Dhaka · Chattogram · Sylhet' },
+  { country: 'Nepal' as const, cities: 'Kathmandu · Lalitpur · Pokhara' },
 ];
 
 export default function App() {
@@ -617,9 +637,11 @@ export default function App() {
   const [listModalPlan, setListModalPlan] = useState<PlanTier>('free');
   const [listModalChristmas, setListModalChristmas] = useState(false);
   const [openDinnerSignal, setOpenDinnerSignal] = useState(0);
-  const [snowEnabled, setSnowEnabled] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : false
-  );
+  const [snowEnabled, setSnowEnabled] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    return window.innerWidth >= 1024 && !prefersReducedMotion;
+  });
   const [dashboardOpen, setDashboardOpen] = useState(false);
   const [razorpayCheckoutState, setRazorpayCheckoutState] = useState<{
     vendor: Vendor;
@@ -649,6 +671,10 @@ export default function App() {
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [shareFriendToastOpen, setShareFriendToastOpen] = useState(false);
+  const [showDemoVendors, setShowDemoVendors] = useState(false);
+  const [publicReviews, setPublicReviews] = useState<PublicHomepageReview[]>([]);
+  const [isFooterInView, setIsFooterInView] = useState(false);
+  const footerRef = useRef<HTMLElement | null>(null);
 
   // Firebase Auth & Live Cloud Firestore State
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
@@ -844,7 +870,7 @@ export default function App() {
     if (!activeVendor) return;
     const id = activeVendor.id;
     setVendorAnalytics((prev) => {
-      const current = prev[id] ?? { views: 24 + (activeVendor.reviewCount % 40), whatsappClicks: 6 + (activeVendor.reviewCount % 12) };
+      const current = prev[id] ?? { views: 0, whatsappClicks: 0 };
       return {
         ...prev,
         [id]: { ...current, views: current.views + 1 },
@@ -855,7 +881,7 @@ export default function App() {
 
   const trackWhatsAppClick = (vendorId: string) => {
     setVendorAnalytics((prev) => {
-      const current = prev[vendorId] ?? { views: 28, whatsappClicks: 8 };
+      const current = prev[vendorId] ?? { views: 0, whatsappClicks: 0 };
       return {
         ...prev,
         [vendorId]: { ...current, whatsappClicks: current.whatsappClicks + 1 },
@@ -895,35 +921,75 @@ export default function App() {
       authUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
 
+  const allowDemoVendors = isAdminUser && showDemoVendors;
+
+  useEffect(() => {
+    let active = true;
+    const demoIds = new Set(INITIAL_VENDORS.map((v) => v.id));
+    const demoSlugs = new Set(INITIAL_VENDORS.map((v) => v.slug));
+    void fetchRecentPublicReviews().then((list) => {
+      if (!active) return;
+      const realOnly = list.filter(
+        (r) => !demoIds.has(r.vendorId) && !demoSlugs.has(r.vendorSlug)
+      );
+      setPublicReviews(realOnly);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = footerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        setIsFooterInView(Boolean(entry?.isIntersecting));
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const allVendors = useMemo(() => {
     const seen = new Set<string>();
     const merged: Vendor[] = [];
-    const sources = isAdminUser
+    const sources = allowDemoVendors
       ? [...cloudVendors, ...customVendors, ...INITIAL_VENDORS]
       : [...cloudVendors, ...customVendors];
     for (const v of sources) {
-      if (!isAdminUser && v.isDemo === true) continue;
+      if (!allowDemoVendors && v.isDemo === true) continue;
       if (!seen.has(v.id)) {
         seen.add(v.id);
         merged.push(v);
       }
     }
     return merged;
-  }, [cloudVendors, customVendors, isAdminUser]);
+  }, [cloudVendors, customVendors, allowDemoVendors]);
+
+  const activeNonDemoVendors = useMemo(
+    () =>
+      allVendors.filter(
+        (v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review'
+      ),
+    [allVendors]
+  );
 
   const resolvedActiveVendor = useMemo(() => {
     if (!activeVendor) return null;
     const match = allVendors.find((v) => v.id === activeVendor.id) ?? activeVendor;
-    if (!isAdminUser && match.isDemo === true) return null;
+    if (!allowDemoVendors && match.isDemo === true) return null;
     return match;
-  }, [activeVendor, allVendors, isAdminUser]);
+  }, [activeVendor, allVendors, allowDemoVendors]);
 
   const resolvedBioVendor = useMemo(() => {
     if (!bioVendor) return null;
     const match = allVendors.find((v) => v.id === bioVendor.id) ?? bioVendor;
-    if (!isAdminUser && match.isDemo === true) return null;
+    if (!allowDemoVendors && match.isDemo === true) return null;
     return match;
-  }, [bioVendor, allVendors, isAdminUser]);
+  }, [bioVendor, allVendors, allowDemoVendors]);
 
   useEffect(() => {
     if (!authReady || !isAdminUser) {
@@ -1405,6 +1471,8 @@ export default function App() {
   const displayedCategoryCards = useMemo(() => {
     const countMap = new Map<string, number>();
     for (const v of countryScopedAllVendors) {
+      if (v.isDemo && !allowDemoVendors) continue;
+      if (v.status === 'paused' || v.status === 'pending_review') continue;
       for (const cat of getVendorAllCategories(v)) {
         countMap.set(cat, (countMap.get(cat) ?? 0) + 1);
       }
@@ -1413,11 +1481,13 @@ export default function App() {
       categoryTab === 'all'
         ? CATEGORY_CARDS
         : CATEGORY_CARDS.filter((c) => c.ecosystem === ecoKey);
-    return source.map((c) => ({
-      ...c,
-      count: countMap.get(c.id) ?? 0,
-    }));
-  }, [categoryTab, ecoKey, countryScopedAllVendors]);
+    return source
+      .map((c) => ({
+        ...c,
+        count: countMap.get(c.id) ?? 0,
+      }))
+      .filter((c) => c.count > 0);
+  }, [categoryTab, ecoKey, countryScopedAllVendors, allowDemoVendors]);
 
   const handleChangeEcosystem = (nextEco: Ecosystem) => {
     setEcosystem(nextEco);
@@ -1619,7 +1689,7 @@ export default function App() {
       if (selectedTierFilter === 'free' && v.planTier !== 'free') return false;
       if (selectedQuickTag !== 'All' && !getVendorQuickTags(v).includes(selectedQuickTag)) return false;
       if (selectedPrice !== 'All' && v.priceTier !== selectedPrice) return false;
-      if (minRating > 0 && v.rating < minRating) return false;
+      if (minRating > 0 && (v.reviewCount > 0 ? v.rating : 0) < minRating) return false;
 
       if (userCoords && nearMeRadiusKm > 0) {
         // Prevent cross-border radius leaks (e.g. Amritsar vs Lahore)
@@ -1702,9 +1772,11 @@ export default function App() {
 
       if (cloudDiff !== 0) return cloudDiff;
       if (rankDiff !== 0) return rankDiff;
-      if (sortBy === 'rating') return b.rating - a.rating;
+      const effRatingA = a.reviewCount > 0 ? a.rating : 0;
+      const effRatingB = b.reviewCount > 0 ? b.rating : 0;
+      if (sortBy === 'rating') return effRatingB - effRatingA;
       if (sortBy === 'price-asc') return a.startingPriceUsd - b.startingPriceUsd;
-      return b.rating - a.rating;
+      return effRatingB - effRatingA;
     });
   }, [
     activeVendorPool,
@@ -1734,20 +1806,46 @@ export default function App() {
     ecosystem,
   });
 
-  const featuredVendors = useMemo(
-    () =>
-      [...ecoVendors]
-        .filter((v) => selectedCountry === 'All' || v.country === selectedCountry)
-        .filter((v) => v.planTier === 'business' || v.planTier === 'pro')
-        .sort(
-          (a, b) =>
-            Number(Boolean(b.isCloud || b.ownerId)) - Number(Boolean(a.isCloud || a.ownerId)) ||
-            planRankWeight(b.planTier) - planRankWeight(a.planTier) ||
-            b.rating - a.rating
-        )
-        .slice(0, 3),
-    [ecoVendors, selectedCountry]
-  );
+  const activeSelectedCity = useMemo(() => {
+    if (seoDirectoryRoute?.cityEntry?.city) return seoDirectoryRoute.cityEntry.city;
+    if (userCoords?.label) {
+      const firstPart = userCoords.label.split(',')[0]?.trim();
+      if (firstPart) return firstPart;
+    }
+    if (selectedState === 'Telangana') return 'Hyderabad';
+    if (selectedState !== 'All') return selectedState;
+    return undefined;
+  }, [seoDirectoryRoute, userCoords, selectedState]);
+
+  const featuredVendors = useMemo(() => {
+    const cityLower = (activeSelectedCity || '').trim().toLowerCase();
+    return [...ecoVendors]
+      .filter((v) => !v.isDemo)
+      .filter((v) => hasActiveBusinessPlan(v))
+      .filter((v) => selectedCountry === 'All' || v.country === selectedCountry)
+      .filter((v) =>
+        selectedState !== 'All' ? vendorCoversState(v, selectedState, selectedCountry) : true
+      )
+      .sort((a, b) => {
+        const aLocal = cityLower && a.city.trim().toLowerCase() === cityLower ? 1 : 0;
+        const bLocal = cityLower && b.city.trim().toLowerCase() === cityLower ? 1 : 0;
+        if (bLocal !== aLocal) return bLocal - aLocal;
+        return (
+          Number(Boolean(b.isCloud || b.ownerId)) - Number(Boolean(a.isCloud || a.ownerId)) ||
+          planRankWeight(b.planTier) - planRankWeight(a.planTier) ||
+          (b.reviewCount > 0 ? b.rating : 0) - (a.reviewCount > 0 ? a.rating : 0)
+        );
+      })
+      .slice(0, 3);
+  }, [ecoVendors, selectedCountry, selectedState, activeSelectedCity]);
+
+  const countryRealCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const v of activeNonDemoVendors) {
+      counts.set(v.country, (counts.get(v.country) ?? 0) + 1);
+    }
+    return counts;
+  }, [activeNonDemoVendors]);
 
   const savedVendors = useMemo(
     () => allVendors.filter((v) => savedIds.includes(v.id)),
@@ -1968,17 +2066,51 @@ export default function App() {
     document.getElementById('explore')?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const activeHyderabadLocalityCount = useMemo(() => {
+    const hydVendors = activeNonDemoVendors.filter((v) => {
+      const c = v.city.trim().toLowerCase();
+      return c === 'hyderabad' || c === 'secunderabad';
+    });
+    const localities = new Set<string>();
+    for (const loc of POPULAR_LOCALITIES_BY_CITY.hyderabad || []) {
+      if (hydVendors.some((v) => vendorCoversLocationQuery(v, loc))) {
+        localities.add(loc.toLowerCase());
+      }
+    }
+    for (const v of hydVendors) {
+      const areaNorm = (v.area || '').trim().toLowerCase();
+      if (areaNorm && areaNorm !== 'city center') {
+        localities.add(areaNorm);
+      }
+    }
+    return localities.size;
+  }, [activeNonDemoVendors]);
+
   const hero = HERO_META[ecosystem];
   const heroStats = [
     {
       label: 'Verified Vendors',
-      value: 1695 + cloudVendors.length + customVendors.length,
-      suffix: '+',
+      value: activeNonDemoVendors.length,
+      suffix: activeNonDemoVendors.length >= 10 ? '+' : '',
       icon: Users,
     },
-    { label: 'Hyderabad Areas', value: 25, suffix: '+', icon: MapPin },
+    ...(activeHyderabadLocalityCount > 0
+      ? [
+          {
+            label: 'Hyderabad Areas',
+            value: activeHyderabadLocalityCount,
+            suffix: activeHyderabadLocalityCount >= 10 ? '+' : '',
+            icon: MapPin,
+          },
+        ]
+      : []),
     { label: 'Direct WhatsApp', value: 100, suffix: '%', icon: MessageCircle },
-    { label: 'AI Plans Built', value: 4280 + effectiveBookings.length, suffix: '+', icon: Sparkles },
+    {
+      label: 'AI Plans Built',
+      value: effectiveBookings.length,
+      suffix: effectiveBookings.length >= 10 ? '+' : '',
+      icon: Sparkles,
+    },
   ];
 
   const sidebarCategories = nearMeAllEcosystems
@@ -2019,6 +2151,27 @@ export default function App() {
         onNotice={setNotice}
       />
       <OfflineIndicator />
+
+      {/* Admin-only Demo Preview Switch (Default OFF — demo vendors hidden from everyone unless enabled) */}
+      {isAdminUser && (
+        <div className="border-b border-amber-500/30 bg-amber-500/10">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs sm:px-6 lg:px-8">
+            <span className="font-semibold text-amber-900 dark:text-amber-200">
+              Admin View · {showDemoVendors ? 'Showing DEMO sample vendors (labeled DEMO)' : 'Public live vendors only'}
+            </span>
+            <label className="inline-flex cursor-pointer items-center gap-2 font-bold text-amber-950 dark:text-amber-100">
+              <span>Show demo vendors</span>
+              <input
+                type="checkbox"
+                checked={showDemoVendors}
+                onChange={(e) => setShowDemoVendors(e.target.checked)}
+                className="peer sr-only"
+              />
+              <span className="relative inline-block h-5 w-9 rounded-full bg-muted transition-colors peer-checked:bg-amber-500 after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4" />
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Location Access Banner — matches live website Allow Location + Search by City bar */}
       {!userCoords && !locationBannerDismissed && (
@@ -2073,7 +2226,7 @@ export default function App() {
       {notice && (
         <div
           role="status"
-          className="fixed bottom-44 right-4 z-50 max-w-sm rounded-xl border border-border bg-foreground px-4 py-3 text-sm text-background shadow-xl lg:bottom-24"
+          className="fixed bottom-[116px] left-3 right-3 z-50 rounded-xl border border-border bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-xl sm:left-auto sm:right-4 sm:max-w-sm lg:bottom-20"
         >
           {notice}
         </div>
@@ -2083,8 +2236,8 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed left-3 right-3 z-50 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-card px-3.5 py-2.5 text-foreground shadow-2xl sm:left-auto sm:right-4 sm:max-w-sm ${
-            notice ? 'bottom-60 lg:bottom-40' : 'bottom-[168px] lg:bottom-24'
+          className={`fixed left-3 right-3 z-50 flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/40 bg-card px-3 py-2 text-foreground shadow-2xl sm:left-auto sm:right-4 sm:max-w-sm ${
+            notice ? 'bottom-[164px] lg:bottom-32' : 'bottom-[116px] lg:bottom-20'
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -2335,36 +2488,36 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Primary Hero Quick Actions: Instant Near Me + AI Event Planner + List Business */}
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                {/* Compact Secondary Action Row below Search Bar */}
+                <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={handleNearMe}
-                    className={`inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold shadow-lg transition-all sm:text-sm ${
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all ${
                       userCoords
-                        ? 'bg-[#25D366] text-white hover:bg-[#1ebe5d]'
-                        : 'bg-white text-neutral-950 hover:bg-white/90'
+                        ? 'bg-[#25D366]/90 text-white hover:bg-[#1ebe5d]'
+                        : 'border border-white/25 bg-white/10 text-white backdrop-blur-md hover:bg-white/20'
                     }`}
                   >
-                    <Navigation className="size-4" aria-hidden="true" />
-                    {userCoords ? `Near Me Active · ${userCoords.label}` : 'Find Vendors Near Me'}
+                    <Navigation className="size-3.5" aria-hidden="true" />
+                    {userCoords ? `Near Me · ${userCoords.label}` : 'Near Me'}
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setAiPlannerOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#FF6B35] px-5 py-2.5 text-xs font-bold text-white shadow-lg transition-transform hover:scale-[1.02] hover:bg-[#e55926] sm:text-sm"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20"
                   >
-                    <Sparkles className="size-4" aria-hidden="true" />
+                    <Sparkles className="size-3.5 text-amber-300" aria-hidden="true" />
                     Plan My Event with AI
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setEventRequestModalOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/30 bg-white/15 px-4 py-2.5 text-xs font-bold text-white shadow-lg backdrop-blur-md transition-colors hover:bg-white/25 sm:text-sm"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20"
                   >
-                    <Megaphone className="size-4" aria-hidden="true" />
+                    <Megaphone className="size-3.5" aria-hidden="true" />
                     Post Event Request
                     {myEventRequests.length > 0 && (
                       <span className="rounded-full bg-[#25D366] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
@@ -2375,19 +2528,19 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => handleOpenListModal('pro')}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20 sm:text-sm"
+                    onClick={() => handleOpenListModal('free')}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20"
                   >
-                    <Crown className="size-4" aria-hidden="true" />
+                    <Crown className="size-3.5 text-amber-300" aria-hidden="true" />
                     List Your Business
                   </button>
 
                   <button
                     type="button"
                     onClick={() => openBoxAndBite('top')}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#C58B55]/70 bg-[#38231E]/90 px-4 py-2.5 text-xs font-semibold text-[#FFF8EF] shadow-lg backdrop-blur-md transition-colors hover:bg-[#38231E] sm:text-sm"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#C58B55]/60 bg-[#38231E]/85 px-3 py-1.5 text-xs font-semibold text-[#FFF8EF] backdrop-blur-md transition-colors hover:bg-[#38231E]"
                   >
-                    <Briefcase className="size-4 text-[#C58B55]" aria-hidden="true" />
+                    <Briefcase className="size-3.5 text-[#C58B55]" aria-hidden="true" />
                     BOX &amp; BITE Corporate Gifting
                   </button>
                 </div>
@@ -2435,8 +2588,12 @@ export default function App() {
                 </button>
               </div>
 
-              {/* 4-column translucent stats cards inside hero */}
-              <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+              {/* Translucent stats cards inside hero */}
+              <div
+                className={`mt-8 grid grid-cols-2 gap-3 ${
+                  heroStats.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
+                } sm:gap-4`}
+              >
                 {heroStats.map((s) => {
                   const Icon = s.icon;
                   return (
@@ -2460,30 +2617,34 @@ export default function App() {
           </div>
         </section>
 
-        {/* 1B. FINDMYBITES MYSTERY BOXES — UNWRAP THE SURPRISE! */}
-        <MysteryBoxHomepageSection
-          packages={mysteryBoxPackages}
-          marketing={mysteryBoxMarketing}
-          onExploreMysteryBoxes={(pkgId) => openMysteryBoxes('shop', pkgId)}
-          onOpenMyMysteryBoxes={() => openMysteryBoxes('orders')}
-        />
+        {/* 1B. FINDMYBITES MYSTERY BOXES & 1C. CHRISTMAS SPOTLIGHT (code-split) */}
+        <Suspense fallback={null}>
+          <MysteryBoxHomepageSection
+            packages={mysteryBoxPackages}
+            marketing={mysteryBoxMarketing}
+            onExploreMysteryBoxes={(pkgId) => openMysteryBoxes('shop', pkgId)}
+            onOpenMyMysteryBoxes={() => openMysteryBoxes('orders')}
+          />
 
-        {/* 1C. CHRISTMAS & NEW YEAR 2026 BAKERS & FESTIVE SPOTLIGHT (country-isolated!) */}
-        <ChristmasSpotlightSection
-          vendors={countryScopedAllVendors}
-          currency={currency}
-          christmasDishes={activeChristmasDishes}
-          isHyderabadEligible={isHyderabadEligible}
-          openDinnerSignal={openDinnerSignal}
-          canEditVendor={canEditVendor}
-          recentlySharedVendorId={recentlySharedVendorId}
-          onSelectVendor={setActiveVendor}
-          onEditVendor={handleEditStorefront}
-          onShareVendor={setShareVendor}
-          onOpenChristmasListModal={() => handleOpenListModal('free', true)}
-          onTrackWhatsAppClick={trackWhatsAppClick}
-          onNotify={setNotice}
-        />
+          <ChristmasSpotlightSection
+            vendors={activeNonDemoVendors}
+            currency={currency}
+            christmasDishes={activeChristmasDishes}
+            isHyderabadEligible={isHyderabadEligible}
+            selectedCountry={selectedCountry}
+            selectedState={selectedState}
+            selectedCity={activeSelectedCity}
+            openDinnerSignal={openDinnerSignal}
+            canEditVendor={canEditVendor}
+            recentlySharedVendorId={recentlySharedVendorId}
+            onSelectVendor={setActiveVendor}
+            onEditVendor={handleEditStorefront}
+            onShareVendor={setShareVendor}
+            onOpenChristmasListModal={() => handleOpenListModal('free', true)}
+            onTrackWhatsAppClick={trackWhatsAppClick}
+            onNotify={setNotice}
+          />
+        </Suspense>
 
         {/* 2. TRUST STRIP */}
         <section className="border-b border-border bg-background" aria-label="Platform highlights">
@@ -2714,6 +2875,23 @@ export default function App() {
                   </div>
                 </button>
               ))}
+
+              {/* Final CTA Card for Unlisted Categories */}
+              <button
+                type="button"
+                onClick={() => handleOpenListModal('free')}
+                className="group flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand/40 bg-brand-soft/40 p-5 text-center transition-all duration-300 hover:-translate-y-1 hover:border-brand hover:bg-brand-soft hover:shadow-md"
+              >
+                <span className="grid size-12 place-items-center rounded-2xl bg-brand text-brand-foreground shadow-sm transition-transform group-hover:scale-105">
+                  <Plus className="size-6" aria-hidden="true" />
+                </span>
+                <p className="mt-3 text-sm font-extrabold text-foreground">
+                  Your category here?
+                </p>
+                <p className="mt-1 text-xs font-semibold text-brand">
+                  List your store free
+                </p>
+              </button>
             </div>
           </div>
         </section>
@@ -2761,6 +2939,7 @@ export default function App() {
                         : null
                     }
                     browsingState={selectedState !== 'All' ? selectedState : undefined}
+                    browsingCity={activeSelectedCity}
                     canEdit={canEditVendor(vendor)}
                     onToggleSave={toggleSave}
                     onSelect={setActiveVendor}
@@ -3262,6 +3441,7 @@ export default function App() {
                             : null
                         }
                         browsingState={selectedState !== 'All' ? selectedState : undefined}
+                        browsingCity={activeSelectedCity}
                         canEdit={canEditVendor(vendor)}
                         onToggleSave={toggleSave}
                         onSelect={setActiveVendor}
@@ -3294,31 +3474,46 @@ export default function App() {
             </div>
 
             <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {COUNTRY_COVERAGE_STATS.map((c) => {
-                const pct = Math.round((c.count / 680) * 100);
-                return (
-                  <button
-                    key={c.country}
-                    type="button"
-                    onClick={() => jumpToCountry(c.country)}
-                    className="cursor-pointer rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-brand hover:shadow-md"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-bold text-foreground">{c.country}</span>
-                      <span className="font-mono text-sm font-bold tabular-nums text-brand">
-                        {c.count}+ vendors
-                      </span>
-                    </div>
-                    <p className="mt-1 truncate text-xs text-muted-foreground">{c.cities}</p>
-                    <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-fuchsia-500"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </button>
+              {(() => {
+                const maxRealCount = Math.max(
+                  1,
+                  ...COUNTRY_COVERAGE_MARKETS.map(
+                    (item) => countryRealCounts.get(item.country) ?? 0
+                  )
                 );
-              })}
+                return COUNTRY_COVERAGE_MARKETS.map((c) => {
+                  const realCount = countryRealCounts.get(c.country) ?? 0;
+                  const pct = realCount > 0 ? Math.max(12, Math.round((realCount / maxRealCount) * 100)) : 0;
+                  return (
+                    <button
+                      key={c.country}
+                      type="button"
+                      onClick={() => jumpToCountry(c.country)}
+                      className="cursor-pointer rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-brand hover:shadow-md"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-foreground">{c.country}</span>
+                        {realCount > 0 ? (
+                          <span className="font-mono text-sm font-bold tabular-nums text-brand">
+                            {realCount} {realCount === 1 ? 'vendor' : 'vendors'}
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                            Coming soon
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 truncate text-xs text-muted-foreground">{c.cities}</p>
+                      <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-fuchsia-500 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                });
+              })()}
             </div>
           </div>
         </section>
@@ -3331,8 +3526,9 @@ export default function App() {
                 <RefreshCw className="size-4" aria-hidden="true" /> Simple 2-Plan Pricing · 0% Commission
               </p>
               <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
-                Start Free forever. Unlock Direct Online Ordering for{' '}
-                {formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo.
+                {currency === 'INR'
+                  ? 'Unlock Direct Online Ordering from ₹199/mo'
+                  : `Unlock Direct Online Ordering from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo`}
               </h2>
               <p className="mt-2 text-muted-foreground">
                 No confusing tiers, no order commissions. Pay monthly with simple auto-pay or pay
@@ -3369,11 +3565,19 @@ export default function App() {
             <div className="mx-auto mt-10 grid max-w-4xl grid-cols-1 gap-6 md:grid-cols-2">
               {SAAS_PLANS.map((plan) => {
                 const isBusiness = plan.id === 'business';
+                const showFoundingInr =
+                  isBusiness &&
+                  currency === 'INR' &&
+                  pricingBillingCycle === 'monthly' &&
+                  typeof plan.foundingMonthlyInr === 'number';
                 const displayPrice = formatPlanPrice(
                   plan,
                   currency,
                   isBusiness ? pricingBillingCycle : 'monthly'
                 );
+                const headlinePrice = showFoundingInr
+                  ? `₹${plan.foundingMonthlyInr!.toLocaleString('en-IN')}`
+                  : displayPrice;
                 return (
                   <div
                     key={plan.id}
@@ -3394,27 +3598,42 @@ export default function App() {
                       >
                         {isBusiness && pricingBillingCycle === 'annual'
                           ? '2 Months Free'
-                          : plan.badge}
+                          : showFoundingInr
+                            ? `Founding Offer · First ${plan.foundingVendorLimit ?? 50}`
+                            : plan.badge}
                       </span>
                     </div>
 
-                    <div className="mt-4 flex items-baseline gap-1.5">
+                    <div className="mt-4 flex flex-wrap items-baseline gap-2">
                       <span className="font-mono text-4xl font-extrabold tracking-tight text-foreground">
-                        {displayPrice}
+                        {headlinePrice}
                       </span>
+                      {showFoundingInr && (
+                        <span className="font-mono text-lg font-bold text-muted-foreground line-through">
+                          {displayPrice}
+                        </span>
+                      )}
                       <span className="text-xs font-medium text-muted-foreground">
                         {plan.id === 'free'
                           ? '/ forever'
                           : pricingBillingCycle === 'annual'
-                            ? '/ year (10 months)'
+                            ? '/ year (2 months free)'
                             : '/ month'}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-xs font-semibold text-brand">
-                      {isBusiness && pricingBillingCycle === 'annual'
-                        ? plan.yearlyBillingNote
-                        : plan.billingNote}
-                    </p>
+                    {showFoundingInr ? (
+                      <p className="mt-1.5 inline-flex w-fit items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
+                        Founding Vendor Price: ₹{plan.foundingMonthlyInr}/mo for the first{' '}
+                        {plan.foundingVendorLimit ?? 50} vendors (Regular {displayPrice}/mo) ·
+                        30-day free trial
+                      </p>
+                    ) : (
+                      <p className="mt-1.5 text-xs font-semibold text-brand">
+                        {isBusiness && pricingBillingCycle === 'annual'
+                          ? plan.yearlyBillingNote
+                          : plan.billingNote}
+                      </p>
+                    )}
                     <p className="mt-3 text-sm text-muted-foreground">{plan.tagline}</p>
 
                     <ul className="mt-5 flex-1 space-y-2.5 border-t border-border pt-5 text-sm">
@@ -3438,8 +3657,10 @@ export default function App() {
                       {plan.id === 'free'
                         ? 'Create Free Storefront'
                         : pricingBillingCycle === 'annual'
-                          ? `Start Business Yearly (${displayPrice}/yr)`
-                          : `Start Business (${displayPrice}/mo Auto-Pay)`}
+                          ? `Start 30-Day Free Trial (${displayPrice}/yr)`
+                          : showFoundingInr
+                            ? `Claim Founding Offer (${headlinePrice}/mo · 30-Day Free Trial)`
+                            : `Start 30-Day Free Trial (${displayPrice}/mo)`}
                       <ArrowRight className="size-4" aria-hidden="true" />
                     </button>
                   </div>
@@ -3504,50 +3725,57 @@ export default function App() {
           </div>
         </section>
 
-        {/* 8. LOVED BY CUSTOMERS */}
-        <section id="reviews" className="border-b border-border bg-muted/30">
-          <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
-            <div>
-              <p className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand">
-                <Star className="size-4 fill-brand" aria-hidden="true" />
-                Loved by customers &amp; vendors
-              </p>
-              <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
-                Real celebrations booked directly on WhatsApp
-              </h2>
-            </div>
+        {/* 8. REAL CUSTOMER REVIEWS (Hidden unless >= 3 real reviews exist for non-demo vendors) */}
+        {publicReviews.length >= 3 && (
+          <section id="reviews" className="border-b border-border bg-muted/30">
+            <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
+              <div>
+                <p className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand">
+                  <Star className="size-4 fill-brand" aria-hidden="true" />
+                  Verified Customer Reviews
+                </p>
+                <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+                  What customers say about local vendors
+                </h2>
+              </div>
 
-            <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {PLATFORM_TESTIMONIALS.map((r) => (
-                <div
-                  key={r.author}
-                  className="flex flex-col rounded-2xl border border-border bg-card p-5 shadow-sm"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="grid size-9 place-items-center rounded-full bg-brand-soft text-sm font-bold text-brand">
-                        {r.author.charAt(0)}
+              <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {publicReviews.slice(0, 6).map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-col rounded-2xl border border-border bg-card p-5 shadow-sm"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="grid size-9 place-items-center rounded-full bg-brand-soft text-sm font-bold text-brand">
+                          {r.author.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-foreground">{r.author}</p>
+                          <p className="truncate text-[11px] text-muted-foreground">
+                            {r.eventType} · {r.vendorName}
+                            {r.vendorCity ? ` (${r.vendorCity})` : ''}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-sm font-bold text-foreground">{r.author}</p>
-                        <p className="text-[11px] text-muted-foreground">{r.context}</p>
-                      </div>
+                      <Quote className="size-5 shrink-0 text-muted-foreground/30" aria-hidden="true" />
                     </div>
-                    <Quote className="size-5 shrink-0 text-muted-foreground/30" aria-hidden="true" />
+                    <div className="mt-3 flex items-center gap-0.5 text-amber-400">
+                      {Array.from({ length: Math.max(1, Math.min(5, Math.round(r.rating))) }).map(
+                        (_, i) => (
+                          <Star key={i} className="size-3.5 fill-amber-400" aria-hidden="true" />
+                        )
+                      )}
+                    </div>
+                    <p className="mt-2.5 flex-1 text-sm leading-relaxed text-muted-foreground">
+                      “{r.comment}”
+                    </p>
                   </div>
-                  <div className="mt-3 flex items-center gap-0.5 text-amber-400">
-                    {Array.from({ length: 5 }).map((_, i) => (
-                      <Star key={i} className="size-3.5 fill-amber-400" aria-hidden="true" />
-                    ))}
-                  </div>
-                  <p className="mt-2.5 flex-1 text-sm leading-relaxed text-muted-foreground">
-                    “{r.quote}”
-                  </p>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* 9. HOW IT WORKS */}
         <section id="how-it-works" className="border-b border-border bg-background">
@@ -3647,7 +3875,7 @@ export default function App() {
       </main>
 
       {/* 10. SITE FOOTER MATCHING WWW.FINDMYBITES.COM */}
-      <footer className="mt-auto border-t border-border bg-background">
+      <footer ref={footerRef} className="mt-auto border-t border-border bg-background">
         <div className="border-b border-border bg-gradient-to-r from-amber-500/5 via-fuchsia-500/5 to-purple-500/5">
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 py-8 text-center sm:px-6 lg:flex-row lg:px-8 lg:text-left">
             <div>
@@ -3739,14 +3967,40 @@ export default function App() {
             <div>
               <h4 className="text-sm font-semibold text-foreground">Launch Markets</h4>
               <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
-                {LAUNCH_COUNTRIES.filter((c) => c !== 'All').map((c) => (
-                  <li key={c}>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCountry('India');
+                      setSelectedState('Telangana');
+                      setCurrency('INR');
+                      setLocationQuery('');
+                      document.getElementById('explore')?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-foreground transition-colors hover:text-brand"
+                  >
+                    <span className="size-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                    Hyderabad &amp; Secunderabad
+                  </button>
+                </li>
+                <li className="pt-2 text-[11px] font-bold uppercase tracking-wider text-muted-foreground/80">
+                  Coming soon
+                </li>
+                {[
+                  { label: 'India (other cities)', country: 'India' as const },
+                  { label: 'Dubai / UAE', country: 'Dubai / UAE' as const },
+                  { label: 'Sri Lanka', country: 'Sri Lanka' as const },
+                  { label: 'Pakistan', country: 'Pakistan' as const },
+                  { label: 'Bangladesh', country: 'Bangladesh' as const },
+                  { label: 'Nepal', country: 'Nepal' as const },
+                ].map((m) => (
+                  <li key={m.label}>
                     <button
                       type="button"
-                      onClick={() => jumpToCountry(c)}
-                      className="cursor-pointer transition-colors hover:text-brand"
+                      onClick={() => jumpToCountry(m.country)}
+                      className="cursor-pointer text-xs text-muted-foreground/85 transition-colors hover:text-brand"
                     >
-                      {c}
+                      {m.label}
                     </button>
                   </li>
                 ))}
@@ -3767,7 +4021,7 @@ export default function App() {
                 </li>
                 <li>
                   <a href="#pricing" className="transition-colors hover:text-brand">
-                    Paid SaaS Auto-Pay Plans
+                    Plans &amp; Pricing
                   </a>
                 </li>
                 <li>
@@ -3837,7 +4091,7 @@ export default function App() {
                   Popular Cities &amp; Localities — Order Cakes Direct from Home Bakers
                 </h3>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Explore 0% commission home bakers, eggless birthday cakes, bento cakes, brownies &amp; wedding cakes across India.
+                  Explore 0% commission home bakers, eggless birthday cakes, bento cakes &amp; custom cakes in Hyderabad and active cities.
                 </p>
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
@@ -3862,73 +4116,157 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-5 sm:grid-cols-4 lg:grid-cols-4">
-              {TOP_INDIA_SEO_CITY_SLUGS.map((citySlug) => {
-                const cityEntry = SEO_CITIES.find((c) => c.slug === citySlug);
-                if (!cityEntry) return null;
-                const localities = (POPULAR_LOCALITIES_BY_CITY[citySlug] || []).slice(0, 4);
-                return (
-                  <div key={citySlug} className="space-y-1.5">
+            {(() => {
+              const hydCoreLocalities = POPULAR_LOCALITIES_BY_CITY.hyderabad || [
+                'Kukatpally',
+                'KPHB',
+                'Madhapur',
+                'Gachibowli',
+                'Kondapur',
+                'Banjara Hills',
+                'Jubilee Hills',
+                'Miyapur',
+                'Secunderabad',
+              ];
+
+              const countVendorsInCity = (cityName: string, citySlug: string) =>
+                activeNonDemoVendors.filter(
+                  (v) =>
+                    v.city.toLowerCase().includes(cityName.toLowerCase()) ||
+                    (citySlug === 'secunderabad' && v.city.toLowerCase().includes('hyderabad'))
+                ).length;
+
+              const countVendorsInLocality = (cityName: string, locName: string) =>
+                activeNonDemoVendors.filter(
+                  (v) =>
+                    (v.city.toLowerCase().includes(cityName.toLowerCase()) ||
+                      v.city.toLowerCase().includes('hyderabad') ||
+                      v.city.toLowerCase().includes('secunderabad')) &&
+                    vendorCoversLocationQuery(v, locName)
+                ).length;
+
+              const otherActiveCities = TOP_INDIA_SEO_CITY_SLUGS.filter(
+                (s) => s !== 'hyderabad' && s !== 'secunderabad'
+              )
+                .map((citySlug) => {
+                  const cityEntry = SEO_CITIES.find((c) => c.slug === citySlug);
+                  if (!cityEntry) return null;
+                  const cityCount = countVendorsInCity(cityEntry.city, citySlug);
+                  if (cityCount === 0) return null;
+                  const activeLocs = (POPULAR_LOCALITIES_BY_CITY[citySlug] || []).filter((loc) =>
+                    activeNonDemoVendors.some(
+                      (v) =>
+                        v.city.toLowerCase().includes(cityEntry.city.toLowerCase()) &&
+                        vendorCoversLocationQuery(v, loc)
+                    )
+                  );
+                  return { citySlug, cityEntry, activeLocs };
+                })
+                .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+              return (
+                <div className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+                  {/* Hyderabad & Secunderabad localities always shown — with 'Be the first baker here, list free' when empty */}
+                  <div className="sm:col-span-2 space-y-2">
                     <h4 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
                       <a
-                        href={`/${citySlug}/home-bakers`}
+                        href="/hyderabad/home-bakers"
                         onClick={(e) => {
                           e.preventDefault();
-                          handleNavigateSeoPath(`/${citySlug}/home-bakers`);
+                          handleNavigateSeoPath('/hyderabad/home-bakers');
                         }}
                         className="hover:text-brand"
                       >
-                        {cityEntry.city} Home Bakers
+                        Hyderabad &amp; Secunderabad Localities
                       </a>
                     </h4>
-                    <ul className="space-y-1 text-xs text-muted-foreground">
-                      <li>
-                        <a
-                          href={`/${citySlug}/eggless-cakes`}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            handleNavigateSeoPath(`/${citySlug}/eggless-cakes`);
-                          }}
-                          className="hover:text-brand"
-                        >
-                          Eggless Cakes in {cityEntry.city}
-                        </a>
-                      </li>
-                      <li>
-                        <a
-                          href={`/${citySlug}/custom-birthday-cakes`}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            handleNavigateSeoPath(`/${citySlug}/custom-birthday-cakes`);
-                          }}
-                          className="hover:text-brand"
-                        >
-                          Birthday Cakes in {cityEntry.city}
-                        </a>
-                      </li>
-                      {localities.map((loc) => {
+                    <ul className="grid grid-cols-1 gap-1.5 text-xs text-muted-foreground sm:grid-cols-2">
+                      {hydCoreLocalities.map((loc) => {
                         const locSlug = slugifySeoSegment(loc);
-                        const locPath = `/${citySlug}/${locSlug}/custom-cakes`;
+                        const isSec = locSlug === 'secunderabad';
+                        const locPath = isSec
+                          ? '/secunderabad/home-bakers'
+                          : `/hyderabad/${locSlug}/custom-cakes`;
+                        const locCount = countVendorsInLocality('Hyderabad', loc);
                         return (
-                          <li key={locSlug}>
+                          <li key={locSlug} className="flex flex-wrap items-center gap-x-1.5">
                             <a
                               href={locPath}
                               onClick={(e) => {
                                 e.preventDefault();
                                 handleNavigateSeoPath(locPath);
                               }}
-                              className="hover:text-brand"
+                              className="font-medium text-foreground hover:text-brand"
                             >
-                              Custom Cakes in {loc}
+                              {isSec ? 'Secunderabad' : loc}
                             </a>
+                            {locCount === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenListModal('free')}
+                                className="cursor-pointer text-[11px] text-brand hover:underline"
+                              >
+                                — Be the first baker here, list free
+                              </button>
+                            )}
                           </li>
                         );
                       })}
                     </ul>
                   </div>
-                );
-              })}
-            </div>
+
+                  {/* Other cities only appear when they have >= 1 active non-demo vendor */}
+                  {otherActiveCities.map(({ citySlug, cityEntry, activeLocs }) => (
+                    <div key={citySlug} className="space-y-1.5">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
+                        <a
+                          href={`/${citySlug}/home-bakers`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handleNavigateSeoPath(`/${citySlug}/home-bakers`);
+                          }}
+                          className="hover:text-brand"
+                        >
+                          {cityEntry.city} Home Bakers
+                        </a>
+                      </h4>
+                      <ul className="space-y-1 text-xs text-muted-foreground">
+                        <li>
+                          <a
+                            href={`/${citySlug}/eggless-cakes`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleNavigateSeoPath(`/${citySlug}/eggless-cakes`);
+                            }}
+                            className="hover:text-brand"
+                          >
+                            Eggless Cakes in {cityEntry.city}
+                          </a>
+                        </li>
+                        {activeLocs.slice(0, 4).map((loc) => {
+                          const locSlug = slugifySeoSegment(loc);
+                          const locPath = `/${citySlug}/${locSlug}/custom-cakes`;
+                          return (
+                            <li key={locSlug}>
+                              <a
+                                href={locPath}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  handleNavigateSeoPath(locPath);
+                                }}
+                                className="hover:text-brand"
+                              >
+                                Custom Cakes in {loc}
+                              </a>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </nav>
 
           {/* Legal & Payment Gateway Compliance Bar */}
@@ -3939,37 +4277,35 @@ export default function App() {
                   © 2026 FindMyBites × PimpMyParty. Operated by{' '}
                   <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> ({LEGAL_ENTITY_INFO.location}).
                 </p>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <a
-                    href={`mailto:${LEGAL_ENTITY_INFO.email}`}
-                    className="inline-flex items-center gap-1 hover:text-brand"
-                  >
-                    <Mail className="size-3.5" aria-hidden="true" />
-                    {LEGAL_ENTITY_INFO.email}
-                  </a>
-                  <a
-                    href={`mailto:${LEGAL_ENTITY_INFO.secondaryEmail}`}
-                    className="inline-flex items-center gap-1 hover:text-brand"
-                  >
-                    <Mail className="size-3.5" aria-hidden="true" />
-                    {LEGAL_ENTITY_INFO.secondaryEmail}
-                  </a>
-                  <a
-                    href={`tel:+91${LEGAL_ENTITY_INFO.phoneDigits}`}
-                    className="font-mono hover:text-brand"
-                  >
-                    {LEGAL_ENTITY_INFO.phoneDisplay}
-                  </a>
-                  <a
-                    href={`tel:+91${LEGAL_ENTITY_INFO.secondaryPhoneDigits}`}
-                    className="font-mono hover:text-brand"
-                  >
-                    {LEGAL_ENTITY_INFO.secondaryPhoneDisplay}
-                  </a>
-                  <span className="inline-flex items-center gap-1">
-                    <Mail className="size-3.5" aria-hidden="true" /> {LEGAL_ENTITY_INFO.supportEmail}
-                  </span>
-                </div>
+                {(() => {
+                  const footerEmail =
+                    siteSettings.contactEmail?.trim() ||
+                    DEFAULT_SITE_SETTINGS.contactEmail ||
+                    'hello@findmybites.com';
+                  const footerPhone =
+                    siteSettings.contactPhone?.trim() ||
+                    DEFAULT_SITE_SETTINGS.contactPhone ||
+                    '+91 90526 81374';
+                  const footerPhoneDigits = footerPhone.replace(/[^\d+]/g, '');
+                  return (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <a
+                        href={`mailto:${footerEmail}`}
+                        className="inline-flex items-center gap-1 hover:text-brand"
+                      >
+                        <Mail className="size-3.5" aria-hidden="true" />
+                        {footerEmail}
+                      </a>
+                      <a
+                        href={`tel:${footerPhoneDigits}`}
+                        className="inline-flex items-center gap-1 font-mono hover:text-brand"
+                      >
+                        <Phone className="size-3.5" aria-hidden="true" />
+                        {footerPhone}
+                      </a>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold text-muted-foreground">
@@ -4023,6 +4359,18 @@ export default function App() {
                 >
                   Shipping &amp; Delivery
                 </a>
+                <button
+                  type="button"
+                  onClick={() => setSnowEnabled((prev) => !prev)}
+                  aria-pressed={snowEnabled}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground transition-colors hover:border-brand"
+                >
+                  <Snowflake
+                    className={`size-3.5 ${snowEnabled ? 'text-sky-500' : 'text-muted-foreground'}`}
+                    aria-hidden="true"
+                  />
+                  <span>{snowEnabled ? 'Snow: On' : 'Snow: Off'}</span>
+                </button>
                 <select
                   aria-label="Language"
                   value={language}
@@ -4114,25 +4462,28 @@ export default function App() {
         </button>
       </nav>
 
-      {/* Real Gemini-Powered AI Event Planner Chatbot — fed with ALL live vendors, menus, Christmas & BOX & BITE */}
-      <JoshPlannerDrawer
-        isOpen={aiPlannerOpen}
-        onOpenChange={setAiPlannerOpen}
-        vendors={allVendors}
-        currency={currency}
-        selectedCountry={selectedCountry}
-        selectedState={selectedState}
-        userLocationLabel={userCoords?.label}
-        christmasDishes={activeChristmasDishes}
-        boxBiteProducts={cloudBoxBiteCatalog.products}
-        onSelectVendor={setActiveVendor}
-        onOpenBoxAndBite={() => openBoxAndBite('top')}
-        onOpenListBusiness={() => handleOpenListModal('free')}
-        onJumpToChristmas={() =>
-          document.getElementById('christmas-special')?.scrollIntoView({ behavior: 'smooth' })
-        }
-        onTrackWhatsAppClick={trackWhatsAppClick}
-      />
+      {/* Real Gemini-Powered AI Event Planner Chatbot — code-split & fed with live non-demo vendors */}
+      <Suspense fallback={null}>
+        <JoshPlannerDrawer
+          isOpen={aiPlannerOpen}
+          onOpenChange={setAiPlannerOpen}
+          vendors={activeNonDemoVendors}
+          currency={currency}
+          selectedCountry={selectedCountry}
+          selectedState={selectedState}
+          userLocationLabel={userCoords?.label}
+          christmasDishes={activeChristmasDishes}
+          boxBiteProducts={cloudBoxBiteCatalog.products}
+          onSelectVendor={setActiveVendor}
+          onOpenBoxAndBite={() => openBoxAndBite('top')}
+          onOpenListBusiness={() => handleOpenListModal('free')}
+          onJumpToChristmas={() =>
+            document.getElementById('christmas-special')?.scrollIntoView({ behavior: 'smooth' })
+          }
+          onTrackWhatsAppClick={trackWhatsAppClick}
+          footerVisible={isFooterInView}
+        />
+      </Suspense>
 
       {/* Lazy-Loaded Storefront Views & Modals for Instant Initial Page Load */}
       <Suspense fallback={null}>
@@ -4480,8 +4831,32 @@ export default function App() {
         )}
       </Suspense>
 
-      {/* Festive Winter Snowfall Overlay + On/Off Toggle */}
-      <SnowfallOverlay enabled={snowEnabled} onToggle={() => setSnowEnabled((prev) => !prev)} />
+      {/* Festive Winter Snowfall Overlay — off on mobile/reduced-motion & paused when any modal is open */}
+      <SnowfallOverlay
+        enabled={snowEnabled}
+        paused={Boolean(
+          resolvedActiveVendor ||
+            resolvedBioVendor ||
+            activeVendor ||
+            bioVendor ||
+            locationPickerOpen ||
+            drawerTab ||
+            aiPlannerOpen ||
+            eventRequestModalOpen ||
+            listModalOpen ||
+            dashboardOpen ||
+            razorpayCheckoutState ||
+            legalPolicyTab ||
+            adminPanelOpen ||
+            claimModalOpen ||
+            pricingKitOpen ||
+            growthHubOpen ||
+            boxAndBiteOpen ||
+            mysteryBoxOpen ||
+            shareVendor ||
+            promoStoryVendor
+        )}
+      />
     </div>
   );
 }

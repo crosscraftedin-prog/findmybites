@@ -51,6 +51,7 @@ import {
   isPaidPlanTier,
   normalizePasscode,
   normalizePhoneDigits,
+  normalizePlanTier,
   suggestBuilderModeForCategory,
 } from '../data/vendors';
 import {
@@ -664,7 +665,7 @@ export function AdminApprovalsTab({
                         ) : null;
                       })()}
                       <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold uppercase text-muted-foreground">
-                        {v.planTier}
+                        {normalizePlanTier(v.planTier)}
                       </span>
                     </div>
 
@@ -1707,6 +1708,12 @@ export function AdminCampaignsTab({
   const [promoEnabled, setPromoEnabled] = useState(siteSettings.promoEnabled);
   const [promoText, setPromoText] = useState(siteSettings.promoText);
   const [promoCtaLabel, setPromoCtaLabel] = useState(siteSettings.promoCtaLabel);
+  const [contactEmail, setContactEmail] = useState(
+    siteSettings.contactEmail || 'hello@findmybites.com'
+  );
+  const [contactPhone, setContactPhone] = useState(
+    siteSettings.contactPhone || '+91 90526 81374'
+  );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -1715,6 +1722,8 @@ export function AdminCampaignsTab({
     setPromoEnabled(siteSettings.promoEnabled);
     setPromoText(siteSettings.promoText);
     setPromoCtaLabel(siteSettings.promoCtaLabel);
+    setContactEmail(siteSettings.contactEmail || 'hello@findmybites.com');
+    setContactPhone(siteSettings.contactPhone || '+91 90526 81374');
   }, [siteSettings]);
 
   const handleSave = async (e: FormEvent) => {
@@ -1729,6 +1738,8 @@ export function AdminCampaignsTab({
           promoEnabled,
           promoText,
           promoCtaLabel,
+          contactEmail: contactEmail.trim() || 'hello@findmybites.com',
+          contactPhone: contactPhone.trim() || '+91 90526 81374',
         },
         adminUser.uid
       );
@@ -1844,6 +1855,42 @@ export function AdminCampaignsTab({
               maxLength={60}
               value={promoCtaLabel}
               onChange={(e) => setPromoCtaLabel(e.target.value)}
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Footer Business Contact Details */}
+      <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
+        <div>
+          <h3 className="text-sm font-extrabold text-foreground">
+            Footer Business Contact Details
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Shown as the single official business email and phone number in the website footer.
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-bold">Business Email</label>
+            <input
+              type="email"
+              maxLength={120}
+              value={contactEmail}
+              onChange={(e) => setContactEmail(e.target.value)}
+              placeholder="hello@findmybites.com"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">Business Phone</label>
+            <input
+              type="text"
+              maxLength={40}
+              value={contactPhone}
+              onChange={(e) => setContactPhone(e.target.value)}
+              placeholder="+91 90526 81374"
               className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
             />
           </div>

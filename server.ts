@@ -5,7 +5,9 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createSupabaseApiRouter } from './api/_lib/supabaseApi.js';
-import { runJoshEventPlanner, type JoshPlannerRequest } from './api/_lib/joshPlanner.js';
+import { runJoshEventPlanner } from './api/_lib/joshPlanner.js';
+import { generateProductCopy } from './api/_lib/productAiWriter.js';
+import { guardEventPlannerRequest, guardProductCopyRequest } from './api/_lib/aiGuards.js';
 import { buildDynamicSitemapXml } from './api/sitemap.js';
 import seoCrawlerHandler from './api/seo.js';
 
@@ -41,6 +43,8 @@ app.get('/robots.txt', (req, res) => {
     [
       'User-agent: *',
       'Allow: /',
+      'Disallow: /api/',
+      'Disallow: /claim',
       '',
       `Sitemap: ${baseUrl}/sitemap.xml`,
     ].join('\n')
@@ -111,15 +115,40 @@ app.use(async (req, res, next) => {
 // =========================================================================
 app.post('/api/ai/event-planner', async (req, res) => {
   try {
-    const body = (req.body ?? {}) as JoshPlannerRequest;
-    if (!body.message || !String(body.message).trim()) {
-      return res.status(400).json({ error: 'Please send a message to plan your event.' });
+    const guarded = await guardEventPlannerRequest(req.headers, req.body, req.ip);
+    if (!guarded.ok) {
+      if (guarded.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(guarded.retryAfterSeconds));
+      }
+      return res.status(guarded.status).json({ error: guarded.error });
     }
-    const result = await runJoshEventPlanner(body);
+    const result = await runJoshEventPlanner(guarded.data);
     return res.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to reach Josh AI Event Planner.';
     console.error('AI event planner error:', err);
+    return res.status(503).json({ error: message });
+  }
+});
+
+// =========================================================================
+// Business Plan AI Writer: Product Description & Instagram Caption (Gemini)
+// =========================================================================
+app.post('/api/ai/product-copy', async (req, res) => {
+  try {
+    const guarded = await guardProductCopyRequest(req.headers, req.body);
+    if (!guarded.ok) {
+      if (guarded.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(guarded.retryAfterSeconds));
+      }
+      return res.status(guarded.status).json({ error: guarded.error });
+    }
+    const result = await generateProductCopy(guarded.data);
+    return res.json(result);
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : 'AI Writer could not generate copy right now.';
+    console.error('AI product copy error:', err);
     return res.status(503).json({ error: message });
   }
 });

@@ -65,6 +65,7 @@ import {
   getCustomBuilderModeConfig,
   isBuilderSuggestedCategory,
   localToUsd,
+  normalizePlanTier,
   suggestBuilderModeForCategory,
   suggestStartingPriceUnitForCategory,
   usdToLocal,
@@ -271,8 +272,9 @@ export function ListBusinessModal({
   if (!isOpen) return null;
 
   const categories = marketplace === 'food' ? FOOD_CATEGORIES : PARTY_CATEGORIES;
-  const isPaidPlan = planTier === 'pro' || planTier === 'business';
-  const selectedPlanMeta = SAAS_PLANS.find((p) => p.id === planTier) ?? SAAS_PLANS[0];
+  const isPaidPlan = normalizePlanTier(planTier) === 'business';
+  const selectedPlanMeta =
+    SAAS_PLANS.find((p) => p.id === normalizePlanTier(planTier)) ?? SAAS_PLANS[0];
   const statesForCountry = STATES_BY_COUNTRY[country];
   const activeStateObj =
     statesForCountry.find((s) => s.name === stateName) || statesForCountry[0];
@@ -725,7 +727,7 @@ export function ListBusinessModal({
       },
       priceTier: computeTier(minPriceUsd),
       startingPriceUsd: minPriceUsd,
-      rating: 5.0,
+      rating: 0,
       reviewCount: 0,
       responseTime: isPaidPlan
         ? 'Replies within 10 mins on WhatsApp'
@@ -882,6 +884,12 @@ export function ListBusinessModal({
               {SAAS_PLANS.map((p) => {
                 const active = (planTier === 'pro' ? 'business' : planTier) === p.id;
                 const isBiz = p.id === 'business';
+                const showFounding =
+                  isBiz &&
+                  formCurrency === 'INR' &&
+                  billingCycle === 'monthly' &&
+                  typeof p.foundingMonthlyInr === 'number';
+                const regularPrice = formatPlanPrice(p, formCurrency, isBiz ? billingCycle : 'monthly');
                 return (
                   <button
                     key={p.id}
@@ -901,7 +909,11 @@ export function ListBusinessModal({
                       {isBiz ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-brand-foreground">
                           <Crown className="size-3" aria-hidden="true" />
-                          {billingCycle === 'annual' ? '2 Months Free' : 'Direct Ordering'}
+                          {billingCycle === 'annual'
+                            ? '2 Months Free'
+                            : showFounding
+                              ? `Founding · First ${p.foundingVendorLimit ?? 50}`
+                              : '30-Day Free Trial'}
                         </span>
                       ) : (
                         <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
@@ -909,21 +921,41 @@ export function ListBusinessModal({
                         </span>
                       )}
                     </div>
-                    <p className="mt-1.5 font-mono text-xl font-extrabold text-foreground">
-                      {formatPlanPrice(p, formCurrency, isBiz ? billingCycle : 'monthly')}
+                    <p className="mt-1.5 flex flex-wrap items-baseline gap-1.5 font-mono text-xl font-extrabold text-foreground">
+                      <span>{showFounding ? `₹${p.foundingMonthlyInr}` : regularPrice}</span>
+                      {showFounding && (
+                        <span className="text-xs font-semibold text-muted-foreground line-through">
+                          {regularPrice}
+                        </span>
+                      )}
                       <span className="text-xs font-normal text-muted-foreground">
                         {p.id === 'free'
                           ? ' / forever'
                           : billingCycle === 'annual'
-                            ? ' / year (10 mo)'
+                            ? ' / year (2 mo free)'
                             : ' / month'}
                       </span>
                     </p>
+                    {isBiz && (
+                      <p className="mt-1 text-[11px] font-semibold text-brand">
+                        {showFounding
+                          ? `Founding Vendor ₹${p.foundingMonthlyInr}/mo (first ${p.foundingVendorLimit ?? 50}) · Regular ${regularPrice}/mo · 30-day free trial`
+                          : 'Includes 30-day free trial · Cancel anytime'}
+                      </p>
+                    )}
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       {p.id === 'free'
                         ? 'Storefront + Bio-Link + WhatsApp + QR Poster'
-                        : 'Direct Online Ordering, UPI Checkout, Order Board, Promo Codes & Top Ranking'}
+                        : 'Direct online ordering, UPI QR + advance payments, 0% commission from us & SEO-optimised store page'}
                     </p>
+                    <ul className="mt-2.5 space-y-1 border-t border-border/70 pt-2 text-[11px] text-foreground/90">
+                      {p.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-1.5">
+                          <Check className="mt-0.5 size-3 shrink-0 text-brand" aria-hidden="true" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </button>
                 );
               })}

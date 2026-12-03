@@ -147,6 +147,8 @@ export interface BoxBiteCartItem {
   dietaryLabel: string;
   customisationSummary?: string;
   customNote?: string;
+  builderSizeId?: 'petite-4' | 'signature-6' | 'grand-9';
+  builderItems?: Array<{ id: string; qty: number }>;
 }
 
 export interface BoxBiteSampleOrder {
@@ -169,15 +171,15 @@ export interface BoxBiteSampleOrder {
 }
 
 export const BOXBITE_IMAGES = {
-  heroEditorial: '/src/assets/images/boxbite_hero_editorial_1795424832776.jpg',
-  onboardingWelcome: '/src/assets/images/boxbite_onboarding_welcome_1795424832358.jpg',
-  boardroomMeals: '/src/assets/images/boxbite_boardroom_meals_1795424831611.jpg',
-  festiveHamper: '/src/assets/images/boxbite_festive_hamper_1795424832041.jpg',
-  chocolateCookies: '/src/assets/images/boxbite_chocolate_cookies_1795424831679.jpg',
-  snackboxGifting: '/src/assets/images/vendor_snackbox_gifting_1795195513732.jpg',
-  mithaiChocolates: '/src/assets/images/cat_mithai_chocolates_1795198470485.jpg',
-  artisanDesserts: '/src/assets/images/vendor_artisan_desserts_1795190928902.jpg',
-  gourmetCatering: '/src/assets/images/vendor_gourmet_catering_1795190931142.jpg',
+  heroEditorial: '/src/assets/images/boxbite_hero_editorial_1795424832776.webp',
+  onboardingWelcome: '/src/assets/images/boxbite_onboarding_welcome_1795424832358.webp',
+  boardroomMeals: '/src/assets/images/boxbite_boardroom_meals_1795424831611.webp',
+  festiveHamper: '/src/assets/images/boxbite_festive_hamper_1795424832041.webp',
+  chocolateCookies: '/src/assets/images/boxbite_chocolate_cookies_1795424831679.webp',
+  snackboxGifting: '/src/assets/images/vendor_snackbox_gifting_1795195513732.webp',
+  mithaiChocolates: '/src/assets/images/cat_mithai_chocolates_1795198470485.webp',
+  artisanDesserts: '/src/assets/images/vendor_artisan_desserts_1795190928902.webp',
+  gourmetCatering: '/src/assets/images/vendor_gourmet_catering_1795190931142.webp',
 } as const;
 
 export const CORPORATE_CATEGORIES: CorporateCategory[] = [
@@ -891,39 +893,6 @@ export const BOX_BUILDER_ITEMS: BoxBuilderItem[] = [
     available: false,
     unavailableReason: 'Back in stock next week',
     note: 'Real shaved dark chocolate with Ceylon cinnamon',
-  },
-];
-
-export const INITIAL_BOX_REVIEWS: CorporateProductReview[] = [
-  {
-    id: 'rev-bb-1',
-    productId: 'bb-welcome-day-one',
-    authorName: 'Ananya Deshmukh',
-    companyAndRole: 'Head of People Ops · FinStack Bengaluru',
-    rating: 5,
-    comment:
-      'Ordered 45 welcome boxes for our Q3 onboarding cohort. The cream belly sleeve with our logo and printed CEO note felt thoughtful rather than overly promotional.',
-    createdAt: 'Oct 14, 2026',
-  },
-  {
-    id: 'rev-bb-2',
-    productId: 'bb-boardroom-executive-meal',
-    authorName: 'Rohan Kulkarni',
-    companyAndRole: 'Workplace Operations · Meridian Advisory Mumbai',
-    rating: 5,
-    comment:
-      'Having Vegetarian and Non-Vegetarian meal boxes clearly marked and neatly divided saved us from clattering plates during a 3-hour board review.',
-    createdAt: 'Oct 28, 2026',
-  },
-  {
-    id: 'rev-bb-3',
-    productId: 'bb-festive-grand-trunk',
-    authorName: 'Meera Krishnan',
-    companyAndRole: 'Director of Client Partnerships · Verve Digital',
-    rating: 5,
-    comment:
-      'Sent 80 Kaveri trunks across Mumbai, Hyderabad, and Gurugram. Every keepsake clasp arrived intact and the kaju katli + tea pairing stood out.',
-    createdAt: 'Nov 03, 2026',
   },
 ];
 

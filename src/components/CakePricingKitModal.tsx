@@ -224,7 +224,7 @@ export function CakePricingKitModal({
 
   const requireProOrNotify = (): boolean => {
     if (isProUnlocked) return true;
-    onToast('Upgrade to FindMyBites Pro to customize recipes, save pricing sheets & publish to your storefront.');
+    onToast('Upgrade to the FindMyBites Business Plan to customize recipes, save pricing sheets & publish to your storefront.');
     return false;
   };
 
@@ -382,7 +382,7 @@ export function CakePricingKitModal({
                   Bakery &amp; Cake Pricing Kit
                 </h2>
                 <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                  {isProUnlocked ? (isAdmin ? 'Admin Full Access' : 'Pro Unlocked') : 'Free + Pro'}
+                  {isProUnlocked ? (isAdmin ? 'Admin Full Access' : 'Business Plan Active') : 'Free Plan + Business Plan'}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground">
@@ -471,9 +471,9 @@ export function CakePricingKitModal({
               ) : (
                 <Lock className="size-3.5" aria-hidden="true" />
               )}
-              Full Pro Suite
+              Full Business Suite
               <span className="font-mono text-[10px] uppercase opacity-80">
-                {isProUnlocked ? 'Active' : 'Paid'}
+                {isProUnlocked ? 'Active' : 'Business Plan'}
               </span>
             </button>
           </div>
@@ -696,7 +696,7 @@ export function CakePricingKitModal({
                       Need exact gram-by-gram recipe costing?
                     </p>
                     <p className="mt-0.5 text-sm font-bold text-foreground">
-                      Open the Full Pro Pricing Suite
+                      Open the Full Business Pricing Suite
                     </p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       Pantry unit converter (g/kg/ml/cup), oven electricity %, wastage buffer, 3-tier wedding scaler, saved recipes &amp; 1-click Storefront publish.
@@ -708,7 +708,7 @@ export function CakePricingKitModal({
                     className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover"
                   >
                     <Crown className="size-3.5" aria-hidden="true" />
-                    {isProUnlocked ? 'Open Pro Suite' : 'Preview Full Pro'}
+                    {isProUnlocked ? 'Open Business Suite' : 'Preview Business Suite'}
                   </button>
                 </div>
               </div>
@@ -858,7 +858,7 @@ export function CakePricingKitModal({
                     </div>
                     <div>
                       <p className="text-sm font-extrabold text-foreground">
-                        Full Pro Bakery Pricing Suite — Live Preview Mode
+                        Full Business Bakery Pricing Suite — Live Preview Mode
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         Explore the 4 starter cake templates below. Unlock custom ingredient editing, saved recipes, Direct Online Ordering, and 1-click Storefront publishing with the FindMyBites Business Plan ({formatPlanPrice(SAAS_PLANS[1], currency, 'monthly')}/mo Auto-Pay or {formatPlanPrice(SAAS_PLANS[1], currency, 'annual')}/yr · 2 months free).
@@ -872,7 +872,7 @@ export function CakePricingKitModal({
                         onClick={onSignIn}
                         className="h-9 cursor-pointer rounded-lg border border-border bg-card px-3 text-xs font-bold text-foreground hover:border-brand"
                       >
-                        Sign in (Pro Baker)
+                        Sign in (Business Baker)
                       </button>
                     )}
                     <button
@@ -884,7 +884,7 @@ export function CakePricingKitModal({
                       className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover"
                     >
                       <Sparkles className="size-3.5" aria-hidden="true" />
-                      Unlock Pro Kit
+                      Unlock Business Kit
                     </button>
                   </div>
                 </div>
@@ -1629,7 +1629,7 @@ export function CakePricingKitModal({
                         className="mt-3 inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand bg-brand/10 px-3 text-xs font-extrabold text-brand hover:bg-brand hover:text-brand-foreground"
                       >
                         <Crown className="size-3.5" aria-hidden="true" />
-                        {isProUnlocked ? 'Create Storefront First' : 'Upgrade to Pro to Publish'}
+                        {isProUnlocked ? 'Create Storefront First' : 'Upgrade to Business to Publish'}
                       </button>
                     )}
                   </div>

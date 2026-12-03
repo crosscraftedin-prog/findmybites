@@ -20,14 +20,17 @@ import {
 } from 'lucide-react';
 import {
   CurrencyCode,
+  LaunchCountry,
   Vendor,
   buildWhatsAppUrl,
   formatMoney,
   getCustomBuilderModeConfig,
+  hasActiveBusinessPlan,
   isChristmasVendor,
   isCustomBuilderActive,
   planRankWeight,
   suggestBuilderModeForCategory,
+  vendorCoversState,
 } from '../data/vendors';
 import type { CustomMenuDish } from '../data/christmasMenu';
 import { ChristmasCustomMenuBuilder } from './ChristmasCustomMenuBuilder';
@@ -39,6 +42,9 @@ interface ChristmasSpotlightSectionProps {
   currency: CurrencyCode;
   christmasDishes?: CustomMenuDish[];
   isHyderabadEligible?: boolean;
+  selectedCountry?: LaunchCountry;
+  selectedState?: string;
+  selectedCity?: string;
   openDinnerSignal?: number;
   canEditVendor: (vendor: Vendor) => boolean;
   recentlySharedVendorId?: string | null;
@@ -97,6 +103,9 @@ export function ChristmasSpotlightSection({
   currency,
   christmasDishes,
   isHyderabadEligible = true,
+  selectedCountry = 'India',
+  selectedState = 'Telangana',
+  selectedCity = 'Hyderabad',
   openDinnerSignal = 0,
   canEditVendor,
   recentlySharedVendorId = null,
@@ -133,19 +142,31 @@ export function ChristmasSpotlightSection({
   const festiveVendors = useMemo(() => {
     if (activeTab === 'dinner-lunch') return [];
     return vendors
+      .filter((v) => !v.isDemo)
+      .filter((v) =>
+        selectedState && selectedState !== 'All'
+          ? vendorCoversState(v, selectedState, selectedCountry)
+          : selectedCountry === 'All' || v.country === selectedCountry
+      )
       .filter((v) => isChristmasVendor(v))
       .filter((v) => matchesFestiveTab(v, activeTab))
       .sort((a, b) => {
+        const cityLower = selectedCity.trim().toLowerCase();
+        const aLocal = cityLower && a.city.trim().toLowerCase() === cityLower ? 1 : 0;
+        const bLocal = cityLower && b.city.trim().toLowerCase() === cityLower ? 1 : 0;
+        if (bLocal !== aLocal) return bLocal - aLocal;
         // Explicit opted-in Christmas specials first, then Paid SaaS tiers, then Rating
         const aOpt = a.christmasSpecial ? 1 : 0;
         const bOpt = b.christmasSpecial ? 1 : 0;
         if (bOpt !== aOpt) return bOpt - aOpt;
         const planDiff = planRankWeight(b.planTier) - planRankWeight(a.planTier);
         if (planDiff !== 0) return planDiff;
-        return b.rating - a.rating;
+        const aRating = a.reviewCount > 0 ? a.rating : 0;
+        const bRating = b.reviewCount > 0 ? b.rating : 0;
+        return bRating - aRating;
       })
       .slice(0, 9);
-  }, [vendors, activeTab]);
+  }, [vendors, activeTab, selectedState, selectedCountry, selectedCity]);
 
   const promoShareText = encodeURIComponent(
     `Christmas & New Year 2026 Special on FindMyBites × PimpMyParty! Pre-order rich plum cakes, custom Christmas bakes, festive gift hampers & NYE party decor directly on WhatsApp — zero commission:\nhttps://www.findmybites.com/#christmas-special`
@@ -309,7 +330,7 @@ export function ChristmasSpotlightSection({
                     </div>
 
                     <div className="absolute right-3 top-3 flex items-center gap-1.5">
-                      {(vendor.planTier === 'business' || vendor.planTier === 'pro') && (
+                      {hasActiveBusinessPlan(vendor) && (
                         <div className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-neutral-950 shadow">
                           <Crown className="size-3" aria-hidden="true" />
                           Top Listed
@@ -348,7 +369,10 @@ export function ChristmasSpotlightSection({
                     <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
                         <MapPin className="size-3 text-amber-300" aria-hidden="true" />
-                        {vendor.city}, {vendor.country}
+                        {selectedCity &&
+                        vendor.city.trim().toLowerCase() !== selectedCity.trim().toLowerCase()
+                          ? `Delivers to ${selectedCity}`
+                          : `${vendor.city}, ${vendor.country}`}
                       </span>
                       <span className="rounded-full bg-black/70 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 backdrop-blur-sm">
                         from {formatMoney(vendor.startingPriceUsd, currency)}
@@ -404,16 +428,22 @@ export function ChristmasSpotlightSection({
 
                       <div className="mt-2.5 flex items-center justify-between text-xs text-emerald-100/85">
                         <span className="truncate font-semibold text-white">{vendor.category}</span>
-                        <span className="inline-flex shrink-0 items-center gap-1">
-                          <Star
-                            className="size-3.5 fill-amber-400 text-amber-400"
-                            aria-hidden="true"
-                          />
-                          <span className="font-mono font-bold text-white">
-                            {vendor.rating.toFixed(1)}
+                        {vendor.reviewCount > 0 ? (
+                          <span className="inline-flex shrink-0 items-center gap-1">
+                            <Star
+                              className="size-3.5 fill-amber-400 text-amber-400"
+                              aria-hidden="true"
+                            />
+                            <span className="font-mono font-bold text-white">
+                              {vendor.rating.toFixed(1)}
+                            </span>
+                            <span>({vendor.reviewCount})</span>
                           </span>
-                          <span>({vendor.reviewCount})</span>
-                        </span>
+                        ) : (
+                          <span className="inline-flex shrink-0 items-center rounded-full border border-emerald-300/40 bg-emerald-400/20 px-2 py-0.5 text-[10px] font-bold text-emerald-100">
+                            New
+                          </span>
+                        )}
                       </div>
                     </div>
 

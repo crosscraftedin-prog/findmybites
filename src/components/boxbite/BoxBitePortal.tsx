@@ -24,7 +24,6 @@ import {
   CorporateCategoryId,
   CorporateProductReview,
   CorporateQuoteEnquiry,
-  INITIAL_BOX_REVIEWS,
   mergeBoxBiteBuilderItems,
   mergeBoxBiteProducts,
 } from '../../data/boxAndBiteCatalog';
@@ -123,7 +122,9 @@ export function BoxBitePortal({
     readStored<string[]>(STORAGE_BB_WISHLIST, [])
   );
   const [reviews, setReviews] = useState<CorporateProductReview[]>(() =>
-    readStored<CorporateProductReview[]>(STORAGE_BB_REVIEWS, INITIAL_BOX_REVIEWS)
+    readStored<CorporateProductReview[]>(STORAGE_BB_REVIEWS, []).filter(
+      (r) => r.id !== 'rev-bb-1' && r.id !== 'rev-bb-2' && r.id !== 'rev-bb-3'
+    )
   );
   const [submittedQuotes, setSubmittedQuotes] = useState<CorporateQuoteEnquiry[]>(() =>
     readStored<CorporateQuoteEnquiry[]>(STORAGE_BB_QUOTES, [])

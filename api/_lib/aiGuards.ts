@@ -1,0 +1,179 @@
+import {
+  checkServerlessRateLimit,
+  extractClientIp,
+  hashRateLimitKey,
+} from './rateLimit.ts';
+import {
+  getSupabaseOrNull,
+  isRootAdmin,
+  userOwnsActiveBusinessVendor,
+  verifyFirebaseIdToken,
+} from './supabaseApi.ts';
+import type { JoshPlannerRequest } from './joshPlanner.ts';
+import type { ProductCopyRequest } from './productAiWriter.ts';
+
+export interface GuardFailure {
+  ok: false;
+  status: number;
+  error: string;
+  retryAfterSeconds?: number;
+}
+
+export interface GuardSuccess<T> {
+  ok: true;
+  data: T;
+}
+
+export type GuardResult<T> = GuardFailure | GuardSuccess<T>;
+
+const MAX_EVENT_PLANNER_BYTES = 262_144; // 256 KB
+const MAX_PRODUCT_COPY_BYTES = 3_600_000; // ~3.5 MB (allows one <= 2 MB base64 image + JSON)
+
+function estimateBodyBytes(body: unknown, contentLengthHeader?: string | string[]): number {
+  const cl = Array.isArray(contentLengthHeader) ? contentLengthHeader[0] : contentLengthHeader;
+  if (cl && /^\d+$/.test(cl.trim())) {
+    return Number(cl.trim());
+  }
+  try {
+    return Buffer.byteLength(JSON.stringify(body ?? {}), 'utf8');
+  } catch {
+    return MAX_PRODUCT_COPY_BYTES + 1;
+  }
+}
+
+export async function guardEventPlannerRequest(
+  headers: Record<string, string | string[] | undefined> | undefined,
+  rawBody: unknown,
+  fallbackIp?: string
+): Promise<GuardResult<JoshPlannerRequest>> {
+  const byteSize = estimateBodyBytes(rawBody, headers?.['content-length']);
+  if (byteSize > MAX_EVENT_PLANNER_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: 'Request payload is too large for the Event Planner.',
+    };
+  }
+
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as JoshPlannerRequest;
+  const trimmedMessage = typeof body.message === 'string' ? body.message.trim() : '';
+  if (!trimmedMessage) {
+    return { ok: false, status: 400, error: 'Message is required.' };
+  }
+  if (trimmedMessage.length > 1500) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Message is too long (maximum 1,500 characters).',
+    };
+  }
+
+  const ip = extractClientIp(headers, fallbackIp);
+  const supabase = getSupabaseOrNull();
+  const rl = await checkServerlessRateLimit(
+    supabase,
+    hashRateLimitKey('ai-event-planner', ip),
+    15 * 60, // 15-minute window
+    20 // max 20 planner messages per IP per 15 min
+  );
+  if (!rl.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      error: `You have reached the Event Planner limit for now. Please try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minute(s).`,
+      retryAfterSeconds: rl.retryAfterSeconds,
+    };
+  }
+
+  const sanitizedHistory = Array.isArray(body.history)
+    ? body.history
+        .slice(-12)
+        .filter(
+          (h): h is { role: 'user' | 'assistant'; text: string } =>
+            Boolean(h) &&
+            (h.role === 'user' || h.role === 'assistant') &&
+            typeof h.text === 'string'
+        )
+        .map((h) => ({ role: h.role, text: h.text.slice(0, 1500) }))
+    : [];
+
+  return {
+    ok: true,
+    data: {
+      ...body,
+      message: trimmedMessage,
+      history: sanitizedHistory,
+      vendors: Array.isArray(body.vendors) ? body.vendors.slice(0, 120) : [],
+      christmasDishes: Array.isArray(body.christmasDishes)
+        ? body.christmasDishes.slice(0, 40)
+        : [],
+      boxBiteProducts: Array.isArray(body.boxBiteProducts)
+        ? body.boxBiteProducts.slice(0, 25)
+        : [],
+    },
+  };
+}
+
+export async function guardProductCopyRequest(
+  headers: Record<string, string | string[] | undefined> | undefined,
+  rawBody: unknown
+): Promise<GuardResult<ProductCopyRequest>> {
+  const byteSize = estimateBodyBytes(rawBody, headers?.['content-length']);
+  if (byteSize > MAX_PRODUCT_COPY_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: 'Request payload is too large for the AI Writer.',
+    };
+  }
+
+  const rawAuth = headers?.authorization;
+  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : String(rawAuth || '');
+  if (!authHeader.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error: 'Sign in required to use the AI Writer.' };
+  }
+
+  let decoded;
+  try {
+    decoded = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+  } catch {
+    return { ok: false, status: 401, error: 'Invalid or expired sign-in session.' };
+  }
+
+  const admin = isRootAdmin(decoded);
+  if (!admin) {
+    const ownsBusiness = await userOwnsActiveBusinessVendor(decoded.uid);
+    if (!ownsBusiness) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'The AI Product Copy & Instagram Writer is available on the Business Plan.',
+      };
+    }
+  }
+
+  // Per-user daily quota (30 generations per 24 hours; admins get higher cap of 200)
+  const supabase = getSupabaseOrNull();
+  const dailyLimit = admin ? 200 : 30;
+  const rl = await checkServerlessRateLimit(
+    supabase,
+    hashRateLimitKey('ai-product-copy-daily', decoded.uid),
+    24 * 60 * 60,
+    dailyLimit
+  );
+  if (!rl.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      error: `Daily AI Writer quota (${dailyLimit}/day) reached. Your quota resets automatically in ${Math.ceil(rl.retryAfterSeconds / 3600)} hour(s).`,
+      retryAfterSeconds: rl.retryAfterSeconds,
+    };
+  }
+
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as ProductCopyRequest;
+  if (!body.productName || !String(body.productName).trim()) {
+    return { ok: false, status: 400, error: 'Product name is required.' };
+  }
+
+  return { ok: true, data: body };
+}

@@ -230,7 +230,13 @@ async function generateProductCardBlob(params: {
 
     ctx.fillStyle = '#d6d3d1';
     ctx.font = '600 26px Inter, system-ui, -apple-system, sans-serif';
-    ctx.fillText(`${vendor.area}, ${vendor.city} · ★ ${vendor.rating.toFixed(1)}`, width / 2, 228);
+    ctx.fillText(
+      vendor.reviewCount > 0
+        ? `${vendor.area}, ${vendor.city} · ★ ${vendor.rating.toFixed(1)}`
+        : `${vendor.area}, ${vendor.city} · New`,
+      width / 2,
+      228
+    );
 
     // Hero Product Card Container
     const cardX = 64;

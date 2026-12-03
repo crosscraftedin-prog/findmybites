@@ -207,13 +207,21 @@ export function useSeoMeta({
         ? `${activeVendor.name} – ${activeVendor.category} in ${activeVendor.area}, ${activeVendor.city}`
         : DEFAULT_OG_IMAGE_ALT;
 
+    const isEmptyDirectoryPage = Boolean(
+      !activeVendor &&
+        seoDirectoryRoute &&
+        matchingVendors.filter((v) => !v.isDemo).length === 0
+    );
+
     document.title = title;
     upsertMeta(
       'name',
       'robots',
       activeVendor?.isDemo
         ? 'noindex, nofollow'
-        : 'index, follow, max-image-preview:large, max-snippet:-1'
+        : isEmptyDirectoryPage
+          ? 'noindex, follow'
+          : 'index, follow, max-image-preview:large, max-snippet:-1'
     );
     upsertMeta('name', 'description', description);
     upsertMeta('name', 'keywords', keywords);
@@ -302,11 +310,15 @@ export function useSeoMeta({
           addressRegion: activeVendor.state,
           addressCountry: isoCountry,
         },
-        aggregateRating: {
-          '@type': 'AggregateRating',
-          ratingValue: activeVendor.rating,
-          reviewCount: Math.max(1, activeVendor.reviewCount),
-        },
+        ...(activeVendor.reviewCount > 0 && activeVendor.rating > 0
+          ? {
+              aggregateRating: {
+                '@type': 'AggregateRating',
+                ratingValue: activeVendor.rating,
+                reviewCount: activeVendor.reviewCount,
+              },
+            }
+          : {}),
         hasOfferCatalog: {
           '@type': 'OfferCatalog',
           name: isParty

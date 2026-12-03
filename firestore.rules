@@ -457,6 +457,9 @@ service cloud.firestore {
         (!('claimStatus' in incoming()) || incoming().claimStatus == 'none' || (incoming().claimStatus == 'pending' && isAdmin())) &&
         (!('allStatesCoverage' in incoming()) || incoming().allStatesCoverage == false || isAdmin()) &&
         (!('serviceStates' in incoming()) || incoming().serviceStates.size() == 0 || isAdmin()) &&
+        (!('planTier' in incoming()) || incoming().planTier == 'free' || isAdmin()) &&
+        (!('monthlyAutoPay' in incoming()) || incoming().monthlyAutoPay == false || isAdmin()) &&
+        (!('customBuilderEnabled' in incoming()) || incoming().customBuilderEnabled == false || isAdmin()) &&
         incoming().status in ['active', 'pending_review'] &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -467,13 +470,16 @@ service cloud.firestore {
         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time &&
         isValidVendorUpdate(incoming(), incoming().diff(existing()).affectedKeys()) && (
-          // Tier 1: Owner editing storefront details (cannot self-approve pending_review)
+          // Tier 1: Owner editing storefront details (cannot self-approve pending_review or self-upgrade billing plan)
           (
             incoming().ownerId == existing().ownerId &&
             request.auth.uid == existing().ownerId &&
             (!('verified' in existing()) || incoming().verified == existing().verified) &&
             (!('rating' in existing()) || incoming().rating == existing().rating) &&
             (!('reviewCount' in existing()) || incoming().reviewCount == existing().reviewCount) &&
+            (!('planTier' in existing()) || incoming().planTier == existing().planTier) &&
+            (!('monthlyAutoPay' in existing()) || incoming().monthlyAutoPay == existing().monthlyAutoPay) &&
+            (!('customBuilderEnabled' in existing()) || incoming().customBuilderEnabled == existing().customBuilderEnabled) &&
             (
               !('status' in existing()) ||
               (existing().status != 'pending_review' && incoming().status in ['active', 'paused']) ||
@@ -481,13 +487,13 @@ service cloud.firestore {
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'slug', 'name', 'category', 'country', 'state', 'city', 'area',
-              'lat', 'lng', 'whatsappNumber', 'planTier', 'monthlyAutoPay',
+              'lat', 'lng', 'whatsappNumber',
               'priceTier', 'startingPriceUsd', 'responseTime', 'status',
               'tagline', 'description', 'promoBanner', 'christmasSpecial',
               'christmasOffer', 'bioHandle', 'bioTheme',
               'instagramHandle', 'customLinks', 'serviceAreas',
               'specialties', 'image', 'logo', 'gallery', 'products',
-              'customBuilderEnabled', 'customBuilderMode', 'customBuilderMinQty', 'customBuilderPackagingUsd',
+              'customBuilderMode', 'customBuilderMinQty', 'customBuilderPackagingUsd',
               'updatedAt'
             ])
           ) ||

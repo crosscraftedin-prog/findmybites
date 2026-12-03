@@ -174,7 +174,7 @@ export function SavedBookingsDrawer({
                           </h4>
                           <p className="mt-1 font-mono text-xs tabular-nums text-muted-foreground">
                             From {formatMoney(vendor.startingPriceUsd, currency)} ·{' '}
-                            {vendor.rating.toFixed(2)}★
+                            {vendor.reviewCount > 0 ? `${vendor.rating.toFixed(2)}★` : 'New'}
                           </p>
                           <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
                             <a

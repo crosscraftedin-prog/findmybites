@@ -124,6 +124,7 @@ type AdminTab =
   | 'transfers'
   | 'seo'
   | 'moderation'
+  | 'outreach'
   | 'campaigns';
 
 const COUNTRY_PHONE_CODES: Record<Exclude<LaunchCountry, 'All'>, string> = {
@@ -257,6 +258,83 @@ export function AdminPanelModal({
     [cloudBoxBiteProducts]
   );
 
+  // --- Outreach Tab State ---
+  const [outreachVendorId, setOutreachVendorId] = useState('');
+  const [outreachName, setOutreachName] = useState('');
+  const [outreachSpecialty, setOutreachSpecialty] = useState('');
+  const [outreachViews, setOutreachViews] = useState('');
+  const [outreachClicks, setOutreachClicks] = useState('');
+  const [copiedOutreachId, setCopiedOutreachId] = useState<string | null>(null);
+
+  const outreachVendorOptions = useMemo(() => {
+    const byId = new Map<string, Vendor>();
+    for (const v of cloudVendors) {
+      if (!v.isDemo) byId.set(v.id, v);
+    }
+    for (const v of allCatalogVendors) {
+      if (!v.isDemo && !byId.has(v.id)) byId.set(v.id, v);
+    }
+    return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [cloudVendors, allCatalogVendors]);
+
+  const metricsByVendorId = useMemo(() => {
+    const map = new Map<string, CloudVendorMetric>();
+    for (const m of vendorMetrics) {
+      map.set(m.vendorId, m);
+    }
+    return map;
+  }, [vendorMetrics]);
+
+  const handleSelectOutreachVendor = (vendorId: string) => {
+    setOutreachVendorId(vendorId);
+    if (!vendorId) return;
+    const selected = outreachVendorOptions.find((v) => v.id === vendorId);
+    if (!selected) return;
+    setOutreachName(selected.name);
+    setOutreachSpecialty(selected.category || selected.tagline || '');
+    const metric = metricsByVendorId.get(selected.id);
+    setOutreachViews(String(metric?.views ?? 0));
+    setOutreachClicks(String(metric?.whatsappClicks ?? 0));
+  };
+
+  const outreachNameVal = outreachName.trim() || '{Name}';
+  const outreachSpecialtyVal = outreachSpecialty.trim() || '{Specialty}';
+  const outreachViewsVal = outreachViews.trim() || '{Views}';
+  const outreachClicksVal = outreachClicks.trim() || '{Clicks}';
+
+  const outreachTemplates = [
+    {
+      id: 'first-dm',
+      badge: 'Template 1',
+      title: 'First DM',
+      subtitle: 'Cold outreach to invite a home baker or local vendor onto a free FindMyBites storefront.',
+      body: `Hi ${outreachNameVal}! 👋 Loved your ${outreachSpecialtyVal}. I'm Josh from FindMyBites, a Hyderabad site where people find home bakers and order directly on WhatsApp. We take 0% commission. I'd like to set up a free storefront for you: your own page, a QR poster for your packaging and a WhatsApp order button. Takes me 10 minutes and I do it for you. Want me to set it up? www.findmybites.com`,
+    },
+    {
+      id: 'follow-up',
+      badge: 'Template 2',
+      title: 'Follow-up',
+      subtitle: 'Gentle nudge after preparing a preview of their storefront page.',
+      body: `Hi ${outreachNameVal}, just checking in! I've already put together a preview of your FindMyBites page. Happy to send it over if you'd like a look. No pressure at all. 🙏`,
+    },
+    {
+      id: 'paid-pitch',
+      badge: 'Template 3',
+      title: 'Paid plan pitch',
+      subtitle: 'Upgrade existing vendors to the Business Plan (₹199/mo Founding Vendor · 30-day free trial) using live views & WhatsApp clicks.',
+      body: `Hi ${outreachNameVal}! Quick update: in the last 2 weeks your FindMyBites page had ${outreachViewsVal} views and ${outreachClicksVal} WhatsApp clicks. 🎉 We're opening a Business Plan with direct ordering with your own menu, promo codes, priority ranking in your area and 0% commission, always. Founding Vendor price: ₹199/month, locked for life, first 50 vendors only. 30-day free trial: ₹0 charged today, cancel anytime before Day 30 (UPI AutoPay or card authorisation required). Want me to switch it on for you?`,
+    },
+  ] as const;
+
+  const handleCopyOutreachTemplate = (id: string, title: string, text: string) => {
+    navigator.clipboard?.writeText(text).catch(() => undefined);
+    setCopiedOutreachId(id);
+    onToast(`Copied "${title}" message to clipboard.`);
+    window.setTimeout(() => {
+      setCopiedOutreachId((prev) => (prev === id ? null : prev));
+    }, 2000);
+  };
+
   // --- Create & Transfer Store Form State ---
   const [marketplace, setMarketplace] = useState<'food' | 'party'>('food');
   const [name, setName] = useState('');
@@ -281,6 +359,7 @@ export function AdminPanelModal({
   const [description, setDescription] = useState(FOOD_DEFAULT_DESCRIPTION);
   const [planTier, setPlanTier] = useState<PlanTier>('free');
   const [verified, setVerified] = useState(true);
+  const [adminFssaiNumber, setAdminFssaiNumber] = useState('');
   const [christmasSpecial, setChristmasSpecial] = useState(true);
   const [christmasOffer, setChristmasOffer] = useState(
     'Christmas Plum Cakes, Yule Logs & Festive Gift Boxes · Pre-orders Open'
@@ -549,6 +628,13 @@ export function AdminPanelModal({
       .slice(0, 60);
     const slug = `${slugBase || (isParty ? 'events' : 'bakery')}-${city.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 20)}`;
 
+    const cleanedAdminFssai = adminFssaiNumber.replace(/[\s-]+/g, '');
+    if (cleanedAdminFssai && !/^\d{14}$/.test(cleanedAdminFssai)) {
+      setError('FSSAI license number must be exactly 14 digits before approving verification.');
+      setSubmitting(false);
+      return;
+    }
+
     const draftVendor: Vendor = {
       id: `${slug}-${Date.now().toString().slice(-4)}`,
       slug,
@@ -582,6 +668,8 @@ export function AdminPanelModal({
         deliveryEnabled: true,
         pickupEnabled: true,
         codEnabled: true,
+        ...(cleanedAdminFssai ? { fssaiNumber: cleanedAdminFssai } : {}),
+        ...(verified ? { phoneVerified: true } : {}),
         startingPriceUnit:
           startingPriceUnit.trim() || suggestStartingPriceUnitForCategory(category, marketplace),
         ...(startingPriceLabel.trim()
@@ -601,7 +689,7 @@ export function AdminPanelModal({
             }
           : {}),
       },
-      rating: 5.0,
+      rating: 0,
       reviewCount: 0,
       responseTime: 'Replies within 15 mins on WhatsApp',
       verified,
@@ -831,6 +919,7 @@ export function AdminPanelModal({
                   icon: MessageSquareWarning,
                   badge: 0,
                 },
+                { id: 'outreach', label: 'Outreach', icon: Send, badge: 0 },
                 { id: 'campaigns', label: 'Site Controls', icon: Settings2, badge: 0 },
               ] as const
             ).map((tab) => {
@@ -1636,6 +1725,19 @@ export function AdminPanelModal({
                           Verified Badge
                         </label>
                         {!isParty && (
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={14}
+                            value={adminFssaiNumber}
+                            onChange={(e) =>
+                              setAdminFssaiNumber(e.target.value.replace(/\D/g, '').slice(0, 14))
+                            }
+                            placeholder="14-digit FSSAI (optional)"
+                            className="w-44 rounded-lg border border-border bg-background px-2.5 py-1 font-mono text-xs text-foreground"
+                          />
+                        )}
+                        {!isParty && (
                           <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
                             <input
                               type="checkbox"
@@ -1657,7 +1759,7 @@ export function AdminPanelModal({
                           className="ml-auto rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold"
                         >
                           <option value="free">Free Plan (₹0)</option>
-                          <option value="business">Business Plan (₹499/mo · Direct Ordering)</option>
+                          <option value="business">Business Plan (₹299/mo · Founding ₹199/mo · Direct Ordering)</option>
                         </select>
                       </div>
                     </div>
@@ -2065,6 +2167,198 @@ export function AdminPanelModal({
           {/* TAB 2D: FINDMYBITES MYSTERY BOXES OPERATIONS */}
           {activeTab === 'mystery-boxes' && (
             <AdminMysteryBoxTab user={adminUser} onNotify={onToast} />
+          )}
+
+          {/* TAB: OUTREACH DM TEMPLATES */}
+          {activeTab === 'outreach' && (
+            <div className="space-y-5">
+              <div className="rounded-2xl border border-border bg-muted/30 p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="flex items-center gap-2 text-base font-extrabold text-foreground">
+                      <Send className="size-4 text-brand" aria-hidden="true" />
+                      Vendor Outreach Templates
+                    </h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Fill in the fields below or pick an existing vendor to auto-fill their live views and WhatsApp clicks. All 3 templates update live.
+                    </p>
+                  </div>
+                  {(outreachVendorId || outreachName || outreachSpecialty || outreachViews || outreachClicks) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOutreachVendorId('');
+                        setOutreachName('');
+                        setOutreachSpecialty('');
+                        setOutreachViews('');
+                        setOutreachClicks('');
+                      }}
+                      className="cursor-pointer rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-muted-foreground transition-colors hover:border-brand hover:text-foreground"
+                    >
+                      Reset Fields
+                    </button>
+                  )}
+                </div>
+
+                {/* Optional Vendor Picker to Pre-Fill Template 3 Metrics */}
+                <div className="mt-4">
+                  <label
+                    htmlFor="outreach-vendor-select"
+                    className="block text-[11px] font-bold uppercase tracking-wide text-muted-foreground"
+                  >
+                    Pre-fill from existing vendor (Optional — loads Views &amp; WhatsApp Clicks)
+                  </label>
+                  <select
+                    id="outreach-vendor-select"
+                    value={outreachVendorId}
+                    onChange={(e) => handleSelectOutreachVendor(e.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                  >
+                    <option value="">— Type manually (new prospect) —</option>
+                    {outreachVendorOptions.map((v) => {
+                      const m = metricsByVendorId.get(v.id);
+                      const viewsCount = m?.views ?? 0;
+                      const clicksCount = m?.whatsappClicks ?? 0;
+                      return (
+                        <option key={v.id} value={v.id}>
+                          {v.name} ({v.city} · {v.category}) — {viewsCount} views / {clicksCount} clicks
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* Primary Inputs: {Name} and {Specialty} */}
+                <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="outreach-name"
+                      className="block text-xs font-bold text-foreground"
+                    >
+                      {'{Name}'}
+                    </label>
+                    <input
+                      id="outreach-name"
+                      type="text"
+                      value={outreachName}
+                      onChange={(e) => setOutreachName(e.target.value)}
+                      placeholder="e.g. Priya / Sweet Crumb Bakery"
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="outreach-specialty"
+                      className="block text-xs font-bold text-foreground"
+                    >
+                      {'{Specialty}'}
+                    </label>
+                    <input
+                      id="outreach-specialty"
+                      type="text"
+                      value={outreachSpecialty}
+                      onChange={(e) => setOutreachSpecialty(e.target.value)}
+                      placeholder="e.g. custom bento cakes & Christmas hampers"
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Optional Template 3 Inputs: {Views} and {Clicks} */}
+                <div className="mt-3 grid grid-cols-1 gap-3 border-t border-border/70 pt-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="outreach-views"
+                      className="block text-xs font-bold text-foreground"
+                    >
+                      {'{Views}'}{' '}
+                      <span className="font-normal text-muted-foreground">
+                        (Optional — for Template 3)
+                      </span>
+                    </label>
+                    <input
+                      id="outreach-views"
+                      type="number"
+                      min={0}
+                      value={outreachViews}
+                      onChange={(e) => setOutreachViews(e.target.value)}
+                      placeholder="e.g. 142"
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="outreach-clicks"
+                      className="block text-xs font-bold text-foreground"
+                    >
+                      {'{Clicks}'}{' '}
+                      <span className="font-normal text-muted-foreground">
+                        (Optional — for Template 3)
+                      </span>
+                    </label>
+                    <input
+                      id="outreach-clicks"
+                      type="number"
+                      min={0}
+                      value={outreachClicks}
+                      onChange={(e) => setOutreachClicks(e.target.value)}
+                      placeholder="e.g. 28"
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 3 Live Message Template Cards */}
+              <div className="grid grid-cols-1 gap-4">
+                {outreachTemplates.map((tpl) => {
+                  const isCopied = copiedOutreachId === tpl.id;
+                  return (
+                    <div
+                      key={tpl.id}
+                      className="rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-md bg-brand-soft px-2 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wide text-brand">
+                              {tpl.badge}
+                            </span>
+                            <h4 className="text-sm font-extrabold text-foreground">{tpl.title}</h4>
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">{tpl.subtitle}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyOutreachTemplate(tpl.id, tpl.title, tpl.body)}
+                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                            isCopied
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-brand text-brand-foreground hover:bg-brand-hover'
+                          }`}
+                        >
+                          {isCopied ? (
+                            <>
+                              <Check className="size-3.5" aria-hidden="true" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="size-3.5" aria-hidden="true" />
+                              Copy
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="mt-3 rounded-xl border border-border bg-muted/40 p-3.5 text-sm leading-relaxed text-foreground whitespace-pre-wrap select-all">
+                        {tpl.body}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
           {/* TAB 7: CAMPAIGNS & GLOBAL SITE CONTROLS */}

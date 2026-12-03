@@ -391,12 +391,18 @@ export function subscribeVendorLeads(
 
 export async function createDirectOrderInCloud(
   order: BookingEnquiry,
-  vendorOwnerId?: string
+  vendorOwnerId?: string,
+  meta?: {
+    items?: Array<{ productId: string; variantLabel?: string; qty: number }>;
+    fulfillment?: 'delivery' | 'pickup';
+    timeSlot?: string;
+    promoCode?: string;
+  }
 ): Promise<BookingEnquiry> {
   const res = await apiFetch<{ booking: BookingEnquiry }>('/orders/direct', {
     method: 'POST',
     requireAuth: false,
-    body: { order: { ...order, vendorOwnerId } },
+    body: { order: { ...order, vendorOwnerId, ...meta } },
   });
   emitTopics('bookings');
   return res.booking;
@@ -419,6 +425,58 @@ export async function updateBookingStatusInCloud(
     body: { status },
   });
   emitTopics('bookings');
+}
+
+export async function fetchVendorDailyOrderCounts(
+  vendorId: string
+): Promise<Record<string, number>> {
+  try {
+    const res = await apiFetch<{ countsByDate?: Record<string, number> }>(
+      `/vendors/${encodeURIComponent(sanitizeId(vendorId))}/order-counts`
+    );
+    return res.countsByDate && typeof res.countsByDate === 'object' ? res.countsByDate : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function generateProductCopyWithAi(payload: {
+  productName: string;
+  category?: string;
+  vendorName?: string;
+  city?: string;
+  priceLabel?: string;
+  imageDataUrl?: string;
+}): Promise<{ description: string; instagramCaption: string }> {
+  const authHdr = await getAuthHeader();
+  const response = await fetch('/api/ai/product-copy', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHdr,
+    },
+    body: JSON.stringify(payload),
+  });
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { error: text };
+    }
+  }
+  if (!response.ok) {
+    throw new Error(
+      typeof parsed.error === 'string' && parsed.error.trim()
+        ? parsed.error
+        : `AI Writer failed (${response.status})`
+    );
+  }
+  return {
+    description: typeof parsed.description === 'string' ? parsed.description : '',
+    instagramCaption: typeof parsed.instagramCaption === 'string' ? parsed.instagramCaption : '',
+  };
 }
 
 // ============================================================================
@@ -780,6 +838,30 @@ export async function saveSiteSettingsInCloud(
     body: settings,
   });
   emitTopics('siteSettings');
+}
+
+export interface PublicHomepageReview {
+  id: string;
+  vendorId: string;
+  vendorName: string;
+  vendorSlug: string;
+  vendorCity: string;
+  vendorArea: string;
+  vendorCategory: string;
+  author: string;
+  eventType: string;
+  rating: number;
+  comment: string;
+  date: string;
+}
+
+export async function fetchRecentPublicReviews(): Promise<PublicHomepageReview[]> {
+  try {
+    const res = await apiFetch<{ reviews: PublicHomepageReview[] }>('/reviews/recent');
+    return Array.isArray(res.reviews) ? res.reviews : [];
+  } catch {
+    return [];
+  }
 }
 
 // ============================================================================

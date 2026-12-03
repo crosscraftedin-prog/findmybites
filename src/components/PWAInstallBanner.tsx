@@ -541,7 +541,7 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-xl border border-amber-600/40 bg-amber-500 px-3.5 py-2 text-xs font-bold text-neutral-950 shadow-lg lg:bottom-5"
+      className="fixed bottom-[120px] left-3 right-3 z-50 flex items-center gap-2 rounded-xl border border-amber-600/40 bg-amber-500 px-3 py-2 text-xs font-bold text-neutral-950 shadow-lg sm:right-auto lg:bottom-5 lg:left-4"
     >
       <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
       <span>Offline Mode — Showing cached storefronts</span>

@@ -1,9 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { Snowflake } from 'lucide-react';
 
 interface SnowfallOverlayProps {
   enabled: boolean;
-  onToggle: () => void;
+  paused?: boolean;
 }
 
 interface Flake {
@@ -17,11 +16,15 @@ interface Flake {
   opacity: number;
 }
 
-export function SnowfallOverlay({ enabled, onToggle }: SnowfallOverlayProps) {
+export function SnowfallOverlay({
+  enabled,
+  paused = false,
+}: SnowfallOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const active = enabled && !paused;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!active) return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
     const canvas = canvasRef.current;
@@ -34,8 +37,8 @@ export function SnowfallOverlay({ enabled, onToggle }: SnowfallOverlayProps) {
     let height = (canvas.height = window.innerHeight);
 
     const createFlakes = () => {
-      // Keep particle counts light for zero scroll/battery lag on mobile & iPad
-      const count = width < 640 ? 22 : width < 1024 ? 30 : 40;
+      // Keep particle counts light for zero scroll/battery lag
+      const count = width < 640 ? 18 : width < 1024 ? 26 : 36;
       const list: Flake[] = [];
       for (let i = 0; i < count; i++) {
         list.push({
@@ -98,36 +101,15 @@ export function SnowfallOverlay({ enabled, onToggle }: SnowfallOverlayProps) {
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
     };
-  }, [enabled]);
+  }, [active]);
+
+  if (!active) return null;
 
   return (
-    <>
-      {enabled && (
-        <canvas
-          ref={canvasRef}
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-30 h-full w-full"
-        />
-      )}
-
-      {/* Subtle floating Snow toggle */}
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-label={enabled ? 'Turn off festive snow animation' : 'Turn on festive snow animation'}
-        title={enabled ? 'Snow: ON (click to disable)' : 'Snow: OFF (click to enable)'}
-        className={`fixed bottom-[116px] left-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-bold shadow-md backdrop-blur-md transition-all sm:px-3 lg:bottom-6 lg:left-6 ${
-          enabled
-            ? 'border-sky-300/60 bg-slate-900/80 text-sky-100 hover:bg-slate-900'
-            : 'border-border bg-card/90 text-muted-foreground hover:border-brand hover:text-foreground'
-        }`}
-      >
-        <Snowflake
-          className={`size-3.5 ${enabled ? 'text-sky-300' : 'text-muted-foreground'}`}
-          aria-hidden="true"
-        />
-        <span className="hidden sm:inline">{enabled ? 'Snow: On' : 'Snow: Off'}</span>
-      </button>
-    </>
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-30 h-full w-full"
+    />
   );
 }

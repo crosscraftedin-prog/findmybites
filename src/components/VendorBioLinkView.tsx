@@ -266,10 +266,16 @@ export function VendorBioLinkView({
                 <MapPin className="size-3" aria-hidden="true" />
                 {vendor.city}, {vendor.country}
               </span>
-              <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 ${t.pillBg}`}>
-                <Star className="size-3 fill-amber-400 text-amber-400" aria-hidden="true" />
-                {vendor.rating.toFixed(1)} ({vendor.reviewCount})
-              </span>
+              {vendor.reviewCount > 0 ? (
+                <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 ${t.pillBg}`}>
+                  <Star className="size-3 fill-amber-400 text-amber-400" aria-hidden="true" />
+                  {vendor.rating.toFixed(1)} ({vendor.reviewCount})
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-emerald-700 dark:text-emerald-300">
+                  New
+                </span>
+              )}
               <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 ${t.pillBg}`}>
                 From {formatMoney(vendor.startingPriceUsd, currency)}
               </span>

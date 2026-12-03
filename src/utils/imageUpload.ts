@@ -66,10 +66,19 @@ export async function compressDataUrlImage(
  * Compresses an uploaded image file to a lightweight JPEG data URL
  * sized safely for Cloud Firestore documents (1MB document cap).
  */
+export const MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB raw file limit
+
 export async function compressImageFile(
   file: File,
   options: CompressImageOptions
 ): Promise<string> {
+  if (!file || !file.type || !file.type.toLowerCase().startsWith('image/')) {
+    throw new Error('Please choose a valid image file (JPG, PNG, or WebP).');
+  }
+  if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+    throw new Error('Image file is too large (maximum 15 MB). Please choose a smaller photo.');
+  }
+
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));

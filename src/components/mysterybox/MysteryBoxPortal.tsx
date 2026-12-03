@@ -321,6 +321,8 @@ export function MysteryBoxPortal({
                   <div className="aspect-[16/10] w-full overflow-hidden">
                     <img
                       src={heroImage}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       alt={
                         theme.isChristmas
@@ -383,6 +385,8 @@ export function MysteryBoxPortal({
                     <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#162720]">
                       <img
                         src={resolveMysteryBoxImage(pkg.image, 'celebration', edition)}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         alt={`Sealed closed ${pkg.name} ${theme.isChristmas ? 'Christmas luxury gift box' : 'mystery gift box'}`}
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
@@ -392,7 +396,7 @@ export function MysteryBoxPortal({
                       >
                         {outOfStock
                           ? 'Out of Stock'
-                          : pkg.stockCount <= 8
+                          : pkg.stockCountConfigured === true && pkg.stockCount <= 8
                             ? `Only ${pkg.stockCount} left`
                             : preset.boxBadgeLabel}
                       </span>
@@ -576,6 +580,8 @@ export function MysteryBoxPortal({
                       <div className="flex items-start gap-4">
                         <img
                           src={resolveMysteryBoxImage(order.packageImage, 'celebration', edition)}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           alt={order.packageName}
                           className="size-16 shrink-0 rounded-xl object-cover"
@@ -661,6 +667,8 @@ export function MysteryBoxPortal({
                 <div className="aspect-[4/3] overflow-hidden rounded-2xl border border-[#D4AF37]/40 bg-[#162720]">
                   <img
                     src={resolveMysteryBoxImage(detailPkg.image, 'celebration', edition)}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     alt={`Sealed ${detailPkg.name} ${theme.isChristmas ? 'Christmas gift box' : 'gift box'}`}
                     className="h-full w-full object-cover"
@@ -732,7 +740,11 @@ export function MysteryBoxPortal({
                   <div>
                     <p className="text-neutral-500 dark:text-[#AFA692]">Availability</p>
                     <p className="mt-0.5 text-sm font-extrabold text-emerald-700 dark:text-[#86EFAC]">
-                      {detailPkg.stockCount > 0 ? `${detailPkg.stockCount} Boxes Ready` : 'Sold Out'}
+                      {detailPkg.stockCount <= 0
+                        ? 'Sold Out'
+                        : detailPkg.stockCountConfigured === true
+                          ? `${detailPkg.stockCount} Boxes Ready`
+                          : 'Available for Scheduled Delivery'}
                     </p>
                   </div>
                 </div>

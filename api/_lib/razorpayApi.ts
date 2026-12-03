@@ -1,6 +1,14 @@
 import crypto from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { verifyMysteryBoxOrderFromRazorpayWebhook } from './mysteryBoxApi.ts';
+import { BOX_AND_BITE_CONFIG } from '../../src/data/boxAndBiteConfig.ts';
+import {
+  BOX_BUILDER_ITEMS,
+  BOX_BUILDER_SIZES,
+  CORPORATE_BOX_PRODUCTS,
+} from '../../src/data/boxAndBiteCatalog.ts';
+
+const USD_TO_INR_RATE = 84;
 
 interface DecodedUser {
   uid: string;
@@ -45,6 +53,8 @@ export interface RazorpayDeps {
 }
 
 export type RazorpayBillingCycle = 'monthly' | 'annual';
+export type RazorpayPlanKey = 'monthly' | 'founding_monthly' | 'annual';
+export type RazorpayPricingTier = 'regular' | 'founding';
 export type RazorpayOrderSource = 'storefront' | 'box_and_bite';
 
 export interface RazorpaySubscriptionRecord {
@@ -58,7 +68,12 @@ export interface RazorpaySubscriptionRecord {
   customerEmail: string;
   customerPhone: string;
   billingCycle: RazorpayBillingCycle;
+  pricingTier?: RazorpayPricingTier;
   amountInr: number;
+  freeTrialDays?: number;
+  trialEndsAt?: string;
+  currentPeriodEnd?: string;
+  paidCount?: number;
   status: string;
   mode: 'test' | 'live';
   razorpayPaymentId?: string;
@@ -89,8 +104,17 @@ export interface RazorpayPgOrderRecord {
 }
 
 interface RazorpayPlanCache {
-  test?: Partial<Record<RazorpayBillingCycle, string>>;
-  live?: Partial<Record<RazorpayBillingCycle, string>>;
+  test?: Partial<Record<RazorpayPlanKey, string>>;
+  live?: Partial<Record<RazorpayPlanKey, string>>;
+}
+
+interface RazorpayPlanApiResponse {
+  id?: string;
+  item?: {
+    amount?: number;
+    currency?: string;
+    name?: string;
+  };
 }
 
 interface RazorpaySubApiResponse {
@@ -99,7 +123,10 @@ interface RazorpaySubApiResponse {
   status?: string;
   short_url?: string;
   charge_at?: number;
+  start_at?: number;
+  current_start?: number;
   current_end?: number;
+  paid_count?: number;
   notes?: Record<string, string>;
 }
 
@@ -123,15 +150,16 @@ interface RazorpayPaymentApiResponse {
 }
 
 const RAZORPAY_API_BASE = 'https://api.razorpay.com/v1';
-const SUBSCRIPTIONS_OBJECT = 'subscriptions/razorpay-subscriptions.json';
-const PLANS_OBJECT = 'subscriptions/razorpay-plans.json';
-const PG_ORDERS_OBJECT = 'payments/razorpay-orders.json';
 
 // Server-authoritative Business Plan pricing in INR (matches SAAS_PLANS in src/data/vendors.ts)
-export const BUSINESS_PLAN_PRICING_INR: Record<RazorpayBillingCycle, number> = {
-  monthly: 499,
-  annual: 4990,
-};
+export const BUSINESS_PLAN_PRICING_INR = {
+  monthly: 299,
+  foundingMonthly: 199,
+  annual: 2990,
+} as const;
+
+export const FOUNDING_VENDOR_LIMIT = 50;
+export const FREE_TRIAL_DAYS = 30;
 
 // Razorpay subscription statuses that grant active Business Plan access
 const ENTITLED_SUB_STATUSES = new Set(['authenticated', 'active']);
@@ -156,7 +184,8 @@ const OWNED_STORE_BRAND_PATTERNS = [
 export function getRazorpayCredentials() {
   const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-  const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || keySecret).trim();
+  // Strict: never fall back to RAZORPAY_KEY_SECRET for webhooks
+  const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
   const mode: 'test' | 'live' = keyId.startsWith('rzp_live_') ? 'live' : 'test';
 
   return {
@@ -253,132 +282,315 @@ export function verifyRazorpayHmac(payload: string, signature: string, secret: s
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
-async function readJsonArray<T>(
-  supabase: SupabaseClient,
-  bucket: string,
-  objectPath: string
-): Promise<T[]> {
-  try {
-    const { data, error } = await supabase.storage.from(bucket).download(objectPath);
-    if (error || !data) return [];
-    const text = await data.text();
-    const parsed = JSON.parse(text);
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
+function rowToSubscriptionRecord(row: Record<string, unknown>): RazorpaySubscriptionRecord {
+  return {
+    subscriptionId: String(row.subscription_id || ''),
+    planId: String(row.plan_id || ''),
+    shortUrl: typeof row.short_url === 'string' && row.short_url ? row.short_url : undefined,
+    vendorId: String(row.vendor_id || ''),
+    vendorName: String(row.vendor_name || ''),
+    ownerUid: String(row.owner_uid || ''),
+    customerName: String(row.customer_name || ''),
+    customerEmail: String(row.customer_email || ''),
+    customerPhone: String(row.customer_phone || ''),
+    billingCycle: row.billing_cycle === 'annual' ? 'annual' : 'monthly',
+    pricingTier: row.pricing_tier === 'founding' ? 'founding' : 'regular',
+    amountInr: Number(row.amount_inr) || 0,
+    freeTrialDays: Number(row.free_trial_days) || 0,
+    trialEndsAt: typeof row.trial_ends_at === 'string' && row.trial_ends_at ? row.trial_ends_at : undefined,
+    currentPeriodEnd:
+      typeof row.current_period_end === 'string' && row.current_period_end
+        ? row.current_period_end
+        : undefined,
+    paidCount: Number(row.paid_count) || 0,
+    status: String(row.status || 'created').toLowerCase(),
+    mode: row.mode === 'live' ? 'live' : 'test',
+    razorpayPaymentId:
+      typeof row.razorpay_payment_id === 'string' && row.razorpay_payment_id
+        ? row.razorpay_payment_id
+        : undefined,
+    nextChargeAt:
+      typeof row.next_charge_at === 'string' && row.next_charge_at ? row.next_charge_at : undefined,
+    lastWebhookEvent:
+      typeof row.last_webhook_event === 'string' && row.last_webhook_event
+        ? row.last_webhook_event
+        : undefined,
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt: String(row.updated_at || new Date().toISOString()),
+  };
 }
 
-async function writeJsonObject(
+function rowToPgOrderRecord(row: Record<string, unknown>): RazorpayPgOrderRecord {
+  return {
+    orderId: String(row.order_id || ''),
+    razorpayOrderId: String(row.razorpay_order_id || ''),
+    razorpayPaymentId:
+      typeof row.razorpay_payment_id === 'string' && row.razorpay_payment_id
+        ? row.razorpay_payment_id
+        : undefined,
+    source: row.source === 'box_and_bite' ? 'box_and_bite' : 'storefront',
+    vendorId: typeof row.vendor_id === 'string' && row.vendor_id ? row.vendor_id : undefined,
+    vendorName: String(row.vendor_name || ''),
+    bookingId: typeof row.booking_id === 'string' && row.booking_id ? row.booking_id : undefined,
+    orderRef: typeof row.order_ref === 'string' && row.order_ref ? row.order_ref : undefined,
+    customerName: String(row.customer_name || ''),
+    customerEmail: String(row.customer_email || ''),
+    customerPhone: String(row.customer_phone || ''),
+    amountInr: Number(row.amount_inr) || 0,
+    status: String(row.status || 'created').toLowerCase(),
+    mode: row.mode === 'live' ? 'live' : 'test',
+    lastWebhookEvent:
+      typeof row.last_webhook_event === 'string' && row.last_webhook_event
+        ? row.last_webhook_event
+        : undefined,
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt: String(row.updated_at || new Date().toISOString()),
+  };
+}
+
+async function getSubscriptionById(
   supabase: SupabaseClient,
-  bucket: string,
-  objectPath: string,
-  value: unknown
-): Promise<void> {
-  const payload = Buffer.from(JSON.stringify(value, null, 2), 'utf8');
-  const { error } = await supabase.storage.from(bucket).upload(objectPath, payload, {
-    contentType: 'application/json',
-    upsert: true,
-    cacheControl: '0',
-  });
-  if (error) {
-    throw new Error(`Failed to persist Razorpay records: ${error.message}`);
-  }
+  subscriptionId: string
+): Promise<RazorpaySubscriptionRecord | null> {
+  const { data, error } = await supabase
+    .from('razorpay_subscriptions')
+    .select('*')
+    .eq('subscription_id', subscriptionId)
+    .maybeSingle();
+  if (error) throw new Error(`Failed to read subscription record: ${error.message}`);
+  return data ? rowToSubscriptionRecord(data as Record<string, unknown>) : null;
+}
+
+async function getSubscriptionsByVendor(
+  supabase: SupabaseClient,
+  vendorId: string
+): Promise<RazorpaySubscriptionRecord[]> {
+  const { data, error } = await supabase
+    .from('razorpay_subscriptions')
+    .select('*')
+    .eq('vendor_id', vendorId)
+    .order('updated_at', { ascending: false })
+    .limit(20);
+  if (error) throw new Error(`Failed to read vendor subscriptions: ${error.message}`);
+  return (data || []).map((r) => rowToSubscriptionRecord(r as Record<string, unknown>));
 }
 
 async function upsertSubscriptionRecord(
   supabase: SupabaseClient,
-  bucket: string,
   record: RazorpaySubscriptionRecord
 ): Promise<void> {
-  const existing = await readJsonArray<RazorpaySubscriptionRecord>(
-    supabase,
-    bucket,
-    SUBSCRIPTIONS_OBJECT
+  const { error } = await supabase.from('razorpay_subscriptions').upsert(
+    {
+      subscription_id: record.subscriptionId,
+      plan_id: record.planId,
+      short_url: record.shortUrl || null,
+      vendor_id: record.vendorId,
+      vendor_name: record.vendorName,
+      owner_uid: record.ownerUid,
+      customer_name: record.customerName,
+      customer_email: record.customerEmail,
+      customer_phone: record.customerPhone,
+      billing_cycle: record.billingCycle,
+      pricing_tier: record.pricingTier || 'regular',
+      amount_inr: record.amountInr,
+      free_trial_days: record.freeTrialDays || 0,
+      trial_ends_at: record.trialEndsAt || null,
+      current_period_end: record.currentPeriodEnd || null,
+      paid_count: record.paidCount || 0,
+      status: record.status,
+      mode: record.mode,
+      razorpay_payment_id: record.razorpayPaymentId || null,
+      next_charge_at: record.nextChargeAt || null,
+      last_webhook_event: record.lastWebhookEvent || null,
+      created_at: record.createdAt,
+      updated_at: record.updatedAt,
+    },
+    { onConflict: 'subscription_id' }
   );
-  const idx = existing.findIndex((r) => r.subscriptionId === record.subscriptionId);
-  if (idx >= 0) {
-    existing[idx] = record;
-  } else {
-    existing.unshift(record);
+  if (error) {
+    throw new Error(`Failed to persist Razorpay subscription: ${error.message}`);
   }
-  await writeJsonObject(supabase, bucket, SUBSCRIPTIONS_OBJECT, existing.slice(0, 2000));
+}
+
+async function getPgOrderByIdOrRzpId(
+  supabase: SupabaseClient,
+  orderId: string,
+  razorpayOrderId: string
+): Promise<RazorpayPgOrderRecord | null> {
+  if (orderId) {
+    const { data, error } = await supabase
+      .from('razorpay_orders')
+      .select('*')
+      .eq('order_id', orderId)
+      .maybeSingle();
+    if (error) throw new Error(`Failed to load payment order: ${error.message}`);
+    if (data) return rowToPgOrderRecord(data as Record<string, unknown>);
+  }
+  if (razorpayOrderId) {
+    const { data, error } = await supabase
+      .from('razorpay_orders')
+      .select('*')
+      .eq('razorpay_order_id', razorpayOrderId)
+      .maybeSingle();
+    if (error) throw new Error(`Failed to load payment order: ${error.message}`);
+    if (data) return rowToPgOrderRecord(data as Record<string, unknown>);
+  }
+  return null;
 }
 
 async function upsertPgOrderRecord(
   supabase: SupabaseClient,
-  bucket: string,
   record: RazorpayPgOrderRecord
 ): Promise<void> {
-  const existing = await readJsonArray<RazorpayPgOrderRecord>(supabase, bucket, PG_ORDERS_OBJECT);
-  const idx = existing.findIndex(
-    (r) => r.orderId === record.orderId || r.razorpayOrderId === record.razorpayOrderId
+  const { error } = await supabase.from('razorpay_orders').upsert(
+    {
+      order_id: record.orderId,
+      razorpay_order_id: record.razorpayOrderId,
+      razorpay_payment_id: record.razorpayPaymentId || null,
+      source: record.source,
+      vendor_id: record.vendorId || null,
+      vendor_name: record.vendorName || '',
+      booking_id: record.bookingId || null,
+      order_ref: record.orderRef || null,
+      customer_name: record.customerName,
+      customer_email: record.customerEmail,
+      customer_phone: record.customerPhone,
+      amount_inr: record.amountInr,
+      status: record.status,
+      mode: record.mode,
+      last_webhook_event: record.lastWebhookEvent || null,
+      created_at: record.createdAt,
+      updated_at: record.updatedAt,
+    },
+    { onConflict: 'order_id' }
   );
-  if (idx >= 0) {
-    existing[idx] = record;
-  } else {
-    existing.unshift(record);
+  if (error) {
+    throw new Error(`Failed to persist Razorpay order: ${error.message}`);
   }
-  await writeJsonObject(supabase, bucket, PG_ORDERS_OBJECT, existing.slice(0, 3000));
+}
+
+function getPlanAmountInr(planKey: RazorpayPlanKey): number {
+  if (planKey === 'annual') return BUSINESS_PLAN_PRICING_INR.annual;
+  if (planKey === 'founding_monthly') return BUSINESS_PLAN_PRICING_INR.foundingMonthly;
+  return BUSINESS_PLAN_PRICING_INR.monthly;
+}
+
+async function countUsedFoundingVendorSpotsDb(supabase: SupabaseClient): Promise<number> {
+  const { count, error } = await supabase
+    .from('founding_vendor_slots')
+    .select('vendor_id', { count: 'exact', head: true })
+    .in('status', ['reserved', 'active']);
+  if (error) {
+    throw new Error(`Failed to count founding vendor slots: ${error.message}`);
+  }
+  return Number(count || 0);
+}
+
+async function claimFoundingVendorSlotAtomic(
+  supabase: SupabaseClient,
+  vendorId: string,
+  subscriptionId: string
+): Promise<{ claimed: boolean; usedCount: number; remainingCount: number }> {
+  const { data, error } = await supabase.rpc('claim_founding_vendor_slot', {
+    p_vendor_id: vendorId,
+    p_subscription_id: subscriptionId,
+    p_limit: FOUNDING_VENDOR_LIMIT,
+  });
+  if (error) {
+    throw new Error(`Failed to claim Founding Vendor slot: ${error.message}`);
+  }
+  const row = Array.isArray(data) && data.length > 0 ? (data[0] as Record<string, unknown>) : null;
+  return {
+    claimed: row?.claimed === true,
+    usedCount: Number(row?.used_count) || 0,
+    remainingCount: Number(row?.remaining_count) || 0,
+  };
+}
+
+async function setFoundingVendorSlotStatus(
+  supabase: SupabaseClient,
+  vendorId: string,
+  status: 'active' | 'released'
+): Promise<void> {
+  try {
+    if (status === 'released') {
+      await supabase
+        .from('founding_vendor_slots')
+        .delete()
+        .eq('vendor_id', vendorId);
+    } else {
+      await supabase
+        .from('founding_vendor_slots')
+        .update({ status: 'active', updated_at: new Date().toISOString() })
+        .eq('vendor_id', vendorId);
+    }
+  } catch {
+    // non-fatal cleanup
+  }
 }
 
 async function ensureRazorpayPlanId(
   supabase: SupabaseClient,
-  bucket: string,
-  cycle: RazorpayBillingCycle,
+  planKey: RazorpayPlanKey,
   mode: 'test' | 'live'
 ): Promise<string> {
   const envOverride =
-    cycle === 'annual'
+    planKey === 'annual'
       ? (process.env.RAZORPAY_PLAN_ANNUAL_ID || '').trim()
-      : (process.env.RAZORPAY_PLAN_MONTHLY_ID || '').trim();
+      : planKey === 'founding_monthly'
+        ? (process.env.RAZORPAY_PLAN_FOUNDING_MONTHLY_ID || '').trim()
+        : (process.env.RAZORPAY_PLAN_MONTHLY_ID || '').trim();
   if (envOverride) return envOverride;
 
-  let cache: RazorpayPlanCache = {};
+  const amountInr = getPlanAmountInr(planKey);
+  const expectedAmountPaise = amountInr * 100;
+  const cacheKey = `${mode}:${planKey}`;
+
   try {
-    const { data, error } = await supabase.storage.from(bucket).download(PLANS_OBJECT);
-    if (!error && data) {
-      const parsed = JSON.parse(await data.text()) as RazorpayPlanCache;
-      if (parsed && typeof parsed === 'object') {
-        cache = parsed;
+    const { data } = await supabase
+      .from('razorpay_plan_cache')
+      .select('plan_id, amount_inr')
+      .eq('cache_key', cacheKey)
+      .maybeSingle();
+    const cachedId = typeof data?.plan_id === 'string' ? data.plan_id.trim() : '';
+    if (cachedId && Number(data?.amount_inr) === amountInr) {
+      const existingPlan = await razorpayRequest<RazorpayPlanApiResponse>(
+        `/plans/${encodeURIComponent(cachedId)}`,
+        { method: 'GET' }
+      );
+      if (Number(existingPlan?.item?.amount) === expectedAmountPaise) {
+        return cachedId;
       }
     }
   } catch {
-    cache = {};
+    // Fall through to create a fresh plan for the current account/mode/price
   }
 
-  const cachedId = cache[mode]?.[cycle];
-  if (cachedId) {
-    // Verify the cached plan still exists under the active Razorpay key
-    try {
-      await razorpayRequest(`/plans/${encodeURIComponent(cachedId)}`, { method: 'GET' });
-      return cachedId;
-    } catch {
-      // Fall through to create a fresh plan for the current account/mode
-    }
-  }
-
-  const amountInr = BUSINESS_PLAN_PRICING_INR[cycle];
+  const isAnnual = planKey === 'annual';
+  const isFounding = planKey === 'founding_monthly';
   const created = await razorpayRequest<{ id?: string }>('/plans', {
     method: 'POST',
     body: {
-      period: cycle === 'annual' ? 'yearly' : 'monthly',
+      period: isAnnual ? 'yearly' : 'monthly',
       interval: 1,
       item: {
-        name:
-          cycle === 'annual'
-            ? 'FindMyBites Business Plan (Yearly)'
+        name: isAnnual
+          ? 'FindMyBites Business Plan (Yearly)'
+          : isFounding
+            ? 'FindMyBites Business Plan (Founding Vendor Monthly)'
             : 'FindMyBites Business Plan (Monthly)',
-        amount: amountInr * 100,
+        amount: expectedAmountPaise,
         currency: 'INR',
-        description:
-          cycle === 'annual'
-            ? 'FindMyBites Business Plan — Annual recurring subscription (2 months free)'
+        description: isAnnual
+          ? 'FindMyBites Business Plan — Annual recurring subscription (2 months free)'
+          : isFounding
+            ? 'FindMyBites Business Plan — Founding Vendor limited monthly offer (first 50 vendors)'
             : 'FindMyBites Business Plan — Monthly recurring auto-pay subscription',
       },
       notes: {
         platform: 'FindMyBites',
-        billingCycle: cycle,
+        planKey,
+        amountInr: String(amountInr),
       },
     },
   });
@@ -388,12 +600,28 @@ async function ensureRazorpayPlanId(
     throw new Error('Razorpay did not return a plan ID. Ensure Razorpay Subscriptions is enabled.');
   }
 
-  cache[mode] = {
-    ...(cache[mode] || {}),
-    [cycle]: planId,
-  };
-  await writeJsonObject(supabase, bucket, PLANS_OBJECT, cache);
+  await supabase.from('razorpay_plan_cache').upsert(
+    {
+      cache_key: cacheKey,
+      plan_id: planId,
+      amount_inr: amountInr,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'cache_key' }
+  );
   return planId;
+}
+
+function hasActivePaidPeriodRemaining(record: RazorpaySubscriptionRecord): boolean {
+  const nowMs = Date.now();
+  const paidCount = Number(record.paidCount || 0);
+  const trialEndsMs = record.trialEndsAt ? Date.parse(record.trialEndsAt) : Number.NaN;
+  const inFreeTrial = Number.isFinite(trialEndsMs) && nowMs < trialEndsMs && paidCount <= 0;
+  if (inFreeTrial) {
+    return false;
+  }
+  const periodEndMs = record.currentPeriodEnd ? Date.parse(record.currentPeriodEnd) : Number.NaN;
+  return paidCount > 0 && Number.isFinite(periodEndMs) && periodEndMs > nowMs;
 }
 
 async function syncVendorPlanFromSubscription(
@@ -401,28 +629,48 @@ async function syncVendorPlanFromSubscription(
   record: RazorpaySubscriptionRecord
 ): Promise<void> {
   const normalizedStatus = String(record.status || '').toLowerCase();
+  const nowIso = new Date().toISOString();
+
   if (ENTITLED_SUB_STATUSES.has(normalizedStatus)) {
     const { error } = await supabase
       .from('vendors')
       .update({
         plan_tier: 'business',
         monthly_auto_pay: record.billingCycle === 'monthly',
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       })
       .eq('id', record.vendorId);
     if (error) {
       throw new Error(`Failed to activate vendor Business Plan: ${error.message}`);
     }
+    if (record.pricingTier === 'founding') {
+      await setFoundingVendorSlotStatus(supabase, record.vendorId, 'active');
+    }
   } else if (TERMINATED_SUB_STATUSES.has(normalizedStatus)) {
+    const keepUntilPaidPeriodEnds = hasActivePaidPeriodRemaining(record);
+    const updatePayload = keepUntilPaidPeriodEnds
+      ? {
+          monthly_auto_pay: false,
+          updated_at: nowIso,
+        }
+      : {
+          plan_tier: 'free',
+          monthly_auto_pay: false,
+          custom_builder_enabled: false,
+          updated_at: nowIso,
+        };
+
     const { error } = await supabase
       .from('vendors')
-      .update({
-        monthly_auto_pay: false,
-        updated_at: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq('id', record.vendorId);
     if (error) {
-      throw new Error(`Failed to update vendor auto-pay flag: ${error.message}`);
+      throw new Error(`Failed to sync terminated vendor plan: ${error.message}`);
+    }
+
+    // Release founding slot if cancelled before any paid billing cycle completed
+    if (record.pricingTier === 'founding' && Number(record.paidCount || 0) <= 0) {
+      await setFoundingVendorSlotStatus(supabase, record.vendorId, 'released');
     }
   }
 }
@@ -549,6 +797,304 @@ async function syncBookingPaidStatus(
   }
 }
 
+interface StoredOrderingConfigLike {
+  deliveryFeeUsd?: number;
+  freeDeliveryAboveUsd?: number;
+  advancePaymentEnabled?: boolean;
+  advancePercent?: number;
+  promoCodes?: Array<{
+    code?: string;
+    type?: 'percent' | 'flat';
+    value?: number;
+    minOrderUsd?: number;
+    expiresAt?: string;
+    active?: boolean;
+  }>;
+}
+
+interface IncomingOrderItem {
+  productId?: string;
+  variantLabel?: string;
+  qty?: number;
+  kind?: 'catalog' | 'custom-box';
+  builderSizeId?: 'petite-4' | 'signature-6' | 'grand-9';
+  builderItems?: Array<{ id?: string; qty?: number }>;
+}
+
+function extractOrderingConfigFromCustomLinks(rawLinks: unknown): StoredOrderingConfigLike | undefined {
+  if (!Array.isArray(rawLinks)) return undefined;
+  for (const item of rawLinks) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).id === '__fmb_ordering_config__'
+    ) {
+      const cfg = (item as Record<string, unknown>).config;
+      if (cfg && typeof cfg === 'object') {
+        return cfg as StoredOrderingConfigLike;
+      }
+    }
+  }
+  return undefined;
+}
+
+async function computeStorefrontOrderAmountInr(
+  supabase: SupabaseClient,
+  vendorId: string,
+  rawItems: unknown,
+  fulfillment: 'delivery' | 'pickup',
+  promoCodeRaw: unknown,
+  applyAdvance: boolean
+): Promise<{ amountInr: number; grandTotalInr: number }> {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw Object.assign(
+      new Error('Order items are required to calculate the server-verified checkout total.'),
+      { status: 400 }
+    );
+  }
+
+  const { data: vendor, error } = await supabase
+    .from('vendors')
+    .select('id, plan_tier, products, custom_links')
+    .eq('id', vendorId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!vendor) {
+    throw Object.assign(new Error('Storefront not found.'), { status: 404 });
+  }
+
+  const storedProducts = Array.isArray(vendor.products)
+    ? (vendor.products as Array<Record<string, unknown>>)
+    : [];
+  const productById = new Map<string, Record<string, unknown>>();
+  for (const p of storedProducts) {
+    const id = typeof p?.id === 'string' ? p.id.trim() : '';
+    if (id) productById.set(id, p);
+  }
+
+  let subtotalUsd = 0;
+  for (const rawItem of rawItems.slice(0, 50)) {
+    const item = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as IncomingOrderItem;
+    const productId = String(item.productId || '').trim();
+    const qty = Math.round(Number(item.qty) || 0);
+    if (!productId || qty < 1 || qty > 500) {
+      throw Object.assign(new Error('Invalid item or quantity in checkout cart.'), { status: 400 });
+    }
+    const stored = productById.get(productId);
+    if (!stored) {
+      throw Object.assign(new Error(`Product "${productId}" was not found in this storefront catalog.`), {
+        status: 400,
+      });
+    }
+    if (stored.inStock === false) {
+      throw Object.assign(new Error(`"${String(stored.name || productId)}" is currently sold out.`), {
+        status: 400,
+      });
+    }
+
+    let unitPriceUsd = Number(stored.priceUsd) || 0;
+    const variantLabel = typeof item.variantLabel === 'string' ? item.variantLabel.trim() : '';
+    if (variantLabel && Array.isArray(stored.variants)) {
+      const matchedVariant = (stored.variants as Array<Record<string, unknown>>).find(
+        (v) => typeof v?.label === 'string' && v.label.trim().toLowerCase() === variantLabel.toLowerCase()
+      );
+      if (matchedVariant && Number(matchedVariant.priceUsd) > 0) {
+        unitPriceUsd = Number(matchedVariant.priceUsd);
+      }
+    }
+
+    if (!Number.isFinite(unitPriceUsd) || unitPriceUsd <= 0) {
+      throw Object.assign(new Error(`Invalid price configured for "${String(stored.name || productId)}".`), {
+        status: 400,
+      });
+    }
+    subtotalUsd += unitPriceUsd * qty;
+  }
+
+  const cfg = extractOrderingConfigFromCustomLinks(vendor.custom_links);
+  const isPaidVendor = vendor.plan_tier === 'business' || vendor.plan_tier === 'pro';
+
+  let deliveryFeeUsd = 0;
+  if (fulfillment === 'delivery') {
+    const baseFee = Number(cfg?.deliveryFeeUsd) || 0;
+    const freeAbove = Number(cfg?.freeDeliveryAboveUsd) || 0;
+    if (baseFee > 0 && !(freeAbove > 0 && subtotalUsd >= freeAbove)) {
+      deliveryFeeUsd = baseFee;
+    }
+  }
+
+  let discountUsd = 0;
+  const cleanedPromo = String(promoCodeRaw || '').trim().toUpperCase();
+  if (cleanedPromo && Array.isArray(cfg?.promoCodes)) {
+    const matched = cfg.promoCodes.find(
+      (p) => p && p.active !== false && String(p.code || '').trim().toUpperCase() === cleanedPromo
+    );
+    if (!matched) {
+      throw Object.assign(new Error(`Promo code "${cleanedPromo}" is not valid.`), { status: 400 });
+    }
+    if (matched.expiresAt && Number.isFinite(Date.parse(matched.expiresAt)) && Date.now() > Date.parse(matched.expiresAt)) {
+      throw Object.assign(new Error(`Promo code "${cleanedPromo}" has expired.`), { status: 400 });
+    }
+    const minOrderUsd = Number(matched.minOrderUsd) || 0;
+    if (minOrderUsd > 0 && subtotalUsd < minOrderUsd) {
+      throw Object.assign(new Error(`Order subtotal does not meet the minimum for "${cleanedPromo}".`), {
+        status: 400,
+      });
+    }
+    const val = Number(matched.value) || 0;
+    if (matched.type === 'percent') {
+      discountUsd = Number(((subtotalUsd * Math.min(80, Math.max(0, val))) / 100).toFixed(2));
+    } else {
+      discountUsd = Math.min(subtotalUsd, Math.max(0, val));
+    }
+  }
+
+  const grandTotalUsd = Math.max(0, Number((subtotalUsd + deliveryFeeUsd - discountUsd).toFixed(2)));
+  const grandTotalInr = Math.max(1, Math.round(grandTotalUsd * USD_TO_INR_RATE));
+
+  const advancePercent =
+    isPaidVendor && applyAdvance && cfg?.advancePaymentEnabled
+      ? Math.max(10, Math.min(90, Math.round(Number(cfg.advancePercent) || 30)))
+      : 0;
+  const payNowUsd =
+    advancePercent > 0 ? Number(((grandTotalUsd * advancePercent) / 100).toFixed(2)) : grandTotalUsd;
+  const amountInr = Math.max(1, Math.round(payNowUsd * USD_TO_INR_RATE));
+
+  return { amountInr, grandTotalInr };
+}
+
+async function computeBoxAndBiteOrderAmountInr(
+  supabase: SupabaseClient,
+  rawItems: unknown,
+  promoCodeRaw: unknown
+): Promise<number> {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw Object.assign(
+      new Error('Cart items are required to calculate the server-verified BOX & BITE total.'),
+      { status: 400 }
+    );
+  }
+
+  const [{ data: cloudProducts }, { data: cloudBuilderItems }] = await Promise.all([
+    supabase.from('box_bite_products').select('*').limit(300),
+    supabase.from('box_bite_builder_items').select('*').limit(300),
+  ]);
+
+  const productMap = new Map<
+    string,
+    { samplePriceInr: number; variants?: Array<{ label?: string; priceDeltaInr?: number }> }
+  >();
+  for (const p of CORPORATE_BOX_PRODUCTS) {
+    productMap.set(p.id, { samplePriceInr: p.samplePriceInr, variants: p.variants });
+  }
+  for (const row of (cloudProducts || []) as Array<Record<string, unknown>>) {
+    const id = typeof row.id === 'string' ? row.id.trim() : '';
+    const payload = (row.data && typeof row.data === 'object' ? row.data : row) as Record<
+      string,
+      unknown
+    >;
+    if (!id) continue;
+    const samplePriceInr = Number(payload.samplePriceInr ?? row.sample_price_inr) || 0;
+    if (samplePriceInr > 0) {
+      productMap.set(id, {
+        samplePriceInr,
+        variants: Array.isArray(payload.variants)
+          ? (payload.variants as Array<{ label?: string; priceDeltaInr?: number }>)
+          : undefined,
+      });
+    }
+  }
+
+  const builderItemMap = new Map<string, number>();
+  for (const b of BOX_BUILDER_ITEMS) {
+    builderItemMap.set(b.id, b.priceInr);
+  }
+  for (const row of (cloudBuilderItems || []) as Array<Record<string, unknown>>) {
+    const id = typeof row.id === 'string' ? row.id.trim() : '';
+    const payload = (row.data && typeof row.data === 'object' ? row.data : row) as Record<
+      string,
+      unknown
+    >;
+    const priceInr = Number(payload.priceInr ?? row.price_inr) || 0;
+    if (id && priceInr > 0) builderItemMap.set(id, priceInr);
+  }
+
+  let subtotalInr = 0;
+  for (const rawItem of rawItems.slice(0, 50)) {
+    const item = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as IncomingOrderItem;
+    const qty = Math.round(Number(item.qty) || 0);
+    if (qty < 1 || qty > 500) {
+      throw Object.assign(new Error('Invalid cart quantity.'), { status: 400 });
+    }
+
+    if (item.kind === 'custom-box') {
+      const size = BOX_BUILDER_SIZES.find((s) => s.id === item.builderSizeId);
+      if (!size || !Array.isArray(item.builderItems) || item.builderItems.length === 0) {
+        throw Object.assign(new Error('Invalid custom box configuration.'), { status: 400 });
+      }
+      let boxTotal = size.boxBaseInr;
+      for (const bi of item.builderItems.slice(0, 20)) {
+        const biId = String(bi?.id || '').trim();
+        const biQty = Math.round(Number(bi?.qty) || 0);
+        const unitPrice = builderItemMap.get(biId);
+        if (!unitPrice || biQty < 1 || biQty > 20) {
+          throw Object.assign(new Error('Invalid custom box item selection.'), { status: 400 });
+        }
+        boxTotal += unitPrice * biQty;
+      }
+      subtotalInr += boxTotal * qty;
+    } else {
+      const productId = String(item.productId || '').trim();
+      const prod = productMap.get(productId);
+      if (!prod) {
+        throw Object.assign(new Error(`BOX & BITE product "${productId}" was not found.`), {
+          status: 400,
+        });
+      }
+      let unitInr = prod.samplePriceInr;
+      const variantLabel = typeof item.variantLabel === 'string' ? item.variantLabel.trim() : '';
+      if (variantLabel && Array.isArray(prod.variants)) {
+        const matchedVar = prod.variants.find(
+          (v) => typeof v?.label === 'string' && v.label.trim().toLowerCase() === variantLabel.toLowerCase()
+        );
+        if (matchedVar && Number.isFinite(Number(matchedVar.priceDeltaInr))) {
+          unitInr += Number(matchedVar.priceDeltaInr);
+        }
+      }
+      subtotalInr += Math.max(1, unitInr) * qty;
+    }
+  }
+
+  let discountInr = 0;
+  const cleanedPromo = String(promoCodeRaw || '').trim().toUpperCase();
+  if (cleanedPromo) {
+    const matched = BOX_AND_BITE_CONFIG.promoCodes.find(
+      (p) => p.code.toUpperCase() === cleanedPromo
+    );
+    if (!matched) {
+      throw Object.assign(new Error(`Promo code "${cleanedPromo}" is not valid.`), { status: 400 });
+    }
+    if (subtotalInr < matched.minSubtotalInr) {
+      throw Object.assign(
+        new Error(`Subtotal must be at least ₹${matched.minSubtotalInr} to use ${matched.code}.`),
+        { status: 400 }
+      );
+    }
+    discountInr =
+      matched.type === 'percent'
+        ? Math.round((subtotalInr * matched.value) / 100)
+        : matched.value;
+  }
+
+  const afterDiscountInr = Math.max(0, subtotalInr - discountInr);
+  const shippingInr =
+    subtotalInr === 0 || afterDiscountInr >= BOX_AND_BITE_CONFIG.shipping.freeShippingThresholdInr
+      ? 0
+      : BOX_AND_BITE_CONFIG.shipping.sampleFlatInr;
+  return Math.max(1, Math.round(afterDiscountInr + shippingInr));
+}
+
 export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: RazorpayDeps): void {
   const { getSupabase, requireAuth, isRootAdmin, mediaBucket, adminEmail, handleApiError } = deps;
 
@@ -557,6 +1103,14 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   // =========================================================================
   router.get('/subscriptions/razorpay/config', async (_req, res) => {
     const creds = getRazorpayCredentials();
+    let foundingSpotsRemaining = FOUNDING_VENDOR_LIMIT;
+    try {
+      const supabase = getSupabase();
+      const usedFounding = await countUsedFoundingVendorSpotsDb(supabase);
+      foundingSpotsRemaining = Math.max(0, FOUNDING_VENDOR_LIMIT - usedFounding);
+    } catch {
+      foundingSpotsRemaining = FOUNDING_VENDOR_LIMIT;
+    }
     res.json({
       configured: creds.configured,
       mode: creds.mode,
@@ -564,7 +1118,11 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       currency: 'INR',
       plans: {
         monthlyInr: BUSINESS_PLAN_PRICING_INR.monthly,
+        foundingMonthlyInr: BUSINESS_PLAN_PRICING_INR.foundingMonthly,
+        foundingVendorLimit: FOUNDING_VENDOR_LIMIT,
+        foundingSpotsRemaining,
         annualInr: BUSINESS_PLAN_PRICING_INR.annual,
+        freeTrialDays: FREE_TRIAL_DAYS,
       },
     });
   });
@@ -596,20 +1154,31 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         return res.status(403).json({ error: 'Not authorized to view billing for this storefront.' });
       }
 
-      const records = await readJsonArray<RazorpaySubscriptionRecord>(
-        supabase,
-        mediaBucket,
-        SUBSCRIPTIONS_OBJECT
-      );
-      const latest = records.find((r) => r.vendorId === vendorId) || null;
+      const records = await getSubscriptionsByVendor(supabase, vendorId);
+      const latest = records[0] || null;
+      let effectivePlanTier = String(vendor.plan_tier || 'free');
+      let effectiveAutoPay = Boolean(vendor.monthly_auto_pay);
+
+      // Enforce downgrade automatically once a cancelled subscription's paid period ends
+      if (
+        latest &&
+        TERMINATED_SUB_STATUSES.has(String(latest.status || '').toLowerCase()) &&
+        (effectivePlanTier === 'business' || effectivePlanTier === 'pro') &&
+        !hasActivePaidPeriodRemaining(latest)
+      ) {
+        await syncVendorPlanFromSubscription(supabase, latest);
+        effectivePlanTier = 'free';
+        effectiveAutoPay = false;
+      }
+
       const creds = getRazorpayCredentials();
 
       res.json({
         configured: creds.configured,
         mode: creds.mode,
         keyId: creds.configured ? creds.keyId : null,
-        vendorPlanTier: vendor.plan_tier,
-        monthlyAutoPay: Boolean(vendor.monthly_auto_pay),
+        vendorPlanTier: effectivePlanTier,
+        monthlyAutoPay: effectiveAutoPay,
         subscription: latest,
       });
     } catch (err) {
@@ -677,35 +1246,98 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
           .json({ error: 'Please provide a valid 10-digit Indian mobile number for UPI AutoPay / Cards.' });
       }
 
-      const amountInr = BUSINESS_PLAN_PRICING_INR[billingCycle];
-      const planId = await ensureRazorpayPlanId(supabase, mediaBucket, billingCycle, creds.mode);
+      const vendorSubs = await getSubscriptionsByVendor(supabase, vendorId);
+      const requestedFounding = Boolean(body.foundingOffer) && billingCycle === 'monthly';
+      let reservedFoundingSlot = false;
 
-      const rzpSub = await razorpayRequest<RazorpaySubApiResponse>('/subscriptions', {
-        method: 'POST',
-        body: {
-          plan_id: planId,
-          total_count: billingCycle === 'annual' ? 10 : 60,
-          quantity: 1,
-          customer_notify: 1,
-          notes: {
-            vendorId,
-            vendorName: String(vendor.name || 'Storefront').slice(0, 80),
-            ownerUid: user.uid,
-            billingCycle,
-            customerEmail,
-            customerPhone,
+      if (requestedFounding) {
+        const slotClaim = await claimFoundingVendorSlotAtomic(
+          supabase,
+          vendorId,
+          `pending-${Date.now()}`
+        );
+        if (!slotClaim.claimed) {
+          return res.status(400).json({
+            error:
+              'All 50 Founding Vendor spots have been claimed. Please select the regular ₹299/month or ₹2,990/year plan.',
+          });
+        }
+        reservedFoundingSlot = true;
+      }
+
+      const requestedFreeTrial = Boolean(body.freeTrial);
+      const alreadyHadPriorSub = vendorSubs.some(
+        (r) =>
+          ENTITLED_SUB_STATUSES.has(String(r.status || '').toLowerCase()) ||
+          TERMINATED_SUB_STATUSES.has(String(r.status || '').toLowerCase())
+      );
+      const applyFreeTrial = requestedFreeTrial && (admin || !alreadyHadPriorSub);
+      const startAtUnix = applyFreeTrial
+        ? Math.floor(Date.now() / 1000) + FREE_TRIAL_DAYS * 24 * 60 * 60
+        : undefined;
+
+      const planKey: RazorpayPlanKey =
+        billingCycle === 'annual'
+          ? 'annual'
+          : requestedFounding
+            ? 'founding_monthly'
+            : 'monthly';
+      const pricingTier: RazorpayPricingTier = requestedFounding ? 'founding' : 'regular';
+      const amountInr = getPlanAmountInr(planKey);
+
+      let rzpSub: RazorpaySubApiResponse;
+      let planId: string;
+      try {
+        planId = await ensureRazorpayPlanId(supabase, planKey, creds.mode);
+        rzpSub = await razorpayRequest<RazorpaySubApiResponse>('/subscriptions', {
+          method: 'POST',
+          body: {
+            plan_id: planId,
+            total_count: billingCycle === 'annual' ? 10 : 60,
+            quantity: 1,
+            customer_notify: 1,
+            ...(startAtUnix ? { start_at: startAtUnix } : {}),
+            notes: {
+              vendorId,
+              vendorName: String(vendor.name || 'Storefront').slice(0, 80),
+              ownerUid: user.uid,
+              billingCycle,
+              pricingTier,
+              freeTrialDays: String(applyFreeTrial ? FREE_TRIAL_DAYS : 0),
+              customerEmail,
+              customerPhone,
+            },
           },
-        },
-      });
+        });
+      } catch (rzpErr) {
+        if (reservedFoundingSlot) {
+          await setFoundingVendorSlotStatus(supabase, vendorId, 'released');
+        }
+        throw rzpErr;
+      }
 
       const subscriptionId = String(rzpSub.id || '').trim();
       if (!subscriptionId) {
+        if (reservedFoundingSlot) {
+          await setFoundingVendorSlotStatus(supabase, vendorId, 'released');
+        }
         throw new Error(
           'Razorpay did not return a subscription ID. Ensure Razorpay Subscriptions is enabled on your account.'
         );
       }
 
+      if (reservedFoundingSlot) {
+        await claimFoundingVendorSlotAtomic(supabase, vendorId, subscriptionId);
+      }
+
       const now = new Date().toISOString();
+      const trialEndsAt =
+        applyFreeTrial && startAtUnix ? new Date(startAtUnix * 1000).toISOString() : undefined;
+      const currentPeriodEnd =
+        typeof rzpSub.current_end === 'number' && rzpSub.current_end > 0
+          ? new Date(rzpSub.current_end * 1000).toISOString()
+          : undefined;
+
       const record: RazorpaySubscriptionRecord = {
         subscriptionId,
         planId,
@@ -717,17 +1349,22 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         customerEmail,
         customerPhone,
         billingCycle,
+        pricingTier,
         amountInr,
+        freeTrialDays: applyFreeTrial ? FREE_TRIAL_DAYS : 0,
+        trialEndsAt,
+        currentPeriodEnd,
+        paidCount: Number(rzpSub.paid_count || 0),
         status: String(rzpSub.status || 'created').toLowerCase(),
         mode: creds.mode,
         nextChargeAt: rzpSub.charge_at
           ? new Date(rzpSub.charge_at * 1000).toISOString()
-          : undefined,
+          : trialEndsAt,
         createdAt: now,
         updatedAt: now,
       };
 
-      await upsertSubscriptionRecord(supabase, mediaBucket, record);
+      await upsertSubscriptionRecord(supabase, record);
 
       res.status(201).json({
         subscriptionId: record.subscriptionId,
@@ -738,6 +1375,9 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         mode: creds.mode,
         amountInr: record.amountInr,
         billingCycle: record.billingCycle,
+        pricingTier: record.pricingTier,
+        freeTrialDays: record.freeTrialDays,
+        trialEndsAt: record.trialEndsAt,
       });
     } catch (err) {
       handleApiError(res, err, 'Failed to create Razorpay subscription.');
@@ -765,12 +1405,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         return res.status(400).json({ error: 'subscriptionId is required.' });
       }
 
-      const records = await readJsonArray<RazorpaySubscriptionRecord>(
-        supabase,
-        mediaBucket,
-        SUBSCRIPTIONS_OBJECT
-      );
-      const existing = records.find((r) => r.subscriptionId === subscriptionId);
+      const existing = await getSubscriptionById(supabase, subscriptionId);
       if (!existing) {
         return res.status(404).json({ error: 'Subscription record not found.' });
       }
@@ -818,13 +1453,21 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         status: liveStatus,
         shortUrl: rzpSub.short_url ? String(rzpSub.short_url) : existing.shortUrl,
         razorpayPaymentId: razorpayPaymentId || existing.razorpayPaymentId,
+        paidCount:
+          typeof rzpSub.paid_count === 'number'
+            ? rzpSub.paid_count
+            : existing.paidCount || 0,
+        currentPeriodEnd:
+          typeof rzpSub.current_end === 'number' && rzpSub.current_end > 0
+            ? new Date(rzpSub.current_end * 1000).toISOString()
+            : existing.currentPeriodEnd,
         nextChargeAt: rzpSub.charge_at
           ? new Date(rzpSub.charge_at * 1000).toISOString()
           : existing.nextChargeAt,
         updatedAt: new Date().toISOString(),
       };
 
-      await upsertSubscriptionRecord(supabase, mediaBucket, updatedRecord);
+      await upsertSubscriptionRecord(supabase, updatedRecord);
       await syncVendorPlanFromSubscription(supabase, updatedRecord);
 
       const activated = ENTITLED_SUB_STATUSES.has(liveStatus) || signatureVerified;
@@ -858,12 +1501,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         return res.status(400).json({ error: 'subscriptionId is required.' });
       }
 
-      const records = await readJsonArray<RazorpaySubscriptionRecord>(
-        supabase,
-        mediaBucket,
-        SUBSCRIPTIONS_OBJECT
-      );
-      const existing = records.find((r) => r.subscriptionId === subscriptionId);
+      const existing = await getSubscriptionById(supabase, subscriptionId);
       if (!existing) {
         return res.status(404).json({ error: 'Subscription record not found.' });
       }
@@ -894,16 +1532,27 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       const updatedRecord: RazorpaySubscriptionRecord = {
         ...existing,
         status: nextStatus,
+        paidCount:
+          typeof rzpSub.paid_count === 'number'
+            ? rzpSub.paid_count
+            : existing.paidCount || 0,
+        currentPeriodEnd:
+          typeof rzpSub.current_end === 'number' && rzpSub.current_end > 0
+            ? new Date(rzpSub.current_end * 1000).toISOString()
+            : existing.currentPeriodEnd,
         updatedAt: new Date().toISOString(),
       };
 
-      await upsertSubscriptionRecord(supabase, mediaBucket, updatedRecord);
+      await upsertSubscriptionRecord(supabase, updatedRecord);
       await syncVendorPlanFromSubscription(supabase, updatedRecord);
 
+      const keptUntilEnd = hasActivePaidPeriodRemaining(updatedRecord);
       res.json({
         subscription: updatedRecord,
         status: nextStatus,
-        message: 'Razorpay recurring auto-pay has been cancelled.',
+        message: keptUntilEnd
+          ? 'Razorpay recurring auto-pay has been cancelled. Your Business Plan stays active until the end of your already-paid billing period.'
+          : 'Razorpay subscription cancelled and storefront reverted to the Free Plan.',
       });
     } catch (err) {
       handleApiError(res, err, 'Failed to cancel Razorpay subscription.');
@@ -939,7 +1588,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   });
 
   // =========================================================================
-  // 7. ONE-TIME PAYMENT GATEWAY: CREATE ORDER (Storefront & BOX & BITE)
+  // 7. ONE-TIME PAYMENT GATEWAY: CREATE ORDER (Server-calculated total only)
   // =========================================================================
   router.post('/payments/razorpay/create-order', async (req, res) => {
     try {
@@ -955,15 +1604,11 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       const body = (req.body || {}) as Record<string, unknown>;
       const source: RazorpayOrderSource =
         body.source === 'box_and_bite' ? 'box_and_bite' : 'storefront';
-      const amountInr = Math.round(Number(body.amountInr) * 100) / 100;
-
-      if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 500000) {
-        return res.status(400).json({ error: 'Order amount must be between ₹1 and ₹5,00,000.' });
-      }
 
       const supabase = getSupabase();
       let vendorId = '';
       let vendorName = source === 'box_and_bite' ? 'BOX & BITE by FindMyBites' : '';
+      let amountInr = 0;
 
       if (source === 'storefront') {
         vendorId = sanitizeId(body.vendorId);
@@ -978,6 +1623,24 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
           });
         }
         vendorName = eligibility.vendorName || String(body.vendorName || 'Storefront').slice(0, 80);
+
+        const fulfillment: 'delivery' | 'pickup' =
+          body.fulfillment === 'pickup' ? 'pickup' : 'delivery';
+        const computed = await computeStorefrontOrderAmountInr(
+          supabase,
+          vendorId,
+          body.items,
+          fulfillment,
+          body.promoCode,
+          Boolean(body.applyAdvance)
+        );
+        amountInr = computed.amountInr;
+      } else {
+        amountInr = await computeBoxAndBiteOrderAmountInr(supabase, body.items, body.promoCode);
+      }
+
+      if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 500000) {
+        return res.status(400).json({ error: 'Calculated order amount must be between ₹1 and ₹5,00,000.' });
       }
 
       const customerName = String(body.customerName || 'FindMyBites Customer')
@@ -1042,7 +1705,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         updatedAt: now,
       };
 
-      await upsertPgOrderRecord(supabase, mediaBucket, record);
+      await upsertPgOrderRecord(supabase, record);
 
       res.status(201).json({
         orderId: record.orderId,
@@ -1078,16 +1741,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       }
 
       const supabase = getSupabase();
-      const records = await readJsonArray<RazorpayPgOrderRecord>(
-        supabase,
-        mediaBucket,
-        PG_ORDERS_OBJECT
-      );
-      const existing = records.find(
-        (r) =>
-          (orderId && r.orderId === orderId) ||
-          (razorpayOrderId && r.razorpayOrderId === razorpayOrderId)
-      );
+      const existing = await getPgOrderByIdOrRzpId(supabase, orderId, razorpayOrderId);
       if (!existing) {
         return res.status(404).json({ error: 'Payment order record not found.' });
       }
@@ -1142,7 +1796,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         updatedAt: new Date().toISOString(),
       };
 
-      await upsertPgOrderRecord(supabase, mediaBucket, updated);
+      await upsertPgOrderRecord(supabase, updated);
 
       if (paid) {
         await syncBookingPaidStatus(supabase, updated);
@@ -1168,13 +1822,16 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   });
 
   // =========================================================================
-  // 9. UNIFIED RAZORPAY WEBHOOK (HMAC-SHA256 verified against rawBody)
+  // 9. UNIFIED RAZORPAY WEBHOOK (HMAC-SHA256 verified against exact rawBody)
   // =========================================================================
   const handleRazorpayWebhook: MicroHandler = async (req, res) => {
     try {
       const creds = getRazorpayCredentials();
       if (!creds.webhookSecret) {
-        return res.status(503).json({ error: 'Razorpay webhook secret is not configured.' });
+        return res.status(503).json({
+          error:
+            'RAZORPAY_WEBHOOK_SECRET is not configured on the server. Set RAZORPAY_WEBHOOK_SECRET in your environment variables (never reuse RAZORPAY_KEY_SECRET).',
+        });
       }
 
       const sigHeader = req.headers['x-razorpay-signature'];
@@ -1186,11 +1843,17 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
             ? req.body
             : '';
 
+      if (!rawBody) {
+        return res.status(400).json({ error: 'Raw webhook request body is missing.' });
+      }
+
       if (!verifyRazorpayHmac(rawBody, signature, creds.webhookSecret)) {
         return res.status(401).json({ error: 'Invalid Razorpay webhook signature.' });
       }
 
-      const payload = (req.body || {}) as Record<string, unknown>;
+      const payload = (
+        typeof req.body === 'object' && req.body !== null ? req.body : JSON.parse(rawBody)
+      ) as Record<string, unknown>;
       const event = String(payload.event || '').trim();
       const entityPayload = (payload.payload || {}) as Record<string, unknown>;
       const supabase = getSupabase();
@@ -1207,12 +1870,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
           return res.status(200).json({ ok: true, ignored: true });
         }
 
-        const records = await readJsonArray<RazorpaySubscriptionRecord>(
-          supabase,
-          mediaBucket,
-          SUBSCRIPTIONS_OBJECT
-        );
-        const existing = records.find((r) => r.subscriptionId === subscriptionId);
+        const existing = await getSubscriptionById(supabase, subscriptionId);
         if (!existing) {
           return res.status(200).json({ ok: true, ignored: true });
         }
@@ -1221,17 +1879,37 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
           subEntity.status ||
             (event === 'subscription.cancelled'
               ? 'cancelled'
-              : event === 'subscription.activated' || event === 'subscription.charged'
-                ? 'active'
-                : event === 'subscription.authenticated'
-                  ? 'authenticated'
-                  : existing.status)
+              : event === 'subscription.expired'
+                ? 'expired'
+                : event === 'subscription.halted'
+                  ? 'halted'
+                  : event === 'subscription.completed'
+                    ? 'completed'
+                    : event === 'subscription.activated' || event === 'subscription.charged'
+                      ? 'active'
+                      : event === 'subscription.authenticated'
+                        ? 'authenticated'
+                        : existing.status)
         ).toLowerCase();
+
+        const paidCountFromSub =
+          typeof subEntity.paid_count === 'number'
+            ? subEntity.paid_count
+            : event === 'subscription.charged'
+              ? (existing.paidCount || 0) + 1
+              : existing.paidCount || 0;
+
+        const currentPeriodEnd =
+          typeof subEntity.current_end === 'number' && subEntity.current_end > 0
+            ? new Date(subEntity.current_end * 1000).toISOString()
+            : existing.currentPeriodEnd;
 
         const updatedRecord: RazorpaySubscriptionRecord = {
           ...existing,
           status: nextStatus,
           razorpayPaymentId: payEntity.id ? String(payEntity.id) : existing.razorpayPaymentId,
+          paidCount: paidCountFromSub,
+          currentPeriodEnd,
           nextChargeAt:
             typeof subEntity.charge_at === 'number'
               ? new Date(subEntity.charge_at * 1000).toISOString()
@@ -1240,7 +1918,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
           updatedAt: new Date().toISOString(),
         };
 
-        await upsertSubscriptionRecord(supabase, mediaBucket, updatedRecord);
+        await upsertSubscriptionRecord(supabase, updatedRecord);
         await syncVendorPlanFromSubscription(supabase, updatedRecord);
         return res.status(200).json({ ok: true, handled: 'subscription', status: nextStatus });
       }
@@ -1273,16 +1951,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
 
         // Storefront / BOX & BITE orders
         if (razorpayOrderId || noteOrderId) {
-          const records = await readJsonArray<RazorpayPgOrderRecord>(
-            supabase,
-            mediaBucket,
-            PG_ORDERS_OBJECT
-          );
-          const existing = records.find(
-            (r) =>
-              (razorpayOrderId && r.razorpayOrderId === razorpayOrderId) ||
-              (noteOrderId && r.orderId === noteOrderId)
-          );
+          const existing = await getPgOrderByIdOrRzpId(supabase, noteOrderId, razorpayOrderId);
           if (existing) {
             const updated: RazorpayPgOrderRecord = {
               ...existing,
@@ -1291,7 +1960,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
               lastWebhookEvent: event,
               updatedAt: new Date().toISOString(),
             };
-            await upsertPgOrderRecord(supabase, mediaBucket, updated);
+            await upsertPgOrderRecord(supabase, updated);
             await syncBookingPaidStatus(supabase, updated);
             return res.status(200).json({ ok: true, handled: 'order', status: 'paid' });
           }

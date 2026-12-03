@@ -4,96 +4,6 @@
 
 const DEFAULT_SITE_ORIGIN = 'https://www.findmybites.com';
 
-const PRIORITY_CITIES = [
-  'hyderabad',
-  'secunderabad',
-  'bengaluru',
-  'mumbai',
-  'delhi-ncr',
-  'chennai',
-  'pune',
-  'kolkata',
-  'kochi',
-  'ahmedabad',
-  'jaipur',
-  'dubai',
-  'abu-dhabi',
-  'colombo',
-  'lahore',
-  'karachi',
-  'dhaka',
-  'kathmandu',
-];
-
-const POPULAR_LOCALITIES_BY_CITY: Record<string, string[]> = {
-  hyderabad: [
-    'kukatpally',
-    'kphb',
-    'madhapur',
-    'gachibowli',
-    'kondapur',
-    'banjara-hills',
-    'jubilee-hills',
-    'miyapur',
-    'secunderabad',
-  ],
-  secunderabad: ['bolarum', 'sainikpuri', 'yapral', 'trimulgherry', 'alwal', 'marredpally'],
-  bengaluru: ['indiranagar', 'koramangala', 'whitefield', 'hsr-layout', 'jayanagar', 'jp-nagar'],
-  mumbai: ['bandra', 'powai', 'andheri', 'juhu', 'lower-parel', 'thane-west'],
-  'delhi-ncr': ['south-delhi', 'gurugram', 'noida', 'vasant-kunj', 'saket', 'dwarka'],
-  chennai: ['anna-nagar', 'adyar', 'velachery', 't-nagar', 'besant-nagar', 'omr'],
-  pune: ['koregaon-park', 'baner', 'kothrud', 'viman-nagar', 'wakad', 'kalyani-nagar'],
-  kolkata: ['salt-lake', 'park-street', 'ballygunge', 'new-town', 'alipore', 'south-kolkata'],
-};
-
-const CORE_CATEGORIES = [
-  'cakes-near-me',
-  'eggless-cakes',
-  'bento-cakes',
-  'birthday-cakes',
-  'custom-birthday-cakes',
-  'custom-cakes',
-  'brownies',
-  'brownies-near-me',
-  'wedding-cakes',
-  'home-bakers',
-  'cupcakes-and-desserts',
-  'bakers-and-cakes',
-  'home-bakers-and-cloud-kitchens',
-  'catering-services',
-  'live-counters-and-food-stalls',
-  'bar-mocktails-and-beverage-carts',
-  'snack-boxes-and-party-platters',
-  'mithai-chocolatiers-and-dates',
-  'gifting-hampers-and-return-favors',
-  'wedding-and-party-decor',
-  'balloon-and-theme-birthday-decor',
-  'event-and-wedding-planners',
-  'djs-sound-and-live-bands',
-  'photographers-and-videographers',
-  'venues-farmhouses-and-villas',
-  'photo-booths-and-360-spinners',
-  'kids-entertainment-and-mascots',
-  'anchors-emcees-and-performers',
-  'makeup-hair-and-mehendi-artists',
-  'event-rentals-furniture-and-tents',
-  'lighting-av-and-cold-fireworks',
-  'christmas-cakes',
-  'christmas-plum-cakes',
-];
-
-const LOCALITY_CATEGORIES = [
-  'home-bakers',
-  'custom-cakes',
-  'eggless-cakes',
-  'birthday-cakes',
-  'catering-services',
-  'event-and-wedding-planners',
-  'wedding-and-party-decor',
-  'balloon-and-theme-birthday-decor',
-  'photographers-and-videographers',
-];
-
 const DEMO_VENDOR_SLUGS = new Set([
   'saffron-crumb-mumbai',
   'saffron-crumb-atelier-mumbai',
@@ -151,18 +61,38 @@ interface SupabaseVendorRow {
   city?: string | null;
   area?: string | null;
   category?: string | null;
+  specialties?: string[] | null;
+  custom_links?: Array<Record<string, unknown>> | null;
   service_areas?: string[] | null;
   updated_at?: string | null;
 }
 
 interface ActiveCloudVendor {
   slug: string;
-  bioHandle?: string;
   citySlug?: string;
   areaSlug?: string;
   categorySlug?: string;
+  extraCategorySlugs: string[];
+  tagHaystack: string;
   serviceAreaSlugs: string[];
   lastmod?: string;
+}
+
+function extractExtraCategories(customLinks: unknown): string[] {
+  if (!Array.isArray(customLinks)) return [];
+  for (const item of customLinks) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).id === '__fmb_extra_categories__' &&
+      Array.isArray((item as Record<string, unknown>).categories)
+    ) {
+      return ((item as Record<string, unknown>).categories as unknown[])
+        .map((c) => sanitizeSlugSegment(String(c || '')))
+        .filter(Boolean);
+    }
+  }
+  return [];
 }
 
 async function fetchActiveCloudVendors(): Promise<ActiveCloudVendor[]> {
@@ -174,7 +104,7 @@ async function fetchActiveCloudVendors(): Promise<ActiveCloudVendor[]> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
     const resp = await fetch(
-      `${supaUrl}/rest/v1/vendors?select=slug,bio_handle,city,area,category,service_areas,updated_at&status=eq.active&order=updated_at.desc&limit=500`,
+      `${supaUrl}/rest/v1/vendors?select=slug,bio_handle,city,area,category,specialties,custom_links,service_areas,updated_at&status=eq.active&order=updated_at.desc&limit=500`,
       {
         headers: {
           apikey: supaKey,
@@ -196,16 +126,24 @@ async function fetchActiveCloudVendors(): Promise<ActiveCloudVendor[]> {
       const citySlug = sanitizeSlugSegment(row.city || '');
       const areaSlug = sanitizeSlugSegment(row.area || '');
       const categorySlug = sanitizeSlugSegment(row.category || '');
+      const extraCategorySlugs = extractExtraCategories(row.custom_links);
+      const specialtiesText = Array.isArray(row.specialties)
+        ? row.specialties.map((s) => String(s || '')).join(' ')
+        : '';
+      const tagHaystack = [row.category || '', specialtiesText, ...extraCategorySlugs]
+        .join(' ')
+        .toLowerCase();
       const serviceAreaSlugs = Array.isArray(row.service_areas)
         ? row.service_areas.map((s) => sanitizeSlugSegment(String(s || ''))).filter(Boolean)
         : [];
       const lastmod = typeof row.updated_at === 'string' ? row.updated_at.slice(0, 10) : undefined;
       out.push({
         slug,
-        bioHandle: bio || undefined,
         citySlug: citySlug || undefined,
         areaSlug: areaSlug || undefined,
         categorySlug: categorySlug || undefined,
+        extraCategorySlugs,
+        tagHaystack,
         serviceAreaSlugs,
         lastmod,
       });
@@ -234,37 +172,43 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
   pushUrl(`${siteOrigin}/`, '1.0', 'daily');
   pushUrl(`${siteOrigin}/box-and-bite`, '0.9', 'weekly');
 
-  // 2. Category Hubs
-  for (const cat of CORE_CATEGORIES) {
-    pushUrl(`${siteOrigin}/category/${cat}`, '0.85', 'weekly');
+  // 2. Live Cloud Supabase Vendors + ONLY Cities, Localities & Categories with >= 1 active non-demo vendor
+  const activeCategories = new Set<string>();
+  for (const v of cloudVendors) {
+    if (v.categorySlug) activeCategories.add(v.categorySlug);
+    for (const extra of v.extraCategorySlugs) activeCategories.add(extra);
+  }
+  for (const cat of activeCategories) {
+    pushUrl(`${siteOrigin}/category/${encodeURIComponent(cat)}`, '0.85', 'weekly');
   }
 
-  // 3. Priority City Hubs + /[city]/[category] + Curated /[city]/[locality]/[category]
-  for (const city of PRIORITY_CITIES) {
-    pushUrl(`${siteOrigin}/city/${city}`, '0.85', 'daily');
-    for (const cat of CORE_CATEGORIES) {
-      pushUrl(`${siteOrigin}/${city}/${cat}`, '0.85', 'weekly');
-    }
-    const localities = POPULAR_LOCALITIES_BY_CITY[city] || [];
-    for (const loc of localities) {
-      for (const cat of LOCALITY_CATEGORIES) {
-        pushUrl(`${siteOrigin}/${city}/${loc}/${cat}`, '0.8', 'weekly');
-      }
-    }
-  }
-
-  // 4. Live Cloud Supabase Vendors + Auto-Discovered Cities, Localities & Categories
   for (const v of cloudVendors) {
     const lm = v.lastmod || today;
+    // Canonical storefront URL only (/v/:slug — omit duplicate /fmb/:bioHandle URLs)
     pushUrl(`${siteOrigin}/v/${encodeURIComponent(v.slug)}`, '0.95', 'daily', lm);
-    if (v.bioHandle) {
-      pushUrl(`${siteOrigin}/fmb/${encodeURIComponent(v.bioHandle)}`, '0.8', 'weekly', lm);
+
+    // Derive ONLY locality-category slugs that genuinely match this vendor's category/tags
+    const matchingCategorySlugs = new Set<string>();
+    if (v.categorySlug) matchingCategorySlugs.add(v.categorySlug);
+    for (const extra of v.extraCategorySlugs) matchingCategorySlugs.add(extra);
+    if (/\bhome\s*baker|\bbaker(s|y)?\b/.test(v.tagHaystack)) {
+      matchingCategorySlugs.add('home-bakers');
     }
+    if (/\bcustom\s*cake|\bcake(s)?\b/.test(v.tagHaystack)) {
+      matchingCategorySlugs.add('custom-cakes');
+    }
+    if (/\beggless\b/.test(v.tagHaystack)) {
+      matchingCategorySlugs.add('eggless-cakes');
+    }
+    if (/\bbirthday\b/.test(v.tagHaystack) && /\bcake|baker/.test(v.tagHaystack)) {
+      matchingCategorySlugs.add('birthday-cakes');
+    }
+
     if (v.citySlug) {
       pushUrl(`${siteOrigin}/city/${encodeURIComponent(v.citySlug)}`, '0.85', 'daily', lm);
-      if (v.categorySlug) {
+      for (const catSlug of matchingCategorySlugs) {
         pushUrl(
-          `${siteOrigin}/${encodeURIComponent(v.citySlug)}/${encodeURIComponent(v.categorySlug)}`,
+          `${siteOrigin}/${encodeURIComponent(v.citySlug)}/${encodeURIComponent(catSlug)}`,
           '0.82',
           'weekly',
           lm
@@ -276,27 +220,13 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
         )
       );
       for (const loc of vendorLocalities) {
-        if (v.categorySlug) {
+        for (const catSlug of matchingCategorySlugs) {
           pushUrl(
-            `${siteOrigin}/${encodeURIComponent(v.citySlug)}/${encodeURIComponent(loc)}/${encodeURIComponent(v.categorySlug)}`,
+            `${siteOrigin}/${encodeURIComponent(v.citySlug)}/${encodeURIComponent(loc)}/${encodeURIComponent(catSlug)}`,
             '0.8',
             'weekly',
             lm
           );
-        }
-        if (
-          v.categorySlug?.includes('baker') ||
-          v.categorySlug?.includes('cake') ||
-          v.categorySlug?.includes('dessert')
-        ) {
-          for (const cat of ['home-bakers', 'custom-cakes', 'eggless-cakes', 'birthday-cakes']) {
-            pushUrl(
-              `${siteOrigin}/${encodeURIComponent(v.citySlug)}/${encodeURIComponent(loc)}/${cat}`,
-              '0.8',
-              'weekly',
-              lm
-            );
-          }
         }
       }
     }

@@ -9,7 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { CurrencyCode, Vendor, formatMoney } from '../data/vendors';
+import { CurrencyCode, Vendor, formatMoney, isPaidPlanTier } from '../data/vendors';
 
 interface PromoCardModalProps {
   vendor: Vendor | null;
@@ -89,10 +89,15 @@ export function PromoCardModal({
   const primaryHex = isParty ? '#db2fb2' : '#ef6c22';
   const secondaryHex = isParty ? '#6d28d9' : '#be123c';
   const startPrice = formatMoney(vendor.startingPriceUsd, currency);
+  const festivalPreorderBanner =
+    isPaidPlanTier(vendor.planTier) && vendor.orderingConfig?.festivalPreorderOpen
+      ? `${vendor.orderingConfig.festivalName || 'Christmas'} Pre-Orders Open`
+      : '';
+  const activePromoRibbon = festivalPreorderBanner || vendor.promoBanner || '';
 
   const shareCaption = [
-    `${vendor.promoBanner ? `🎉 ${vendor.promoBanner}\n` : ''}Order directly from ${vendor.name} (${vendor.category} in ${vendor.city})!`,
-    `Starting from ${startPrice} · Direct WhatsApp ordering with zero commission.`,
+    `${activePromoRibbon ? `🎉 ${activePromoRibbon}\n` : ''}Order directly from ${vendor.name} (${vendor.category} in ${vendor.city})!`,
+    `Starting from ${startPrice} · Direct WhatsApp ordering with 0% commission from us.`,
     `Browse our full menu & book here: ${publicUrl}`,
   ].join('\n');
 
@@ -156,20 +161,20 @@ export function PromoCardModal({
       ctx.textAlign = 'center';
       ctx.fillText('FINDMYBITES × PIMPMYPARTY', 540, 114);
 
-      // Optional Promo Offer Ribbon
-      if (vendor.promoBanner) {
+      // Optional Festival Pre-Order / Promo Offer Ribbon
+      if (activePromoRibbon) {
         drawRoundedRect(ctx, 140, 170, 800, 72, 20);
         const promoGrad = ctx.createLinearGradient(140, 170, 940, 242);
-        promoGrad.addColorStop(0, primaryHex);
-        promoGrad.addColorStop(1, secondaryHex);
+        promoGrad.addColorStop(0, festivalPreorderBanner ? '#b91c1c' : primaryHex);
+        promoGrad.addColorStop(1, festivalPreorderBanner ? '#15803d' : secondaryHex);
         ctx.fillStyle = promoGrad;
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.font = '800 28px "Plus Jakarta Sans", system-ui, sans-serif';
         const promoText =
-          vendor.promoBanner.length > 42
-            ? `${vendor.promoBanner.slice(0, 42)}…`
-            : vendor.promoBanner;
+          activePromoRibbon.length > 42
+            ? `${activePromoRibbon.slice(0, 42)}…`
+            : activePromoRibbon;
         ctx.fillText(`★ ${promoText}`, 540, 215);
       }
 
@@ -221,7 +226,13 @@ export function PromoCardModal({
 
       ctx.fillStyle = '#ffffff';
       ctx.font = '800 36px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText(`Starting ${startPrice}   ·   ★ ${vendor.rating.toFixed(1)}`, 540, cardY + 58);
+      ctx.fillText(
+        vendor.reviewCount > 0
+          ? `Starting ${startPrice}   ·   ★ ${vendor.rating.toFixed(1)}`
+          : `Starting ${startPrice}   ·   New`,
+        540,
+        cardY + 58
+      );
 
       ctx.fillStyle = 'rgba(255,255,255,0.82)';
       ctx.font = '600 24px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -336,10 +347,16 @@ export function PromoCardModal({
                 <span className="inline-block rounded-full border border-white/25 bg-black/50 px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-widest">
                   FindMyBites × PimpMyParty
                 </span>
-                {vendor.promoBanner && (
-                  <p className="mt-2 rounded-lg bg-brand px-2 py-1 text-[10px] font-bold text-white shadow-sm">
+                {activePromoRibbon && (
+                  <p
+                    className={`mt-2 rounded-lg px-2 py-1 text-[10px] font-bold text-white shadow-sm ${
+                      festivalPreorderBanner
+                        ? 'bg-gradient-to-r from-red-700 to-emerald-700'
+                        : 'bg-brand'
+                    }`}
+                  >
                     <Sparkles className="mr-1 inline size-3" aria-hidden="true" />
-                    {vendor.promoBanner}
+                    {activePromoRibbon}
                   </p>
                 )}
               </div>
@@ -357,7 +374,9 @@ export function PromoCardModal({
                   {vendor.category} · {vendor.city}
                 </p>
                 <p className="mt-1 font-mono text-xs font-bold text-amber-300">
-                  From {startPrice} · ★ {vendor.rating.toFixed(1)}
+                  {vendor.reviewCount > 0
+                    ? `From ${startPrice} · ★ ${vendor.rating.toFixed(1)}`
+                    : `From ${startPrice} · New`}
                 </p>
               </div>
 

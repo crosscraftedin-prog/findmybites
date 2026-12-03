@@ -24,7 +24,9 @@ import {
   getVendorAllCategories,
   getVendorCoverageLabel,
   getVendorStartingPriceUnit,
+  hasActiveBusinessPlan,
   isCustomBuilderActive,
+  isVendorFssaiVerified,
   suggestBuilderModeForCategory,
 } from '../data/vendors';
 
@@ -35,6 +37,7 @@ interface VendorCardProps {
   isRecentlyShared?: boolean;
   distanceKm?: number | null;
   browsingState?: string;
+  browsingCity?: string;
   canEdit?: boolean;
   onToggleSave: (vendorId: string) => void;
   onSelect: (vendor: Vendor) => void;
@@ -50,6 +53,7 @@ export function VendorCard({
   isRecentlyShared = false,
   distanceKm,
   browsingState,
+  browsingCity,
   canEdit = false,
   onToggleSave,
   onSelect,
@@ -58,9 +62,12 @@ export function VendorCard({
   onTrackWhatsAppClick,
 }: VendorCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
-  const isPaid = vendor.planTier === 'business' || vendor.planTier === 'pro';
-  const coverageLabel = getVendorCoverageLabel(vendor, browsingState);
+  const isPaid = hasActiveBusinessPlan(vendor);
+  const coverageLabel = getVendorCoverageLabel(vendor, browsingState, browsingCity);
   const isMultiState = Boolean(coverageLabel);
+  const isDifferentCity = Boolean(
+    browsingCity && vendor.city.trim().toLowerCase() !== browsingCity.trim().toLowerCase()
+  );
   const hasCustomBuilder = isCustomBuilderActive(vendor);
   const builderModeConfig = hasCustomBuilder
     ? getCustomBuilderModeConfig(
@@ -106,13 +113,18 @@ export function VendorCard({
 
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
 
-        {/* Top-Left Card Badges: Paid Priority + Custom Box / Plate Builder Highlight */}
-        {(isPaid || builderModeConfig) && (
+        {/* Top-Left Card Badges: DEMO Label + Paid Priority Featured Label + Custom Box / Plate Builder Highlight */}
+        {(vendor.isDemo || isPaid || builderModeConfig) && (
           <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
+            {vendor.isDemo && (
+              <div className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-neutral-950 shadow-md">
+                DEMO
+              </div>
+            )}
             {isPaid && (
-              <div className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-1 text-[11px] font-bold text-brand-foreground shadow-md">
+              <div className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-brand-foreground shadow-md">
                 <Crown className="size-3" aria-hidden="true" />
-                Business Partner
+                Featured
               </div>
             )}
             {builderModeConfig && (
@@ -172,14 +184,16 @@ export function VendorCard({
 
         {distanceKm != null ? (
           <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white backdrop-blur-md">
-            {isMultiState && distanceKm > 60 ? (
+            {isMultiState && (distanceKm > 60 || isDifferentCity) ? (
               <>
                 <Globe2 className="size-3 text-emerald-400" aria-hidden="true" />
-                {vendor.allStatesCoverage
-                  ? vendor.country === 'India'
-                    ? 'Pan-India Delivery'
-                    : `All ${vendor.country} Delivery`
-                  : 'Delivers to Your Area'}
+                {browsingCity && isDifferentCity
+                  ? `Delivers to ${browsingCity}`
+                  : vendor.allStatesCoverage
+                    ? vendor.country === 'India'
+                      ? 'Pan-India Delivery'
+                      : `All ${vendor.country} Delivery`
+                    : 'Delivers to Your Area'}
               </>
             ) : (
               <>
@@ -193,11 +207,7 @@ export function VendorCard({
         ) : coverageLabel ? (
           <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-indigo-600/90 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-md">
             <Globe2 className="size-3" aria-hidden="true" />
-            {vendor.allStatesCoverage
-              ? vendor.country === 'India'
-                ? 'Pan-India'
-                : `All ${vendor.country}`
-              : coverageLabel}
+            {browsingCity && isDifferentCity ? `Delivers to ${browsingCity}` : coverageLabel}
           </div>
         ) : null}
 
@@ -250,8 +260,15 @@ export function VendorCard({
                 {vendor.name}
               </h3>
             </div>
-            {vendor.verified && (
-              <BadgeCheck className="size-4 shrink-0 text-brand" aria-label="Verified vendor" />
+            {(vendor.verified || isVendorFssaiVerified(vendor)) && (
+              <BadgeCheck
+                className="size-4 shrink-0 text-brand"
+                aria-label={
+                  isVendorFssaiVerified(vendor)
+                    ? 'Verified vendor (Phone & FSSAI)'
+                    : 'Verified vendor'
+                }
+              />
             )}
           </div>
 
@@ -312,13 +329,19 @@ export function VendorCard({
                 </span>
               );
             })()}
-            <span className="inline-flex items-center gap-1 shrink-0">
-              <Star className="size-3.5 fill-amber-400 text-amber-400" aria-hidden="true" />
-              <span className="font-mono font-semibold tabular-nums text-foreground">
-                {vendor.rating.toFixed(2)}
+            {vendor.reviewCount > 0 ? (
+              <span className="inline-flex items-center gap-1 shrink-0">
+                <Star className="size-3.5 fill-amber-400 text-amber-400" aria-hidden="true" />
+                <span className="font-mono font-semibold tabular-nums text-foreground">
+                  {vendor.rating.toFixed(2)}
+                </span>
+                <span className="tabular-nums">({vendor.reviewCount})</span>
               </span>
-              <span className="tabular-nums">({vendor.reviewCount})</span>
-            </span>
+            ) : (
+              <span className="inline-flex shrink-0 items-center rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                New
+              </span>
+            )}
           </div>
         </div>
 

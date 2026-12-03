@@ -158,6 +158,8 @@ export function BoxBiteBuilderSection({
       dietaryLabel: '100% Vegetarian',
       customisationSummary: `${selectedCardStyle.name} · ${selectedRibbon.label} Ribbon`,
       customNote: `${companySenderName.trim() ? `[From ${companySenderName.trim()}] ` : ''}${welcomeNote.trim()}`,
+      builderSizeId: sizeId,
+      builderItems: pickedItemsList.map((e) => ({ id: e.item.id, qty: e.qty })),
     });
     setJustAdded(true);
     window.setTimeout(() => setJustAdded(false), 1800);

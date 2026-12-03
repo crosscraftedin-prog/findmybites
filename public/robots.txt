@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
+Disallow: /api/
+Disallow: /claim
 
 Sitemap: https://www.findmybites.com/sitemap.xml

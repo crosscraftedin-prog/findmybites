@@ -4,10 +4,11 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { registerMysteryBoxRoutes } from './mysteryBoxApi.ts';
 import { registerRazorpayRoutes } from './razorpayApi.ts';
+import { checkServerlessRateLimit, extractClientIp, hashRateLimitKey } from './rateLimit.ts';
 
 const ADMIN_EMAIL = 'crosscraftedin@gmail.com';
 const MEDIA_BUCKET = 'marketplace-media';
-const DEFAULT_FALLBACK_IMAGE = '/src/assets/images/vendor_wedding_cake_1795190931172.jpg';
+const DEFAULT_FALLBACK_IMAGE = '/src/assets/images/vendor_wedding_cake_1795190931172.webp';
 const FIREBASE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
@@ -89,7 +90,7 @@ function decodeBase64UrlJson<T>(segment: string): T {
   return JSON.parse(jsonStr) as T;
 }
 
-async function verifyFirebaseIdToken(token: string): Promise<DecodedIdToken> {
+export async function verifyFirebaseIdToken(token: string): Promise<DecodedIdToken> {
   const parts = token.split('.');
   if (parts.length !== 3) {
     throw new Error('Malformed Firebase ID token.');
@@ -188,6 +189,28 @@ function getSupabase(): SupabaseClient {
     cachedSupabaseKeySignature = sig;
   }
   return cachedSupabase;
+}
+
+export function getSupabaseOrNull(): SupabaseClient | null {
+  try {
+    return getSupabase();
+  } catch {
+    return null;
+  }
+}
+
+export async function userOwnsActiveBusinessVendor(uid: string): Promise<boolean> {
+  const supabase = getSupabaseOrNull();
+  if (!supabase) return false;
+  const { data, error } = await supabase
+    .from('vendors')
+    .select('id, plan_tier, status')
+    .eq('owner_id', uid)
+    .in('plan_tier', ['business', 'pro'])
+    .neq('status', 'paused')
+    .limit(1);
+  if (error) return false;
+  return Array.isArray(data) && data.length > 0;
 }
 
 export interface ApiRequest {
@@ -385,7 +408,7 @@ function createMicroRouter(): MicroRouter {
   return callable;
 }
 
-function isRootAdmin(user: DecodedIdToken | undefined): boolean {
+export function isRootAdmin(user: DecodedIdToken | undefined): boolean {
   return Boolean(
     user?.email_verified === true &&
       typeof user.email === 'string' &&
@@ -531,6 +554,10 @@ function formatDateLabel(ts: unknown): string {
  * Automatically uploads inline base64 data:image/* payloads to Supabase Storage
  * (`marketplace-media`) and returns a fast public CDN URL so PostgreSQL rows stay tiny.
  */
+function createHttpError(status: number, message: string): Error & { status: number } {
+  return Object.assign(new Error(message), { status });
+}
+
 async function uploadDataUrlIfNeeded(
   supabase: SupabaseClient,
   value: unknown,
@@ -539,40 +566,40 @@ async function uploadDataUrlIfNeeded(
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
   if (!trimmed) return '';
-  if (!trimmed.startsWith('data:image/')) {
+  if (!trimmed.startsWith('data:')) {
     return trimmed.slice(0, 2000);
   }
 
   const match = trimmed.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
   if (!match) {
-    return trimmed.slice(0, 150000);
+    throw createHttpError(400, 'Invalid image format. Only JPEG, PNG, and WebP images are allowed.');
   }
 
   const mime = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
   const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
   const buffer = Buffer.from(match[2], 'base64');
-  if (buffer.byteLength > 2 * 1024 * 1024) {
-    return trimmed.slice(0, 150000);
+  if (buffer.byteLength === 0 || buffer.byteLength > 2 * 1024 * 1024) {
+    throw createHttpError(400, 'Uploaded image exceeds the 2 MB maximum size.');
   }
 
   const hash = crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 24);
   const safeFolder = folder.replace(/[^a-zA-Z0-9/_-]/g, '').slice(0, 60) || 'uploads';
   const objectPath = `${safeFolder}/${hash}.${ext}`;
 
-  try {
-    const { error } = await supabase.storage.from(MEDIA_BUCKET).upload(objectPath, buffer, {
-      contentType: mime,
-      cacheControl: '31536000',
-      upsert: true,
-    });
-    if (error) {
-      return trimmed.slice(0, 150000);
-    }
-    const { data } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(objectPath);
-    return data?.publicUrl || trimmed.slice(0, 150000);
-  } catch {
-    return trimmed.slice(0, 150000);
+  const { error } = await supabase.storage.from(MEDIA_BUCKET).upload(objectPath, buffer, {
+    contentType: mime,
+    cacheControl: '31536000',
+    upsert: true,
+  });
+  if (error) {
+    console.error('[uploadDataUrlIfNeeded] Storage upload failed:', error.message);
+    throw createHttpError(502, 'Could not upload image to storage. Please try again.');
   }
+  const { data } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(objectPath);
+  if (!data?.publicUrl) {
+    throw createHttpError(502, 'Could not resolve uploaded image URL. Please try again.');
+  }
+  return data.publicUrl;
 }
 
 async function normalizeProductsForStorage(
@@ -745,6 +772,14 @@ interface StoredOrderingConfig {
   deliveryFeeUsd?: number;
   freeDeliveryAboveUsd?: number;
   minAdvanceHours?: number;
+  maxOrdersPerDay?: number;
+  blockedDates?: string[];
+  advancePaymentEnabled?: boolean;
+  advancePercent?: number;
+  festivalPreorderOpen?: boolean;
+  festivalName?: 'Christmas' | 'Diwali' | "Valentine's";
+  fssaiNumber?: string;
+  phoneVerified?: boolean;
   timeSlots?: string[];
   upiId?: string;
   upiPayeeName?: string;
@@ -755,6 +790,7 @@ interface StoredOrderingConfig {
     type: 'percent' | 'flat';
     value: number;
     minOrderUsd?: number;
+    expiresAt?: string;
     active?: boolean;
   }>;
   billingCycle?: 'monthly' | 'annual';
@@ -766,7 +802,10 @@ interface StoredOrderingConfig {
   secondaryStartingPriceLabel?: string;
 }
 
-function sanitizeOrderingConfig(raw: unknown): StoredOrderingConfig | undefined {
+function sanitizeOrderingConfig(
+  raw: unknown,
+  opts?: { allowAdminVerificationFields?: boolean; existing?: StoredOrderingConfig; strictFssai?: boolean }
+): StoredOrderingConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const o = raw as Record<string, unknown>;
   const upiId =
@@ -800,16 +839,55 @@ function sanitizeOrderingConfig(raw: unknown): StoredOrderingConfig | undefined 
             typeof p.minOrderUsd === 'number' && p.minOrderUsd > 0
               ? Math.min(10000, Number(p.minOrderUsd))
               : undefined;
+          const expiresAt =
+            typeof p.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.expiresAt.trim())
+              ? p.expiresAt.trim()
+              : undefined;
           return {
             code,
             type,
             value,
             ...(minOrderUsd ? { minOrderUsd } : {}),
+            ...(expiresAt ? { expiresAt } : {}),
             active: p.active !== false,
           };
         })
         .filter((x): x is NonNullable<typeof x> => Boolean(x))
     : undefined;
+
+  // FSSAI & phoneVerified are admin-only verification fields.
+  let resolvedFssai: string | undefined;
+  let resolvedPhoneVerified: boolean | undefined;
+  if (opts?.allowAdminVerificationFields) {
+    if (typeof o.fssaiNumber === 'string' && o.fssaiNumber.trim()) {
+      const cleanedFssai = o.fssaiNumber.replace(/[\s-]+/g, '');
+      if (!/^\d{14}$/.test(cleanedFssai)) {
+        throw createHttpError(400, 'FSSAI license number must be exactly 14 digits.');
+      }
+      resolvedFssai = cleanedFssai;
+    } else if (o.fssaiNumber === '') {
+      resolvedFssai = undefined;
+    } else {
+      resolvedFssai = opts.existing?.fssaiNumber;
+    }
+    resolvedPhoneVerified =
+      o.phoneVerified !== undefined ? o.phoneVerified === true : opts.existing?.phoneVerified;
+  } else if (opts && opts.allowAdminVerificationFields === false) {
+    // Non-admin write: always preserve existing admin-approved values and ignore client attempts
+    resolvedFssai = opts.existing?.fssaiNumber;
+    resolvedPhoneVerified = opts.existing?.phoneVerified;
+  } else {
+    // Reading stored JSON from DB
+    if (typeof o.fssaiNumber === 'string') {
+      const cleanedFssai = o.fssaiNumber.replace(/[\s-]+/g, '');
+      if (/^\d{14}$/.test(cleanedFssai)) {
+        resolvedFssai = cleanedFssai;
+      }
+    }
+    if (o.phoneVerified === true) {
+      resolvedPhoneVerified = true;
+    }
+  }
 
   return {
     enabled: o.enabled !== false,
@@ -825,6 +903,35 @@ function sanitizeOrderingConfig(raw: unknown): StoredOrderingConfig | undefined 
     ...(typeof o.minAdvanceHours === 'number' && o.minAdvanceHours >= 0
       ? { minAdvanceHours: Math.min(336, Math.round(o.minAdvanceHours)) }
       : {}),
+    ...(typeof o.maxOrdersPerDay === 'number' && o.maxOrdersPerDay >= 1
+      ? { maxOrdersPerDay: Math.min(500, Math.round(o.maxOrdersPerDay)) }
+      : {}),
+    ...(Array.isArray(o.blockedDates)
+      ? (() => {
+          const validDates = Array.from(
+            new Set(
+              o.blockedDates
+                .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim()))
+                .map((d) => d.trim())
+            )
+          )
+            .sort()
+            .slice(0, 60);
+          return validDates.length > 0 ? { blockedDates: validDates } : {};
+        })()
+      : {}),
+    ...(o.advancePaymentEnabled === true ? { advancePaymentEnabled: true } : {}),
+    ...(typeof o.advancePercent === 'number' && o.advancePercent >= 10 && o.advancePercent <= 90
+      ? { advancePercent: Math.round(o.advancePercent) }
+      : {}),
+    ...(o.festivalPreorderOpen === true ? { festivalPreorderOpen: true } : {}),
+    ...(o.festivalName === 'Christmas' ||
+    o.festivalName === 'Diwali' ||
+    o.festivalName === "Valentine's"
+      ? { festivalName: o.festivalName }
+      : {}),
+    ...(resolvedFssai ? { fssaiNumber: resolvedFssai } : {}),
+    ...(resolvedPhoneVerified === true ? { phoneVerified: true } : {}),
     ...(timeSlots && timeSlots.length > 0 ? { timeSlots } : {}),
     ...(upiId ? { upiId } : {}),
     ...(upiPayeeName ? { upiPayeeName } : {}),
@@ -912,7 +1019,8 @@ function buildStoredCustomLinks(
   nextGoogleReviewUrl: unknown,
   nextOrderingConfig?: unknown,
   nextExtraCategories?: unknown,
-  primaryCategory?: string
+  primaryCategory?: string,
+  allowAdminVerificationFields = false
 ): Array<Record<string, unknown>> {
   const existing = extractGbpAndCustomLinks(existingRaw);
   const regularSource = Array.isArray(nextCustomLinks)
@@ -954,7 +1062,10 @@ function buildStoredCustomLinks(
       : existing.googleReviewUrl;
   const resolvedOrdering =
     nextOrderingConfig !== undefined
-      ? sanitizeOrderingConfig(nextOrderingConfig)
+      ? sanitizeOrderingConfig(nextOrderingConfig, {
+          allowAdminVerificationFields,
+          existing: existing.orderingConfig,
+        })
       : existing.orderingConfig;
   const resolvedExtraCategories =
     nextExtraCategories !== undefined
@@ -1020,12 +1131,16 @@ function rowToVendor(row: Record<string, unknown>) {
     whatsappNumber:
       typeof row.whatsapp_number === 'string' ? row.whatsapp_number : '919820001122',
     planTier:
-      row.plan_tier === 'pro' || row.plan_tier === 'business' ? row.plan_tier : 'free',
+      row.plan_tier === 'pro' || row.plan_tier === 'business' ? 'business' : 'free',
     monthlyAutoPay: Boolean(row.monthly_auto_pay),
     priceTier: typeof row.price_tier === 'string' ? row.price_tier : '$$',
     startingPriceUsd:
       typeof row.starting_price_usd === 'number' ? row.starting_price_usd : 50,
-    rating: typeof row.rating === 'number' ? row.rating : 5.0,
+    rating:
+      (typeof row.review_count === 'number' ? row.review_count : 0) > 0 &&
+      typeof row.rating === 'number'
+        ? row.rating
+        : 0,
     reviewCount: typeof row.review_count === 'number' ? row.review_count : 0,
     responseTime:
       typeof row.response_time === 'string'
@@ -1269,7 +1384,16 @@ function rowToAdminTransfer(row: Record<string, unknown>) {
 
 function handleApiError(res: Response, err: unknown, fallback: string) {
   const message = err instanceof Error ? err.message : fallback;
-  const status = message.includes('not configured on the server') ? 503 : 500;
+  const explicitStatus =
+    err && typeof err === 'object' && 'status' in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN;
+  const status =
+    Number.isInteger(explicitStatus) && explicitStatus >= 400 && explicitStatus <= 599
+      ? explicitStatus
+      : message.includes('not configured on the server')
+        ? 503
+        : 500;
   console.error('[Supabase API Error]:', err);
   return res.status(status).json({ error: message || fallback });
 }
@@ -1410,7 +1534,7 @@ export function createSupabaseApiRouter(): MicroRouter {
             ? vendor.priceTier
             : '$$',
         starting_price_usd: Math.max(0, Math.min(100000, Number(vendor.startingPriceUsd) || 0)),
-        rating: 5.0,
+        rating: 0,
         review_count: 0,
         response_time: clampStr(
           vendor.responseTime || 'Replies within 15 mins on WhatsApp',
@@ -1486,7 +1610,8 @@ export function createSupabaseApiRouter(): MicroRouter {
           vendor.googleReviewUrl,
           vendor.orderingConfig,
           vendor.extraCategories,
-          clampStr(vendor.category, 2, 80, 'Bakers & Cakes')
+          clampStr(vendor.category, 2, 80, 'Bakers & Cakes'),
+          admin
         ),
         claim_status: 'none',
         created_at: nowIso,
@@ -1579,7 +1704,8 @@ export function createSupabaseApiRouter(): MicroRouter {
           updates.googleReviewUrl,
           updates.orderingConfig,
           updates.extraCategories,
-          resolvedPrimaryCategory
+          resolvedPrimaryCategory,
+          admin
         );
       }
       if (updates.whatsappNumber !== undefined)
@@ -1696,7 +1822,24 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       // Admin-only fields
       if (admin) {
-        if (updates.verified !== undefined) patch.verified = Boolean(updates.verified);
+        if (updates.verified !== undefined) {
+          if (updates.verified === true) {
+            const effectiveCustomLinks = patch.custom_links ?? existing.custom_links;
+            const effectiveOrdering = extractGbpAndCustomLinks(effectiveCustomLinks).orderingConfig;
+            const submittedFssai =
+              updates.orderingConfig &&
+              typeof updates.orderingConfig === 'object' &&
+              typeof (updates.orderingConfig as Record<string, unknown>).fssaiNumber === 'string'
+                ? String((updates.orderingConfig as Record<string, unknown>).fssaiNumber).replace(/[\s-]+/g, '')
+                : effectiveOrdering?.fssaiNumber;
+            if (submittedFssai && !/^\d{14}$/.test(submittedFssai)) {
+              return res.status(400).json({
+                error: 'FSSAI license number must be exactly 14 digits before approving verification.',
+              });
+            }
+          }
+          patch.verified = Boolean(updates.verified);
+        }
         if (updates.seoTitle !== undefined)
           patch.seo_title = String(updates.seoTitle || '').trim().slice(0, 120) || null;
         if (updates.seoDescription !== undefined)
@@ -1910,8 +2053,47 @@ export function createSupabaseApiRouter(): MicroRouter {
     }
   });
 
-  // Public guest-friendly Direct Online Ordering checkout endpoint
-  router.post('/orders/direct', async (req: AuthedRequest, res) => {
+  // Public non-PII daily order counts for enforcing Business Plan maxOrdersPerDay
+  router.get('/vendors/:vendorId/order-counts', async (req, res) => {
+    try {
+      const supabase = getSupabase();
+      const vendorId = sanitizeId(req.params.vendorId);
+      const todayIso = new Date().toISOString().split('T')[0];
+      const { data, error } = await supabase
+        .from('bookings')
+        .select('event_date, status')
+        .eq('vendor_id', vendorId)
+        .gte('event_date', todayIso);
+      if (error) throw new Error(error.message);
+      const countsByDate: Record<string, number> = {};
+      for (const row of data || []) {
+        const st = String((row as Record<string, unknown>).status || '');
+        if (st === 'Cancelled') continue;
+        const dt = String((row as Record<string, unknown>).event_date || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) continue;
+        countsByDate[dt] = (countsByDate[dt] || 0) + 1;
+      }
+      res.json({ countsByDate });
+    } catch (err) {
+      handleApiError(res, err, 'Failed to load daily order availability.');
+    }
+  });
+
+  // Helper: parse slot start hour ("10:00 AM - 12:00 PM" -> 10, "2:30 PM - 5:00 PM" -> 14.5)
+  function parseTimeSlotStartHour(slotRaw: unknown): number | null {
+    if (typeof slotRaw !== 'string' || !slotRaw.trim()) return null;
+    const m = slotRaw.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
+    if (!m) return null;
+    let h = Number(m[1]);
+    const mins = m[2] ? Number(m[2]) : 0;
+    const ampm = m[3].toUpperCase();
+    if (ampm === 'PM' && h < 12) h += 12;
+    if (ampm === 'AM' && h === 12) h = 0;
+    return h + mins / 60;
+  }
+
+  // Public guest-friendly Direct Online Ordering checkout endpoint (+ /bookings/direct alias)
+  const handleCreateDirectOrder = async (req: AuthedRequest, res: Response) => {
     try {
       const supabase = getSupabase();
       // Optional auth if logged in
@@ -1930,13 +2112,188 @@ export function createSupabaseApiRouter(): MicroRouter {
         // guest checkout stays allowed
       }
 
+      // Per-IP serverless rate limit for guest direct orders (10 orders per 15 min)
+      if (customerId === 'guest') {
+        const clientIp = extractClientIp(req.headers, req.ip);
+        const rl = await checkServerlessRateLimit(
+          supabase,
+          hashRateLimitKey('orders-direct-guest', clientIp),
+          15 * 60,
+          10
+        );
+        if (!rl.allowed) {
+          res.status(429).json({
+            error: `Too many order requests from this device. Please try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minute(s).`,
+            retryAfterSeconds: rl.retryAfterSeconds,
+          });
+          return;
+        }
+      }
+
       const b = (req.body?.order || req.body || {}) as Record<string, unknown>;
       const vendorId = sanitizeId(b.vendorId || 'vendor');
       const { data: vendorRow } = await supabase
         .from('vendors')
-        .select('id, owner_id, name, city, category')
+        .select('id, owner_id, name, city, category, plan_tier, custom_links, products')
         .eq('id', vendorId)
         .maybeSingle();
+
+      const eventDate = clampStr(b.eventDate, 6, 30, new Date().toISOString().split('T')[0]);
+      const normalizedDate = eventDate.slice(0, 10);
+
+      const extracted = vendorRow ? extractGbpAndCustomLinks(vendorRow.custom_links) : {};
+      const oc = extracted.orderingConfig;
+      const vendorPlan = String(vendorRow?.plan_tier || 'free');
+      const isBusinessVendor = Boolean(vendorRow && (vendorPlan === 'business' || vendorPlan === 'pro'));
+
+      // Enforce Business Plan holiday dates and daily order limits server-side
+      if (isBusinessVendor && vendorRow) {
+        if (oc?.blockedDates && oc.blockedDates.includes(normalizedDate)) {
+          res.status(400).json({
+            error: `Orders are closed on ${normalizedDate} (vendor holiday). Please choose another date.`,
+          });
+          return;
+        }
+        if (oc?.maxOrdersPerDay && oc.maxOrdersPerDay > 0 && /^\d{4}-\d{2}-\d{2}$/.test(normalizedDate)) {
+          const { data: existingOrders } = await supabase
+            .from('bookings')
+            .select('id, status')
+            .eq('vendor_id', vendorRow.id)
+            .eq('event_date', normalizedDate);
+          const activeCount = (existingOrders || []).filter(
+            (r) => String((r as Record<string, unknown>).status || '') !== 'Cancelled'
+          ).length;
+          if (activeCount >= oc.maxOrdersPerDay) {
+            res.status(400).json({
+              error: `All ${oc.maxOrdersPerDay} order slots for ${normalizedDate} are booked. Please choose another date.`,
+            });
+            return;
+          }
+        }
+      }
+
+      // Server-side itemized price & product advance-hours verification
+      const storedProducts = Array.isArray(vendorRow?.products)
+        ? (vendorRow.products as Array<Record<string, unknown>>)
+        : [];
+      const rawItems = Array.isArray(b.items) ? b.items : [];
+      let serverSubtotalUsd: number | null = null;
+      let maxItemAdvanceHours = 0;
+
+      if (vendorRow && rawItems.length > 0 && storedProducts.length > 0) {
+        let computed = 0;
+        let matchedAny = false;
+        for (const rawItem of rawItems.slice(0, 50)) {
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const it = rawItem as Record<string, unknown>;
+          const productId = typeof it.productId === 'string' ? it.productId.trim() : '';
+          const qty = Math.max(1, Math.min(200, Math.round(Number(it.qty) || 1)));
+          const product = storedProducts.find((p) => String(p.id || '') === productId);
+          if (!product) continue;
+          if (product.inStock === false) {
+            res.status(400).json({
+              error: `"${String(product.name || 'Item')}" is currently sold out.`,
+            });
+            return;
+          }
+          let unitUsd = Number(product.priceUsd) || 0;
+          const variantLabel = typeof it.variantLabel === 'string' ? it.variantLabel.trim() : '';
+          if (variantLabel && Array.isArray(product.variants)) {
+            const matchedVariant = (product.variants as Array<Record<string, unknown>>).find(
+              (v) => String(v.label || '').trim().toLowerCase() === variantLabel.toLowerCase()
+            );
+            if (matchedVariant && Number(matchedVariant.priceUsd) > 0) {
+              unitUsd = Number(matchedVariant.priceUsd);
+            }
+          }
+          const itemAdv = Number(product.advanceHours) || 0;
+          if (itemAdv > maxItemAdvanceHours) maxItemAdvanceHours = itemAdv;
+          computed += unitUsd * qty;
+          matchedAny = true;
+        }
+        if (matchedAny) {
+          serverSubtotalUsd = Number(computed.toFixed(2));
+        }
+      }
+
+      // Enforce minAdvanceHours (store-level and product-level) server-side
+      const requiredAdvanceHours = Math.max(
+        Math.max(0, Number(oc?.minAdvanceHours) || 0),
+        maxItemAdvanceHours
+      );
+      if (requiredAdvanceHours > 0 && /^\d{4}-\d{2}-\d{2}$/.test(normalizedDate)) {
+        const slotHour = parseTimeSlotStartHour(b.timeSlot);
+        const hh = slotHour !== null ? Math.floor(slotHour) : 23;
+        const mm = slotHour !== null ? Math.round((slotHour - hh) * 60) : 59;
+        const pad2 = (n: number) => String(Math.max(0, Math.min(59, n))).padStart(2, '0');
+        // Interpret vendor slot time in IST (+05:30)
+        const targetMs = Date.parse(`${normalizedDate}T${pad2(hh)}:${pad2(mm)}:00+05:30`);
+        if (Number.isFinite(targetMs)) {
+          const minAllowedMs = Date.now() + requiredAdvanceHours * 3600_000 - 5 * 60_000;
+          if (targetMs < minAllowedMs) {
+            res.status(400).json({
+              error: `This order requires at least ${requiredAdvanceHours} hours advance notice (lead time). Please choose a later date or time slot.`,
+            });
+            return;
+          }
+        }
+      }
+
+      // Server-side delivery fee & promo code validation and recalculation
+      const fulfillmentMode = b.fulfillment === 'pickup' ? 'pickup' : 'delivery';
+      const baseSubtotalUsd =
+        serverSubtotalUsd !== null
+          ? serverSubtotalUsd
+          : Math.max(0, Math.min(500000, Number(b.estimatedUsd) || 0));
+
+      let discountUsd = 0;
+      const submittedPromoCode =
+        typeof b.promoCode === 'string' ? b.promoCode.trim().toUpperCase() : '';
+      if (submittedPromoCode && vendorRow) {
+        const activePromos = (oc?.promoCodes || []).filter((p) => p.active !== false);
+        const matchedPromo = activePromos.find(
+          (p) => p.code.trim().toUpperCase() === submittedPromoCode
+        );
+        if (!matchedPromo) {
+          res.status(400).json({
+            error: `Promo code "${submittedPromoCode}" is invalid or no longer active.`,
+          });
+          return;
+        }
+        if (matchedPromo.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(matchedPromo.expiresAt)) {
+          const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+          if (todayIst > matchedPromo.expiresAt) {
+            res.status(400).json({
+              error: `Promo code "${submittedPromoCode}" has expired.`,
+            });
+            return;
+          }
+        }
+        if (matchedPromo.minOrderUsd && baseSubtotalUsd < matchedPromo.minOrderUsd) {
+          res.status(400).json({
+            error: `Order does not meet the minimum order value for promo code "${submittedPromoCode}".`,
+          });
+          return;
+        }
+        discountUsd =
+          matchedPromo.type === 'percent'
+            ? (baseSubtotalUsd * matchedPromo.value) / 100
+            : matchedPromo.value;
+        discountUsd = Math.min(baseSubtotalUsd, Math.max(0, Number(discountUsd.toFixed(2))));
+      }
+
+      let finalEstimatedUsd = Math.max(0, Math.min(500000, Number(b.estimatedUsd) || 0));
+      if (serverSubtotalUsd !== null) {
+        let deliveryFeeUsd = 0;
+        if (fulfillmentMode === 'delivery' && (oc?.deliveryFeeUsd || 0) > 0) {
+          const freeAbove = oc?.freeDeliveryAboveUsd || 0;
+          deliveryFeeUsd = freeAbove > 0 && serverSubtotalUsd >= freeAbove ? 0 : oc!.deliveryFeeUsd!;
+        }
+        finalEstimatedUsd = Math.max(
+          0,
+          Number((serverSubtotalUsd + deliveryFeeUsd - discountUsd).toFixed(2))
+        );
+      }
 
       const randomCode = Math.floor(1000 + Math.random() * 9000);
       const orderRef = sanitizeId(b.reference || `ORD-${randomCode}`, 'ORD');
@@ -1953,8 +2310,8 @@ export function createSupabaseApiRouter(): MicroRouter {
         vendor_city: clampStr(vendorRow?.city || b.vendorCity, 1, 120, 'City'),
         vendor_category: clampStr(vendorRow?.category || b.vendorCategory, 1, 80, 'Online Order'),
         package_name: clampStr(b.packageName, 1, 240, 'Online Order'),
-        estimated_usd: Math.max(0, Math.min(500000, Number(b.estimatedUsd) || 0)),
-        event_date: clampStr(b.eventDate, 6, 30, new Date().toISOString().split('T')[0]),
+        estimated_usd: finalEstimatedUsd,
+        event_date: eventDate,
         guests: Math.max(1, Math.min(10000, Math.round(Number(b.guests) || 1))),
         customer_name: clampStr(b.customerName, 1, 100, 'Customer'),
         customer_email: clampStr(
@@ -1974,7 +2331,10 @@ export function createSupabaseApiRouter(): MicroRouter {
     } catch (err) {
       handleApiError(res, err, 'Failed to place direct online order.');
     }
-  });
+  };
+
+  router.post('/orders/direct', handleCreateDirectOrder);
+  router.post('/bookings/direct', handleCreateDirectOrder);
 
   router.patch('/bookings/:bookingId', requireAuth, async (req: AuthedRequest, res) => {
     try {
@@ -2065,6 +2425,70 @@ export function createSupabaseApiRouter(): MicroRouter {
       res.json({ reviews: (data || []).map((r) => rowToReview(r as Record<string, unknown>)) });
     } catch (err) {
       handleApiError(res, err, 'Failed to load reviews.');
+    }
+  });
+
+  router.get('/reviews/recent', async (_req, res) => {
+    try {
+      const supabase = getSupabase();
+      const { data: reviewRows, error } = await supabase
+        .from('reviews')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(30);
+      if (error) throw new Error(error.message);
+
+      const rawReviews = (reviewRows || []) as Array<Record<string, unknown>>;
+      const vendorIds = Array.from(
+        new Set(
+          rawReviews
+            .map((r) => (typeof r.vendor_id === 'string' ? r.vendor_id : ''))
+            .filter(Boolean)
+        )
+      );
+      if (vendorIds.length === 0) {
+        return res.json({ reviews: [] });
+      }
+
+      const { data: vendorRows, error: vendorErr } = await supabase
+        .from('vendors')
+        .select('id, name, slug, city, area, category, status')
+        .in('id', vendorIds)
+        .eq('status', 'active');
+      if (vendorErr) throw new Error(vendorErr.message);
+
+      const activeVendorMap = new Map<string, Record<string, unknown>>();
+      for (const v of (vendorRows || []) as Array<Record<string, unknown>>) {
+        const vid = typeof v.id === 'string' ? v.id : '';
+        if (vid) activeVendorMap.set(vid, v);
+      }
+
+      const publicReviews = rawReviews
+        .map((r) => {
+          const vid = typeof r.vendor_id === 'string' ? r.vendor_id : '';
+          const v = activeVendorMap.get(vid);
+          if (!v) return null;
+          return {
+            id: String(r.id || ''),
+            vendorId: vid,
+            vendorName: String(v.name || ''),
+            vendorSlug: String(v.slug || ''),
+            vendorCity: String(v.city || ''),
+            vendorArea: String(v.area || ''),
+            vendorCategory: String(v.category || ''),
+            author: String(r.author_name || 'Verified Customer'),
+            eventType: String(r.event_type || 'Celebration'),
+            rating: Number(r.rating || 5),
+            comment: String(r.comment || ''),
+            date: formatDateLabel(r.created_at),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item && item.comment.trim()))
+        .slice(0, 12);
+
+      res.json({ reviews: publicReviews });
+    } catch (err) {
+      handleApiError(res, err, 'Failed to load recent reviews.');
     }
   });
 
@@ -2392,6 +2816,20 @@ export function createSupabaseApiRouter(): MicroRouter {
   router.post('/metrics/:vendorId/increment', async (req, res) => {
     try {
       const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('metrics-inc', clientIp),
+        10 * 60,
+        60
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({
+          error: 'Rate limit exceeded for metric updates.',
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+
       const vendorId = sanitizeId(req.params.vendorId);
       const field = req.body?.field;
       if (field !== 'views' && field !== 'whatsappClicks' && field !== 'shares') {
@@ -2428,23 +2866,33 @@ export function createSupabaseApiRouter(): MicroRouter {
   router.get('/site-settings', async (_req, res) => {
     try {
       const supabase = getSupabase();
-      const { data } = await supabase
+      const { data: rows } = await supabase
         .from('site_settings')
         .select('*')
-        .eq('id', 'global')
-        .maybeSingle();
-      if (!data) return res.json({ settings: null });
+        .in('id', ['global', 'contact_info']);
+      const list = (rows || []) as Array<Record<string, unknown>>;
+      const data = list.find((r) => r.id === 'global');
+      const contactRow = list.find((r) => r.id === 'contact_info');
+      if (!data && !contactRow) return res.json({ settings: null });
       res.json({
         settings: {
-          requireVendorApproval: Boolean(data.require_vendor_approval),
-          snowfallEnabled: Boolean(data.snowfall_enabled),
-          promoEnabled: Boolean(data.promo_enabled),
-          promoText: String(data.promo_text || ''),
-          promoCtaLabel: String(data.promo_cta_label || ''),
-          siteTitle: String(data.site_title || ''),
-          siteDescription: String(data.site_description || ''),
-          siteKeywords: String(data.site_keywords || ''),
-          updatedBy: typeof data.updated_by === 'string' ? data.updated_by : undefined,
+          requireVendorApproval: Boolean(data?.require_vendor_approval),
+          snowfallEnabled: data ? Boolean(data.snowfall_enabled) : true,
+          promoEnabled: Boolean(data?.promo_enabled),
+          promoText: String(data?.promo_text || ''),
+          promoCtaLabel: String(data?.promo_cta_label || ''),
+          siteTitle: String(data?.site_title || ''),
+          siteDescription: String(data?.site_description || ''),
+          siteKeywords: String(data?.site_keywords || ''),
+          ...(contactRow && typeof contactRow.site_title === 'string' && contactRow.site_title.trim()
+            ? { contactEmail: contactRow.site_title.trim() }
+            : {}),
+          ...(contactRow &&
+          typeof contactRow.site_description === 'string' &&
+          contactRow.site_description.trim()
+            ? { contactPhone: contactRow.site_description.trim() }
+            : {}),
+          updatedBy: typeof data?.updated_by === 'string' ? data.updated_by : undefined,
         },
       });
     } catch (err) {
@@ -2456,6 +2904,7 @@ export function createSupabaseApiRouter(): MicroRouter {
     try {
       const supabase = getSupabase();
       const s = (req.body || {}) as Record<string, unknown>;
+      const nowIso = new Date().toISOString();
       const row = {
         id: 'global',
         require_vendor_approval: Boolean(s.requireVendorApproval),
@@ -2467,12 +2916,35 @@ export function createSupabaseApiRouter(): MicroRouter {
         site_description: clampStr(s.siteDescription, 10, 240, 'Local food and event marketplace'),
         site_keywords: clampStr(s.siteKeywords, 0, 400, ''),
         updated_by: req.user!.uid,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       };
       const { error } = await supabase
         .from('site_settings')
         .upsert(row, { onConflict: 'id' });
       if (error) throw new Error(error.message);
+
+      if (typeof s.contactEmail === 'string' || typeof s.contactPhone === 'string') {
+        const contactEmail = clampStr(s.contactEmail, 3, 120, 'hello@findmybites.com');
+        const contactPhone = clampStr(s.contactPhone, 5, 40, '+91 90526 81374');
+        const { error: contactErr } = await supabase.from('site_settings').upsert(
+          {
+            id: 'contact_info',
+            require_vendor_approval: false,
+            snowfall_enabled: false,
+            promo_enabled: false,
+            promo_text: '',
+            promo_cta_label: '',
+            site_title: contactEmail,
+            site_description: contactPhone,
+            site_keywords: '',
+            updated_by: req.user!.uid,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+        if (contactErr) throw new Error(contactErr.message);
+      }
+
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to save site settings.');
@@ -2649,7 +3121,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         monthly_auto_pay: Boolean(vendor.monthlyAutoPay),
         price_tier: typeof vendor.priceTier === 'string' ? vendor.priceTier : '$$',
         starting_price_usd: Math.max(0, Math.min(100000, Number(vendor.startingPriceUsd) || 0)),
-        rating: 5.0,
+        rating: 0,
         review_count: 0,
         response_time: clampStr(
           vendor.responseTime || 'Replies within 15 mins on WhatsApp',
@@ -3142,7 +3614,7 @@ export function createSupabaseApiRouter(): MicroRouter {
   // BOX & BITE SELF-OWNED CORPORATE CATALOG (Admin Upload + Supabase Storage)
   // =========================================================================
   const BOXBITE_CATALOG_OBJECT = 'box-and-bite/catalog.json';
-  const BOXBITE_FALLBACK_IMAGE = '/src/assets/images/boxbite_hero_editorial_1795424832776.jpg';
+  const BOXBITE_FALLBACK_IMAGE = '/src/assets/images/boxbite_hero_editorial_1795424832776.webp';
 
   interface StoredBoxBiteCatalog {
     products: Array<Record<string, unknown>>;

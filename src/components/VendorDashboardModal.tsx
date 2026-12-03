@@ -1,6 +1,8 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { ADMIN_EMAIL } from '../firebase';
 import {
+  BadgeCheck,
   BarChart3,
   BookOpen,
   Calculator,
@@ -19,6 +21,7 @@ import {
   ImagePlus,
   Instagram,
   Link2,
+  Loader2,
   LocateFixed,
   LogIn,
   LogOut,
@@ -32,6 +35,7 @@ import {
   QrCode,
   Send,
   Share2,
+  ShieldCheck,
   ShoppingBag,
   Snowflake,
   Sparkles,
@@ -59,7 +63,9 @@ import {
   CustomBuilderMode,
   DEFAULT_ORDERING_TIME_SLOTS,
   EventRequest,
+  FESTIVAL_PREORDER_OPTIONS,
   FOOD_CATEGORIES,
+  FestivalPreorderName,
   PARTY_CATEGORIES,
   PRODUCT_DIETARY_OPTIONS,
   PRODUCT_UNIT_OPTIONS,
@@ -93,6 +99,7 @@ import {
 } from '../data/vendors';
 import {
   deleteVendorInCloud,
+  generateProductCopyWithAi,
   refreshCloudVendors,
   submitEventQuoteInCloud,
   subscribeVendorMetric,
@@ -191,20 +198,30 @@ function StorefrontAnalyticsStrip({
       </div>
 
       {vendor.planTier === 'free' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-border bg-brand-soft/45 px-3 py-2 text-xs">
-          <span className="text-foreground">
-            <Crown className="mr-1 inline size-3.5 text-brand" aria-hidden="true" />
-            Unlock Direct Online Ordering &amp; rank above Free listings in <strong>{vendor.city}</strong> —{' '}
-            <strong>{formatPlanPrice(businessPlan, currency, 'monthly')}/mo</strong> or{' '}
-            <strong>{formatPlanPrice(businessPlan, currency, 'annual')}/yr</strong> (2 mo free).
-          </span>
-          <button
-            type="button"
-            onClick={() => onUpgradePlan(vendor, 'business')}
-            className="cursor-pointer rounded-lg bg-brand px-3 py-1 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
-          >
-            Upgrade to Business
-          </button>
+        <div className="space-y-2 rounded-xl border border-brand-border bg-brand-soft/45 px-3.5 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-foreground">
+              <Crown className="mr-1 inline size-3.5 text-brand" aria-hidden="true" />
+              Upgrade to <strong>Business Plan</strong> (0% commission from us) —{' '}
+              <strong>{formatPlanPrice(businessPlan, currency, 'monthly')}/mo</strong> or{' '}
+              <strong>{formatPlanPrice(businessPlan, currency, 'annual')}/yr</strong> (2 mo free).
+            </span>
+            <button
+              type="button"
+              onClick={() => onUpgradePlan(vendor, 'business')}
+              className="cursor-pointer rounded-lg bg-brand px-3 py-1 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
+            >
+              Upgrade to Business
+            </button>
+          </div>
+          <ul className="grid grid-cols-1 gap-1 border-t border-brand-border/50 pt-2 text-[11px] text-foreground/90 sm:grid-cols-2">
+            {businessPlan.features.map((feat) => (
+              <li key={feat} className="flex items-start gap-1.5">
+                <Check className="mt-0.5 size-3 shrink-0 text-brand" aria-hidden="true" />
+                <span>{feat}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>
@@ -319,6 +336,18 @@ export function VendorDashboardModal({
   const [editOrderDeliveryFeeLocal, setEditOrderDeliveryFeeLocal] = useState(0);
   const [editOrderFreeDeliveryLocal, setEditOrderFreeDeliveryLocal] = useState(0);
   const [editOrderMinAdvanceHours, setEditOrderMinAdvanceHours] = useState(2);
+  const [editOrderMaxPerDay, setEditOrderMaxPerDay] = useState(0);
+  const [editOrderBlockedDates, setEditOrderBlockedDates] = useState<string[]>([]);
+  const [newBlockedDateInput, setNewBlockedDateInput] = useState('');
+  const [editOrderAdvanceEnabled, setEditOrderAdvanceEnabled] = useState(false);
+  const [editOrderAdvancePercent, setEditOrderAdvancePercent] = useState(30);
+  const [editFestivalPreorderOpen, setEditFestivalPreorderOpen] = useState(false);
+  const [editFestivalName, setEditFestivalName] = useState<FestivalPreorderName>('Christmas');
+  const isAdminEditor = Boolean(
+    user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
+  );
+  const [editFssaiNumber, setEditFssaiNumber] = useState('');
+  const [editVerified, setEditVerified] = useState(false);
   const [editOrderTimeSlots, setEditOrderTimeSlots] = useState(
     DEFAULT_ORDERING_TIME_SLOTS.join(', ')
   );
@@ -333,6 +362,12 @@ export function VendorDashboardModal({
   const [customSectionOptions, setCustomSectionOptions] = useState<string[]>([]);
   const [addingCustomSection, setAddingCustomSection] = useState(false);
   const [newSectionInput, setNewSectionInput] = useState('');
+
+  // PART 6: AI Writer state (Business Plan product editor)
+  const [prodAiWriting, setProdAiWriting] = useState(false);
+  const [prodAiError, setProdAiError] = useState<string | null>(null);
+  const [prodAiInstagramCaption, setProdAiInstagramCaption] = useState('');
+  const [copiedAiCaption, setCopiedAiCaption] = useState(false);
 
   // Order Board filter state
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
@@ -466,6 +501,15 @@ export function VendorDashboardModal({
           : 0
       );
       setEditOrderMinAdvanceHours(oc?.minAdvanceHours ?? 2);
+      setEditOrderMaxPerDay(oc?.maxOrdersPerDay ?? 0);
+      setEditOrderBlockedDates(Array.isArray(oc?.blockedDates) ? [...oc.blockedDates] : []);
+      setNewBlockedDateInput('');
+      setEditOrderAdvanceEnabled(Boolean(oc?.advancePaymentEnabled));
+      setEditOrderAdvancePercent(oc?.advancePercent ?? 30);
+      setEditFestivalPreorderOpen(Boolean(oc?.festivalPreorderOpen));
+      setEditFestivalName(oc?.festivalName || 'Christmas');
+      setEditFssaiNumber(oc?.fssaiNumber || '');
+      setEditVerified(Boolean(v.verified));
       setEditOrderTimeSlots(
         oc?.timeSlots && oc.timeSlots.length > 0
           ? oc.timeSlots.join(', ')
@@ -639,6 +683,19 @@ export function VendorDashboardModal({
           ? Math.max(0.5, Number(localToUsd(parsedSecLocal, currency).toFixed(2)))
           : undefined;
 
+      const isBusinessEdit = isPaidPlanTier(editPlanTier);
+      const cleanedFssai = editFssaiNumber.replace(/[\s-]+/g, '');
+      if (isAdminEditor && cleanedFssai.length > 0 && !/^\d{14}$/.test(cleanedFssai)) {
+        onNotify('FSSAI license number must be exactly 14 digits before saving.');
+        setBusyId(null);
+        return;
+      }
+      const cleanedBlockedDates = Array.from(
+        new Set(editOrderBlockedDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))
+      )
+        .sort()
+        .slice(0, 60);
+
       const orderingConfig: VendorOrderingConfig = {
         enabled: true,
         acceptingOrders: editOrderAccepting,
@@ -654,6 +711,33 @@ export function VendorDashboardModal({
             ? Number(localToUsd(editOrderFreeDeliveryLocal, currency).toFixed(2))
             : 0,
         minAdvanceHours: Math.max(0, Math.min(168, Math.round(editOrderMinAdvanceHours || 0))),
+        ...(isBusinessEdit && editOrderMaxPerDay > 0
+          ? { maxOrdersPerDay: Math.max(1, Math.min(500, Math.round(editOrderMaxPerDay))) }
+          : {}),
+        ...(isBusinessEdit && cleanedBlockedDates.length > 0
+          ? { blockedDates: cleanedBlockedDates }
+          : {}),
+        ...(isBusinessEdit && editOrderAdvanceEnabled
+          ? {
+              advancePaymentEnabled: true,
+              advancePercent: Math.max(
+                10,
+                Math.min(90, Math.round(editOrderAdvancePercent || 30))
+              ),
+            }
+          : {}),
+        ...(isBusinessEdit && editFestivalPreorderOpen
+          ? {
+              festivalPreorderOpen: true,
+              festivalName: editFestivalName,
+            }
+          : {}),
+        ...(isAdminEditor
+          ? {
+              fssaiNumber: cleanedFssai,
+              ...(editVerified ? { phoneVerified: true } : {}),
+            }
+          : {}),
         timeSlots: parsedSlots.length > 0 ? parsedSlots : [...DEFAULT_ORDERING_TIME_SLOTS],
         ...(editOrderUpiId.trim() ? { upiId: editOrderUpiId.trim().slice(0, 80) } : {}),
         ...(editOrderUpiName.trim() ? { upiPayeeName: editOrderUpiName.trim().slice(0, 80) } : {}),
@@ -710,6 +794,7 @@ export function VendorDashboardModal({
         googleMapsUrl: editGoogleMapsUrl.trim(),
         googleReviewUrl: editGoogleReviewUrl.trim(),
         customLinks: editCustomLinks,
+        ...(isAdminEditor ? { verified: editVerified } : {}),
         orderingConfig,
         planTier: editPlanTier,
         monthlyAutoPay: editPlanTier !== 'free' && editBillingCycle === 'monthly',
@@ -903,6 +988,42 @@ export function VendorDashboardModal({
     setEditingProductId(null);
     setAddingCustomSection(false);
     setNewSectionInput('');
+    setProdAiError(null);
+    setProdAiInstagramCaption('');
+    setCopiedAiCaption(false);
+  };
+
+  const handleWriteProductWithAi = async (vendor: Vendor) => {
+    if (!isPaidPlanTier(vendor.planTier)) return;
+    if (!prodName.trim()) {
+      setProdAiError('Enter a product name first so AI can write your description and caption.');
+      return;
+    }
+    setProdAiError(null);
+    setProdAiWriting(true);
+    try {
+      const priceLabel =
+        prodPriceLocal > 0 ? `${CURRENCIES[currency].symbol}${prodPriceLocal}` : undefined;
+      const result = await generateProductCopyWithAi({
+        productName: prodName.trim(),
+        category: vendor.category,
+        vendorName: vendor.name,
+        city: vendor.city,
+        priceLabel,
+        imageDataUrl: prodImage.startsWith('data:image/') ? prodImage : undefined,
+      });
+      if (result.description) {
+        setProdDesc(result.description);
+      }
+      setProdAiInstagramCaption(result.instagramCaption || '');
+      onNotify('AI drafted your product description and Instagram caption — review & edit before saving.');
+    } catch (err) {
+      setProdAiError(
+        err instanceof Error ? err.message : 'AI Writer could not draft copy right now.'
+      );
+    } finally {
+      setProdAiWriting(false);
+    }
   };
 
   const scrollToProductForm = (vendorId: string) => {
@@ -1585,8 +1706,9 @@ export function VendorDashboardModal({
                       You haven&apos;t published a cloud storefront yet
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Start on our Free Plan (₹0 forever) or Business Plan (₹499/mo Auto-Pay or
-                      ₹4,990/yr · 2 months free) with Direct Online Ordering &amp; 0% commission.
+                      Start on our Free Plan (₹0 forever) or Business Plan (₹299/mo · Founding Vendor
+                      offer ₹199/mo for the first 50 vendors, or ₹2,990/yr · 2 months free, with a
+                      30-day free trial) with Direct Online Ordering &amp; 0% commission.
                     </p>
                     <button
                       type="button"
@@ -2578,6 +2700,260 @@ export function VendorDashboardModal({
                                     />
                                   </div>
                                 </div>
+
+                                {/* Business Plan Order Limits, Holiday Dates, Advance Payment, Festival Mode & FSSAI */}
+                                {!isPaidPlanTier(editPlanTier) ? (
+                                  <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div>
+                                        <p className="font-extrabold text-foreground">
+                                          Business Plan Order Controls
+                                        </p>
+                                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                          Upgrade to Business Plan to set daily order limits, blocked
+                                          holiday dates, advance payment %, festival pre-order banners,
+                                          and FSSAI Verified badge.
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditPlanTier('business')}
+                                        className="cursor-pointer rounded-lg bg-brand px-3 py-1.5 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
+                                      >
+                                        Select Business Plan
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-3 border-t border-border pt-3">
+                                    {/* PART 2: Order Limits & Blocked Holiday Dates */}
+                                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                      <div>
+                                        <label className="block text-[11px] font-semibold text-foreground">
+                                          Max Orders Per Day (0 = unlimited)
+                                        </label>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={500}
+                                          value={editOrderMaxPerDay}
+                                          onChange={(e) =>
+                                            setEditOrderMaxPerDay(
+                                              Math.max(0, Math.min(500, Number(e.target.value) || 0))
+                                            )
+                                          }
+                                          placeholder="e.g. 10"
+                                          className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                                        />
+                                        <p className="mt-0.5 text-[10px] text-muted-foreground">
+                                          Dates reaching this limit become unavailable in customer checkout.
+                                        </p>
+                                      </div>
+                                      <div>
+                                        <label className="block text-[11px] font-semibold text-foreground">
+                                          Blocked Dates / Holidays ({editOrderBlockedDates.length})
+                                        </label>
+                                        <div className="mt-1 flex gap-1.5">
+                                          <input
+                                            type="date"
+                                            value={newBlockedDateInput}
+                                            onChange={(e) => setNewBlockedDateInput(e.target.value)}
+                                            className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (!/^\d{4}-\d{2}-\d{2}$/.test(newBlockedDateInput)) return;
+                                              setEditOrderBlockedDates((prev) =>
+                                                prev.includes(newBlockedDateInput)
+                                                  ? prev
+                                                  : [...prev, newBlockedDateInput].sort().slice(0, 60)
+                                              );
+                                              setNewBlockedDateInput('');
+                                            }}
+                                            className="cursor-pointer rounded-lg bg-foreground px-2.5 py-1.5 text-xs font-bold text-background hover:opacity-90"
+                                          >
+                                            + Block
+                                          </button>
+                                        </div>
+                                        {editOrderBlockedDates.length > 0 && (
+                                          <div className="mt-1.5 flex flex-wrap gap-1">
+                                            {editOrderBlockedDates.map((dt) => (
+                                              <span
+                                                key={dt}
+                                                className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700 dark:text-rose-300"
+                                              >
+                                                {dt}
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setEditOrderBlockedDates((prev) =>
+                                                      prev.filter((d) => d !== dt)
+                                                    )
+                                                  }
+                                                  aria-label={`Unblock ${dt}`}
+                                                  className="cursor-pointer hover:text-rose-900"
+                                                >
+                                                  <X className="size-3" />
+                                                </button>
+                                              </span>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {/* PART 3: Advance Payment Requirement */}
+                                    <div className="rounded-xl border border-brand-border/60 bg-brand-soft/20 p-3 space-y-2">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-foreground">
+                                          <input
+                                            type="checkbox"
+                                            checked={editOrderAdvanceEnabled}
+                                            onChange={(e) =>
+                                              setEditOrderAdvanceEnabled(e.target.checked)
+                                            }
+                                            className="size-4 accent-[#ef6c22]"
+                                          />
+                                          Require advance payment for custom / cake orders
+                                        </label>
+                                        {editOrderAdvanceEnabled && (
+                                          <div className="flex items-center gap-1.5">
+                                            <label className="text-[11px] font-semibold text-foreground">
+                                              Advance %:
+                                            </label>
+                                            <input
+                                              type="number"
+                                              min={10}
+                                              max={90}
+                                              value={editOrderAdvancePercent}
+                                              onChange={(e) =>
+                                                setEditOrderAdvancePercent(
+                                                  Math.max(
+                                                    10,
+                                                    Math.min(90, Number(e.target.value) || 30)
+                                                  )
+                                                )
+                                              }
+                                              className="w-16 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs font-bold text-foreground"
+                                            />
+                                            <span className="text-xs font-bold text-muted-foreground">%</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                      <p className="text-[10px] text-muted-foreground">
+                                        Collected via your UPI QR or payment link (0% commission from
+                                        us). Live Order Board shows Advance paid &amp; Balance due.
+                                      </p>
+                                    </div>
+
+                                    {/* PART 7: Festival Pre-Order Mode & FSSAI Verified Badge */}
+                                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                      <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-3 space-y-2">
+                                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-foreground">
+                                          <input
+                                            type="checkbox"
+                                            checked={editFestivalPreorderOpen}
+                                            onChange={(e) =>
+                                              setEditFestivalPreorderOpen(e.target.checked)
+                                            }
+                                            className="size-4 accent-emerald-600"
+                                          />
+                                          Festival pre-orders open
+                                        </label>
+                                        {editFestivalPreorderOpen && (
+                                          <div>
+                                            <label className="block text-[10px] font-semibold text-muted-foreground">
+                                              Festival Banner Name
+                                            </label>
+                                            <select
+                                              value={editFestivalName}
+                                              onChange={(e) =>
+                                                setEditFestivalName(
+                                                  e.target.value as FestivalPreorderName
+                                                )
+                                              }
+                                              className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground"
+                                            >
+                                              {FESTIVAL_PREORDER_OPTIONS.map((fest) => (
+                                                <option key={fest} value={fest}>
+                                                  {fest}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </div>
+                                        )}
+                                        <p className="text-[10px] text-muted-foreground">
+                                          Shows a festive pre-order banner on your storefront and
+                                          shareable Promo Card.
+                                        </p>
+                                      </div>
+
+                                      <div className="rounded-xl border border-border bg-background p-3 space-y-2">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="flex items-center gap-1 text-xs font-bold text-foreground">
+                                            <BadgeCheck
+                                              className="size-3.5 text-[#25D366]"
+                                              aria-hidden="true"
+                                            />
+                                            Verified Badge &amp; FSSAI
+                                          </span>
+                                          <span
+                                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                              v.verified
+                                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                                : 'bg-muted text-muted-foreground'
+                                            }`}
+                                          >
+                                            {v.verified ? 'Admin Verified' : 'Pending Review'}
+                                          </span>
+                                        </div>
+                                        {isAdminEditor ? (
+                                          <>
+                                            <input
+                                              type="text"
+                                              inputMode="numeric"
+                                              maxLength={14}
+                                              value={editFssaiNumber}
+                                              onChange={(e) =>
+                                                setEditFssaiNumber(
+                                                  e.target.value.replace(/\D/g, '').slice(0, 14)
+                                                )
+                                              }
+                                              placeholder="Exact 14-digit FSSAI License No."
+                                              className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs text-foreground"
+                                            />
+                                            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-foreground">
+                                              <input
+                                                type="checkbox"
+                                                checked={editVerified}
+                                                onChange={(e) => setEditVerified(e.target.checked)}
+                                                className="size-3.5 accent-emerald-600"
+                                              />
+                                              Admin-approved Verified Badge
+                                            </label>
+                                            <p className="text-[10px] text-muted-foreground">
+                                              Admin only: FSSAI must be exactly 14 digits if provided.
+                                            </p>
+                                          </>
+                                        ) : (
+                                          <div className="space-y-1 text-[11px] text-muted-foreground">
+                                            {v.orderingConfig?.fssaiNumber && (
+                                              <p className="font-mono font-semibold text-foreground">
+                                                Approved FSSAI: {v.orderingConfig.fssaiNumber}
+                                              </p>
+                                            )}
+                                            <p>
+                                              Verified badges and 14-digit FSSAI numbers are reviewed
+                                              and approved by the FindMyBites team to keep listings
+                                              trustworthy.
+                                            </p>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
 
                                 {/* Promo Codes Builder */}
                                 <div className="border-t border-border pt-2.5">
@@ -3994,31 +4370,99 @@ export function VendorDashboardModal({
                                   />
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand">
-                                    <ImagePlus className="size-3.5" aria-hidden="true" />
-                                    {prodImage ? 'Photo Ready ✓' : 'Upload Product Photo'}
+                                <div className="space-y-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand">
+                                      <ImagePlus className="size-3.5" aria-hidden="true" />
+                                      {prodImage ? 'Photo Ready ✓' : 'Upload Product Photo'}
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        onChange={(e) => void handleProductPhotoUpload(e)}
+                                        className="hidden"
+                                      />
+                                    </label>
+                                    {isPaidPlanTier(v.planTier) && (
+                                      <button
+                                        type="button"
+                                        disabled={prodAiWriting}
+                                        onClick={() => void handleWriteProductWithAi(v)}
+                                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand/10 px-3 py-1.5 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground disabled:opacity-50"
+                                      >
+                                        {prodAiWriting ? (
+                                          <>
+                                            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                            Writing…
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Sparkles className="size-3.5" aria-hidden="true" />
+                                            Write with AI
+                                          </>
+                                        )}
+                                      </button>
+                                    )}
                                     <input
-                                      type="file"
-                                      accept="image/*"
-                                      onChange={(e) => void handleProductPhotoUpload(e)}
-                                      className="hidden"
+                                      type="text"
+                                      value={prodDesc}
+                                      onChange={(e) => setProdDesc(e.target.value)}
+                                      placeholder="Short description (flavors, fillings, inclusions...)"
+                                      className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
                                     />
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={prodDesc}
-                                    onChange={(e) => setProdDesc(e.target.value)}
-                                    placeholder="Short description (flavors, fillings, inclusions...)"
-                                    className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
-                                  />
-                                  <button
-                                    type="submit"
-                                    disabled={isBusy}
-                                    className="cursor-pointer rounded-lg bg-brand px-4 py-1.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
-                                  >
-                                    {editingProductId ? 'Update Product' : 'Save to Cloud'}
-                                  </button>
+                                    <button
+                                      type="submit"
+                                      disabled={isBusy}
+                                      className="cursor-pointer rounded-lg bg-brand px-4 py-1.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
+                                    >
+                                      {editingProductId ? 'Update Product' : 'Save to Cloud'}
+                                    </button>
+                                  </div>
+
+                                  {prodAiError && (
+                                    <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                      {prodAiError}
+                                    </p>
+                                  )}
+
+                                  {isPaidPlanTier(v.planTier) && prodAiInstagramCaption && (
+                                    <div className="rounded-lg border border-brand-border/70 bg-background p-2.5 space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="flex items-center gap-1 text-[11px] font-bold text-foreground">
+                                          <Instagram className="size-3.5 text-brand" aria-hidden="true" />
+                                          AI Instagram Caption (Editable)
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            navigator.clipboard
+                                              ?.writeText(prodAiInstagramCaption)
+                                              .catch(() => undefined);
+                                            setCopiedAiCaption(true);
+                                            window.setTimeout(() => setCopiedAiCaption(false), 2000);
+                                          }}
+                                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[10px] font-bold text-foreground hover:border-brand hover:text-brand"
+                                        >
+                                          {copiedAiCaption ? (
+                                            <>
+                                              <Check className="size-3 text-emerald-600" />
+                                              Copied
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Copy className="size-3" />
+                                              Copy Caption
+                                            </>
+                                          )}
+                                        </button>
+                                      </div>
+                                      <textarea
+                                        rows={3}
+                                        value={prodAiInstagramCaption}
+                                        onChange={(e) => setProdAiInstagramCaption(e.target.value)}
+                                        className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
+                                      />
+                                    </div>
+                                  )}
                                 </div>
                               </form>
                             )}
@@ -4296,6 +4740,24 @@ export function VendorDashboardModal({
                                   Customer Contact:{' '}
                                   <strong className="text-foreground">{lead.customerEmail}</strong>
                                 </p>
+                                {(() => {
+                                  const notesStr = lead.notes || '';
+                                  const advMatch = /Advance Paid:\s*([^|]+)/i.exec(notesStr);
+                                  const balMatch = /Balance Due:\s*([^|]+)/i.exec(notesStr);
+                                  const advanceText = advMatch ? advMatch[1].trim() : '';
+                                  const balanceText = balMatch ? balMatch[1].trim() : '';
+                                  if (!advanceText && !balanceText) return null;
+                                  return (
+                                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+                                        Advance paid: {advanceText || formatMoney(0, currency)}
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                                        Balance due: {balanceText || formatMoney(0, currency)}
+                                      </span>
+                                    </div>
+                                  );
+                                })()}
                                 {lead.notes && (
                                   <p className="mt-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs text-foreground/90">
                                     {lead.notes}

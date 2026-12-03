@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import { auth } from '../firebase';
 
 export type RazorpayBillingCycle = 'monthly' | 'annual';
+export type RazorpayPricingTier = 'regular' | 'founding';
 
 export interface RazorpayConfigResponse {
   configured: boolean;
@@ -10,7 +11,11 @@ export interface RazorpayConfigResponse {
   currency: string;
   plans: {
     monthlyInr: number;
+    foundingMonthlyInr?: number;
+    foundingVendorLimit?: number;
+    foundingSpotsRemaining?: number;
     annualInr: number;
+    freeTrialDays?: number;
   };
 }
 
@@ -25,7 +30,10 @@ export interface RazorpaySubscriptionRecord {
   customerEmail: string;
   customerPhone: string;
   billingCycle: RazorpayBillingCycle;
+  pricingTier?: RazorpayPricingTier;
   amountInr: number;
+  freeTrialDays?: number;
+  trialEndsAt?: string;
   status: string;
   mode: 'test' | 'live';
   razorpayPaymentId?: string;
@@ -47,6 +55,8 @@ export interface VendorRazorpaySubscriptionResponse {
 export interface CreateRazorpaySubscriptionInput {
   vendorId: string;
   billingCycle: RazorpayBillingCycle;
+  foundingOffer?: boolean;
+  freeTrial?: boolean;
   customerName: string;
   customerEmail: string;
   customerPhone: string;
@@ -61,6 +71,9 @@ export interface CreateRazorpaySubscriptionResponse {
   mode: 'test' | 'live';
   amountInr: number;
   billingCycle: RazorpayBillingCycle;
+  pricingTier?: RazorpayPricingTier;
+  freeTrialDays?: number;
+  trialEndsAt?: string;
 }
 
 export interface VerifyRazorpaySubscriptionResponse {
@@ -84,13 +97,25 @@ export interface StorefrontRazorpayEligibility {
   keyId: string | null;
 }
 
+export interface RazorpayOrderItemInput {
+  productId: string;
+  variantLabel?: string;
+  qty: number;
+  kind?: 'catalog' | 'custom-box';
+  builderSizeId?: 'petite-4' | 'signature-6' | 'grand-9';
+  builderItems?: Array<{ id: string; qty: number }>;
+}
+
 export interface CreateRazorpayOrderInput {
   source: 'storefront' | 'box_and_bite';
   vendorId?: string;
   vendorName?: string;
   bookingId?: string;
   orderRef?: string;
-  amountInr: number;
+  items: RazorpayOrderItemInput[];
+  fulfillment?: 'delivery' | 'pickup';
+  promoCode?: string;
+  applyAdvance?: boolean;
   customerName: string;
   customerEmail?: string;
   customerPhone: string;

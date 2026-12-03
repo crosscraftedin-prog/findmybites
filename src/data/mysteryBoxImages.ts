@@ -1,28 +1,28 @@
 import type { MysteryBoxSeasonalEdition } from './mysteryBoxes';
 
 // Christmas Special Edition sealed luxury gift boxes (100% closed opaque presents, zero food visible)
-import xmasHeroImg from '../assets/images/xmas_mystery_hero_1795873212104.jpg';
-import xmasLittleBoxImg from '../assets/images/xmas_little_box_1795873213530.jpg';
-import xmasHappyBoxImg from '../assets/images/xmas_happy_box_1795873214000.jpg';
-import xmasCelebrationBoxImg from '../assets/images/xmas_celebration_box_1795873216100.jpg';
-import xmasPremiumBoxImg from '../assets/images/xmas_premium_box_1795873219109.jpg';
-import xmasUltimateBoxImg from '../assets/images/xmas_ultimate_box_1795873219347.jpg';
+import xmasHeroImg from '../assets/images/xmas_mystery_hero_1795873212104.webp';
+import xmasLittleBoxImg from '../assets/images/xmas_little_box_1795873213530.webp';
+import xmasHappyBoxImg from '../assets/images/xmas_happy_box_1795873214000.webp';
+import xmasCelebrationBoxImg from '../assets/images/xmas_celebration_box_1795873216100.webp';
+import xmasPremiumBoxImg from '../assets/images/xmas_premium_box_1795873219109.webp';
+import xmasUltimateBoxImg from '../assets/images/xmas_ultimate_box_1795873219347.webp';
 
 // Classic year-round sealed luxury gift boxes (used when seasonalEdition is switched off Christmas)
-import sealedMysteryHeroImg from '../assets/images/sealed_mystery_hero_1795871910247.jpg';
-import sealedLittleBoxImg from '../assets/images/sealed_little_box_1795871910689.jpg';
-import sealedHappyBoxImg from '../assets/images/sealed_happy_box_1795871912000.jpg';
-import sealedCelebrationBoxImg from '../assets/images/sealed_celebration_box_1795871913205.jpg';
-import sealedPremiumBoxImg from '../assets/images/sealed_premium_box_1795871914370.jpg';
-import sealedUltimateBoxImg from '../assets/images/sealed_ultimate_box_1795871915369.jpg';
+import sealedMysteryHeroImg from '../assets/images/sealed_mystery_hero_1795871910247.webp';
+import sealedLittleBoxImg from '../assets/images/sealed_little_box_1795871910689.webp';
+import sealedHappyBoxImg from '../assets/images/sealed_happy_box_1795871912000.webp';
+import sealedCelebrationBoxImg from '../assets/images/sealed_celebration_box_1795871913205.webp';
+import sealedPremiumBoxImg from '../assets/images/sealed_premium_box_1795871914370.webp';
+import sealedUltimateBoxImg from '../assets/images/sealed_ultimate_box_1795871915369.webp';
 
 // Post-unboxing revealed treat photos (ONLY rendered inside MysteryBoxUnboxingModal AFTER verified payment)
-import revealedHeroImg from '../assets/images/mystery_box_hero_1795865787615.jpg';
-import revealedLittleImg from '../assets/images/mystery_little_box_1795865788645.jpg';
-import revealedHappyImg from '../assets/images/mystery_happy_box_1795865789325.jpg';
-import revealedCelebrationImg from '../assets/images/mystery_celebration_box_1795865790804.jpg';
-import revealedPremiumImg from '../assets/images/mystery_premium_box_1795865791948.jpg';
-import revealedUltimateImg from '../assets/images/mystery_ultimate_box_1795865791391.jpg';
+import revealedHeroImg from '../assets/images/mystery_box_hero_1795865787615.webp';
+import revealedLittleImg from '../assets/images/mystery_little_box_1795865788645.webp';
+import revealedHappyImg from '../assets/images/mystery_happy_box_1795865789325.webp';
+import revealedCelebrationImg from '../assets/images/mystery_celebration_box_1795865790804.webp';
+import revealedPremiumImg from '../assets/images/mystery_premium_box_1795865791948.webp';
+import revealedUltimateImg from '../assets/images/mystery_ultimate_box_1795865791391.webp';
 
 export const CHRISTMAS_BOX_IMAGES: Record<string, string> = {
   hero: xmasHeroImg,

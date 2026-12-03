@@ -1,12 +1,15 @@
-import { runJoshEventPlanner, type JoshPlannerRequest } from '../_lib/joshPlanner.js';
+import { runJoshEventPlanner } from '../_lib/joshPlanner.js';
+import { guardEventPlannerRequest } from '../_lib/aiGuards.js';
 
 interface VercelRequestLike {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
 }
 
 interface VercelResponseLike {
   status: (code: number) => VercelResponseLike;
+  setHeader?: (name: string, value: string) => void;
   json: (body: unknown) => void;
   end: () => void;
 }
@@ -20,11 +23,14 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   try {
-    const body = (req.body ?? {}) as JoshPlannerRequest;
-    if (!body.message || !String(body.message).trim()) {
-      return res.status(400).json({ error: 'Message is required' });
+    const guarded = await guardEventPlannerRequest(req.headers, req.body);
+    if (!guarded.ok) {
+      if (guarded.retryAfterSeconds && res.setHeader) {
+        res.setHeader('Retry-After', String(guarded.retryAfterSeconds));
+      }
+      return res.status(guarded.status).json({ error: guarded.error });
     }
-    const result = await runJoshEventPlanner(body);
+    const result = await runJoshEventPlanner(guarded.data);
     return res.status(200).json(result);
   } catch (err) {
     console.error('[/api/ai/event-planner] Error:', err);

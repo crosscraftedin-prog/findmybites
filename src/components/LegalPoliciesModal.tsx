@@ -246,9 +246,10 @@ export function LegalPoliciesModal({
               </p>
               <h3 className="font-bold text-foreground">3. Vendor Storefront Subscriptions</h3>
               <p>
-                Vendor Business Plans are billed at ₹499/month (monthly auto-pay) or ₹4,990/year
-                (annual). Vendors may cancel their recurring subscription at any time from their
-                Vendor Dashboard before the next billing cycle.
+                Vendor Business Plans are billed at ₹299/month (Founding Vendor offer: ₹199/month
+                for the first 50 vendors) or ₹2,990/year (annual, 2 months free), with an optional
+                30-day free trial. Vendors may cancel their recurring subscription at any time from
+                their Vendor Dashboard before the next billing cycle.
               </p>
               <h3 className="font-bold text-foreground">4. Food Allergens &amp; Custom Orders</h3>
               <p>

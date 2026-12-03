@@ -1,6 +1,8 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  AlertCircle,
+  Cake,
   Calendar,
   Check,
   CheckCircle2,
@@ -9,6 +11,7 @@ import {
   CreditCard,
   ExternalLink,
   Gift,
+  ImagePlus,
   Loader2,
   MapPin,
   MessageCircle,
@@ -18,6 +21,7 @@ import {
   Smartphone,
   Store,
   Tag,
+  Trash2,
   Truck,
   X,
 } from 'lucide-react';
@@ -31,15 +35,20 @@ import {
   VendorPromoCode,
   buildWhatsAppUrl,
   formatMoney,
+  isPaidPlanTier,
   sanitizeSafeHttpUrl,
 } from '../data/vendors';
-import { createDirectOrderInCloud } from '../services/firestoreService';
+import {
+  createDirectOrderInCloud,
+  fetchVendorDailyOrderCounts,
+} from '../services/firestoreService';
 import {
   createRazorpayOrder,
   getStorefrontRazorpayEligibility,
   launchRazorpayOrderCheckout,
   verifyRazorpayOrder,
 } from '../services/razorpayService';
+import { compressImageFile } from '../utils/imageUpload';
 
 export interface DirectCheckoutItem {
   key: string;
@@ -63,13 +72,95 @@ interface DirectOrderCheckoutModalProps {
 type FulfillmentMode = 'delivery' | 'pickup';
 type PaymentChoice = 'razorpay' | 'upi' | 'payment_link' | 'cod';
 
-function getMinOrderDateIso(advanceHours: number): string {
-  const now = new Date();
-  const target = new Date(now.getTime() + Math.max(0, advanceHours) * 60 * 60 * 1000);
-  const year = target.getFullYear();
-  const month = String(target.getMonth() + 1).padStart(2, '0');
-  const day = String(target.getDate()).padStart(2, '0');
+const CAKE_WEIGHT_OPTIONS = ['0.5 kg', '1 kg', '1.5 kg', '2 kg', '3 kg+'] as const;
+const CAKE_FLAVOUR_OPTIONS = [
+  'Belgian Chocolate',
+  'Dutch Truffle',
+  'Vanilla Bean',
+  'Red Velvet',
+  'Butterscotch',
+  'Rasmalai',
+  'Pineapple',
+  'Lotus Biscoff',
+  'Strawberry Cream',
+  'Custom Flavour',
+] as const;
+const CAKE_TIER_OPTIONS = ['1 Tier', '2 Tiers', '3 Tiers'] as const;
+
+function toLocalDateIso(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function addDaysIso(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  dt.setDate(dt.getDate() + days);
+  return toLocalDateIso(dt);
+}
+
+function parseSlotStartHour24(slot: string): number | null {
+  const match = /(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i.exec(slot);
+  if (!match) return null;
+  let hour = Number(match[1]);
+  const mins = Number(match[2] || 0);
+  const meridiem = match[3].toUpperCase();
+  if (meridiem === 'PM' && hour < 12) hour += 12;
+  if (meridiem === 'AM' && hour === 12) hour = 0;
+  return hour + mins / 60;
+}
+
+function isSlotAvailableForDate(
+  slot: string,
+  selectedDateIso: string,
+  advanceHours: number
+): boolean {
+  if (!selectedDateIso || advanceHours <= 0) return true;
+  const earliest = new Date(Date.now() + advanceHours * 60 * 60 * 1000);
+  const earliestIso = toLocalDateIso(earliest);
+  if (selectedDateIso > earliestIso) return true;
+  if (selectedDateIso < earliestIso) return false;
+  const slotHour = parseSlotStartHour24(slot);
+  if (slotHour === null) return true;
+  const earliestHour = earliest.getHours() + earliest.getMinutes() / 60;
+  return slotHour >= earliestHour;
+}
+
+function getMinOrderDateIso(advanceHours: number, slots: string[]): string {
+  const target = new Date(Date.now() + Math.max(0, advanceHours) * 60 * 60 * 1000);
+  const baseIso = toLocalDateIso(target);
+  if (advanceHours > 0 && slots.length > 0) {
+    const anySlotFits = slots.some((s) => isSlotAvailableForDate(s, baseIso, advanceHours));
+    if (!anySlotFits) {
+      return addDaysIso(baseIso, 1);
+    }
+  }
+  return baseIso;
+}
+
+function buildCustomerWaHref(phoneRaw: string, message: string): string {
+  let digits = phoneRaw.replace(/\D/g, '');
+  if (digits.length === 10) digits = `91${digits}`;
+  if (digits.length >= 10) {
+    return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+  }
+  return `https://wa.me/?text=${encodeURIComponent(message)}`;
+}
+
+function triggerExternalWhatsApp(href: string) {
+  try {
+    const a = document.createElement('a');
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } catch {
+    // User can always tap the explicit WhatsApp button in the confirmation modal
+  }
 }
 
 export function DirectOrderCheckoutModal({
@@ -83,6 +174,7 @@ export function DirectOrderCheckoutModal({
   onTrackWhatsAppClick,
 }: DirectOrderCheckoutModalProps) {
   const cfg = vendor?.orderingConfig;
+  const isPaidVendor = Boolean(vendor && isPaidPlanTier(vendor.planTier));
   const deliveryAllowed = cfg?.deliveryEnabled !== false;
   const pickupAllowed = cfg?.pickupEnabled !== false;
   const hasUpi = Boolean(cfg?.upiId && cfg.upiId.trim());
@@ -91,18 +183,37 @@ export function DirectOrderCheckoutModal({
     : null;
   const codAllowed = cfg?.codEnabled !== false || (!hasUpi && !safePaymentLink);
 
+  const blockedDates = useMemo(
+    () => (isPaidVendor && Array.isArray(cfg?.blockedDates) ? cfg.blockedDates : []),
+    [isPaidVendor, cfg?.blockedDates]
+  );
+  const maxOrdersPerDay = isPaidVendor && cfg?.maxOrdersPerDay && cfg.maxOrdersPerDay > 0
+    ? cfg.maxOrdersPerDay
+    : 0;
+
+  const isCakeContext = useMemo(() => {
+    if (!vendor) return false;
+    const hay = `${vendor.category} ${items.map((i) => i.displayName).join(' ')}`.toLowerCase();
+    return /(cake|baker|bento|pastry|cupcake|tier|fondant|brownie)/i.test(hay);
+  }, [vendor, items]);
+
+  const timeSlots = useMemo(
+    () => (cfg?.timeSlots && cfg.timeSlots.length > 0 ? cfg.timeSlots : DEFAULT_ORDERING_TIME_SLOTS),
+    [cfg?.timeSlots]
+  );
+
   const requiredAdvanceHours = useMemo(() => {
     const storeHours = cfg?.minAdvanceHours ?? 0;
     const itemMax = items.reduce((max, i) => Math.max(max, i.product.advanceHours ?? 0), 0);
     return Math.max(storeHours, itemMax);
   }, [cfg?.minAdvanceHours, items]);
 
-  const minDateIso = useMemo(() => getMinOrderDateIso(requiredAdvanceHours), [requiredAdvanceHours]);
-  const timeSlots = useMemo(
-    () => (cfg?.timeSlots && cfg.timeSlots.length > 0 ? cfg.timeSlots : DEFAULT_ORDERING_TIME_SLOTS),
-    [cfg?.timeSlots]
+  const minDateIso = useMemo(
+    () => getMinOrderDateIso(requiredAdvanceHours, timeSlots),
+    [requiredAdvanceHours, timeSlots]
   );
 
+  const [dailyOrderCounts, setDailyOrderCounts] = useState<Record<string, number>>({});
   const [fulfillment, setFulfillment] = useState<FulfillmentMode>(
     deliveryAllowed ? 'delivery' : 'pickup'
   );
@@ -112,6 +223,16 @@ export function DirectOrderCheckoutModal({
   const [customerPhone, setCustomerPhone] = useState(defaultCustomerContact);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [cakeMessage, setCakeMessage] = useState('');
+
+  // PART 5: Custom Cake Order Form state (Business Plan)
+  const [includeCustomCakeForm, setIncludeCustomCakeForm] = useState(false);
+  const [cakeWeight, setCakeWeight] = useState<string>('1 kg');
+  const [cakeFlavour, setCakeFlavour] = useState<string>('Belgian Chocolate');
+  const [cakeEggless, setCakeEggless] = useState<boolean>(true);
+  const [cakeTiers, setCakeTiers] = useState<string>('1 Tier');
+  const [cakeRefPhotoDataUrl, setCakeRefPhotoDataUrl] = useState<string>('');
+  const [cakeRefPhotoUploading, setCakeRefPhotoUploading] = useState(false);
+
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<VendorPromoCode | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
@@ -127,7 +248,13 @@ export function DirectOrderCheckoutModal({
     order: BookingEnquiry;
     upiUri?: string;
     whatsappMessage: string;
+    customerWhatsappMessage: string;
+    customerWaHref: string;
     totalFormatted: string;
+    advanceFormatted?: string;
+    balanceFormatted?: string;
+    advancePercent?: number;
+    payNowFormatted: string;
     razorpay?: {
       orderId: string;
       razorpayOrderId: string;
@@ -141,12 +268,32 @@ export function DirectOrderCheckoutModal({
   } | null>(null);
   const [upiQrDataUrl, setUpiQrDataUrl] = useState<string>('');
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [copiedCustomerMsg, setCopiedCustomerMsg] = useState(false);
+
+  const findNextAvailableDate = useMemo(
+    () => (startIso: string, counts: Record<string, number>) => {
+      if (!isPaidVendor) return startIso;
+      for (let i = 0; i < 60; i += 1) {
+        const candidate = addDaysIso(startIso, i);
+        const isBlocked = blockedDates.includes(candidate);
+        const isFull = maxOrdersPerDay > 0 && (counts[candidate] || 0) >= maxOrdersPerDay;
+        if (!isBlocked && !isFull) return candidate;
+      }
+      return startIso;
+    },
+    [isPaidVendor, blockedDates, maxOrdersPerDay]
+  );
 
   useEffect(() => {
     if (!vendor) return;
     setFulfillment(deliveryAllowed ? 'delivery' : 'pickup');
-    setOrderDate(minDateIso);
-    setTimeSlot(timeSlots[0] || DEFAULT_ORDERING_TIME_SLOTS[0]);
+    setOrderDate(findNextAvailableDate(minDateIso, {}));
+    setIncludeCustomCakeForm(isPaidVendor && isCakeContext);
+    setCakeWeight('1 kg');
+    setCakeFlavour('Belgian Chocolate');
+    setCakeEggless(true);
+    setCakeTiers('1 Tier');
+    setCakeRefPhotoDataUrl('');
     setPaymentChoice(hasUpi ? 'upi' : safePaymentLink ? 'payment_link' : 'cod');
     setRazorpayAvailable(false);
     setAppliedPromo(null);
@@ -157,6 +304,22 @@ export function DirectOrderCheckoutModal({
     setUpiQrDataUrl('');
 
     let active = true;
+    if (isPaidVendor && (maxOrdersPerDay > 0 || blockedDates.length > 0)) {
+      fetchVendorDailyOrderCounts(vendor.id)
+        .then((counts) => {
+          if (!active) return;
+          setDailyOrderCounts(counts);
+          setOrderDate((prev) => {
+            const blocked = blockedDates.includes(prev);
+            const full = maxOrdersPerDay > 0 && (counts[prev] || 0) >= maxOrdersPerDay;
+            return blocked || full ? findNextAvailableDate(minDateIso, counts) : prev;
+          });
+        })
+        .catch(() => undefined);
+    } else {
+      setDailyOrderCounts({});
+    }
+
     getStorefrontRazorpayEligibility(vendor.id)
       .then((res) => {
         if (!active) return;
@@ -172,7 +335,40 @@ export function DirectOrderCheckoutModal({
     return () => {
       active = false;
     };
-  }, [vendor, deliveryAllowed, minDateIso, timeSlots, hasUpi, safePaymentLink]);
+  }, [
+    vendor,
+    deliveryAllowed,
+    minDateIso,
+    hasUpi,
+    safePaymentLink,
+    isPaidVendor,
+    isCakeContext,
+    maxOrdersPerDay,
+    blockedDates,
+    findNextAvailableDate,
+  ]);
+
+  const availableTimeSlots = useMemo(
+    () => timeSlots.filter((slot) => isSlotAvailableForDate(slot, orderDate, requiredAdvanceHours)),
+    [timeSlots, orderDate, requiredAdvanceHours]
+  );
+
+  useEffect(() => {
+    if (availableTimeSlots.length > 0 && !availableTimeSlots.includes(timeSlot)) {
+      setTimeSlot(availableTimeSlots[0]);
+    }
+  }, [availableTimeSlots, timeSlot]);
+
+  const isSelectedDateBlocked = isPaidVendor && blockedDates.includes(orderDate);
+  const selectedDateOrderCount = dailyOrderCounts[orderDate] || 0;
+  const isSelectedDateFull =
+    isPaidVendor && maxOrdersPerDay > 0 && selectedDateOrderCount >= maxOrdersPerDay;
+  const remainingSlotsToday =
+    isPaidVendor && maxOrdersPerDay > 0
+      ? Math.max(0, maxOrdersPerDay - selectedDateOrderCount)
+      : null;
+  const isDateUnavailable =
+    isSelectedDateBlocked || isSelectedDateFull || availableTimeSlots.length === 0;
 
   useEffect(() => {
     if (!vendor) return;
@@ -212,7 +408,34 @@ export function DirectOrderCheckoutModal({
 
   const grandTotalUsd = Math.max(0, Number((subtotalUsd + deliveryFeeUsd - discountUsd).toFixed(2)));
   const grandTotalLocal = Math.round(grandTotalUsd * (CURRENCIES[currency]?.rate || 1));
+
+  // PART 3: Advance Payment calculation (Business Plan only)
+  const advancePercent =
+    isPaidVendor && cfg?.advancePaymentEnabled
+      ? Math.max(10, Math.min(90, Math.round(cfg.advancePercent || 30)))
+      : 0;
+  const advanceRequired =
+    advancePercent > 0 &&
+    (includeCustomCakeForm || isCakeContext || Boolean(cakeMessage.trim())) &&
+    (hasUpi || Boolean(safePaymentLink) || razorpayAvailable);
+  const advanceDueUsd = advanceRequired
+    ? Number(((grandTotalUsd * advancePercent) / 100).toFixed(2))
+    : 0;
+  const balanceDueUsd = advanceRequired
+    ? Math.max(0, Number((grandTotalUsd - advanceDueUsd).toFixed(2)))
+    : paymentChoice === 'cod'
+      ? grandTotalUsd
+      : 0;
+  const payNowUsd = advanceRequired ? advanceDueUsd : grandTotalUsd;
+  const payNowLocal = Math.max(1, Math.round(payNowUsd * (CURRENCIES[currency]?.rate || 1)));
+  const payNowInr = Math.max(1, Math.round(payNowUsd * (CURRENCIES.INR?.rate || 84)));
   const grandTotalInr = Math.max(1, Math.round(grandTotalUsd * (CURRENCIES.INR?.rate || 84)));
+
+  useEffect(() => {
+    if (advanceRequired && paymentChoice === 'cod') {
+      setPaymentChoice(razorpayAvailable ? 'razorpay' : hasUpi ? 'upi' : 'payment_link');
+    }
+  }, [advanceRequired, paymentChoice, razorpayAvailable, hasUpi]);
 
   useEffect(() => {
     if (!confirmedOrder?.upiUri) {
@@ -237,6 +460,26 @@ export function DirectOrderCheckoutModal({
   }, [confirmedOrder?.upiUri]);
 
   if (!vendor || items.length === 0) return null;
+
+  const handleCakeRefPhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCakeRefPhotoUploading(true);
+    try {
+      const dataUrl = await compressImageFile(file, {
+        maxWidth: 720,
+        maxHeight: 720,
+        quality: 0.72,
+        maxChars: 160_000,
+      });
+      setCakeRefPhotoDataUrl(dataUrl);
+    } catch {
+      setError('Could not process that reference photo. Please choose a smaller JPG or PNG image.');
+    } finally {
+      setCakeRefPhotoUploading(false);
+      e.target.value = '';
+    }
+  };
 
   const handleApplyPromo = (rawCode?: string) => {
     const clean = (rawCode ?? promoInput).trim().toUpperCase();
@@ -265,6 +508,18 @@ export function DirectOrderCheckoutModal({
   const handlePlaceOrder = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (isSelectedDateBlocked) {
+      setError(`${vendor.name} is closed on ${orderDate} (holiday). Please choose another date.`);
+      return;
+    }
+    if (isSelectedDateFull) {
+      setError(`All ${maxOrdersPerDay} orders for ${orderDate} are booked. Please choose another date.`);
+      return;
+    }
+    if (availableTimeSlots.length === 0) {
+      setError(`No time slots are available on ${orderDate} with the ${requiredAdvanceHours}h notice requirement. Please pick a later date.`);
+      return;
+    }
     if (!customerName.trim() || !customerPhone.trim()) {
       setError('Please enter your name and WhatsApp / phone number.');
       return;
@@ -281,13 +536,25 @@ export function DirectOrderCheckoutModal({
     const itemsSummary = items
       .map((i) => `${i.qty}× ${i.displayName} (${formatMoney(i.unitPriceUsd * i.qty, currency)})`)
       .join(', ');
+
+    const totalFormatted = formatMoney(grandTotalUsd, currency);
+    const advanceFormatted = advanceRequired ? formatMoney(advanceDueUsd, currency) : undefined;
+    const balanceFormatted = formatMoney(balanceDueUsd, currency);
+    const payNowFormatted = formatMoney(payNowUsd, currency);
+
     const paymentLabel =
       paymentChoice === 'razorpay'
-        ? 'Online Payment · Razorpay (UPI / Cards / NetBanking)'
+        ? advanceRequired
+          ? `Advance (${advancePercent}% · ${advanceFormatted}) via Razorpay`
+          : 'Online Payment · Razorpay (UPI / Cards / NetBanking)'
         : paymentChoice === 'upi'
-          ? `Direct UPI (${cfg?.upiId})`
+          ? advanceRequired
+            ? `Advance (${advancePercent}% · ${advanceFormatted}) via Direct UPI (${cfg?.upiId})`
+            : `Direct UPI (${cfg?.upiId})`
           : paymentChoice === 'payment_link'
-            ? 'Online Payment Link'
+            ? advanceRequired
+              ? `Advance (${advancePercent}% · ${advanceFormatted}) via Payment Link`
+              : 'Online Payment Link'
             : fulfillment === 'delivery'
               ? 'Pay on Delivery'
               : 'Pay on Pickup';
@@ -298,12 +565,33 @@ export function DirectOrderCheckoutModal({
       return;
     }
 
+    const customCakeSummary =
+      isPaidVendor && includeCustomCakeForm
+        ? [
+            cakeWeight,
+            cakeFlavour,
+            cakeEggless ? '100% Eggless' : 'With Egg',
+            cakeTiers,
+            cakeRefPhotoDataUrl ? 'Ref Photo attached' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : '';
+
     const structuredNotes = [
       `Type: ${fulfillment === 'delivery' ? 'Delivery' : 'Self Pickup'}`,
       `Slot: ${orderDate} · ${timeSlot}`,
-      fulfillment === 'delivery' ? `Address: ${deliveryAddress.trim()}` : `Pickup at: ${vendor.area}, ${vendor.city}`,
-      cakeMessage.trim() ? `Cake / Custom Note: ${cakeMessage.trim()}` : '',
+      fulfillment === 'delivery'
+        ? `Address: ${deliveryAddress.trim()}`
+        : `Pickup at: ${vendor.area}, ${vendor.city}`,
+      customCakeSummary ? `Custom Cake: ${customCakeSummary}` : '',
+      cakeMessage.trim() ? `Message on Cake: ${cakeMessage.trim()}` : '',
       appliedPromo ? `Promo Applied: ${appliedPromo.code} (-${formatMoney(discountUsd, currency)})` : '',
+      advanceRequired && advanceFormatted
+        ? `Advance Paid: ${advanceFormatted} (${advancePercent}%) | Balance Due: ${balanceFormatted}`
+        : paymentChoice === 'cod'
+          ? `Balance Due: ${totalFormatted}`
+          : `Advance Paid: ${totalFormatted} (100%) | Balance Due: ${formatMoney(0, currency)}`,
       `Payment: ${paymentLabel}`,
       `Items: ${itemsSummary}`,
     ]
@@ -337,18 +625,34 @@ export function DirectOrderCheckoutModal({
 
     let savedOrder = draftOrder;
     try {
-      savedOrder = await createDirectOrderInCloud(draftOrder, vendor.ownerId);
-    } catch {
+      savedOrder = await createDirectOrderInCloud(draftOrder, vendor.ownerId, {
+        items: items.map((i) => ({
+          productId: i.product.id,
+          variantLabel: i.displayName.includes(' · ')
+            ? i.displayName.split(' · ').slice(1).join(' · ')
+            : undefined,
+          qty: i.qty,
+        })),
+        fulfillment,
+        timeSlot,
+        promoCode: appliedPromo?.code,
+      });
+    } catch (cloudErr) {
+      const msg = cloudErr instanceof Error ? cloudErr.message : '';
+      if (/closed on|slots for|holiday|booked|advance|lead time|promo|expired|minimum|rate limit|too many/i.test(msg)) {
+        setError(msg);
+        setSubmitting(false);
+        return;
+      }
       // Fallback to local order receipt if demo vendor or offline
     }
 
-    const totalFormatted = formatMoney(grandTotalUsd, currency);
     const upiUri =
       paymentChoice === 'upi' && cfg?.upiId
         ? `upi://pay?pa=${encodeURIComponent(cfg.upiId)}&pn=${encodeURIComponent(
             cfg.upiPayeeName || vendor.name
-          )}&am=${encodeURIComponent(String(grandTotalLocal))}&cu=INR&tn=${encodeURIComponent(
-            `Order ${savedOrder.reference} - ${vendor.name}`
+          )}&am=${encodeURIComponent(String(payNowLocal))}&cu=INR&tn=${encodeURIComponent(
+            `${advanceRequired ? `Advance ${advancePercent}% ` : ''}Order ${savedOrder.reference} - ${vendor.name}`
           )}`
         : undefined;
 
@@ -361,20 +665,48 @@ export function DirectOrderCheckoutModal({
         ...items.map(
           (i) => `• ${i.qty}× ${i.displayName} — ${formatMoney(i.unitPriceUsd * i.qty, currency)}`
         ),
+        ...(customCakeSummary ? [``, `*Custom Cake Specs:* ${customCakeSummary}`] : []),
+        ...(cakeMessage.trim() ? [`*Message on Cake:* "${cakeMessage.trim()}"`] : []),
+        ...(cakeRefPhotoDataUrl ? [`*Reference Photo:* Sharing in this WhatsApp chat`] : []),
         ``,
         ...(deliveryFeeUsd > 0 ? [`Delivery Fee: ${formatMoney(deliveryFeeUsd, currency)}`] : []),
         ...(discountUsd > 0 && appliedPromo
           ? [`Promo (${appliedPromo.code}): -${formatMoney(discountUsd, currency)}`]
           : []),
-        `*Grand Total: ${totalFormatted}*`,
+        `*Order Total: ${totalFormatted}*`,
+        ...(advanceRequired && advanceFormatted
+          ? [
+              `*Advance (${advancePercent}%): ${advanceFormatted}*`,
+              `*Balance Due: ${balanceFormatted}*`,
+            ]
+          : [`*Balance Due: ${balanceFormatted}*`]),
         ``,
         `Fulfillment: ${fulfillment === 'delivery' ? 'Delivery' : 'Self Pickup'}`,
         `Date & Slot: ${orderDate} (${timeSlot})`,
         ...(fulfillment === 'delivery' ? [`Address: ${deliveryAddress.trim()}`] : []),
-        ...(cakeMessage.trim() ? [`Cake / Custom Note: ${cakeMessage.trim()}`] : []),
         `Payment: ${paymentLine}`,
         `Customer: ${customerName.trim()} (${customerPhone.trim()})`,
       ].join('\n');
+
+    const buildCustomerConfirmationMessage = (balanceText: string) =>
+      [
+        `✅ *Order Confirmed — #${savedOrder.reference}*`,
+        `Hi ${customerName.trim()}, your order with *${vendor.name}* (${vendor.city}) has been placed!`,
+        ``,
+        `*Items:* ${itemsSummary}`,
+        ...(customCakeSummary ? [`*Custom Cake:* ${customCakeSummary}`] : []),
+        ...(cakeMessage.trim() ? [`*Message on Cake:* "${cakeMessage.trim()}"`] : []),
+        `*Date & Time Slot:* ${orderDate} · ${timeSlot}`,
+        `*Fulfillment:* ${fulfillment === 'delivery' ? `Delivery (${deliveryAddress.trim()})` : `Self Pickup (${vendor.area}, ${vendor.city})`}`,
+        `*Order Total:* ${totalFormatted}`,
+        ...(advanceRequired && advanceFormatted
+          ? [`*Advance (${advancePercent}%):* ${advanceFormatted}`]
+          : []),
+        `*Balance Due:* ${balanceText}`,
+      ].join('\n');
+
+    const customerConfirmationText = buildCustomerConfirmationMessage(balanceFormatted);
+    const customerWaHref = buildCustomerWaHref(customerPhone.trim(), customerConfirmationText);
 
     if (paymentChoice === 'razorpay') {
       try {
@@ -384,10 +716,19 @@ export function DirectOrderCheckoutModal({
           vendorName: vendor.name,
           bookingId: savedOrder.id,
           orderRef: savedOrder.reference,
-          amountInr: grandTotalInr,
+          items: items.map((i) => ({
+            productId: i.product.id,
+            variantLabel: i.displayName.includes(' · ')
+              ? i.displayName.split(' · ').slice(1).join(' · ')
+              : undefined,
+            qty: i.qty,
+          })),
+          fulfillment,
+          promoCode: appliedPromo?.code,
+          applyAdvance: advanceRequired,
           customerName: customerName.trim(),
           customerPhone: customerPhone.trim(),
-          note: `${vendor.name} Order ${savedOrder.reference}`,
+          note: `${vendor.name} ${advanceRequired ? `Advance (${advancePercent}%) ` : ''}Order ${savedOrder.reference}`,
         });
 
         onOrderPlaced(savedOrder);
@@ -395,7 +736,13 @@ export function DirectOrderCheckoutModal({
         const baseReceipt = {
           order: savedOrder,
           whatsappMessage: buildWaMessage(`Razorpay Online Pending (${pgOrder.razorpayOrderId})`),
+          customerWhatsappMessage: customerConfirmationText,
+          customerWaHref,
           totalFormatted,
+          advanceFormatted,
+          balanceFormatted,
+          advancePercent: advanceRequired ? advancePercent : undefined,
+          payNowFormatted,
           razorpay: {
             orderId: pgOrder.orderId,
             razorpayOrderId: pgOrder.razorpayOrderId,
@@ -509,13 +856,26 @@ export function DirectOrderCheckoutModal({
 
     onOrderPlaced(savedOrder);
 
+    const vendorWaMessage = buildWaMessage(paymentLabel);
     setConfirmedOrder({
       order: savedOrder,
       upiUri,
-      whatsappMessage: buildWaMessage(paymentLabel),
+      whatsappMessage: vendorWaMessage,
+      customerWhatsappMessage: customerConfirmationText,
+      customerWaHref,
       totalFormatted,
+      advanceFormatted,
+      balanceFormatted,
+      advancePercent: advanceRequired ? advancePercent : undefined,
+      payNowFormatted,
     });
     setSubmitting(false);
+
+    // PART 4: Pre-filled WhatsApp alert to vendor on order placement (for Business Plan direct orders)
+    if (isPaidVendor && !upiUri) {
+      triggerExternalWhatsApp(buildWhatsAppUrl(vendor, vendorWaMessage));
+      onTrackWhatsAppClick?.(vendor.id);
+    }
   };
 
   const handleRetryRazorpayPayment = async () => {
@@ -778,11 +1138,24 @@ export function DirectOrderCheckoutModal({
                   <div className="min-w-0 flex-1 space-y-2.5 text-center sm:text-left">
                     <div>
                       <p className="text-xs font-bold uppercase tracking-wide text-brand">
-                        Pay {confirmedOrder.totalFormatted} Directly via UPI
+                        {confirmedOrder.advanceFormatted
+                          ? `Pay ${confirmedOrder.advancePercent}% Advance (${confirmedOrder.advanceFormatted}) via UPI`
+                          : `Pay ${confirmedOrder.payNowFormatted} Directly via UPI`}
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        Scan with GPay, PhonePe, Paytm, or any UPI app. 100% goes directly to{' '}
+                        Scan with GPay, PhonePe, Paytm, or any UPI app. 0% commission from us — paid
+                        directly to{' '}
                         <strong className="text-foreground">{cfg.upiPayeeName || vendor.name}</strong>.
+                        {confirmedOrder.advanceFormatted && confirmedOrder.balanceFormatted && (
+                          <>
+                            {' '}
+                            Balance due on handover:{' '}
+                            <strong className="font-mono text-foreground">
+                              {confirmedOrder.balanceFormatted}
+                            </strong>
+                            .
+                          </>
+                        )}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
@@ -791,7 +1164,7 @@ export function DirectOrderCheckoutModal({
                         className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
                       >
                         <Smartphone className="size-3.5" aria-hidden="true" />
-                        Open UPI App ({confirmedOrder.totalFormatted})
+                        Open UPI App ({confirmedOrder.payNowFormatted})
                       </a>
                       <button
                         type="button"
@@ -812,7 +1185,7 @@ export function DirectOrderCheckoutModal({
                       </button>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      After paying, tap the green WhatsApp button below to share your payment screenshot.
+                      After paying, tap the green WhatsApp button below to alert the vendor &amp; share your payment screenshot.
                     </p>
                   </div>
                 </div>
@@ -823,15 +1196,25 @@ export function DirectOrderCheckoutModal({
             {paymentChoice === 'payment_link' && safePaymentLink && (
               <div className="rounded-xl border border-brand-border bg-brand-soft/30 p-4">
                 <p className="text-xs font-bold text-foreground">
-                  Complete payment ({confirmedOrder.totalFormatted}) via {vendor.name}&apos;s Payment Link:
+                  {confirmedOrder.advanceFormatted
+                    ? `Pay ${confirmedOrder.advancePercent}% advance (${confirmedOrder.advanceFormatted}) via ${vendor.name}'s Payment Link:`
+                    : `Complete payment (${confirmedOrder.payNowFormatted}) via ${vendor.name}'s Payment Link:`}
                 </p>
+                {confirmedOrder.advanceFormatted && confirmedOrder.balanceFormatted && (
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Remaining balance due on delivery/pickup:{' '}
+                    <strong className="font-mono text-foreground">
+                      {confirmedOrder.balanceFormatted}
+                    </strong>
+                  </p>
+                )}
                 <a
                   href={safePaymentLink}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="mt-2.5 inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
                 >
-                  Pay {confirmedOrder.totalFormatted} Now
+                  Pay {confirmedOrder.payNowFormatted} Now
                   <ExternalLink className="size-3.5" aria-hidden="true" />
                 </a>
               </div>
@@ -858,10 +1241,75 @@ export function DirectOrderCheckoutModal({
                 </span>
               </div>
               <div className="flex justify-between border-t border-border pt-2 text-sm">
-                <span className="font-bold text-foreground">Total</span>
+                <span className="font-bold text-foreground">Order Total</span>
                 <span className="font-mono font-extrabold text-brand">
                   {confirmedOrder.totalFormatted}
                 </span>
+              </div>
+              {confirmedOrder.advanceFormatted && (
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                  <span className="font-semibold">
+                    Advance ({confirmedOrder.advancePercent}%)
+                  </span>
+                  <span className="font-mono font-bold">{confirmedOrder.advanceFormatted}</span>
+                </div>
+              )}
+              {confirmedOrder.balanceFormatted && (
+                <div className="flex justify-between text-amber-700 dark:text-amber-300">
+                  <span className="font-semibold">Balance Due</span>
+                  <span className="font-mono font-bold">{confirmedOrder.balanceFormatted}</span>
+                </div>
+              )}
+            </div>
+
+            {/* PART 4: Dual WhatsApp Alerts (Vendor Alert + Customer Confirmation) */}
+            <div className="rounded-xl border border-[#25D366]/35 bg-[#25D366]/10 p-3.5 space-y-2.5">
+              <p className="text-xs font-extrabold text-foreground">
+                WhatsApp Order Alerts (Vendor &amp; Customer Confirmation)
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={buildWhatsAppUrl(vendor, confirmedOrder.whatsappMessage)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1ebe5d]"
+                >
+                  <MessageCircle className="size-4" aria-hidden="true" />
+                  Alert Vendor on WhatsApp
+                </a>
+                <a
+                  href={confirmedOrder.customerWaHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#25D366]/50 bg-background px-4 py-2.5 text-xs font-bold text-foreground hover:bg-accent"
+                >
+                  <MessageCircle className="size-4 text-[#25D366]" aria-hidden="true" />
+                  Customer Confirmation on WhatsApp
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard
+                      ?.writeText(confirmedOrder.customerWhatsappMessage)
+                      .catch(() => undefined);
+                    setCopiedCustomerMsg(true);
+                    window.setTimeout(() => setCopiedCustomerMsg(false), 2000);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2.5 text-xs font-semibold text-foreground hover:bg-accent"
+                >
+                  {copiedCustomerMsg ? (
+                    <>
+                      <Check className="size-3.5 text-emerald-600" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5" />
+                      Copy Receipt
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
@@ -873,16 +1321,6 @@ export function DirectOrderCheckoutModal({
               >
                 Back to Storefront
               </button>
-              <a
-                href={buildWhatsAppUrl(vendor, confirmedOrder.whatsappMessage)}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#25D366] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1ebe5d]"
-              >
-                <MessageCircle className="size-4" aria-hidden="true" />
-                Send Order Receipt on WhatsApp
-              </a>
             </div>
           </div>
         ) : (
@@ -928,11 +1366,26 @@ export function DirectOrderCheckoutModal({
                 <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                   2. Preferred Date &amp; Time Slot
                 </p>
-                {requiredAdvanceHours > 0 && (
-                  <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                    Requires {requiredAdvanceHours}h advance pre-order
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {requiredAdvanceHours > 0 && (
+                    <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      Min {requiredAdvanceHours}h notice
+                    </span>
+                  )}
+                  {remainingSlotsToday !== null && !isSelectedDateBlocked && (
+                    <span
+                      className={`text-xs font-semibold ${
+                        remainingSlotsToday === 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                      }`}
+                    >
+                      {remainingSlotsToday === 0
+                        ? 'Fully booked on this date'
+                        : `${remainingSlotsToday} of ${maxOrdersPerDay} slots left`}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -948,7 +1401,11 @@ export function DirectOrderCheckoutModal({
                     min={minDateIso}
                     value={orderDate}
                     onChange={(e) => setOrderDate(e.target.value)}
-                    className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
+                    className={`mt-1.5 w-full rounded-lg border bg-background px-3 py-2 font-mono text-sm text-foreground focus:outline-none ${
+                      isSelectedDateBlocked || isSelectedDateFull
+                        ? 'border-rose-500 focus:border-rose-500'
+                        : 'border-border focus:border-brand'
+                    }`}
                   />
                 </div>
                 <div>
@@ -958,17 +1415,52 @@ export function DirectOrderCheckoutModal({
                   </label>
                   <select
                     value={timeSlot}
+                    disabled={isDateUnavailable}
                     onChange={(e) => setTimeSlot(e.target.value)}
-                    className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+                    className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none disabled:opacity-50"
                   >
-                    {timeSlots.map((slot) => (
-                      <option key={slot} value={slot}>
-                        {slot}
-                      </option>
-                    ))}
+                    {availableTimeSlots.length === 0 ? (
+                      <option value="">No slots available on this date</option>
+                    ) : (
+                      timeSlots.map((slot) => {
+                        const slotOk = isSlotAvailableForDate(
+                          slot,
+                          orderDate,
+                          requiredAdvanceHours
+                        );
+                        return (
+                          <option key={slot} value={slot} disabled={!slotOk}>
+                            {slotOk ? slot : `${slot} (Requires ${requiredAdvanceHours}h notice)`}
+                          </option>
+                        );
+                      })
+                    )}
                   </select>
                 </div>
               </div>
+
+              {isDateUnavailable && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isSelectedDateBlocked
+                      ? `${vendor.name} is closed on ${orderDate} (holiday). Please choose another date.`
+                      : isSelectedDateFull
+                        ? `All ${maxOrdersPerDay} daily order slots for ${orderDate} are booked. Please pick another date.`
+                        : `No time slots remain on ${orderDate} with ${requiredAdvanceHours}h minimum notice. Please select the next day.`}
+                  </span>
+                </div>
+              )}
+
+              {blockedDates.length > 0 && (
+                <p className="text-[11px] text-muted-foreground">
+                  Closed / Holiday dates:{' '}
+                  <span className="font-mono font-semibold text-foreground">
+                    {blockedDates.slice(0, 6).join(', ')}
+                    {blockedDates.length > 6 ? ` +${blockedDates.length - 6} more` : ''}
+                  </span>
+                </p>
+              )}
             </div>
 
             {/* Customer Contact & Address */}
@@ -1025,10 +1517,137 @@ export function DirectOrderCheckoutModal({
                 </div>
               )}
 
+              {/* PART 5: Custom Cake Order Form (Business Plan vendors) */}
+              {isPaidVendor && (
+                <div className="rounded-xl border border-brand-border/70 bg-brand-soft/20 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-extrabold text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={includeCustomCakeForm}
+                        onChange={(e) => setIncludeCustomCakeForm(e.target.checked)}
+                        className="size-4 accent-[#ef6c22]"
+                      />
+                      <Cake className="size-4 text-brand" aria-hidden="true" />
+                      Custom Cake Order Form (Weight, Flavour, Tiers &amp; Ref Photo)
+                    </label>
+                  </div>
+
+                  {includeCustomCakeForm && (
+                    <div className="space-y-3 border-t border-brand-border/50 pt-3">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-foreground">
+                            Weight
+                          </label>
+                          <select
+                            value={cakeWeight}
+                            onChange={(e) => setCakeWeight(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                          >
+                            {CAKE_WEIGHT_OPTIONS.map((w) => (
+                              <option key={w} value={w}>
+                                {w}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-foreground">
+                            Flavour
+                          </label>
+                          <select
+                            value={cakeFlavour}
+                            onChange={(e) => setCakeFlavour(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                          >
+                            {CAKE_FLAVOUR_OPTIONS.map((f) => (
+                              <option key={f} value={f}>
+                                {f}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-foreground">
+                            Tiers
+                          </label>
+                          <select
+                            value={cakeTiers}
+                            onChange={(e) => setCakeTiers(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                          >
+                            {CAKE_TIER_OPTIONS.map((t) => (
+                              <option key={t} value={t}>
+                                {t}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                          <input
+                            type="checkbox"
+                            checked={cakeEggless}
+                            onChange={(e) => setCakeEggless(e.target.checked)}
+                            className="size-3.5 accent-emerald-600"
+                          />
+                          100% Eggless
+                        </label>
+
+                        <div className="flex items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand">
+                            <ImagePlus className="size-3.5 text-brand" aria-hidden="true" />
+                            {cakeRefPhotoUploading
+                              ? 'Optimizing…'
+                              : cakeRefPhotoDataUrl
+                                ? 'Change Reference Photo'
+                                : 'Upload Reference Photo'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleCakeRefPhotoChange(e)}
+                              className="hidden"
+                            />
+                          </label>
+                          {cakeRefPhotoDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setCakeRefPhotoDataUrl('')}
+                              aria-label="Remove reference photo"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-500/35 px-2 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {cakeRefPhotoDataUrl && (
+                        <div className="flex items-center gap-3 rounded-lg border border-border bg-background p-2">
+                          <img
+                            src={cakeRefPhotoDataUrl}
+                            alt="Cake design reference"
+                            className="size-14 rounded-md object-cover"
+                          />
+                          <p className="text-[11px] text-muted-foreground">
+                            Reference design ready! Share this image directly in the vendor WhatsApp
+                            chat after placing your order.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label htmlFor="ord-cake-msg" className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                   <Gift className="size-3.5 text-brand" aria-hidden="true" />
-                  Cake Message / Item Customisation (Optional)
+                  Message on Cake / Item Customisation (Optional)
                 </label>
                 <input
                   id="ord-cake-msg"
@@ -1036,7 +1655,7 @@ export function DirectOrderCheckoutModal({
                   maxLength={200}
                   value={cakeMessage}
                   onChange={(e) => setCakeMessage(e.target.value)}
-                  placeholder='e.g. "Happy Birthday Aarav!" · Eggless · Less cream'
+                  placeholder='e.g. "Happy Birthday Aarav!" · Less cream · Gold topper'
                   className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
                 />
               </div>
@@ -1093,8 +1712,15 @@ export function DirectOrderCheckoutModal({
             {/* Payment Method */}
             <div>
               <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                4. Payment Method (Paid 100% Directly to {vendor.name})
+                4. Payment Method (0% Commission from Us — Direct to {vendor.name})
               </p>
+              {advanceRequired && (
+                <p className="mt-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                  {vendor.name} requires a {advancePercent}% advance ({formatMoney(advanceDueUsd, currency)})
+                  for custom / cake orders. Pay the remaining {formatMoney(balanceDueUsd, currency)} on{' '}
+                  {fulfillment === 'delivery' ? 'delivery' : 'pickup'}.
+                </p>
+              )}
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {razorpayAvailable && (
                   <button
@@ -1118,7 +1744,9 @@ export function DirectOrderCheckoutModal({
                       )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      GPay, PhonePe, UPI QR, Cards &amp; NetBanking
+                      {advanceRequired
+                        ? `Pay ${advancePercent}% advance (${formatMoney(advanceDueUsd, currency)}) now`
+                        : 'GPay, PhonePe, UPI QR, Cards & NetBanking'}
                     </p>
                   </button>
                 )}
@@ -1134,7 +1762,9 @@ export function DirectOrderCheckoutModal({
                   >
                     <p className="text-xs font-extrabold text-foreground">Direct UPI / QR</p>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      GPay, PhonePe, Paytm
+                      {advanceRequired
+                        ? `Pay ${advancePercent}% advance (${formatMoney(advanceDueUsd, currency)}) via GPay / PhonePe`
+                        : 'GPay, PhonePe, Paytm'}
                     </p>
                   </button>
                 )}
@@ -1150,11 +1780,13 @@ export function DirectOrderCheckoutModal({
                   >
                     <p className="text-xs font-extrabold text-foreground">Online Payment Link</p>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      Cards / Netbanking / UPI
+                      {advanceRequired
+                        ? `Pay ${advancePercent}% advance (${formatMoney(advanceDueUsd, currency)}) via link`
+                        : 'Cards / Netbanking / UPI'}
                     </p>
                   </button>
                 )}
-                {codAllowed && (
+                {codAllowed && !advanceRequired && (
                   <button
                     type="button"
                     onClick={() => setPaymentChoice('cod')}
@@ -1214,9 +1846,23 @@ export function DirectOrderCheckoutModal({
                 </div>
               )}
               <div className="flex justify-between border-t border-border pt-2 text-sm font-extrabold text-foreground">
-                <span>Total Payable</span>
+                <span>Order Total</span>
                 <span className="font-mono text-brand">{formatMoney(grandTotalUsd, currency)}</span>
               </div>
+              {advanceRequired && (
+                <>
+                  <div className="flex justify-between text-emerald-700 dark:text-emerald-400 font-bold">
+                    <span>Advance to Pay Now ({advancePercent}%)</span>
+                    <span className="font-mono">{formatMoney(advanceDueUsd, currency)}</span>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground font-semibold">
+                    <span>Balance Due on {fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}</span>
+                    <span className="font-mono text-foreground">
+                      {formatMoney(balanceDueUsd, currency)}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
 
             {error && (
@@ -1235,8 +1881,8 @@ export function DirectOrderCheckoutModal({
               </button>
               <button
                 type="submit"
-                disabled={submitting}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-2.5 text-sm font-extrabold text-brand-foreground shadow-sm hover:bg-brand-hover disabled:opacity-60"
+                disabled={submitting || isDateUnavailable}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-2.5 text-sm font-extrabold text-brand-foreground shadow-sm hover:bg-brand-hover disabled:opacity-50"
               >
                 {submitting ? (
                   <>
@@ -1246,8 +1892,12 @@ export function DirectOrderCheckoutModal({
                 ) : paymentChoice === 'razorpay' ? (
                   <>
                     <ShieldCheck className="size-4" aria-hidden="true" />
-                    Pay {formatMoney(grandTotalUsd, currency)} via Razorpay
+                    {advanceRequired
+                      ? `Pay ${advancePercent}% Advance (${formatMoney(advanceDueUsd, currency)})`
+                      : `Pay ${formatMoney(grandTotalUsd, currency)} via Razorpay`}
                   </>
+                ) : advanceRequired ? (
+                  <>Place Order · {formatMoney(advanceDueUsd, currency)} Advance</>
                 ) : (
                   <>Place Order · {formatMoney(grandTotalUsd, currency)}</>
                 )}

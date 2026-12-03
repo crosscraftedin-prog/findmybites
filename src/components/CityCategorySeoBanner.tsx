@@ -186,6 +186,18 @@ export function CityCategorySeoBanner({
             <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground sm:text-base">
               {route.introParagraph}
             </p>
+            {matchingCount === 0 && (
+              <div className="mt-3 inline-flex flex-wrap items-center gap-2 rounded-xl border border-brand-border bg-brand-soft px-3.5 py-2 text-xs font-bold text-brand">
+                <span>Be the first baker here, list free</span>
+                <button
+                  type="button"
+                  onClick={onOpenListBusiness}
+                  className="cursor-pointer rounded-lg bg-brand px-2.5 py-1 text-[11px] font-extrabold text-brand-foreground hover:bg-brand-hover"
+                >
+                  List your store free
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">

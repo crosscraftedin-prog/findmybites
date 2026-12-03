@@ -28,19 +28,17 @@ export async function verifyMysteryBoxOrderFromRazorpayWebhook(
   paidAmountInr: number
 ): Promise<boolean> {
   return withMysteryBoxLock(async () => {
-    const [ordersData, packagesData] = await Promise.all([
-      readJsonFromBucket<{ orders?: MysteryBoxOrder[] }>(supabase, mediaBucket, ORDERS_OBJECT, {}),
+    const [{ data: orderRow, error: orderErr }, packagesData] = await Promise.all([
+      supabase.from('mystery_box_orders').select('payload').eq('id', orderId).maybeSingle(),
       readJsonFromBucket<{ packages?: MysteryBoxPackage[] }>(supabase, mediaBucket, PACKAGES_OBJECT, {}),
     ]);
-    const orders = Array.isArray(ordersData.orders) ? ordersData.orders : [];
+    if (orderErr || !orderRow?.payload) return false;
+    const order = orderRow.payload as MysteryBoxOrder;
     const packages =
       Array.isArray(packagesData.packages) && packagesData.packages.length > 0
         ? packagesData.packages
         : DEFAULT_MYSTERY_BOX_PACKAGES;
 
-    const idx = orders.findIndex((o) => o.id === orderId);
-    if (idx === -1) return false;
-    const order = orders[idx];
     if (order.paymentStatus === 'verified') return true;
     if (order.paymentStatus === 'refunded' || order.deliveryStatus === 'cancelled') return false;
     if (paidAmountInr > 0 && paidAmountInr + 0.5 < order.totalPaidInr) return false;
@@ -59,7 +57,7 @@ export async function verifyMysteryBoxOrderFromRazorpayWebhook(
     }
 
     const nowIso = new Date().toISOString();
-    orders[idx] = {
+    const updatedOrder: MysteryBoxOrder = {
       ...order,
       paymentStatus: 'verified',
       paymentMethod: 'razorpay',
@@ -68,10 +66,22 @@ export async function verifyMysteryBoxOrderFromRazorpayWebhook(
       deliveryStatus: 'confirmed',
       updatedAt: nowIso,
     };
-    await writeJsonToBucket(supabase, mediaBucket, ORDERS_OBJECT, {
-      orders,
-      updatedAt: nowIso,
-    });
+    const { error: upsertErr } = await supabase.from('mystery_box_orders').upsert(
+      {
+        id: updatedOrder.id,
+        user_id: updatedOrder.userId || 'guest',
+        package_id: updatedOrder.packageId || '',
+        payment_status: updatedOrder.paymentStatus,
+        delivery_status: updatedOrder.deliveryStatus,
+        payload: updatedOrder,
+        created_at: updatedOrder.createdAt || nowIso,
+        updated_at: nowIso,
+      },
+      { onConflict: 'id' }
+    );
+    if (upsertErr) {
+      throw new Error(`Failed to save verified Mystery Box order: ${upsertErr.message}`);
+    }
     return true;
   });
 }
@@ -126,8 +136,6 @@ export interface MysteryBoxRouterDeps {
 }
 
 const PACKAGES_OBJECT = 'mystery-boxes/packages.json';
-const ORDERS_OBJECT = 'mystery-boxes/orders.json';
-const SUBMISSIONS_OBJECT = 'mystery-boxes/submissions.json';
 const MARKETING_OBJECT = 'mystery-boxes/marketing.json';
 
 const VALID_THEMES = new Set<MysteryBoxTheme>([
@@ -200,13 +208,23 @@ function sanitizeSlug(val: unknown): string {
   return slug || `mystery-box-${Date.now().toString(36)}`;
 }
 
+let devEphemeralSecret: string | null = null;
+
 function getSigningSecret(): string {
-  return (
-    process.env.MYSTERY_BOX_SIGNING_SECRET ||
-    process.env.RAZORPAY_KEY_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'findmybites-local-fallback-signing-key-v1'
-  );
+  const configured = (process.env.MYSTERY_BOX_SIGNING_SECRET || '').trim();
+  if (configured) return configured;
+
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+  if (isProd) {
+    throw new Error(
+      'MYSTERY_BOX_SIGNING_SECRET is required in production. Set a strong random secret in your environment variables.'
+    );
+  }
+
+  if (!devEphemeralSecret) {
+    devEphemeralSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return devEphemeralSecret;
 }
 
 function createPaymentSessionToken(orderId: string, userId: string, amountInr: number): string {
@@ -626,42 +644,78 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
   }
 
   async function loadOrders(supabase: SupabaseClient): Promise<MysteryBoxOrder[]> {
-    const stored = await readJsonFromBucket<{ orders?: MysteryBoxOrder[] }>(
-      supabase,
-      deps.mediaBucket,
-      ORDERS_OBJECT,
-      {}
-    );
-    return Array.isArray(stored.orders) ? stored.orders : [];
+    const { data, error } = await supabase
+      .from('mystery_box_orders')
+      .select('payload')
+      .order('created_at', { ascending: false })
+      .limit(2000);
+    if (error) {
+      throw new Error(`Failed to load Mystery Box orders: ${error.message}`);
+    }
+    return (data || [])
+      .map((row) => (row as { payload?: MysteryBoxOrder }).payload)
+      .filter((o): o is MysteryBoxOrder => Boolean(o && typeof o === 'object'));
   }
 
   async function saveOrders(supabase: SupabaseClient, orders: MysteryBoxOrder[]): Promise<void> {
-    await writeJsonToBucket(supabase, deps.mediaBucket, ORDERS_OBJECT, {
-      orders,
-      updatedAt: new Date().toISOString(),
-    });
+    const nowIso = new Date().toISOString();
+    if (orders.length > 0) {
+      const rows = orders.map((o) => ({
+        id: o.id,
+        user_id: o.userId || 'guest',
+        package_id: o.packageId || '',
+        payment_status: o.paymentStatus || 'pending',
+        delivery_status: o.deliveryStatus || 'payment_pending',
+        payload: o,
+        created_at: o.createdAt || nowIso,
+        updated_at: o.updatedAt || nowIso,
+      }));
+      const { error } = await supabase
+        .from('mystery_box_orders')
+        .upsert(rows, { onConflict: 'id' });
+      if (error) {
+        throw new Error(`Failed to save Mystery Box orders: ${error.message}`);
+      }
+    }
   }
 
   async function loadSubmissions(
     supabase: SupabaseClient
   ): Promise<MysteryBoxVendorSubmission[]> {
-    const stored = await readJsonFromBucket<{ submissions?: MysteryBoxVendorSubmission[] }>(
-      supabase,
-      deps.mediaBucket,
-      SUBMISSIONS_OBJECT,
-      {}
-    );
-    return Array.isArray(stored.submissions) ? stored.submissions : [];
+    const { data, error } = await supabase
+      .from('mystery_box_submissions')
+      .select('payload')
+      .order('created_at', { ascending: false })
+      .limit(1000);
+    if (error) {
+      throw new Error(`Failed to load Mystery Box submissions: ${error.message}`);
+    }
+    return (data || [])
+      .map((row) => (row as { payload?: MysteryBoxVendorSubmission }).payload)
+      .filter((s): s is MysteryBoxVendorSubmission => Boolean(s && typeof s === 'object'));
   }
 
   async function saveSubmissions(
     supabase: SupabaseClient,
     submissions: MysteryBoxVendorSubmission[]
   ): Promise<void> {
-    await writeJsonToBucket(supabase, deps.mediaBucket, SUBMISSIONS_OBJECT, {
-      submissions,
-      updatedAt: new Date().toISOString(),
-    });
+    const nowIso = new Date().toISOString();
+    if (submissions.length > 0) {
+      const rows = submissions.map((s) => ({
+        id: s.id,
+        vendor_id: s.vendorId || '',
+        status: s.status || 'pending',
+        payload: s,
+        created_at: s.createdAt || nowIso,
+        updated_at: s.updatedAt || nowIso,
+      }));
+      const { error } = await supabase
+        .from('mystery_box_submissions')
+        .upsert(rows, { onConflict: 'id' });
+      if (error) {
+        throw new Error(`Failed to save Mystery Box submissions: ${error.message}`);
+      }
+    }
   }
 
   async function loadMarketing(supabase: SupabaseClient): Promise<MysteryBoxMarketingConfig> {
@@ -1600,6 +1654,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         image: imageValue,
         gallery: [imageValue],
         stockCount: Math.max(0, Math.min(5000, Math.round(Number(p.stockCount) || 0))),
+        stockCountConfigured: true,
         deliveryAvailable: p.deliveryAvailable !== false,
         deliveryCities: ['Hyderabad'],
         estimatedDeliveryTime: clampStr(

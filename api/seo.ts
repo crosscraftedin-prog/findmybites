@@ -248,8 +248,12 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
     whatsappNumber: typeof row.whatsapp_number === 'string' ? row.whatsapp_number : '',
     priceTier: typeof row.price_tier === 'string' ? row.price_tier : '$$',
     startingPriceUsd: typeof row.starting_price_usd === 'number' ? row.starting_price_usd : 8,
-    rating: typeof row.rating === 'number' ? row.rating : 5,
-    reviewCount: typeof row.review_count === 'number' ? row.review_count : 1,
+    rating:
+      (typeof row.review_count === 'number' ? row.review_count : 0) > 0 &&
+      typeof row.rating === 'number'
+        ? row.rating
+        : 0,
+    reviewCount: typeof row.review_count === 'number' ? row.review_count : 0,
     tagline: typeof row.tagline === 'string' ? row.tagline : '',
     description: typeof row.description === 'string' ? row.description : '',
     image: typeof row.image === 'string' ? row.image : '',
@@ -362,14 +366,15 @@ function renderHtml(params: {
   jsonLdList: unknown[];
   isParty?: boolean;
   noIndex?: boolean;
+  robotsContent?: string;
 }): string {
   const jsonLdTags = params.jsonLdList
     .map((schema) => `<script type="application/ld+json">${safeJsonLd(schema)}</script>`)
     .join('\n  ');
   const isParty = Boolean(params.isParty);
-  const robotsContent = params.noIndex
-    ? 'noindex, nofollow'
-    : 'index, follow, max-image-preview:large';
+  const robotsContent =
+    params.robotsContent ||
+    (params.noIndex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large');
   const siteName = isParty ? 'PimpMyParty by FindMyBites' : 'FindMyBites';
   const brandColor = isParty ? '#db2777' : '#d95b16';
   const headerText = isParty
@@ -653,11 +658,15 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           addressRegion: vendor.state,
           addressCountry: isoCountry,
         },
-        aggregateRating: {
-          '@type': 'AggregateRating',
-          ratingValue: vendor.rating,
-          reviewCount: Math.max(1, vendor.reviewCount),
-        },
+        ...(vendor.reviewCount > 0 && vendor.rating > 0
+          ? {
+              aggregateRating: {
+                '@type': 'AggregateRating',
+                ratingValue: vendor.rating,
+                reviewCount: vendor.reviewCount,
+              },
+            }
+          : {}),
         hasOfferCatalog: {
           '@type': 'OfferCatalog',
           name: isParty
@@ -821,16 +830,30 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return bHit - aHit;
   });
 
-  const marketplaceFallback = isPartyCategory
-    ? activeVendors.filter((v) => v.marketplace === 'party')
-    : activeVendors.filter((v) => v.marketplace === 'food');
+  const localityMatching = localityLabel
+    ? sortedMatching.filter((v) => {
+        const locLower = localityLabel.toLowerCase();
+        return (
+          v.area.toLowerCase().includes(locLower) ||
+          v.serviceAreas.some((sa) => sa.toLowerCase().includes(locLower))
+        );
+      })
+    : sortedMatching;
+
+  const isEmptyCityOrLocality = Boolean(
+    (citySlug || localitySlug) && localityMatching.length === 0
+  );
+
+  if (isEmptyCityOrLocality) {
+    res.setHeader('X-Robots-Tag', 'noindex, follow');
+  }
 
   const listToRender =
-    sortedMatching.length > 0
-      ? sortedMatching.slice(0, 20)
-      : marketplaceFallback.length > 0
-        ? marketplaceFallback.slice(0, 12)
-        : activeVendors.slice(0, 12);
+    localityMatching.length > 0
+      ? localityMatching.slice(0, 20)
+      : sortedMatching.length > 0
+        ? sortedMatching.slice(0, 20)
+        : [];
 
   const defaultMinPrice = isPartyCategory ? 2500 : isNonBakerFood ? 450 : 550;
   const minPriceInr =
@@ -993,6 +1016,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     introParagraph,
     bodyHtml: `${listHtml}${faqHtml}`,
     isParty: isPartyCategory,
+    robotsContent: isEmptyCityOrLocality ? 'noindex, follow' : undefined,
     jsonLdList: [
       {
         '@context': 'https://schema.org',

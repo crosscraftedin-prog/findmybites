@@ -636,8 +636,22 @@ export interface Vendor {
   isDemo?: boolean;
 }
 
+export function normalizePlanTier(planTier?: PlanTier): 'free' | 'business' {
+  return planTier === 'business' || planTier === 'pro' ? 'business' : 'free';
+}
+
 export function isPaidPlanTier(planTier?: PlanTier): boolean {
-  return planTier === 'business' || planTier === 'pro';
+  return normalizePlanTier(planTier) === 'business';
+}
+
+export function hasActiveBusinessPlan(
+  vendor: Pick<Vendor, 'planTier' | 'status'>
+): boolean {
+  return (
+    isPaidPlanTier(vendor.planTier) &&
+    vendor.status !== 'paused' &&
+    vendor.status !== 'pending_review'
+  );
 }
 
 export function isCustomBuilderActive(
@@ -651,8 +665,12 @@ export interface VendorPromoCode {
   type: 'percent' | 'flat';
   value: number; // percent (1–80) OR flat USD value (auto-converted to local currency)
   minOrderUsd?: number;
+  expiresAt?: string; // Optional YYYY-MM-DD expiry date
   active?: boolean;
 }
+
+export const FESTIVAL_PREORDER_OPTIONS = ['Christmas', 'Diwali', "Valentine's"] as const;
+export type FestivalPreorderName = (typeof FESTIVAL_PREORDER_OPTIONS)[number];
 
 export interface VendorOrderingConfig {
   enabled: boolean;
@@ -662,6 +680,14 @@ export interface VendorOrderingConfig {
   deliveryFeeUsd?: number;
   freeDeliveryAboveUsd?: number;
   minAdvanceHours?: number;
+  maxOrdersPerDay?: number;
+  blockedDates?: string[];
+  advancePaymentEnabled?: boolean;
+  advancePercent?: number;
+  festivalPreorderOpen?: boolean;
+  festivalName?: FestivalPreorderName;
+  fssaiNumber?: string;
+  phoneVerified?: boolean;
   timeSlots?: string[];
   upiId?: string;
   upiPayeeName?: string;
@@ -676,6 +702,14 @@ export interface VendorOrderingConfig {
   secondaryStartingPriceUsd?: number;
   secondaryStartingPriceUnit?: string;
   secondaryStartingPriceLabel?: string;
+}
+
+export function isVendorFssaiVerified(
+  vendor: Pick<Vendor, 'planTier' | 'verified' | 'orderingConfig'>
+): boolean {
+  if (!vendor.verified) return false;
+  const fssai = (vendor.orderingConfig?.fssaiNumber || '').replace(/[\s-]+/g, '');
+  return /^\d{14}$/.test(fssai);
 }
 
 export const STARTING_PRICE_UNIT_OPTIONS = [
@@ -806,11 +840,23 @@ export function vendorCoversLocationQuery(vendor: Vendor, rawQuery: string): boo
   return false;
 }
 
-export function getVendorCoverageLabel(vendor: Vendor, browsingState?: string): string | null {
+export function getVendorCoverageLabel(
+  vendor: Vendor,
+  browsingState?: string,
+  browsingCity?: string
+): string | null {
+  const cleanCity = browsingCity?.trim();
+  const isDifferentCity = Boolean(
+    cleanCity && vendor.city.trim().toLowerCase() !== cleanCity.toLowerCase()
+  );
+
   if (vendor.allStatesCoverage) {
+    if (isDifferentCity && cleanCity) {
+      return `Delivers to ${cleanCity}`;
+    }
     const panLabel = vendor.country === 'India' ? 'Pan-India Delivery' : `All ${vendor.country}`;
     if (browsingState && browsingState !== 'All' && browsingState !== vendor.state) {
-      return `Available in ${browsingState} · ${vendor.country === 'India' ? 'Pan-India' : 'Nationwide'}`;
+      return `Delivers to ${browsingState}`;
     }
     return panLabel;
   }
@@ -821,7 +867,7 @@ export function getVendorCoverageLabel(vendor: Vendor, browsingState?: string): 
 
   const totalStates = extraStates.length + 1;
   if (browsingState && browsingState !== 'All' && browsingState !== vendor.state && extraStates.includes(browsingState)) {
-    return `Available in ${browsingState} · ${totalStates} States`;
+    return cleanCity && isDifferentCity ? `Delivers to ${cleanCity}` : `Delivers to ${browsingState}`;
   }
   return `Serves ${totalStates} States`;
 }
@@ -1003,6 +1049,8 @@ export interface SiteSettings {
   promoCtaLabel: string;
   snowfallEnabled: boolean;
   requireVendorApproval: boolean;
+  contactEmail?: string;
+  contactPhone?: string;
   updatedBy?: string;
   updatedAt?: string;
 }
@@ -1019,6 +1067,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   promoCtaLabel: 'Explore Christmas Bakers',
   snowfallEnabled: true,
   requireVendorApproval: false,
+  contactEmail: 'hello@findmybites.com',
+  contactPhone: '+91 90526 81374',
 };
 
 export interface StoreClaim {
@@ -1216,6 +1266,9 @@ export interface SaasPlan {
   priceUsdMonthly: number;
   pricesByCurrency: Record<CurrencyCode, number>;
   yearlyPricesByCurrency: Record<CurrencyCode, number>;
+  foundingMonthlyInr?: number;
+  foundingVendorLimit?: number;
+  freeTrialDays?: number;
   tagline: string;
   billingNote: string;
   yearlyBillingNote: string;
@@ -1246,29 +1299,37 @@ export const SAAS_PLANS: SaasPlan[] = [
   {
     id: 'business',
     name: 'Business Plan',
-    badge: '0% Commission · Direct Ordering',
-    priceUsdMonthly: 6,
-    pricesByCurrency: { INR: 499, AED: 25, LKR: 1690, PKR: 1599, BDT: 699, NPR: 799, USD: 6 },
+    badge: '0% Commission · 30-Day Free Trial',
+    priceUsdMonthly: 4,
+    pricesByCurrency: { INR: 299, AED: 25, LKR: 1690, PKR: 1599, BDT: 699, NPR: 799, USD: 4 },
     yearlyPricesByCurrency: {
-      INR: 4990,
+      INR: 2990,
       AED: 250,
       LKR: 16900,
       PKR: 15990,
       BDT: 6990,
       NPR: 7990,
-      USD: 60,
+      USD: 40,
     },
+    foundingMonthlyInr: 199,
+    foundingVendorLimit: 50,
+    freeTrialDays: 30,
     tagline:
-      'Turn your storefront into a full 0%-commission direct online ordering store with interactive menu builder and top ranking.',
-    billingNote: 'Monthly auto-pay · Cancel anytime · 0% commission',
-    yearlyBillingNote: 'Pay for 10 months — 2 months FREE · 0% commission',
+      'Turn your storefront into an SEO-optimised store page with direct online ordering, advance payments, and 0% commission from us.',
+    billingNote: 'Founding Vendor ₹199/mo (first 50) · Regular ₹299/mo · 30-day free trial',
+    yearlyBillingNote: 'Pay for 10 months — 2 months FREE · 30-day free trial · 0% commission from us',
     highlighted: true,
     features: [
-      'Interactive Custom Plate, Snack Box & Meal Box Menu Builder',
-      'Full Direct Online Ordering (Pickup/Delivery, Date & Time Slots, Cake Messages)',
-      'Direct UPI QR & Payment Link checkout — 100% money straight to you',
-      'Live Order Management Board, Promo Codes, Sold-Out toggle & Clean QR Menu',
-      '#1 Priority ranking above Free listings + Unlimited products + Pan-India coverage',
+      'Menu builder: custom plates, snack boxes, meal boxes, cakes',
+      'Direct online ordering: pickup or delivery, date/time slots, cake messages',
+      'UPI QR + payment link checkout (you confirm payment received), advance payments, 0% commission from us',
+      'Order board, one-tap WhatsApp order summaries, sold-out toggle, promo codes',
+      'Daily order limits, lead time and holiday dates',
+      'Live dashboard: store views and WhatsApp clicks',
+      'Priority ranking with a "Featured" badge + verified badge',
+      'AI product descriptions and Instagram captions',
+      'SEO page for your store, recommended by our AI Planner',
+      'Unlimited products, clean QR menu',
     ],
   },
 ];
@@ -1280,19 +1341,19 @@ export function getBusinessPlan(): SaasPlan {
 export const HERO_FOOD_IMAGE = '/src/assets/images/hero-findmybites.png';
 export const HERO_PARTY_IMAGE = '/src/assets/images/hero-pimpmpyparty.png';
 
-export const IMG_CAKE = '/src/assets/images/vendor_wedding_cake_1795190931172.jpg';
-export const IMG_CHEF = '/src/assets/images/vendor_private_chef_1795190930016.jpg';
-export const IMG_CATERING = '/src/assets/images/vendor_gourmet_catering_1795190931142.jpg';
-export const IMG_DESSERTS = '/src/assets/images/vendor_artisan_desserts_1795190928902.jpg';
-export const IMG_LIVE_COUNTER = '/src/assets/images/vendor_live_counters_1795195513253.jpg';
-export const IMG_BAR = '/src/assets/images/vendor_mocktail_bar_1795195514152.jpg';
-export const IMG_GIFTING = '/src/assets/images/vendor_snackbox_gifting_1795195513732.jpg';
-export const IMG_DECOR = '/src/assets/images/vendor_event_styling_1795190930150.jpg';
-export const IMG_DJ = '/src/assets/images/vendor_dj_entertainment_1795190929542.jpg';
-export const IMG_BALLOON = '/src/assets/images/cat_balloon_birthday_1795198470793.jpg';
-export const IMG_MITHAI = '/src/assets/images/cat_mithai_chocolates_1795198470485.jpg';
-export const IMG_VENUE = '/src/assets/images/cat_venue_rentals_1795198470730.jpg';
-export const IMG_PHOTO = '/src/assets/images/cat_photo_mehendi_1795198470280.jpg';
+export const IMG_CAKE = '/src/assets/images/vendor_wedding_cake_1795190931172.webp';
+export const IMG_CHEF = '/src/assets/images/vendor_private_chef_1795190930016.webp';
+export const IMG_CATERING = '/src/assets/images/vendor_gourmet_catering_1795190931142.webp';
+export const IMG_DESSERTS = '/src/assets/images/vendor_artisan_desserts_1795190928902.webp';
+export const IMG_LIVE_COUNTER = '/src/assets/images/vendor_live_counters_1795195513253.webp';
+export const IMG_BAR = '/src/assets/images/vendor_mocktail_bar_1795195514152.webp';
+export const IMG_GIFTING = '/src/assets/images/vendor_snackbox_gifting_1795195513732.webp';
+export const IMG_DECOR = '/src/assets/images/vendor_event_styling_1795190930150.webp';
+export const IMG_DJ = '/src/assets/images/vendor_dj_entertainment_1795190929542.webp';
+export const IMG_BALLOON = '/src/assets/images/cat_balloon_birthday_1795198470793.webp';
+export const IMG_MITHAI = '/src/assets/images/cat_mithai_chocolates_1795198470485.webp';
+export const IMG_VENUE = '/src/assets/images/cat_venue_rentals_1795198470730.webp';
+export const IMG_PHOTO = '/src/assets/images/cat_photo_mehendi_1795198470280.webp';
 
 export interface CategoryMeta {
   id: string;
@@ -1828,7 +1889,7 @@ export const INITIAL_VENDORS: Vendor[] = [
     christmasSpecial: true,
     christmasOffer: 'Secret Santa & Corporate Christmas Hampers — Plum Cake, Gingerbread & Hot Cocoa Bombs!',
     description:
-      'Trusted by 400+ Bengaluru families and tech teams for hygienic, delicious individual snack boxes and ribbon-tied festive gifting hampers delivered hot and on time across the city.',
+      'Hygienic, delicious individual snack boxes and ribbon-tied festive gifting hampers delivered hot and on time across the city.',
     serviceAreas: ['Indiranagar', 'Koramangala', 'Whitefield', 'HSR Layout', 'JP Nagar', 'Yelahanka'],
     specialties: ['Birthday Snack Boxes', 'Corporate High-Tea Boxes', 'Wedding Return Hampers', 'Custom Ribbon Branding'],
     image: IMG_GIFTING,
@@ -2496,27 +2557,6 @@ export const INITIAL_VENDORS: Vendor[] = [
         comment: 'Every single guest lined up twice for the 360 spinner and shared reels all night!',
       },
     ],
-  },
-];
-
-export const PLATFORM_TESTIMONIALS = [
-  {
-    quote:
-      'I pressed Near Me in Mumbai, compared 3 live chaat counters, clicked directly into their mini-website, and finalized our 180-guest menu on WhatsApp in 15 minutes.',
-    author: 'Vikram Malhotra',
-    context: 'Mehendi & Sangeet · Delhi NCR & Mumbai',
-  },
-  {
-    quote:
-      'Upgrading to the Pro Monthly Auto-Pay plan put our Dubai mocktail bar right at the top of local search. We now get daily direct WhatsApp leads with zero commission.',
-    author: 'Tariq Al-Hashimi',
-    context: 'Founder, Saffron Pour Mobile Bar · Dubai',
-  },
-  {
-    quote:
-      'The AI Event Planner asked our guest count and budget for our Colombo homecoming dinner, split our budget cleanly, and matched us straight to our caterer and photographer.',
-    author: 'Dilshan Perera',
-    context: 'Homecoming Reception · Colombo, Sri Lanka',
   },
 ];
 

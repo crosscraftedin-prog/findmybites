@@ -129,9 +129,8 @@ function rankAndTrimVendors(
         score -= 80;
       }
     }
-    // Paid & cloud vendor priority
-    if (v.planTier === 'business') score += 20;
-    else if (v.planTier === 'pro') score += 12;
+    // Paid & cloud vendor priority (map legacy 'pro' to Business Plan)
+    if (v.planTier === 'business' || v.planTier === 'pro') score += 20;
 
     const hay = [
       v.name,
@@ -213,9 +212,11 @@ function buildCompactVendorDirectory(vendors: JoshVendorContext[]): string {
         `Cat:${v.category}`,
         `Loc:${loc}`,
         coverage ? `Covers:${coverage}` : '',
-        v.planTier ? `Plan:${v.planTier}` : '',
+        v.planTier ? `Plan:${v.planTier === 'pro' ? 'business' : v.planTier}` : '',
         v.startingPriceUsd ? `From:$${v.startingPriceUsd}` : '',
-        v.rating ? `Rating:${v.rating}` : '',
+        (v.reviewCount ?? 0) > 0 && (v.rating ?? 0) > 0
+          ? `Rating:${v.rating} (${v.reviewCount} reviews)`
+          : 'Rating:New',
         v.specialties?.length ? `Specialties:${v.specialties.slice(0, 5).join(', ')}` : '',
         v.christmasSpecial ? `ChristmasOffer:${v.christmasOffer || 'Taking Christmas & NYE Pre-Orders'}` : '',
         prodList ? `Menu:[${prodList}]` : '',
@@ -273,9 +274,9 @@ function buildSmartLocalFallback(
 
   if (isListBusiness) {
     return {
-      reply: `You can list your bakery, kitchen, catering, or event brand on **FindMyBites × PimpMyParty** in under 2 minutes with **0% commission** on orders! Every store gets a shareable storefront link (\`findmybites.com/v/your-store\`), an Instagram Bio-Link (\`findmybites.com/fmb/your-handle\`), direct WhatsApp ordering, and access to our Baker Growth Hub & Cake Pricing Kit. Free listing is available to start right away, with Pro & Business Spotlight plans for top search ranking!`,
+      reply: `You can list your bakery, kitchen, catering, or event brand on **FindMyBites × PimpMyParty** in under 2 minutes with **0% commission** on orders! Every store gets a shareable storefront link (\`findmybites.com/v/your-store\`), an Instagram Bio-Link (\`findmybites.com/fmb/your-handle\`), direct WhatsApp ordering, and access to our Baker Growth Hub & Cake Pricing Kit. Start with our Free Plan right away, or upgrade to the Business Plan for direct online ordering and top search ranking!`,
       recommendedVendorIds: [],
-      estimatedBudget: `Free to start · Pro & Spotlight plans available in ${currency}`,
+      estimatedBudget: `Free Plan to start · Business Plan available in ${currency}`,
       checklist: [
         'Click "List your business" and select your Country, State & Area',
         'Upload 3–6 crisp photos of your best cakes or packages with prices',
@@ -384,7 +385,7 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
    Live BOX & BITE Catalog: ${boxBiteContext}
 6. **Christmas & NYE 2026 Specials**: Plum cakes, Yule logs, festive gift hampers, NYE bars & decor — plus a dedicated **Hyderabad Christmas Dinner & Lunch Custom Menu Builder**.
    Live Christmas Menu Highlights: ${christmasContext}
-7. **For Vendors / Bakers**: Anyone can list their store in 2 minutes (Free plan to start; Pro & Business Spotlight plans for top search ranking & promo banners). Every vendor gets a live storefront (/v/slug), an Instagram Bio-Link (/fmb/handle), Google Business Profile linking toolkit, Cake Pricing Kit calculator, and Growth Hub inside their Vendor Dashboard.
+7. **For Vendors / Bakers**: Anyone can list their store in 2 minutes (Free Plan to start; Business Plan for direct online ordering, top search ranking & promo banners). Every vendor gets a live storefront (/v/slug), an Instagram Bio-Link (/fmb/handle), Google Business Profile linking toolkit, Cake Pricing Kit calculator, and Growth Hub inside their Vendor Dashboard.
 
 ## CRITICAL GEOGRAPHY & ISOLATION RULES (NEVER VIOLATE):
 - Customer's detected location: ${userLocation || 'Not shared yet'}
@@ -415,6 +416,9 @@ ${vendorContext || 'No vendors loaded for this region yet.'}`;
 
   const userPrompt = `${conversationLines ? `Recent conversation:\n${conversationLines}\n\n` : ''}Customer's latest message: ${trimmedMessage}`;
 
+  const modelId = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
+  const supportsThinkingLevel = /^gemini-(3|4)/i.test(modelId);
+
   try {
     const ai = new GoogleGenAI({
       apiKey,
@@ -426,11 +430,11 @@ ${vendorContext || 'No vendors loaded for this region yet.'}`;
     });
 
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: modelId,
       contents: userPrompt,
       config: {
         systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        ...(supportsThinkingLevel ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -499,10 +503,16 @@ ${vendorContext || 'No vendors loaded for this region yet.'}`;
         ? parsed.checklist.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).slice(0, 5)
         : [],
       suggestedAction,
-      model: 'gemini-4-hydrogen',
+      model: modelId,
     };
   } catch (err) {
-    console.error('[Josh AI Event Planner] Gemini error, returning smart local fallback:', err);
+    const errObj = err as { status?: number; code?: string | number; message?: string };
+    console.error('[Josh AI Event Planner] Gemini request failed, returning smart local fallback:', {
+      model: modelId,
+      status: errObj?.status,
+      code: errObj?.code,
+      message: errObj?.message || String(err),
+    });
     return buildSmartLocalFallback(trimmedMessage, rankedVendors, effectiveCountry, currency);
   }
 }

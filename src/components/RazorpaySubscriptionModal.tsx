@@ -52,6 +52,8 @@ export function RazorpaySubscriptionModal({
   onNotify,
 }: RazorpaySubscriptionModalProps) {
   const [billingCycle, setBillingCycle] = useState<RazorpayBillingCycle>(initialBillingCycle);
+  const [foundingOffer, setFoundingOffer] = useState(true);
+  const [freeTrial, setFreeTrial] = useState(true);
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -115,9 +117,17 @@ export function RazorpaySubscriptionModal({
 
   if (!isOpen || !vendor) return null;
 
-  const monthlyInr = config?.plans.monthlyInr ?? 499;
-  const annualInr = config?.plans.annualInr ?? 4990;
-  const selectedAmount = billingCycle === 'annual' ? annualInr : monthlyInr;
+  const monthlyInr = config?.plans.monthlyInr ?? 299;
+  const foundingMonthlyInr = config?.plans.foundingMonthlyInr ?? 199;
+  const foundingVendorLimit = config?.plans.foundingVendorLimit ?? 50;
+  const foundingSpotsRemaining = config?.plans.foundingSpotsRemaining ?? foundingVendorLimit;
+  const annualInr = config?.plans.annualInr ?? 2990;
+  const freeTrialDays = config?.plans.freeTrialDays ?? 30;
+  const foundingAvailable = foundingSpotsRemaining > 0;
+  const useFoundingRate = billingCycle === 'monthly' && foundingOffer && foundingAvailable;
+  const effectiveMonthlyInr = useFoundingRate ? foundingMonthlyInr : monthlyInr;
+  const selectedAmount = billingCycle === 'annual' ? annualInr : effectiveMonthlyInr;
+  const annualSavingsInr = Math.max(0, monthlyInr * 12 - annualInr);
   const webhookUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/api/db/payments/razorpay/webhook`
@@ -192,6 +202,8 @@ export function RazorpaySubscriptionModal({
         {
           vendorId: vendor.id,
           billingCycle,
+          foundingOffer: useFoundingRate,
+          freeTrial,
           customerName: customerName.trim(),
           customerEmail: customerEmail.trim(),
           customerPhone: cleanPhone.slice(-10),
@@ -203,14 +215,17 @@ export function RazorpaySubscriptionModal({
       setPendingShortUrl(created.shortUrl || null);
       setStatusMsg('Opening Razorpay Subscriptions checkout…');
 
+      const trialLabel = created.freeTrialDays ? ` · ${created.freeTrialDays}-Day Free Trial` : '';
       const checkoutRes = await launchRazorpaySubscriptionCheckout({
         keyId: created.keyId,
         subscriptionId: created.subscriptionId,
         name: 'FindMyBites Business Plan',
         description:
           billingCycle === 'annual'
-            ? `${vendor.name} · Annual Plan (₹${annualInr}/yr)`
-            : `${vendor.name} · Monthly Auto-Pay (₹${monthlyInr}/mo)`,
+            ? `${vendor.name} · Annual Plan (₹${annualInr}/yr)${trialLabel}`
+            : useFoundingRate
+              ? `${vendor.name} · Founding Vendor Monthly (₹${foundingMonthlyInr}/mo)${trialLabel}`
+              : `${vendor.name} · Monthly Auto-Pay (₹${monthlyInr}/mo)${trialLabel}`,
         customerName: customerName.trim(),
         customerEmail: customerEmail.trim(),
         customerPhone: cleanPhone.slice(-10),
@@ -426,13 +441,27 @@ export function RazorpaySubscriptionModal({
                         : 'border-border bg-background hover:border-brand/50'
                     }`}
                   >
-                    <p className="text-xs font-extrabold text-foreground">Monthly Auto-Pay</p>
-                    <p className="mt-1 text-lg font-black text-brand">
-                      {formatInr(monthlyInr)}
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-extrabold text-foreground">Monthly Auto-Pay</p>
+                      {foundingAvailable && (
+                        <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-neutral-950">
+                          Founding Offer
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 flex items-baseline gap-1.5 text-lg font-black text-brand">
+                      <span>{formatInr(effectiveMonthlyInr)}</span>
+                      {useFoundingRate && (
+                        <span className="text-xs font-semibold text-muted-foreground line-through">
+                          {formatInr(monthlyInr)}
+                        </span>
+                      )}
                       <span className="text-xs font-semibold text-muted-foreground">/mo</span>
                     </p>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      UPI AutoPay · Cards · eMandate
+                      {foundingAvailable
+                        ? `Founding Vendor · First ${foundingVendorLimit} vendors (${foundingSpotsRemaining} left)`
+                        : 'UPI AutoPay · Cards · eMandate'}
                     </p>
                   </button>
 
@@ -456,10 +485,48 @@ export function RazorpaySubscriptionModal({
                       <span className="text-xs font-semibold text-muted-foreground">/yr</span>
                     </p>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      Auto-renews annually · Save ₹998
+                      Auto-renews annually · Save {formatInr(annualSavingsInr)}
                     </p>
                   </button>
                 </div>
+
+                {billingCycle === 'monthly' && foundingAvailable && (
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={foundingOffer}
+                      onChange={(e) => setFoundingOffer(e.target.checked)}
+                      className="mt-0.5 size-4 accent-brand"
+                    />
+                    <div>
+                      <p className="font-extrabold text-foreground">
+                        Apply Founding Vendor Rate — {formatInr(foundingMonthlyInr)}/mo (Regular{' '}
+                        {formatInr(monthlyInr)}/mo)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        Limited offer for the first {foundingVendorLimit} vendors on FindMyBites.
+                      </p>
+                    </div>
+                  </label>
+                )}
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={freeTrial}
+                    onChange={(e) => setFreeTrial(e.target.checked)}
+                    className="mt-0.5 size-4 accent-emerald-600"
+                  />
+                  <div>
+                    <p className="font-extrabold text-emerald-800 dark:text-emerald-200">
+                      Start with {freeTrialDays}-Day Free Trial (₹0 charged today)
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      Authorize UPI AutoPay / card mandate today — first charge of{' '}
+                      {formatInr(selectedAmount)} happens after {freeTrialDays} days. Cancel anytime before then.
+                    </p>
+                  </div>
+                </label>
 
                 <div className="space-y-2.5 rounded-xl border border-border bg-background p-3.5">
                   <p className="text-xs font-extrabold text-foreground">
@@ -503,8 +570,18 @@ export function RazorpaySubscriptionModal({
                   <div className="flex items-center gap-2 text-muted-foreground">
                     <Sparkles className="size-3.5 text-brand" />
                     <span>
-                      Due today: <strong className="text-foreground">{formatInr(selectedAmount)}</strong>{' '}
-                      ({billingCycle === 'annual' ? 'billed yearly' : 'auto-debited monthly'})
+                      {freeTrial ? (
+                        <>
+                          Due today: <strong className="text-foreground">₹0</strong> ({freeTrialDays}-day free trial, then{' '}
+                          <strong className="text-foreground">{formatInr(selectedAmount)}</strong>/
+                          {billingCycle === 'annual' ? 'yr' : 'mo'})
+                        </>
+                      ) : (
+                        <>
+                          Due today: <strong className="text-foreground">{formatInr(selectedAmount)}</strong>{' '}
+                          ({billingCycle === 'annual' ? 'billed yearly' : 'auto-debited monthly'})
+                        </>
+                      )}
                     </span>
                   </div>
                   <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
@@ -581,7 +658,9 @@ export function RazorpaySubscriptionModal({
                   ) : (
                     <>
                       <CreditCard className="size-3.5" />
-                      Pay {formatInr(selectedAmount)} via Razorpay
+                      {freeTrial
+                        ? `Start ${freeTrialDays}-Day Free Trial`
+                        : `Pay ${formatInr(selectedAmount)} via Razorpay`}
                     </>
                   )}
                 </button>
