@@ -61,6 +61,7 @@ async function mbFetch<T>(
 export async function fetchMysteryBoxCatalog(): Promise<{
   packages: MysteryBoxPackage[];
   marketing: MysteryBoxMarketingConfig;
+  razorpayLive?: boolean;
   razorpayKeyId: string | null;
 }> {
   return mbFetch('/catalog');
@@ -100,6 +101,8 @@ export interface InitiateMysteryBoxOrderResponse {
   upiUri: string;
   upiHandle: string;
   upiMerchantName: string;
+  manualUpiQrUrl?: string;
+  razorpayLive?: boolean;
   razorpayKeyId: string | null;
   razorpayMode?: 'test' | 'live';
   razorpayOrder: { id: string; amount: number; currency: string } | null;
@@ -279,6 +282,8 @@ export async function deleteAdminMysteryBoxPackage(
 export async function updateAdminMysteryBoxOrder(
   orderId: string,
   patch: {
+    markPaid?: boolean;
+    paymentProviderRef?: string;
     deliveryStatus?: MysteryBoxDeliveryStatus;
     refundReason?: string;
     payoutVendorId?: string;

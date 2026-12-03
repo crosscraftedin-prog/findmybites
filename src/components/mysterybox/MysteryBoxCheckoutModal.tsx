@@ -36,15 +36,22 @@ import {
   verifyMysteryBoxPayment,
 } from '../../services/mysteryBoxService';
 import { launchRazorpayOrderCheckout } from '../../services/razorpayService';
+import { getBusinessWhatsAppDigits } from '../../data/vendors';
 
 interface MysteryBoxCheckoutModalProps {
   pkg: MysteryBoxPackage | null;
   marketing?: MysteryBoxMarketingConfig | null;
   initialIsGift?: boolean;
+  razorpayLive?: boolean;
+  manualUpiId?: string;
+  manualUpiMerchantName?: string;
+  manualUpiQrUrl?: string;
+  businessPhone?: string;
   user: User | null;
   onSignIn: () => Promise<void>;
   onClose: () => void;
   onOrderVerified: (order: MysteryBoxOrder) => void;
+  onPendingOrderCreated?: (order: MysteryBoxOrder) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -61,10 +68,16 @@ export function MysteryBoxCheckoutModal({
   pkg,
   marketing,
   initialIsGift = false,
+  razorpayLive = false,
+  manualUpiId,
+  manualUpiMerchantName,
+  manualUpiQrUrl,
+  businessPhone,
   user,
   onSignIn,
   onClose,
   onOrderVerified,
+  onPendingOrderCreated,
   onNotify,
 }: MysteryBoxCheckoutModalProps) {
   const cfg = marketing || DEFAULT_MARKETING_CONFIG;
@@ -347,7 +360,11 @@ export function MysteryBoxCheckoutModal({
             />
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B21A8] dark:text-purple-300">
-                {step === 'details' ? 'Step 1 of 2 · Delivery & Gift Details' : 'Step 2 of 2 · Secure Online Payment'}
+                {step === 'details'
+                  ? 'Step 1 of 2 · Delivery & Gift Details'
+                  : razorpayLive
+                    ? 'Step 2 of 2 · Secure Online Payment'
+                    : 'Step 2 of 2 · Pay via UPI QR (Manual Confirmation)'}
               </p>
               <h3 className="truncate text-base font-extrabold text-neutral-950 dark:text-white">
                 {pkg.name} · {formatInr(grandTotalInr)}
@@ -682,11 +699,129 @@ export function MysteryBoxCheckoutModal({
                 ) : (
                   <>
                     <ShieldCheck className="size-4" aria-hidden="true" />
-                    Reserve Box &amp; Proceed to Payment ({formatInr(grandTotalInr)})
+                    {razorpayLive
+                      ? `Reserve Box & Proceed to Payment (${formatInr(grandTotalInr)})`
+                      : `Create Order & Show UPI QR (${formatInr(grandTotalInr)})`}
                   </>
                 )}
               </button>
             </form>
+          ) : !razorpayLive ? (
+            /* STEP 2 (PRE-ACTIVATION MODE): MANUAL UPI QR + WHATSAPP CONFIRMATION */
+            (() => {
+              const displayUpiId =
+                (manualUpiId && manualUpiId.trim()) ||
+                session?.upiHandle ||
+                cfg.upiHandle;
+              const displayMerchant =
+                (manualUpiMerchantName && manualUpiMerchantName.trim()) ||
+                session?.upiMerchantName ||
+                cfg.upiMerchantName;
+              const displayQrImg =
+                (manualUpiQrUrl && manualUpiQrUrl.trim()) ||
+                session?.manualUpiQrUrl ||
+                upiQrDataUrl;
+              const amountDue = session?.order.totalPaidInr || grandTotalInr;
+              const orderRef = session?.order.orderRef || '';
+              const waDigits = getBusinessWhatsAppDigits(businessPhone);
+              const waConfirmHref = `https://wa.me/${waDigits}?text=${encodeURIComponent(
+                `Hi FindMyBites! I placed Mystery Box order ${orderRef} (${pkg.name} · ${formatInr(amountDue)}) and paid via UPI to ${displayUpiId}. Sharing my payment screenshot for confirmation.`
+              )}`;
+              return (
+                <div className="space-y-5">
+                  <div className="rounded-2xl border border-amber-300/70 bg-amber-50 p-4 dark:border-amber-700/50 dark:bg-amber-950/30">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                        <Clock className="size-4" aria-hidden="true" />
+                        Order Created · Ref {orderRef}
+                      </p>
+                      <span className="rounded-md bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                        Payment pending
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm font-bold text-amber-950 dark:text-amber-100">
+                      We&apos;ll confirm your payment on WhatsApp within a few hours
+                    </p>
+                    <p className="mt-1 text-xs text-amber-900/85 dark:text-amber-200/85">
+                      Scan the UPI QR or pay to the UPI ID below, then send your payment screenshot
+                      on WhatsApp. As soon as our team confirms receipt, your digital unboxing
+                      unlocks in <strong>My Mystery Boxes</strong>!
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-[#EAD9C8] bg-white p-5 dark:border-purple-900/40 dark:bg-[#22182F]">
+                    <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                      {displayQrImg && (
+                        <img
+                          src={displayQrImg}
+                          alt="Scan UPI QR to pay for your Mystery Box"
+                          className="size-44 shrink-0 rounded-xl border border-neutral-200 bg-white object-contain p-2 shadow-xs"
+                        />
+                      )}
+                      <div className="flex-1 text-center sm:text-left">
+                        <p className="text-xs font-extrabold uppercase tracking-wider text-[#6B21A8] dark:text-purple-300">
+                          Pay {formatInr(amountDue)} via UPI
+                        </p>
+                        <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
+                          Pay to <strong>{displayMerchant}</strong> using Google Pay, PhonePe,
+                          Paytm, or any UPI app.
+                        </p>
+                        <div className="mt-2.5 inline-flex items-center gap-2 rounded-lg border border-[#E5D4C3] bg-[#FFF8F0] px-3 py-1.5 font-mono text-xs font-bold text-neutral-900 dark:border-purple-800/60 dark:bg-[#171020] dark:text-white">
+                          <span>{displayUpiId}</span>
+                        </div>
+                        <div className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(displayUpiId);
+                              setCopiedUpi(true);
+                              window.setTimeout(() => setCopiedUpi(false), 2000);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E5D4C3] px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-50 dark:border-purple-800/60 dark:text-purple-200"
+                          >
+                            {copiedUpi ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                            {copiedUpi ? 'UPI ID Copied' : 'Copy UPI ID'}
+                          </button>
+                          {session?.upiUri && (
+                            <a
+                              href={session.upiUri}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#6B21A8]/10 px-3 py-1.5 text-xs font-bold text-[#6B21A8] hover:bg-[#6B21A8]/15 dark:bg-purple-500/20 dark:text-purple-200"
+                            >
+                              Open UPI App
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2.5 sm:flex-row">
+                    <a
+                      href={waConfirmHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#1ebe5d]"
+                    >
+                      <CheckCircle2 className="size-4" aria-hidden="true" />
+                      Send Payment Screenshot on WhatsApp
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (session?.order) {
+                          onPendingOrderCreated?.(session.order);
+                        } else {
+                          onClose();
+                        }
+                      }}
+                      className="cursor-pointer rounded-xl border border-[#DFCBB0] bg-white px-4 py-3 text-xs font-extrabold text-neutral-800 hover:bg-neutral-50 dark:border-purple-800/60 dark:bg-[#22182F] dark:text-white"
+                    >
+                      View My Orders
+                    </button>
+                  </div>
+                </div>
+              );
+            })()
           ) : (
             /* STEP 2: SERVER-VERIFIED RAZORPAY PAYMENT GATEWAY / UPI SESSION */
             <div className="space-y-5">

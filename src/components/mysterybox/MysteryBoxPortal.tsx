@@ -45,6 +45,11 @@ interface MysteryBoxPortalProps {
   initialTab?: 'shop' | 'orders';
   initialPackageId?: string | null;
   initialOrderId?: string | null;
+  razorpayLive?: boolean;
+  manualUpiId?: string;
+  manualUpiMerchantName?: string;
+  manualUpiQrUrl?: string;
+  businessPhone?: string;
   user: User | null;
   onSignIn: () => Promise<void>;
   onClose: () => void;
@@ -56,6 +61,11 @@ export function MysteryBoxPortal({
   initialTab = 'shop',
   initialPackageId = null,
   initialOrderId = null,
+  razorpayLive = false,
+  manualUpiId,
+  manualUpiMerchantName,
+  manualUpiQrUrl,
+  businessPhone,
   user,
   onSignIn,
   onClose,
@@ -171,6 +181,15 @@ export function MysteryBoxPortal({
     setMyOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
     setActiveTab('orders');
     setUnboxingOrder(order);
+    void loadCatalog();
+  };
+
+  const handlePendingOrderCreated = (order: MysteryBoxOrder) => {
+    setCheckoutState(null);
+    setDetailPkg(null);
+    setMyOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+    setActiveTab('orders');
+    onNotify?.("Order saved as Payment pending. We'll confirm your payment on WhatsApp within a few hours.");
     void loadCatalog();
   };
 
@@ -308,7 +327,7 @@ export function MysteryBoxPortal({
                 <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-medium text-neutral-600 dark:text-[#C5BBA7]">
                   <span>1. Choose your mystery box</span>
                   <span aria-hidden="true">·</span>
-                  <span>2. Pay online securely</span>
+                  <span>{razorpayLive ? '2. Pay online securely' : '2. Pay via UPI QR'}</span>
                   <span aria-hidden="true">·</span>
                   <span>3. Unwrap your sealed box digitally</span>
                   <span aria-hidden="true">·</span>
@@ -604,7 +623,9 @@ export function MysteryBoxPortal({
                               ? order.unboxedAt
                                 ? `Unwrapped · ${order.assignedItems?.length || 0} items revealed & locked`
                                 : 'Sealed & ready to unwrap!'
-                              : `Payment ${order.paymentStatus}`}
+                              : order.paymentStatus === 'pending'
+                                ? "Payment pending — we'll confirm on WhatsApp within a few hours to unlock unboxing."
+                                : `Payment ${order.paymentStatus}`}
                           </p>
                         </div>
                       </div>
@@ -622,9 +643,11 @@ export function MysteryBoxPortal({
                             {order.unboxedAt ? 'Revisit Unboxing & Track' : 'Unwrap Your Surprise'}
                           </button>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
                             <Clock className="size-3.5" aria-hidden="true" />
-                            Payment {order.paymentStatus}
+                            {order.paymentStatus === 'pending'
+                              ? 'Payment pending'
+                              : `Payment ${order.paymentStatus}`}
                           </span>
                         )}
                       </div>
@@ -805,10 +828,16 @@ export function MysteryBoxPortal({
         pkg={checkoutState?.pkg || null}
         marketing={marketing}
         initialIsGift={checkoutState?.isGift}
+        razorpayLive={razorpayLive}
+        manualUpiId={manualUpiId}
+        manualUpiMerchantName={manualUpiMerchantName}
+        manualUpiQrUrl={manualUpiQrUrl}
+        businessPhone={businessPhone}
         user={user}
         onSignIn={onSignIn}
         onClose={() => setCheckoutState(null)}
         onOrderVerified={handleOrderVerified}
+        onPendingOrderCreated={handlePendingOrderCreated}
         onNotify={onNotify}
       />
 

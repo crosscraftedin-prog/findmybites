@@ -263,6 +263,22 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
     }
   };
 
+  const handleMarkOrderPaid = async (order: MysteryBoxOrder) => {
+    try {
+      await updateAdminMysteryBoxOrder(
+        order.id,
+        { markPaid: true, paymentProviderRef: 'Admin confirmed manual UPI' },
+        user
+      );
+      onNotify(
+        `${order.orderRef} marked Paid — digital unboxing is now unlocked for ${order.customerName}!`
+      );
+      await loadState();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to mark order as paid.');
+    }
+  };
+
   const handlePayoutStatusChange = async (
     orderId: string,
     vendorId: string,
@@ -573,6 +589,18 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {order.paymentStatus !== 'verified' &&
+                        order.paymentStatus !== 'refunded' &&
+                        order.deliveryStatus !== 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleMarkOrderPaid(order)}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700"
+                          >
+                            <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                            Mark Paid &amp; Release Unboxing
+                          </button>
+                        )}
                       <select
                         value={order.deliveryStatus}
                         onChange={(e) =>

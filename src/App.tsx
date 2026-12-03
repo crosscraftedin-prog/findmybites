@@ -160,6 +160,7 @@ import {
   SiteSettings,
   StoreClaim,
   Vendor,
+  buildFoundingWaitlistWhatsAppUrl,
   formatPlanPrice,
   getBusinessPlan,
   getVendorAllCategories,
@@ -1997,6 +1998,9 @@ export default function App() {
     }
   };
 
+  const razorpayLive = Boolean(siteSettings.razorpayLive);
+  const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(siteSettings.contactPhone);
+
   const handleAddVendor = async (
     vendor: Vendor,
     options?: { wantsBusinessCheckout?: boolean; billingCycle?: BillingCycle }
@@ -2022,7 +2026,7 @@ export default function App() {
     setNearMeAllEcosystems(false);
     const liveUrl = `findmybites.com/v/${savedVendor.slug}`;
 
-    if (authUser && !isAdminUser && options?.wantsBusinessCheckout) {
+    if (razorpayLive && authUser && !isAdminUser && options?.wantsBusinessCheckout) {
       setRazorpayCheckoutState({
         vendor: savedVendor,
         billingCycle: options.billingCycle || 'monthly',
@@ -2916,13 +2920,24 @@ export default function App() {
                     UPI checkout &amp; 0% commission — open their storefront or chat on WhatsApp.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleOpenListModal('business')}
-                  className="cursor-pointer self-start text-xs font-bold text-brand hover:underline sm:self-auto whitespace-nowrap"
-                >
-                  Want top placement + online ordering? Upgrade to Business →
-                </button>
+                {razorpayLive ? (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenListModal('business')}
+                    className="cursor-pointer self-start text-xs font-bold text-brand hover:underline sm:self-auto whitespace-nowrap"
+                  >
+                    Want top placement + online ordering? Upgrade to Business →
+                  </button>
+                ) : (
+                  <a
+                    href={foundingWaitlistHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="self-start text-xs font-bold text-[#25D366] hover:underline sm:self-auto whitespace-nowrap"
+                  >
+                    Join the Founding Vendor waitlist →
+                  </a>
+                )}
               </div>
 
               <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
@@ -3535,6 +3550,12 @@ export default function App() {
                 yearly for 10 months and get 2 months free.
               </p>
 
+              {!razorpayLive && (
+                <p className="mt-4 inline-flex items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  Online plan payments open soon. Free plan available now.
+                </p>
+              )}
+
               {/* Monthly Auto-Pay vs Yearly (2 Months Free) Toggle */}
               <div className="mt-6 inline-flex items-center rounded-xl border border-border bg-muted/60 p-1">
                 <button
@@ -3621,7 +3642,11 @@ export default function App() {
                             : '/ month'}
                       </span>
                     </div>
-                    {showFoundingInr ? (
+                    {isBusiness && !razorpayLive ? (
+                      <p className="mt-1.5 inline-flex w-fit items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
+                        Founding Vendor ₹199/mo for the first 50 vendors. Payments opening soon.
+                      </p>
+                    ) : showFoundingInr ? (
                       <p className="mt-1.5 inline-flex w-fit items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
                         Founding Vendor Price: ₹{plan.foundingMonthlyInr}/mo for the first{' '}
                         {plan.foundingVendorLimit ?? 50} vendors (Regular {displayPrice}/mo) ·
@@ -3645,24 +3670,36 @@ export default function App() {
                       ))}
                     </ul>
 
-                    <button
-                      type="button"
-                      onClick={() => handleOpenListModal(plan.id)}
-                      className={`mt-6 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-colors ${
-                        plan.highlighted || isBusiness
-                          ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
-                          : 'border border-border bg-background text-foreground hover:border-brand hover:text-brand'
-                      }`}
-                    >
-                      {plan.id === 'free'
-                        ? 'Create Free Storefront'
-                        : pricingBillingCycle === 'annual'
-                          ? `Start 30-Day Free Trial (${displayPrice}/yr)`
-                          : showFoundingInr
-                            ? `Claim Founding Offer (${headlinePrice}/mo · 30-Day Free Trial)`
-                            : `Start 30-Day Free Trial (${displayPrice}/mo)`}
-                      <ArrowRight className="size-4" aria-hidden="true" />
-                    </button>
+                    {isBusiness && !razorpayLive ? (
+                      <a
+                        href={foundingWaitlistHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#1ebe5d]"
+                      >
+                        <MessageCircle className="size-4" aria-hidden="true" />
+                        Join the Founding Vendor waitlist
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenListModal(plan.id)}
+                        className={`mt-6 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-colors ${
+                          plan.highlighted || isBusiness
+                            ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
+                            : 'border border-border bg-background text-foreground hover:border-brand hover:text-brand'
+                        }`}
+                      >
+                        {plan.id === 'free'
+                          ? 'Create Free Storefront'
+                          : pricingBillingCycle === 'annual'
+                            ? `Start 30-Day Free Trial (${displayPrice}/yr)`
+                            : showFoundingInr
+                              ? `Claim Founding Offer (${headlinePrice}/mo · 30-Day Free Trial)`
+                              : `Start 30-Day Free Trial (${displayPrice}/mo)`}
+                        <ArrowRight className="size-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -3687,7 +3724,7 @@ export default function App() {
                   <div className="mt-6 flex flex-wrap gap-3">
                     <button
                       type="button"
-                      onClick={() => handleOpenListModal('business')}
+                      onClick={() => handleOpenListModal(razorpayLive ? 'business' : 'free')}
                       className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-brand px-6 py-3 text-sm font-semibold text-brand-foreground shadow-lg transition-transform hover:scale-105 hover:bg-brand-hover"
                     >
                       <Sparkles className="size-4" aria-hidden="true" />
@@ -4512,6 +4549,7 @@ export default function App() {
             onOpenBookings={() => setDrawerTab('bookings')}
             onTrackWhatsAppClick={trackWhatsAppClick}
             onTrackShare={trackShare}
+            razorpayLive={razorpayLive}
           />
         )}
 
@@ -4557,6 +4595,8 @@ export default function App() {
             existingSlugs={allVendors.flatMap((v) => [v.slug, getVendorBioHandle(v)])}
             currency={currency}
             user={authUser}
+            razorpayLive={razorpayLive}
+            businessPhone={siteSettings.contactPhone}
             onSignIn={handleSignIn}
             onClose={() => setListModalOpen(false)}
             onAddVendor={handleAddVendor}
@@ -4571,6 +4611,8 @@ export default function App() {
             vendorLeads={vendorLeads}
             openEventRequests={openEventRequests}
             currency={currency}
+            razorpayLive={razorpayLive}
+            businessPhone={siteSettings.contactPhone}
             initialEditVendorId={editVendorId}
             onClearInitialEdit={() => setEditVendorId(null)}
             onClose={() => setDashboardOpen(false)}
@@ -4598,7 +4640,7 @@ export default function App() {
           />
         )}
 
-        {razorpayCheckoutState && (
+        {razorpayLive && razorpayCheckoutState && (
           <RazorpaySubscriptionModal
             isOpen={Boolean(razorpayCheckoutState)}
             vendor={razorpayCheckoutState.vendor}
@@ -4757,7 +4799,9 @@ export default function App() {
             }
             isAdmin={isAdminUser}
             myVendors={dashboardVendors}
-            onUpgradePlan={() => handleOpenListModal('business')}
+            razorpayLive={razorpayLive}
+            businessPhone={siteSettings.contactPhone}
+            onUpgradePlan={() => handleOpenListModal(razorpayLive ? 'business' : 'free')}
             onSignIn={() => {
               setPricingKitOpen(false);
               setClaimHintSlug(null);
@@ -4794,6 +4838,8 @@ export default function App() {
             onClose={closeGrowthHub}
             currency={currency}
             myVendors={dashboardVendors}
+            razorpayLive={razorpayLive}
+            businessPhone={siteSettings.contactPhone}
             onOpenListModal={(plan) => handleOpenListModal(plan)}
             onOpenDashboard={() => setDashboardOpen(true)}
             onOpenBioLink={handleOpenBioLink}
@@ -4809,6 +4855,7 @@ export default function App() {
             onChangeSelectedState={(nextState) => setSelectedState(nextState)}
             cloudProducts={cloudBoxBiteCatalog.products}
             cloudBuilderItems={cloudBoxBiteCatalog.builderItems}
+            razorpayLive={razorpayLive}
             onBackToFindMyBites={closeBoxAndBite}
           />
         )}
@@ -4820,6 +4867,11 @@ export default function App() {
             initialPackageId={mysteryBoxPackageId}
             initialOrderId={mysteryBoxOrderId}
             user={authUser}
+            razorpayLive={razorpayLive}
+            manualUpiId={siteSettings.manualUpiId}
+            manualUpiMerchantName={siteSettings.manualUpiMerchantName}
+            manualUpiQrUrl={siteSettings.manualUpiQrUrl}
+            businessPhone={siteSettings.contactPhone}
             onSignIn={async () => {
               setClaimHintSlug(null);
               setClaimModalTab('login');

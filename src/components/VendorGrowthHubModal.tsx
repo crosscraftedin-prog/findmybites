@@ -22,6 +22,7 @@ import {
   PlanTier,
   SAAS_PLANS,
   Vendor,
+  buildFoundingWaitlistWhatsAppUrl,
   formatPlanPrice,
   getVendorBioHandle,
 } from '../data/vendors';
@@ -34,6 +35,8 @@ interface VendorGrowthHubModalProps {
   onClose: () => void;
   currency: CurrencyCode;
   myVendors: Vendor[];
+  razorpayLive?: boolean;
+  businessPhone?: string;
   onOpenListModal: (plan: PlanTier) => void;
   onOpenDashboard: () => void;
   onOpenBioLink?: (vendor: Vendor) => void;
@@ -87,6 +90,8 @@ export function VendorGrowthHubModal({
   onClose,
   currency,
   myVendors,
+  razorpayLive = false,
+  businessPhone,
   onOpenListModal,
   onOpenDashboard,
   onOpenBioLink,
@@ -734,6 +739,12 @@ export function VendorGrowthHubModal({
             </p>
           </div>
 
+          {!razorpayLive && (
+            <p className="mt-5 max-w-4xl rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+              Online plan payments open soon. Free plan available now.
+            </p>
+          )}
+
           <div className="mt-8 grid max-w-4xl grid-cols-1 gap-5 md:grid-cols-2">
             {SAAS_PLANS.map((plan) => {
               const isBusiness = plan.id === 'business';
@@ -741,6 +752,7 @@ export function VendorGrowthHubModal({
                 isBusiness && currency === 'INR' && typeof plan.foundingMonthlyInr === 'number';
               const priceLabel = formatPlanPrice(plan, currency, 'monthly');
               const yearlyLabel = isBusiness ? formatPlanPrice(plan, currency, 'annual') : null;
+              const waitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
               return (
                 <div
                   key={plan.id}
@@ -757,7 +769,9 @@ export function VendorGrowthHubModal({
                         {showFounding
                           ? `Founding Offer · First ${plan.foundingVendorLimit ?? 50}`
                           : isBusiness
-                            ? '30-Day Free Trial'
+                            ? razorpayLive
+                              ? '30-Day Free Trial'
+                              : 'Payments Opening Soon'
                             : '₹0 Forever'}
                       </span>
                     </div>
@@ -769,13 +783,15 @@ export function VendorGrowthHubModal({
                         </span>
                       )}
                       <span className="text-xs font-medium text-muted-foreground">
-                        {isBusiness ? '/mo Auto-Pay' : '/forever'}
+                        {isBusiness ? (razorpayLive ? '/mo Auto-Pay' : '/mo') : '/forever'}
                       </span>
                     </p>
                     <p className="mt-1 text-[11px] font-semibold text-brand">
-                      {isBusiness && yearlyLabel
-                        ? `${showFounding ? `Founding Vendor (first ${plan.foundingVendorLimit ?? 50}) · Regular ${priceLabel}/mo · ` : ''}Or ${yearlyLabel}/year (2 months free) · 30-day free trial`
-                        : plan.billingNote}
+                      {isBusiness && !razorpayLive
+                        ? 'Founding Vendor ₹199/mo for the first 50 vendors. Payments opening soon.'
+                        : isBusiness && yearlyLabel
+                          ? `${showFounding ? `Founding Vendor (first ${plan.foundingVendorLimit ?? 50}) · Regular ${priceLabel}/mo · ` : ''}Or ${yearlyLabel}/year (2 months free) · 30-day free trial`
+                          : plan.billingNote}
                     </p>
                     <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
                       {plan.tagline}
@@ -791,31 +807,43 @@ export function VendorGrowthHubModal({
                     </ul>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      if (primaryVendor && plan.id !== 'free') {
-                        onOpenDashboard();
-                      } else {
-                        onOpenListModal(plan.id);
-                      }
-                    }}
-                    className={`mt-6 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors ${
-                      isBusiness
-                        ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
-                        : 'border border-border bg-background text-foreground hover:border-brand hover:text-brand'
-                    }`}
-                  >
-                    <Sparkles className="size-3.5" aria-hidden="true" />
-                    {plan.id === 'free'
-                      ? primaryVendor
-                        ? 'Manage Free Storefront'
-                        : 'Start Free Listing'
-                      : primaryVendor
-                        ? 'Upgrade to Business Plan'
-                        : 'Launch with Business Plan'}
-                  </button>
+                  {isBusiness && !razorpayLive ? (
+                    <a
+                      href={waitlistHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d]"
+                    >
+                      <MessageCircle className="size-3.5" aria-hidden="true" />
+                      Join the Founding Vendor waitlist
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        if (primaryVendor && plan.id !== 'free') {
+                          onOpenDashboard();
+                        } else {
+                          onOpenListModal(plan.id);
+                        }
+                      }}
+                      className={`mt-6 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors ${
+                        isBusiness
+                          ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
+                          : 'border border-border bg-background text-foreground hover:border-brand hover:text-brand'
+                      }`}
+                    >
+                      <Sparkles className="size-3.5" aria-hidden="true" />
+                      {plan.id === 'free'
+                        ? primaryVendor
+                          ? 'Manage Free Storefront'
+                          : 'Start Free Listing'
+                        : primaryVendor
+                          ? 'Upgrade to Business Plan'
+                          : 'Launch with Business Plan'}
+                    </button>
+                  )}
                 </div>
               );
             })}

@@ -1049,6 +1049,10 @@ export interface SiteSettings {
   promoCtaLabel: string;
   snowfallEnabled: boolean;
   requireVendorApproval: boolean;
+  razorpayLive: boolean;
+  manualUpiId?: string;
+  manualUpiMerchantName?: string;
+  manualUpiQrUrl?: string;
   contactEmail?: string;
   contactPhone?: string;
   updatedBy?: string;
@@ -1067,9 +1071,30 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   promoCtaLabel: 'Explore Christmas Bakers',
   snowfallEnabled: true,
   requireVendorApproval: false,
+  razorpayLive: false,
+  manualUpiId: 'findmybites@upi',
+  manualUpiMerchantName: 'FindMyBites',
+  manualUpiQrUrl: '',
   contactEmail: 'hello@findmybites.com',
   contactPhone: '+91 90526 81374',
 };
+
+export const FOUNDING_WAITLIST_WHATSAPP_MESSAGE =
+  'Hi, I want the Founding Vendor plan (₹199/mo) on FindMyBites';
+
+export function getBusinessWhatsAppDigits(contactPhone?: string): string {
+  const raw = (contactPhone || DEFAULT_SITE_SETTINGS.contactPhone || '+91 90526 81374').replace(
+    /\D/g,
+    ''
+  );
+  if (raw.length === 10) return `91${raw}`;
+  return raw || '919052681374';
+}
+
+export function buildFoundingWaitlistWhatsAppUrl(contactPhone?: string): string {
+  const digits = getBusinessWhatsAppDigits(contactPhone);
+  return `https://wa.me/${digits}?text=${encodeURIComponent(FOUNDING_WAITLIST_WHATSAPP_MESSAGE)}`;
+}
 
 export interface StoreClaim {
   id: string; // 64-char SHA-256 hex digest of phone + passcode

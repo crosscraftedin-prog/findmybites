@@ -62,6 +62,7 @@ interface DirectOrderCheckoutModalProps {
   vendor: Vendor | null;
   items: DirectCheckoutItem[];
   currency: CurrencyCode;
+  razorpayLive?: boolean;
   defaultCustomerName?: string;
   defaultCustomerContact?: string;
   onClose: () => void;
@@ -167,6 +168,7 @@ export function DirectOrderCheckoutModal({
   vendor,
   items,
   currency,
+  razorpayLive = false,
   defaultCustomerName = '',
   defaultCustomerContact = '',
   onClose,
@@ -320,23 +322,28 @@ export function DirectOrderCheckoutModal({
       setDailyOrderCounts({});
     }
 
-    getStorefrontRazorpayEligibility(vendor.id)
-      .then((res) => {
-        if (!active) return;
-        if (res.razorpayAvailable && res.configured) {
-          setRazorpayAvailable(true);
-          setRazorpayMode(res.mode);
-          setPaymentChoice('razorpay');
-        }
-      })
-      .catch(() => {
-        // Keep existing direct UPI / COD options if check fails
-      });
+    if (razorpayLive) {
+      getStorefrontRazorpayEligibility(vendor.id)
+        .then((res) => {
+          if (!active) return;
+          if (res.razorpayAvailable && res.configured) {
+            setRazorpayAvailable(true);
+            setRazorpayMode(res.mode);
+            setPaymentChoice('razorpay');
+          }
+        })
+        .catch(() => {
+          // Keep existing direct UPI / COD options if check fails
+        });
+    } else {
+      setRazorpayAvailable(false);
+    }
     return () => {
       active = false;
     };
   }, [
     vendor,
+    razorpayLive,
     deliveryAllowed,
     minDateIso,
     hasUpi,

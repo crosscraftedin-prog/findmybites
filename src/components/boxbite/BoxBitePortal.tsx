@@ -43,6 +43,7 @@ interface BoxBitePortalProps {
   onChangeSelectedState?: (nextState: string) => void;
   cloudProducts?: CorporateBoxProduct[];
   cloudBuilderItems?: BoxBuilderItem[];
+  razorpayLive?: boolean;
   onBackToFindMyBites: () => void;
 }
 
@@ -69,6 +70,7 @@ export function BoxBitePortal({
   onChangeSelectedState,
   cloudProducts = [],
   cloudBuilderItems = [],
+  razorpayLive = false,
   onBackToFindMyBites,
 }: BoxBitePortalProps) {
   const { brandName, tagline, colors, contact, shipping, samplePriceNotice } =
@@ -1125,6 +1127,7 @@ export function BoxBitePortal({
         cartItems={cartItems}
         wishlistProducts={wishlistProducts}
         sampleOrders={sampleOrders}
+        razorpayLive={razorpayLive}
         onClose={() => setDrawerState((prev) => ({ ...prev, open: false }))}
         onUpdateQty={handleUpdateCartQty}
         onRemoveCartItem={handleRemoveCartItem}

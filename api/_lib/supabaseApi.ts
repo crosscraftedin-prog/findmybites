@@ -2869,11 +2869,12 @@ export function createSupabaseApiRouter(): MicroRouter {
       const { data: rows } = await supabase
         .from('site_settings')
         .select('*')
-        .in('id', ['global', 'contact_info']);
+        .in('id', ['global', 'contact_info', 'payment_controls']);
       const list = (rows || []) as Array<Record<string, unknown>>;
       const data = list.find((r) => r.id === 'global');
       const contactRow = list.find((r) => r.id === 'contact_info');
-      if (!data && !contactRow) return res.json({ settings: null });
+      const paymentRow = list.find((r) => r.id === 'payment_controls');
+      if (!data && !contactRow && !paymentRow) return res.json({ settings: null });
       res.json({
         settings: {
           requireVendorApproval: Boolean(data?.require_vendor_approval),
@@ -2884,6 +2885,18 @@ export function createSupabaseApiRouter(): MicroRouter {
           siteTitle: String(data?.site_title || ''),
           siteDescription: String(data?.site_description || ''),
           siteKeywords: String(data?.site_keywords || ''),
+          razorpayLive: Boolean(paymentRow?.promo_enabled),
+          ...(paymentRow && typeof paymentRow.site_title === 'string' && paymentRow.site_title.trim()
+            ? { manualUpiId: paymentRow.site_title.trim() }
+            : {}),
+          ...(paymentRow &&
+          typeof paymentRow.site_description === 'string' &&
+          paymentRow.site_description.trim()
+            ? { manualUpiMerchantName: paymentRow.site_description.trim() }
+            : {}),
+          ...(paymentRow && typeof paymentRow.promo_text === 'string' && paymentRow.promo_text.trim()
+            ? { manualUpiQrUrl: paymentRow.promo_text.trim() }
+            : { manualUpiQrUrl: '' }),
           ...(contactRow && typeof contactRow.site_title === 'string' && contactRow.site_title.trim()
             ? { contactEmail: contactRow.site_title.trim() }
             : {}),
@@ -2943,6 +2956,43 @@ export function createSupabaseApiRouter(): MicroRouter {
           { onConflict: 'id' }
         );
         if (contactErr) throw new Error(contactErr.message);
+      }
+
+      if (
+        typeof s.razorpayLive === 'boolean' ||
+        typeof s.manualUpiId === 'string' ||
+        typeof s.manualUpiMerchantName === 'string' ||
+        typeof s.manualUpiQrUrl === 'string'
+      ) {
+        let manualUpiQrUrl = '';
+        if (typeof s.manualUpiQrUrl === 'string' && s.manualUpiQrUrl.trim()) {
+          const rawQr = s.manualUpiQrUrl.trim();
+          if (rawQr.startsWith('data:image/')) {
+            const uploaded = await uploadDataUrlIfNeeded(supabase, rawQr, 'site-settings/upi-qr');
+            manualUpiQrUrl = uploaded || '';
+          } else if (/^https?:\/\//i.test(rawQr)) {
+            manualUpiQrUrl = rawQr.slice(0, 500);
+          }
+        }
+        const manualUpiId = clampStr(s.manualUpiId, 0, 120, 'findmybites@upi');
+        const manualUpiMerchantName = clampStr(s.manualUpiMerchantName, 0, 80, 'FindMyBites');
+        const { error: paymentErr } = await supabase.from('site_settings').upsert(
+          {
+            id: 'payment_controls',
+            require_vendor_approval: false,
+            snowfall_enabled: false,
+            promo_enabled: Boolean(s.razorpayLive),
+            promo_text: manualUpiQrUrl,
+            promo_cta_label: '',
+            site_title: manualUpiId,
+            site_description: manualUpiMerchantName,
+            site_keywords: '',
+            updated_by: req.user!.uid,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+        if (paymentErr) throw new Error(paymentErr.message);
       }
 
       res.json({ ok: true });

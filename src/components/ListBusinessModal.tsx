@@ -59,6 +59,7 @@ import {
   STATES_BY_COUNTRY,
   Vendor,
   VendorProduct,
+  buildFoundingWaitlistWhatsAppUrl,
   formatPlanPrice,
   formatProductServesLabel,
   getBalloonColorSwatchHex,
@@ -84,6 +85,8 @@ interface ListBusinessModalProps {
   existingSlugs?: string[];
   currency: CurrencyCode;
   user: User | null;
+  razorpayLive?: boolean;
+  businessPhone?: string;
   onSignIn: () => Promise<void>;
   onClose: () => void;
   onAddVendor: (
@@ -158,10 +161,15 @@ export function ListBusinessModal({
   existingSlugs = [],
   currency,
   user,
+  razorpayLive = false,
+  businessPhone,
   onSignIn,
   onClose,
   onAddVendor,
 }: ListBusinessModalProps) {
+  const isAdminCreator = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
+  const allowPaidSelection = razorpayLive || isAdminCreator;
+  const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
   const [submitting, setSubmitting] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -235,9 +243,10 @@ export function ListBusinessModal({
   ]);
 
   useEffect(() => {
-    setPlanTier(initialPlanTier === 'pro' ? 'business' : initialPlanTier);
+    const requested = initialPlanTier === 'pro' ? 'business' : initialPlanTier;
+    setPlanTier(allowPaidSelection ? requested : 'free');
     setBillingCycle(initialBillingCycle);
-  }, [initialPlanTier, initialBillingCycle, isOpen]);
+  }, [initialPlanTier, initialBillingCycle, isOpen, allowPaidSelection]);
 
   useEffect(() => {
     if (isOpen) {
@@ -697,8 +706,8 @@ export function ListBusinessModal({
       lat,
       lng,
       whatsappNumber: digits,
-      planTier: isPaidPlan ? 'business' : 'free',
-      monthlyAutoPay: isPaidPlan && billingCycle === 'monthly' && autoPayAccepted,
+      planTier: allowPaidSelection && isPaidPlan ? 'business' : 'free',
+      monthlyAutoPay: razorpayLive && isPaidPlan && billingCycle === 'monthly' && autoPayAccepted,
       orderingConfig: {
         enabled: true,
         acceptingOrders: true,
@@ -775,7 +784,7 @@ export function ListBusinessModal({
 
     try {
       await onAddVendor(newVendor, {
-        wantsBusinessCheckout: isPaidPlan,
+        wantsBusinessCheckout: razorpayLive && isPaidPlan,
         billingCycle,
       });
       setName('');
@@ -880,6 +889,12 @@ export function ListBusinessModal({
               </div>
             </div>
 
+            {!razorpayLive && (
+              <p className="mt-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                Online plan payments open soon. Free plan available now.
+              </p>
+            )}
+
             <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               {SAAS_PLANS.map((p) => {
                 const active = (planTier === 'pro' ? 'business' : planTier) === p.id;
@@ -890,30 +905,21 @@ export function ListBusinessModal({
                   billingCycle === 'monthly' &&
                   typeof p.foundingMonthlyInr === 'number';
                 const regularPrice = formatPlanPrice(p, formCurrency, isBiz ? billingCycle : 'monthly');
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setPlanTier(p.id);
-                      if (p.id === 'free') setCustomBuilderEnabled(false);
-                    }}
-                    className={`cursor-pointer rounded-xl border p-4 text-left transition-all ${
-                      active
-                        ? 'border-brand bg-brand-soft/60 ring-2 ring-brand/20'
-                        : 'border-border bg-background hover:border-brand/50'
-                    }`}
-                  >
+                const isWaitlistCard = isBiz && !allowPaidSelection;
+                const cardInner = (
+                  <>
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-sm font-extrabold text-foreground">{p.name}</span>
                       {isBiz ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-brand-foreground">
                           <Crown className="size-3" aria-hidden="true" />
-                          {billingCycle === 'annual'
-                            ? '2 Months Free'
-                            : showFounding
-                              ? `Founding · First ${p.foundingVendorLimit ?? 50}`
-                              : '30-Day Free Trial'}
+                          {!razorpayLive
+                            ? 'Founding · First 50'
+                            : billingCycle === 'annual'
+                              ? '2 Months Free'
+                              : showFounding
+                                ? `Founding · First ${p.foundingVendorLimit ?? 50}`
+                                : '30-Day Free Trial'}
                         </span>
                       ) : (
                         <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
@@ -931,16 +937,18 @@ export function ListBusinessModal({
                       <span className="text-xs font-normal text-muted-foreground">
                         {p.id === 'free'
                           ? ' / forever'
-                          : billingCycle === 'annual'
+                          : billingCycle === 'annual' && razorpayLive
                             ? ' / year (2 mo free)'
                             : ' / month'}
                       </span>
                     </p>
                     {isBiz && (
                       <p className="mt-1 text-[11px] font-semibold text-brand">
-                        {showFounding
-                          ? `Founding Vendor ₹${p.foundingMonthlyInr}/mo (first ${p.foundingVendorLimit ?? 50}) · Regular ${regularPrice}/mo · 30-day free trial`
-                          : 'Includes 30-day free trial · Cancel anytime'}
+                        {!razorpayLive
+                          ? 'Founding Vendor ₹199/mo for the first 50 vendors. Payments opening soon.'
+                          : showFounding
+                            ? `Founding Vendor ₹${p.foundingMonthlyInr}/mo (first ${p.foundingVendorLimit ?? 50}) · Regular ${regularPrice}/mo · 30-day free trial`
+                            : 'Includes 30-day free trial · Cancel anytime'}
                       </p>
                     )}
                     <p className="mt-1 text-[11px] text-muted-foreground">
@@ -956,6 +964,44 @@ export function ListBusinessModal({
                         </li>
                       ))}
                     </ul>
+                    {isWaitlistCard && (
+                      <a
+                        href={foundingWaitlistHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d]"
+                      >
+                        <MessageCircle className="size-3.5" aria-hidden="true" />
+                        Join the Founding Vendor waitlist
+                      </a>
+                    )}
+                  </>
+                );
+                if (isWaitlistCard) {
+                  return (
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-brand/40 bg-brand-soft/20 p-4 text-left"
+                    >
+                      {cardInner}
+                    </div>
+                  );
+                }
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setPlanTier(p.id);
+                      if (p.id === 'free') setCustomBuilderEnabled(false);
+                    }}
+                    className={`cursor-pointer rounded-xl border p-4 text-left transition-all ${
+                      active
+                        ? 'border-brand bg-brand-soft/60 ring-2 ring-brand/20'
+                        : 'border-border bg-background hover:border-brand/50'
+                    }`}
+                  >
+                    {cardInner}
                   </button>
                 );
               })}
@@ -1624,17 +1670,29 @@ export function ListBusinessModal({
                         On the <strong>Free Plan</strong>, simply add your per-plate catering packages &amp; list what you offer below (e.g. Veg Wedding Plate · ₹450/plate). Upgrade to the <strong>Business Plan</strong> to unlock the interactive Build Your Own Plate / Box Menu Builder.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPlanTier('business');
-                        setCustomBuilderEnabled(true);
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
-                    >
-                      <Crown className="size-3.5" aria-hidden="true" />
-                      Switch to Business
-                    </button>
+                    {allowPaidSelection ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlanTier('business');
+                          setCustomBuilderEnabled(true);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+                      >
+                        <Crown className="size-3.5" aria-hidden="true" />
+                        Switch to Business
+                      </button>
+                    ) : (
+                      <a
+                        href={foundingWaitlistHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1ebe5d]"
+                      >
+                        <MessageCircle className="size-3.5" aria-hidden="true" />
+                        Join the Founding Vendor waitlist
+                      </a>
+                    )}
                   </div>
                 ) : (
                   <label className="flex cursor-pointer items-start gap-2.5 text-xs">

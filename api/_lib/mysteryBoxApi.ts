@@ -745,15 +745,53 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
     });
   }
 
+  async function loadPaymentControls(supabase: SupabaseClient): Promise<{
+    razorpayLive: boolean;
+    manualUpiId: string;
+    manualUpiMerchantName: string;
+    manualUpiQrUrl: string;
+  }> {
+    try {
+      const { data } = await supabase
+        .from('site_settings')
+        .select('promo_enabled, site_title, site_description, promo_text')
+        .eq('id', 'payment_controls')
+        .maybeSingle();
+      return {
+        razorpayLive: Boolean(data?.promo_enabled),
+        manualUpiId:
+          typeof data?.site_title === 'string' && data.site_title.trim()
+            ? data.site_title.trim()
+            : '',
+        manualUpiMerchantName:
+          typeof data?.site_description === 'string' && data.site_description.trim()
+            ? data.site_description.trim()
+            : '',
+        manualUpiQrUrl:
+          typeof data?.promo_text === 'string' && data.promo_text.trim()
+            ? data.promo_text.trim()
+            : '',
+      };
+    } catch {
+      return {
+        razorpayLive: false,
+        manualUpiId: '',
+        manualUpiMerchantName: '',
+        manualUpiQrUrl: '',
+      };
+    }
+  }
+
   // =========================================================================
   // PUBLIC CATALOG (Secrets stripped — customers never see exact surprise items)
   // =========================================================================
   router.get('/catalog', async (_req, res) => {
     try {
       const supabase = deps.getSupabase();
-      const [packages, marketing] = await Promise.all([
+      const [packages, marketing, paymentControls] = await Promise.all([
         loadPackages(supabase),
         loadMarketing(supabase),
+        loadPaymentControls(supabase),
       ]);
       const publicPackages = packages
         .filter((p) => p.active !== false)
@@ -762,7 +800,8 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
       res.json({
         packages: publicPackages,
         marketing: sanitizePublicMarketing(marketing),
-        razorpayKeyId: process.env.RAZORPAY_KEY_ID || null,
+        razorpayLive: paymentControls.razorpayLive,
+        razorpayKeyId: paymentControls.razorpayLive ? process.env.RAZORPAY_KEY_ID || null : null,
       });
     } catch (err) {
       deps.handleApiError(res, err, 'Failed to load Mystery Boxes catalog.');
@@ -865,6 +904,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
       }
 
       const supabase = deps.getSupabase();
+      const paymentControls = await loadPaymentControls(supabase);
 
       const result = await withMysteryBoxLock(async () => {
         const [packages, orders, marketing] = await Promise.all([
@@ -946,9 +986,11 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           totalPaidInr,
           paymentStatus: 'pending',
           paymentMethod:
-            process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
+            paymentControls.razorpayLive &&
+            process.env.RAZORPAY_KEY_ID &&
+            process.env.RAZORPAY_KEY_SECRET
               ? 'razorpay'
-              : paymentMethod,
+              : 'upi',
           isGift,
           recipientName,
           recipientPhone,
@@ -985,11 +1027,11 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         return { order: newOrder, paymentSessionToken, marketing };
       });
 
-      // Razorpay Payment Gateway one-time order creation (GPay / PhonePe / UPI QR / Cards / NetBanking)
+      // Only call Razorpay when "Razorpay live" switch is ON
       let razorpayOrder: { id: string; amount: number; currency: string } | null = null;
       const rzpKey = (process.env.RAZORPAY_KEY_ID || '').trim();
       const rzpSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-      if (rzpKey && rzpSecret) {
+      if (paymentControls.razorpayLive && rzpKey && rzpSecret) {
         try {
           const authHeader = Buffer.from(`${rzpKey}:${rzpSecret}`).toString('base64');
           const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
@@ -1017,17 +1059,22 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         }
       }
 
-      const upiUri = `upi://pay?pa=${encodeURIComponent(result.marketing.upiHandle)}&pn=${encodeURIComponent(result.marketing.upiMerchantName)}&am=${result.order.totalPaidInr}&cu=INR&tn=${encodeURIComponent(`Mystery Box ${result.order.orderRef}`)}`;
+      const activeUpiHandle = paymentControls.manualUpiId || result.marketing.upiHandle;
+      const activeUpiMerchantName =
+        paymentControls.manualUpiMerchantName || result.marketing.upiMerchantName;
+      const upiUri = `upi://pay?pa=${encodeURIComponent(activeUpiHandle)}&pn=${encodeURIComponent(activeUpiMerchantName)}&am=${result.order.totalPaidInr}&cu=INR&tn=${encodeURIComponent(`Mystery Box ${result.order.orderRef}`)}`;
 
       res.status(201).json({
         order: stripOrderForCustomer(result.order),
         paymentSessionToken: result.paymentSessionToken,
         upiUri,
-        upiHandle: result.marketing.upiHandle,
-        upiMerchantName: result.marketing.upiMerchantName,
-        razorpayKeyId: razorpayOrder ? rzpKey : null,
+        upiHandle: activeUpiHandle,
+        upiMerchantName: activeUpiMerchantName,
+        manualUpiQrUrl: paymentControls.manualUpiQrUrl || '',
+        razorpayLive: paymentControls.razorpayLive,
+        razorpayKeyId: paymentControls.razorpayLive && razorpayOrder ? rzpKey : null,
         razorpayMode: rzpKey.startsWith('rzp_live_') ? 'live' : 'test',
-        razorpayOrder,
+        razorpayOrder: paymentControls.razorpayLive ? razorpayOrder : null,
       });
     } catch (err) {
       deps.handleApiError(res, err, 'Unable to initiate Mystery Box order.');
@@ -1057,6 +1104,13 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         const razorpaySignature = clampStr(body.razorpay_signature, 0, 200);
 
         const supabase = deps.getSupabase();
+        const paymentControls = await loadPaymentControls(supabase);
+        if (!paymentControls.razorpayLive && !deps.isRootAdmin(user)) {
+          return res.status(403).json({
+            error:
+              "We'll confirm your manual UPI payment on WhatsApp within a few hours and unlock your digital unboxing once verified.",
+          });
+        }
 
         const verifiedOrder = await withMysteryBoxLock(async () => {
           const [orders, packages] = await Promise.all([
@@ -1738,7 +1792,10 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
       const body = (req.body || {}) as Record<string, unknown>;
 
       const updatedOrder = await withMysteryBoxLock(async () => {
-        const orders = await loadOrders(supabase);
+        const [orders, packages] = await Promise.all([
+          loadOrders(supabase),
+          loadPackages(supabase),
+        ]);
         const idx = orders.findIndex((o) => o.id === orderId);
         if (idx === -1) throw new Error('Order not found.');
         const current = orders[idx];
@@ -1748,6 +1805,32 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           ...current,
           updatedAt: nowIso,
         };
+
+        // Admin manual UPI confirmation: marks order Paid and releases digital unboxing
+        if (body.markPaid === true && current.paymentStatus !== 'verified') {
+          if (current.paymentStatus === 'refunded' || current.deliveryStatus === 'cancelled') {
+            throw new Error('Cannot mark a cancelled or refunded order as paid.');
+          }
+          const pkgIdx = packages.findIndex((p) => p.id === current.packageId);
+          if (pkgIdx !== -1 && packages[pkgIdx].stockCount > 0) {
+            packages[pkgIdx] = {
+              ...packages[pkgIdx],
+              stockCount: Math.max(0, packages[pkgIdx].stockCount - 1),
+              updatedAt: nowIso,
+            };
+            await savePackages(supabase, packages);
+          }
+          next.paymentStatus = 'verified';
+          next.paymentMethod = current.paymentMethod || 'upi';
+          next.paymentProviderRef =
+            clampStr(body.paymentProviderRef, 0, 120, '') ||
+            current.paymentProviderRef ||
+            'Confirmed manually by Admin (UPI)';
+          next.verifiedAt = nowIso;
+          if (next.deliveryStatus === 'payment_pending') {
+            next.deliveryStatus = 'confirmed';
+          }
+        }
 
         if (
           typeof body.deliveryStatus === 'string' &&

@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
   Download,
   Edit3,
   ExternalLink,
@@ -21,6 +22,7 @@ import {
   Megaphone,
   MessageCircle,
   Package,
+  QrCode,
   RefreshCw,
   Save,
   Search,
@@ -33,8 +35,10 @@ import {
   Store,
   Trash2,
   TrendingUp,
+  Upload,
   X,
 } from 'lucide-react';
+import { compressImageFile } from '../utils/imageUpload';
 import {
   AdminTransferRecord,
   BookingEnquiry,
@@ -1703,6 +1707,15 @@ export function AdminCampaignsTab({
   siteSettings,
   onToast,
 }: AdminCampaignsTabProps) {
+  const [razorpayLive, setRazorpayLive] = useState(Boolean(siteSettings.razorpayLive));
+  const [manualUpiId, setManualUpiId] = useState(
+    siteSettings.manualUpiId || 'findmybites@upi'
+  );
+  const [manualUpiMerchantName, setManualUpiMerchantName] = useState(
+    siteSettings.manualUpiMerchantName || 'FindMyBites'
+  );
+  const [manualUpiQrUrl, setManualUpiQrUrl] = useState(siteSettings.manualUpiQrUrl || '');
+  const [uploadingQr, setUploadingQr] = useState(false);
   const [requireApproval, setRequireApproval] = useState(siteSettings.requireVendorApproval);
   const [snowfall, setSnowfall] = useState(siteSettings.snowfallEnabled);
   const [promoEnabled, setPromoEnabled] = useState(siteSettings.promoEnabled);
@@ -1717,6 +1730,10 @@ export function AdminCampaignsTab({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    setRazorpayLive(Boolean(siteSettings.razorpayLive));
+    setManualUpiId(siteSettings.manualUpiId || 'findmybites@upi');
+    setManualUpiMerchantName(siteSettings.manualUpiMerchantName || 'FindMyBites');
+    setManualUpiQrUrl(siteSettings.manualUpiQrUrl || '');
     setRequireApproval(siteSettings.requireVendorApproval);
     setSnowfall(siteSettings.snowfallEnabled);
     setPromoEnabled(siteSettings.promoEnabled);
@@ -1726,6 +1743,26 @@ export function AdminCampaignsTab({
     setContactPhone(siteSettings.contactPhone || '+91 90526 81374');
   }, [siteSettings]);
 
+  const handleQrUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingQr(true);
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 640,
+        maxHeight: 640,
+        quality: 0.85,
+        maxChars: 240000,
+      });
+      setManualUpiQrUrl(compressed);
+      onToast('UPI QR image ready — click Save Site Controls to publish.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not process UPI QR image.');
+    } finally {
+      setUploadingQr(false);
+    }
+  };
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -1733,6 +1770,10 @@ export function AdminCampaignsTab({
       await saveSiteSettingsInCloud(
         {
           ...siteSettings,
+          razorpayLive,
+          manualUpiId: manualUpiId.trim() || 'findmybites@upi',
+          manualUpiMerchantName: manualUpiMerchantName.trim() || 'FindMyBites',
+          manualUpiQrUrl: manualUpiQrUrl.trim(),
           requireVendorApproval: requireApproval,
           snowfallEnabled: snowfall,
           promoEnabled,
@@ -1743,7 +1784,11 @@ export function AdminCampaignsTab({
         },
         adminUser.uid
       );
-      onToast('Site & Campaign controls saved live for all visitors!');
+      onToast(
+        razorpayLive
+          ? 'Saved! Razorpay payments are now LIVE across the site.'
+          : 'Saved! Pre-activation mode active (Founding Vendor waitlist + manual UPI for Mystery Boxes).'
+      );
     } catch {
       onToast('Could not save site controls.');
     } finally {
@@ -1753,6 +1798,123 @@ export function AdminCampaignsTab({
 
   return (
     <form onSubmit={(e) => void handleSave(e)} className="mx-auto max-w-3xl space-y-5">
+      {/* Razorpay Live Master Switch & Manual UPI Fallback */}
+      <div className="rounded-2xl border-2 border-brand/35 bg-card p-5 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <span
+              className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${
+                razorpayLive
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              <CreditCard className="size-5" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-extrabold text-foreground">Razorpay live</h3>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                    razorpayLive
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  {razorpayLive ? 'ON · Online Payments Live' : 'OFF · Pre-Activation Mode'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Keep <strong>OFF</strong> until Razorpay KYC &amp; activation are complete. While
+                OFF, Business Plan buttons open your Founding Vendor WhatsApp waitlist, no Razorpay
+                endpoints are called, and Mystery Boxes use your manual UPI QR &amp; UPI ID below.
+                Flip <strong>ON</strong> anytime to switch straight back to Razorpay without editing
+                code.
+              </p>
+            </div>
+          </div>
+          <label className="relative inline-flex shrink-0 cursor-pointer items-center">
+            <input
+              type="checkbox"
+              checked={razorpayLive}
+              onChange={(e) => setRazorpayLive(e.target.checked)}
+              className="peer sr-only"
+            />
+            <div className="h-6 w-11 rounded-full bg-muted transition-colors peer-checked:bg-emerald-600 after:absolute after:left-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5" />
+          </label>
+        </div>
+
+        {/* Manual UPI QR & UPI ID for Mystery Box Pre-Activation Checkout */}
+        <div className="rounded-xl border border-border bg-background/70 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <QrCode className="size-4 text-brand" aria-hidden="true" />
+            <h4 className="text-xs font-extrabold text-foreground">
+              Manual UPI Checkout Details (Mystery Boxes while Razorpay is OFF)
+            </h4>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-bold">Your UPI ID</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={manualUpiId}
+                onChange={(e) => setManualUpiId(e.target.value)}
+                placeholder="yourname@okaxis"
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">Payee / Business Name</label>
+              <input
+                type="text"
+                maxLength={80}
+                value={manualUpiMerchantName}
+                onChange={(e) => setManualUpiMerchantName(e.target.value)}
+                placeholder="FindMyBites"
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {manualUpiQrUrl && (
+              <img
+                src={manualUpiQrUrl}
+                alt="Manual UPI QR preview"
+                className="size-20 shrink-0 rounded-xl border border-border bg-white object-contain p-1"
+              />
+            )}
+            <div className="flex-1 space-y-2">
+              <label className="block text-xs font-bold">
+                Custom UPI QR Image (Optional — if left blank, a scannable QR is auto-generated from
+                your UPI ID)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand hover:text-brand">
+                  <Upload className="size-3.5" aria-hidden="true" />
+                  {uploadingQr ? 'Processing...' : manualUpiQrUrl ? 'Replace QR Image' : 'Upload UPI QR'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => void handleQrUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+                {manualUpiQrUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setManualUpiQrUrl('')}
+                    className="cursor-pointer rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-muted-foreground hover:text-rose-600"
+                  >
+                    Use Auto-Generated QR
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Approval Gate */}
       <div className="rounded-2xl border border-border bg-card p-5">
         <div className="flex items-start justify-between gap-4">

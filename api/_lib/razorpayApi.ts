@@ -1098,23 +1098,44 @@ async function computeBoxAndBiteOrderAmountInr(
 export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: RazorpayDeps): void {
   const { getSupabase, requireAuth, isRootAdmin, mediaBucket, adminEmail, handleApiError } = deps;
 
+  async function isRazorpayLiveSettingEnabled(supabase: SupabaseClient): Promise<boolean> {
+    try {
+      const { data } = await supabase
+        .from('site_settings')
+        .select('promo_enabled')
+        .eq('id', 'payment_controls')
+        .maybeSingle();
+      return Boolean(data?.promo_enabled);
+    } catch {
+      return false;
+    }
+  }
+
   // =========================================================================
   // 1. PUBLIC CAPABILITY & PRICING CONFIG (never returns keySecret)
   // =========================================================================
   router.get('/subscriptions/razorpay/config', async (_req, res) => {
     const creds = getRazorpayCredentials();
     let foundingSpotsRemaining = FOUNDING_VENDOR_LIMIT;
+    let razorpayLive = false;
     try {
       const supabase = getSupabase();
-      const usedFounding = await countUsedFoundingVendorSpotsDb(supabase);
+      const [usedFounding, liveFlag] = await Promise.all([
+        countUsedFoundingVendorSpotsDb(supabase),
+        isRazorpayLiveSettingEnabled(supabase),
+      ]);
       foundingSpotsRemaining = Math.max(0, FOUNDING_VENDOR_LIMIT - usedFounding);
+      razorpayLive = liveFlag;
     } catch {
       foundingSpotsRemaining = FOUNDING_VENDOR_LIMIT;
+      razorpayLive = false;
     }
+    const activeConfigured = razorpayLive && creds.configured;
     res.json({
-      configured: creds.configured,
+      configured: activeConfigured,
+      razorpayLive,
       mode: creds.mode,
-      keyId: creds.configured ? creds.keyId : null,
+      keyId: activeConfigured ? creds.keyId : null,
       currency: 'INR',
       plans: {
         monthlyInr: BUSINESS_PLAN_PRICING_INR.monthly,
@@ -1195,6 +1216,14 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       const user = req.user!;
       const admin = isRootAdmin(user);
       const creds = getRazorpayCredentials();
+      const razorpayLive = await isRazorpayLiveSettingEnabled(supabase);
+      if (!razorpayLive) {
+        return res.status(503).json({
+          error:
+            'Online plan payments open soon. Join the Founding Vendor waitlist on WhatsApp!',
+          razorpayLive: false,
+        });
+      }
 
       if (!creds.configured) {
         return res.status(503).json({
@@ -1575,10 +1604,21 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         });
       }
       const supabase = getSupabase();
+      const razorpayLive = await isRazorpayLiveSettingEnabled(supabase);
+      if (!razorpayLive) {
+        return res.json({
+          razorpayAvailable: false,
+          configured: false,
+          razorpayLive: false,
+          mode: creds.mode,
+          keyId: null,
+        });
+      }
       const { eligible } = await checkVendorRazorpayEligibility(supabase, vendorId, adminEmail);
       res.json({
         razorpayAvailable: eligible,
         configured: creds.configured,
+        razorpayLive: true,
         mode: creds.mode,
         keyId: eligible ? creds.keyId : null,
       });
@@ -1593,6 +1633,14 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   router.post('/payments/razorpay/create-order', async (req, res) => {
     try {
       const creds = getRazorpayCredentials();
+      const supabase = getSupabase();
+      const razorpayLive = await isRazorpayLiveSettingEnabled(supabase);
+      if (!razorpayLive) {
+        return res.status(503).json({
+          error: 'Online Razorpay payments are not activated yet.',
+          razorpayLive: false,
+        });
+      }
       if (!creds.configured) {
         return res.status(503).json({
           error:
@@ -1604,8 +1652,6 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       const body = (req.body || {}) as Record<string, unknown>;
       const source: RazorpayOrderSource =
         body.source === 'box_and_bite' ? 'box_and_bite' : 'storefront';
-
-      const supabase = getSupabase();
       let vendorId = '';
       let vendorName = source === 'box_and_bite' ? 'BOX & BITE by FindMyBites' : '';
       let amountInr = 0;

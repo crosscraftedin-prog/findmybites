@@ -81,6 +81,7 @@ import {
   VendorProduct,
   VendorProductVariant,
   VendorPromoCode,
+  buildFoundingWaitlistWhatsAppUrl,
   formatMoney,
   formatPlanPrice,
   formatProductServesLabel,
@@ -123,6 +124,8 @@ interface VendorDashboardModalProps {
   vendorLeads: BookingEnquiry[];
   openEventRequests: EventRequest[];
   currency: CurrencyCode;
+  razorpayLive?: boolean;
+  businessPhone?: string;
   initialEditVendorId?: string | null;
   onClearInitialEdit?: () => void;
   onClose: () => void;
@@ -140,10 +143,14 @@ interface VendorDashboardModalProps {
 function StorefrontAnalyticsStrip({
   vendor,
   currency,
+  razorpayLive = false,
+  businessPhone,
   onUpgradePlan,
 }: {
   vendor: Vendor;
   currency: CurrencyCode;
+  razorpayLive?: boolean;
+  businessPhone?: string;
   onUpgradePlan: (vendor: Vendor, plan: PlanTier) => void;
 }) {
   const [metric, setMetric] = useState<CloudVendorMetric>({
@@ -202,17 +209,38 @@ function StorefrontAnalyticsStrip({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-foreground">
               <Crown className="mr-1 inline size-3.5 text-brand" aria-hidden="true" />
-              Upgrade to <strong>Business Plan</strong> (0% commission from us) —{' '}
-              <strong>{formatPlanPrice(businessPlan, currency, 'monthly')}/mo</strong> or{' '}
-              <strong>{formatPlanPrice(businessPlan, currency, 'annual')}/yr</strong> (2 mo free).
+              {razorpayLive ? (
+                <>
+                  Upgrade to <strong>Business Plan</strong> (0% commission from us) —{' '}
+                  <strong>{formatPlanPrice(businessPlan, currency, 'monthly')}/mo</strong> or{' '}
+                  <strong>{formatPlanPrice(businessPlan, currency, 'annual')}/yr</strong> (2 mo free).
+                </>
+              ) : (
+                <>
+                  <strong>Business Plan</strong> — Founding Vendor ₹199/mo for the first 50 vendors.
+                  Payments opening soon.
+                </>
+              )}
             </span>
-            <button
-              type="button"
-              onClick={() => onUpgradePlan(vendor, 'business')}
-              className="cursor-pointer rounded-lg bg-brand px-3 py-1 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
-            >
-              Upgrade to Business
-            </button>
+            {razorpayLive ? (
+              <button
+                type="button"
+                onClick={() => onUpgradePlan(vendor, 'business')}
+                className="cursor-pointer rounded-lg bg-brand px-3 py-1 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
+              >
+                Upgrade to Business
+              </button>
+            ) : (
+              <a
+                href={buildFoundingWaitlistWhatsAppUrl(businessPhone)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#1ebe5d]"
+              >
+                <MessageCircle className="size-3" aria-hidden="true" />
+                Join the Founding Vendor waitlist
+              </a>
+            )}
           </div>
           <ul className="grid grid-cols-1 gap-1 border-t border-brand-border/50 pt-2 text-[11px] text-foreground/90 sm:grid-cols-2">
             {businessPlan.features.map((feat) => (
@@ -235,6 +263,8 @@ export function VendorDashboardModal({
   vendorLeads,
   openEventRequests,
   currency,
+  razorpayLive = false,
+  businessPhone,
   initialEditVendorId,
   onClearInitialEdit,
   onClose,
@@ -248,6 +278,8 @@ export function VendorDashboardModal({
   onTrackShare,
   onNotify,
 }: VendorDashboardModalProps) {
+  const isRootAdminUser = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
+  const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
   const [tab, setTab] = useState<'storefronts' | 'growth' | 'board' | 'leads' | 'mystery-boxes'>(
     'storefronts'
   );
@@ -820,7 +852,7 @@ export function VendorDashboardModal({
       });
       const isRootAdmin = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
       const needsRazorpayUpgrade =
-        !isRootAdmin && !isPaidPlanTier(vendor.planTier) && isPaidPlanTier(editPlanTier);
+        razorpayLive && !isRootAdmin && !isPaidPlanTier(vendor.planTier) && isPaidPlanTier(editPlanTier);
       setEditingVendorId(null);
       if (needsRazorpayUpgrade) {
         setRazorpayBillingCycle(editBillingCycle);
@@ -925,6 +957,10 @@ export function VendorDashboardModal({
   const handleUpgradePlan = async (vendor: Vendor, nextPlan: PlanTier) => {
     const isRootAdmin = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
     if (nextPlan !== 'free' && !isRootAdmin) {
+      if (!razorpayLive) {
+        onNotify('Online plan payments open soon. Join the Founding Vendor waitlist on WhatsApp.');
+        return;
+      }
       setRazorpayBillingCycle('monthly');
       setRazorpayBillingVendor(vendor);
       return;
@@ -1871,24 +1907,36 @@ export function VendorDashboardModal({
                                     ? 'Builder ON'
                                     : 'Custom Builder'}
                               </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => {
-                                  setRazorpayBillingCycle('monthly');
-                                  setRazorpayBillingVendor(v);
-                                }}
-                                className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
-                                  isPaidPlanTier(v.planTier)
-                                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
-                                    : 'border-brand bg-brand text-brand-foreground hover:bg-brand-hover'
-                                }`}
-                              >
-                                <CreditCard className="size-3.5" aria-hidden="true" />
-                                {isPaidPlanTier(v.planTier)
-                                  ? 'Razorpay Billing'
-                                  : 'Subscribe · Razorpay'}
-                              </button>
+                              {razorpayLive ? (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setRazorpayBillingCycle('monthly');
+                                    setRazorpayBillingVendor(v);
+                                  }}
+                                  className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
+                                    isPaidPlanTier(v.planTier)
+                                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
+                                      : 'border-brand bg-brand text-brand-foreground hover:bg-brand-hover'
+                                  }`}
+                                >
+                                  <CreditCard className="size-3.5" aria-hidden="true" />
+                                  {isPaidPlanTier(v.planTier)
+                                    ? 'Razorpay Billing'
+                                    : 'Subscribe · Razorpay'}
+                                </button>
+                              ) : !isPaidPlanTier(v.planTier) ? (
+                                <a
+                                  href={foundingWaitlistHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-2.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d]"
+                                >
+                                  <MessageCircle className="size-3.5" aria-hidden="true" />
+                                  Join the Founding Vendor waitlist
+                                </a>
+                              ) : null}
                               <button
                                 type="button"
                                 disabled={isBusy}
@@ -1957,6 +2005,8 @@ export function VendorDashboardModal({
                           <StorefrontAnalyticsStrip
                             vendor={v}
                             currency={currency}
+                            razorpayLive={razorpayLive}
+                            businessPhone={businessPhone}
                             onUpgradePlan={(target, plan) => void handleUpgradePlan(target, plan)}
                           />
 
@@ -2433,14 +2483,26 @@ export function VendorDashboardModal({
                                         Free stores can add per-plate packages &amp; list what you offer in catering under <strong>Products &amp; Packages</strong> below. Upgrade to the Business Plan above to unlock the interactive Build Your Own Plate / Box Menu Builder.
                                       </p>
                                     </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditPlanTier('business')}
-                                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
-                                    >
-                                      <Crown className="size-3" aria-hidden="true" />
-                                      Switch to Business
-                                    </button>
+                                    {razorpayLive || isRootAdminUser ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditPlanTier('business')}
+                                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
+                                      >
+                                        <Crown className="size-3" aria-hidden="true" />
+                                        Switch to Business
+                                      </button>
+                                    ) : (
+                                      <a
+                                        href={foundingWaitlistHref}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#1ebe5d]"
+                                      >
+                                        <MessageCircle className="size-3" aria-hidden="true" />
+                                        Join the Founding Vendor waitlist
+                                      </a>
+                                    )}
                                   </div>
                                 ) : (
                                   <>
@@ -2715,13 +2777,25 @@ export function VendorDashboardModal({
                                           and FSSAI Verified badge.
                                         </p>
                                       </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => setEditPlanTier('business')}
-                                        className="cursor-pointer rounded-lg bg-brand px-3 py-1.5 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
-                                      >
-                                        Select Business Plan
-                                      </button>
+                                      {razorpayLive || isRootAdminUser ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditPlanTier('business')}
+                                          className="cursor-pointer rounded-lg bg-brand px-3 py-1.5 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
+                                        >
+                                          Select Business Plan
+                                        </button>
+                                      ) : (
+                                        <a
+                                          href={foundingWaitlistHref}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1ebe5d]"
+                                        >
+                                          <MessageCircle className="size-3" aria-hidden="true" />
+                                          Join the Founding Vendor waitlist
+                                        </a>
+                                      )}
                                     </div>
                                   </div>
                                 ) : (
@@ -3070,17 +3144,30 @@ export function VendorDashboardModal({
                                   onChange={(e) => setEditPlanTier(e.target.value as PlanTier)}
                                   className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground"
                                 >
-                                  {SAAS_PLANS.map((plan) => (
-                                    <option key={plan.id} value={plan.id}>
-                                      {plan.name} (
-                                      {plan.id === 'free'
-                                        ? `${formatPlanPrice(plan, currency)} forever`
-                                        : editBillingCycle === 'annual'
-                                          ? `${formatPlanPrice(plan, currency, 'annual')}/yr · 2 mo free`
-                                          : `${formatPlanPrice(plan, currency, 'monthly')}/mo Auto-Pay`}
-                                      )
-                                    </option>
-                                  ))}
+                                  {SAAS_PLANS.map((plan) => {
+                                    const lockedWhilePreActivation =
+                                      plan.id !== 'free' &&
+                                      !razorpayLive &&
+                                      !isRootAdminUser &&
+                                      !isPaidPlanTier(v.planTier);
+                                    return (
+                                      <option
+                                        key={plan.id}
+                                        value={plan.id}
+                                        disabled={lockedWhilePreActivation}
+                                      >
+                                        {plan.name} (
+                                        {plan.id === 'free'
+                                          ? `${formatPlanPrice(plan, currency)} forever`
+                                          : lockedWhilePreActivation
+                                            ? 'Founding ₹199/mo · Payments opening soon'
+                                            : editBillingCycle === 'annual'
+                                              ? `${formatPlanPrice(plan, currency, 'annual')}/yr · 2 mo free`
+                                              : `${formatPlanPrice(plan, currency, 'monthly')}/mo Auto-Pay`}
+                                        )
+                                      </option>
+                                    );
+                                  })}
                                 </select>
                                 {editPlanTier !== 'free' && (
                                   <div className="inline-flex rounded-lg border border-border bg-background p-0.5 text-[11px] font-bold">
@@ -4855,17 +4942,19 @@ export function VendorDashboardModal({
           onClose={() => setPromoVendor(null)}
           onTrackShare={onTrackShare}
         />
-        <RazorpaySubscriptionModal
-          isOpen={Boolean(razorpayBillingVendor)}
-          vendor={razorpayBillingVendor}
-          user={user}
-          initialBillingCycle={razorpayBillingCycle}
-          onClose={() => setRazorpayBillingVendor(null)}
-          onSubscriptionUpdated={() => {
-            refreshCloudVendors();
-          }}
-          onNotify={onNotify}
-        />
+        {razorpayLive && (
+          <RazorpaySubscriptionModal
+            isOpen={Boolean(razorpayBillingVendor)}
+            vendor={razorpayBillingVendor}
+            user={user}
+            initialBillingCycle={razorpayBillingCycle}
+            onClose={() => setRazorpayBillingVendor(null)}
+            onSubscriptionUpdated={() => {
+              refreshCloudVendors();
+            }}
+            onNotify={onNotify}
+          />
+        )}
       </div>
     </div>
   );

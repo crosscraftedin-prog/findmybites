@@ -34,6 +34,7 @@ import {
   SAAS_PLANS,
   Vendor,
   VendorProduct,
+  buildFoundingWaitlistWhatsAppUrl,
   formatPlanPrice,
   localToUsd,
 } from '../data/vendors';
@@ -50,6 +51,8 @@ interface CakePricingKitModalProps {
   isProUnlocked: boolean;
   isAdmin?: boolean;
   myVendors: Vendor[];
+  razorpayLive?: boolean;
+  businessPhone?: string;
   onUpgradePlan: () => void;
   onSignIn: () => void;
   onToast: (message: string) => void;
@@ -77,10 +80,13 @@ export function CakePricingKitModal({
   isProUnlocked,
   isAdmin = false,
   myVendors,
+  razorpayLive = false,
+  businessPhone,
   onUpgradePlan,
   onSignIn,
   onToast,
 }: CakePricingKitModalProps) {
+  const waitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
   const [mode, setMode] = useState<'simple' | 'pro'>('simple');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -875,17 +881,29 @@ export function CakePricingKitModal({
                         Sign in (Business Baker)
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onUpgradePlan();
-                      }}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover"
-                    >
-                      <Sparkles className="size-3.5" aria-hidden="true" />
-                      Unlock Business Kit
-                    </button>
+                    {razorpayLive ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onUpgradePlan();
+                        }}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover"
+                      >
+                        <Sparkles className="size-3.5" aria-hidden="true" />
+                        Unlock Business Kit
+                      </button>
+                    ) : (
+                      <a
+                        href={waitlistHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#25D366] px-4 text-xs font-extrabold text-white hover:bg-[#1ebe5d]"
+                      >
+                        <MessageCircle className="size-3.5" aria-hidden="true" />
+                        Join the Founding Vendor waitlist
+                      </a>
+                    )}
                   </div>
                 </div>
               )}
@@ -1619,6 +1637,16 @@ export function CakePricingKitModal({
                             : `Add at ${formatLocalAmount(proCalc.recommendedPrice, currency)}`}
                         </button>
                       </div>
+                    ) : !isProUnlocked && !razorpayLive ? (
+                      <a
+                        href={waitlistHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-extrabold text-white hover:bg-[#1ebe5d]"
+                      >
+                        <MessageCircle className="size-3.5" aria-hidden="true" />
+                        Join the Founding Vendor waitlist
+                      </a>
                     ) : (
                       <button
                         type="button"

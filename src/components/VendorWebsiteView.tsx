@@ -101,6 +101,7 @@ interface VendorWebsiteViewProps {
   onOpenBookings: () => void;
   onTrackWhatsAppClick?: (vendorId: string) => void;
   onTrackShare?: (vendorId: string) => void;
+  razorpayLive?: boolean;
 }
 
 export function VendorWebsiteView({
@@ -123,6 +124,7 @@ export function VendorWebsiteView({
   onOpenBookings,
   onTrackWhatsAppClick,
   onTrackShare,
+  razorpayLive = false,
 }: VendorWebsiteViewProps) {
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [activeLocationLabel, setActiveLocationLabel] = useState<string>('');
@@ -2617,6 +2619,7 @@ export function VendorWebsiteView({
         vendor={checkoutOpen ? vendor : null}
         items={basketItems}
         currency={currency}
+        razorpayLive={razorpayLive}
         defaultCustomerName={user?.displayName || customerName}
         defaultCustomerContact={user?.email || customerEmail}
         onClose={() => setCheckoutOpen(false)}

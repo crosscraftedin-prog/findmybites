@@ -30,6 +30,7 @@ interface BoxBiteCartDrawerProps {
   cartItems: BoxBiteCartItem[];
   wishlistProducts: CorporateBoxProduct[];
   sampleOrders: BoxBiteSampleOrder[];
+  razorpayLive?: boolean;
   onClose: () => void;
   onUpdateQty: (cartItemId: string, nextQty: number) => void;
   onRemoveCartItem: (cartItemId: string) => void;
@@ -44,6 +45,7 @@ export function BoxBiteCartDrawer({
   cartItems,
   wishlistProducts,
   sampleOrders,
+  razorpayLive = false,
   onClose,
   onUpdateQty,
   onRemoveCartItem,
@@ -81,6 +83,10 @@ export function BoxBiteCartDrawer({
     if (open) {
       setTab(initialTab);
       setCheckoutError(null);
+      if (!razorpayLive) {
+        setRazorpayReady(false);
+        return;
+      }
       getRazorpayConfig()
         .then((cfg) => {
           setRazorpayReady(Boolean(cfg.configured));
@@ -90,7 +96,7 @@ export function BoxBiteCartDrawer({
           setRazorpayReady(false);
         });
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, razorpayLive]);
 
   useEffect(() => {
     if (!open) return;
