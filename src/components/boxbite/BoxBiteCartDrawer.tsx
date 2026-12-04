@@ -83,18 +83,7 @@ export function BoxBiteCartDrawer({
     if (open) {
       setTab(initialTab);
       setCheckoutError(null);
-      if (!razorpayLive) {
-        setRazorpayReady(false);
-        return;
-      }
-      getRazorpayConfig()
-        .then((cfg) => {
-          setRazorpayReady(Boolean(cfg.configured));
-          setRazorpayMode(cfg.mode);
-        })
-        .catch(() => {
-          setRazorpayReady(false);
-        });
+      setRazorpayReady(false);
     }
   }, [open, initialTab, razorpayLive]);
 
@@ -203,8 +192,7 @@ export function BoxBiteCartDrawer({
     setPromoFeedback(null);
   };
 
-  const handleCheckoutSubmit = (e: FormEvent) => {
-    e.preventDefault();
+  const submitReservationRequest = () => {
     if (!validateCheckoutFields()) return;
     const orderNumber = `BB-SMP-${Math.floor(1000 + Math.random() * 9000)}`;
     const order = buildSampleOrderObject(
@@ -212,6 +200,15 @@ export function BoxBiteCartDrawer({
       'Sample Reservation Request (Pay on Confirmation)'
     );
     finalizeSampleOrder(order);
+  };
+
+  const handleCheckoutSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (razorpayReady) {
+      void handlePayOnlineViaRazorpay();
+      return;
+    }
+    submitReservationRequest();
   };
 
   const handleVerifyPendingRazorpay = async (
@@ -652,9 +649,8 @@ export function BoxBiteCartDrawer({
                     {razorpayReady ? (
                       <div className="space-y-2 pt-1">
                         <button
-                          type="button"
+                          type="submit"
                           disabled={razorpayBusy}
-                          onClick={() => void handlePayOnlineViaRazorpay()}
                           className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold disabled:opacity-60"
                           style={{ backgroundColor: colors.chocolate, color: colors.cream }}
                         >
@@ -687,8 +683,9 @@ export function BoxBiteCartDrawer({
                           </button>
                         )}
                         <button
-                          type="submit"
+                          type="button"
                           disabled={razorpayBusy}
+                          onClick={submitReservationRequest}
                           className="w-full cursor-pointer rounded-lg border px-4 py-2 text-[11px] font-semibold opacity-85 hover:opacity-100"
                           style={{ borderColor: colors.hairline, color: colors.chocolate }}
                         >

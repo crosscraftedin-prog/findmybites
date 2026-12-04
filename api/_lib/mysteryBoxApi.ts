@@ -961,7 +961,8 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         .eq('id', 'payment_controls')
         .maybeSingle();
       return {
-        razorpayLive: Boolean(data?.promo_enabled),
+        // Razorpay is used for vendor Business Plan subscriptions only, not product orders
+        razorpayLive: false,
         manualUpiId:
           typeof data?.site_title === 'string' && data.site_title.trim()
             ? data.site_title.trim()

@@ -1589,184 +1589,29 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   });
 
   // =========================================================================
-  // 6. ONE-TIME PAYMENT GATEWAY: STORE ELIGIBILITY (Govada, PartyPop, BOX & BITE, Admin stores)
+  // 6. ONE-TIME PAYMENT GATEWAY: DISABLED (Razorpay is for subscriptions only)
   // =========================================================================
-  router.get('/payments/razorpay/store-eligibility/:vendorId', async (req, res) => {
-    try {
-      const creds = getRazorpayCredentials();
-      const vendorId = sanitizeId(req.params.vendorId);
-      if (!vendorId || !creds.configured) {
-        return res.json({
-          razorpayAvailable: false,
-          configured: creds.configured,
-          mode: creds.mode,
-          keyId: null,
-        });
-      }
-      const supabase = getSupabase();
-      const razorpayLive = await isRazorpayLiveSettingEnabled(supabase);
-      if (!razorpayLive) {
-        return res.json({
-          razorpayAvailable: false,
-          configured: false,
-          razorpayLive: false,
-          mode: creds.mode,
-          keyId: null,
-        });
-      }
-      const { eligible } = await checkVendorRazorpayEligibility(supabase, vendorId, adminEmail);
-      res.json({
-        razorpayAvailable: eligible,
-        configured: creds.configured,
-        razorpayLive: true,
-        mode: creds.mode,
-        keyId: eligible ? creds.keyId : null,
-      });
-    } catch (err) {
-      handleApiError(res, err, 'Failed to check Razorpay eligibility.');
-    }
+  router.get('/payments/razorpay/store-eligibility/:vendorId', async (_req, res) => {
+    const creds = getRazorpayCredentials();
+    return res.json({
+      razorpayAvailable: false,
+      configured: false,
+      razorpayLive: false,
+      mode: creds.mode,
+      keyId: null,
+    });
   });
 
   // =========================================================================
-  // 7. ONE-TIME PAYMENT GATEWAY: CREATE ORDER (Server-calculated total only)
+  // 7. ONE-TIME PAYMENT GATEWAY: DISABLED (Razorpay is for subscriptions only)
   // =========================================================================
-  router.post('/payments/razorpay/create-order', async (req, res) => {
-    try {
-      const creds = getRazorpayCredentials();
-      const supabase = getSupabase();
-      const razorpayLive = await isRazorpayLiveSettingEnabled(supabase);
-      if (!razorpayLive) {
-        return res.status(503).json({
-          error: 'Online Razorpay payments are not activated yet.',
-          razorpayLive: false,
-        });
-      }
-      if (!creds.configured) {
-        return res.status(503).json({
-          error:
-            'Razorpay Payment Gateway is not configured on the server yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in environment variables.',
-          needsSetup: true,
-        });
-      }
-
-      const body = (req.body || {}) as Record<string, unknown>;
-      const source: RazorpayOrderSource =
-        body.source === 'box_and_bite' ? 'box_and_bite' : 'storefront';
-      let vendorId = '';
-      let vendorName = source === 'box_and_bite' ? 'BOX & BITE by FindMyBites' : '';
-      let amountInr = 0;
-
-      if (source === 'storefront') {
-        vendorId = sanitizeId(body.vendorId);
-        if (!vendorId) {
-          return res.status(400).json({ error: 'Valid vendorId is required for storefront checkout.' });
-        }
-        const eligibility = await checkVendorRazorpayEligibility(supabase, vendorId, adminEmail);
-        if (!eligibility.eligible) {
-          return res.status(403).json({
-            error:
-              'Online Razorpay checkout is only enabled for FindMyBites official stores. Please use direct UPI or Pay on Delivery for this partner.',
-          });
-        }
-        vendorName = eligibility.vendorName || String(body.vendorName || 'Storefront').slice(0, 80);
-
-        const fulfillment: 'delivery' | 'pickup' =
-          body.fulfillment === 'pickup' ? 'pickup' : 'delivery';
-        const computed = await computeStorefrontOrderAmountInr(
-          supabase,
-          vendorId,
-          body.items,
-          fulfillment,
-          body.promoCode,
-          Boolean(body.applyAdvance)
-        );
-        amountInr = computed.amountInr;
-      } else {
-        amountInr = await computeBoxAndBiteOrderAmountInr(supabase, body.items, body.promoCode);
-      }
-
-      if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 500000) {
-        return res.status(400).json({ error: 'Calculated order amount must be between ₹1 and ₹5,00,000.' });
-      }
-
-      const customerName = String(body.customerName || 'FindMyBites Customer')
-        .trim()
-        .slice(0, 80);
-      const customerPhone = sanitizePhone(body.customerPhone);
-      const customerEmail = sanitizeEmail(body.customerEmail) || 'bookingjosh@gmail.com';
-
-      if (!customerPhone) {
-        return res.status(400).json({
-          error: 'Please enter a valid 10-digit Indian mobile number to pay online via Razorpay.',
-        });
-      }
-
-      const bookingId = sanitizeId(body.bookingId);
-      const orderRef = String(body.orderRef || '')
-        .trim()
-        .replace(/[^a-zA-Z0-9_-]/g, '')
-        .slice(0, 32);
-      const prefix = source === 'box_and_bite' ? 'fmb_bb' : 'fmb_st';
-      const rand = crypto.randomBytes(4).toString('hex');
-      const orderId = `${prefix}_${Date.now().toString(36)}_${rand}`.slice(0, 40);
-      const amountPaise = Math.round(amountInr * 100);
-
-      const rzpOrder = await razorpayRequest<RazorpayOrderApiResponse>('/orders', {
-        method: 'POST',
-        body: {
-          amount: amountPaise,
-          currency: 'INR',
-          receipt: orderId,
-          notes: {
-            orderId,
-            source,
-            vendorId: vendorId || 'box_and_bite',
-            vendorName: vendorName.slice(0, 80),
-            orderRef: orderRef || orderId,
-          },
-        },
-      });
-
-      const razorpayOrderId = String(rzpOrder.id || '').trim();
-      if (!razorpayOrderId) {
-        throw new Error('Razorpay did not return an order ID. Check your Razorpay API credentials.');
-      }
-
-      const now = new Date().toISOString();
-      const record: RazorpayPgOrderRecord = {
-        orderId,
-        razorpayOrderId,
-        source,
-        ...(vendorId ? { vendorId } : {}),
-        vendorName,
-        ...(bookingId ? { bookingId } : {}),
-        ...(orderRef ? { orderRef } : {}),
-        customerName,
-        customerEmail,
-        customerPhone,
-        amountInr,
-        status: String(rzpOrder.status || 'created').toLowerCase(),
-        mode: creds.mode,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      await upsertPgOrderRecord(supabase, record);
-
-      res.status(201).json({
-        orderId: record.orderId,
-        razorpayOrderId: record.razorpayOrderId,
-        keyId: creds.keyId,
-        amountPaise,
-        amountInr: record.amountInr,
-        currency: 'INR',
-        status: record.status,
-        mode: creds.mode,
-      });
-    } catch (err) {
-      handleApiError(res, err, 'Failed to create Razorpay payment order.');
-    }
+  router.post('/payments/razorpay/create-order', async (_req, res) => {
+    return res.status(403).json({
+      error: 'Razorpay is enabled for vendor Business Plan subscriptions only, not product orders.',
+      razorpayLive: false,
+    });
   });
+
 
   // =========================================================================
   // 8. ONE-TIME PAYMENT GATEWAY: VERIFY ORDER (HMAC + live Razorpay API check)

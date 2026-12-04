@@ -4671,7 +4671,7 @@ export default function App() {
             onOpenBookings={() => setDrawerTab('bookings')}
             onTrackWhatsAppClick={trackWhatsAppClick}
             onTrackShare={trackShare}
-            razorpayLive={razorpayLive}
+            razorpayLive={false}
           />
         )}
 
@@ -5008,7 +5008,7 @@ export default function App() {
             onChangeSelectedState={(nextState) => setSelectedState(nextState)}
             cloudProducts={cloudBoxBiteCatalog.products}
             cloudBuilderItems={cloudBoxBiteCatalog.builderItems}
-            razorpayLive={razorpayLive}
+            razorpayLive={false}
             onBackToFindMyBites={closeBoxAndBite}
           />
         )}
@@ -5020,7 +5020,7 @@ export default function App() {
             initialPackageId={mysteryBoxPackageId}
             initialOrderId={mysteryBoxOrderId}
             user={authUser}
-            razorpayLive={razorpayLive}
+            razorpayLive={false}
             manualUpiId={siteSettings.manualUpiId}
             manualUpiMerchantName={siteSettings.manualUpiMerchantName}
             manualUpiQrUrl={siteSettings.manualUpiQrUrl}
