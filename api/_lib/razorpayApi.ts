@@ -264,7 +264,7 @@ export async function razorpayRequest<T>(
     const rzpCode =
       typeof errObj.code === 'string' && errObj.code.trim() ? ` [${errObj.code.trim()}]` : '';
     throw Object.assign(new Error(`${rzpMsg}${rzpCode}`), {
-      status: resp.status >= 400 && resp.status < 500 ? 400 : 502,
+      status: resp.status === 401 ? 401 : resp.status >= 400 && resp.status < 500 ? 400 : 502,
     });
   }
 
@@ -1793,7 +1793,12 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       }
 
       let signatureValid = false;
-      if (razorpayPaymentId && razorpaySignature) {
+      if (razorpayPaymentId || razorpaySignature) {
+        if (!razorpayPaymentId || !razorpaySignature) {
+          return res.status(400).json({
+            error: 'Both razorpay_payment_id and razorpay_signature are required for verification.',
+          });
+        }
         if (
           !verifyRazorpayHmac(
             `${existing.razorpayOrderId}|${razorpayPaymentId}`,

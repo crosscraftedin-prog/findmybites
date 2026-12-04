@@ -1234,7 +1234,8 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
       let razorpayOrder: { id: string; amount: number; currency: string } | null = null;
       const rzpKey = (process.env.RAZORPAY_KEY_ID || '').trim();
       const rzpSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-      if (paymentControls.razorpayLive && rzpKey && rzpSecret) {
+      const amountPaise = Math.round(result.order.totalPaidInr * 100);
+      if (paymentControls.razorpayLive && rzpKey && rzpSecret && amountPaise >= 100) {
         try {
           const authHeader = Buffer.from(`${rzpKey}:${rzpSecret}`).toString('base64');
           const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
@@ -1244,7 +1245,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              amount: Math.round(result.order.totalPaidInr * 100),
+              amount: amountPaise,
               currency: 'INR',
               receipt: result.order.orderRef,
               notes: { orderId: result.order.id, packageId: result.order.packageId },
@@ -1345,10 +1346,26 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
 
           // 1. Authoritative server-side Razorpay signature verification
           const rzpSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-          if (rzpSecret && razorpayOrderId && razorpayPaymentId && razorpaySignature) {
+          const hasAnyRzpField = Boolean(razorpayOrderId || razorpayPaymentId || razorpaySignature);
+          if (paymentMethod === 'razorpay' || hasAnyRzpField) {
+            if (!rzpSecret) {
+              throw Object.assign(
+                new Error('Razorpay is not configured on the server yet.'),
+                { statusCode: 503 }
+              );
+            }
+            if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+              throw Object.assign(
+                new Error('Missing Razorpay order ID, payment ID, or signature.'),
+                { statusCode: 400 }
+              );
+            }
             const cleanSig = razorpaySignature.trim().toLowerCase();
             if (!/^[0-9a-f]{64}$/.test(cleanSig)) {
-              throw new Error('Payment gateway signature verification failed.');
+              throw Object.assign(
+                new Error('Payment gateway signature verification failed.'),
+                { statusCode: 400 }
+              );
             }
             const expectedRzpSig = crypto
               .createHmac('sha256', rzpSecret)
@@ -1357,7 +1374,10 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
             const a = Buffer.from(cleanSig, 'hex');
             const b = Buffer.from(expectedRzpSig, 'hex');
             if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-              throw new Error('Payment gateway signature verification failed.');
+              throw Object.assign(
+                new Error('Payment gateway signature verification failed.'),
+                { statusCode: 400 }
+              );
             }
             verifiedMethod = 'razorpay';
             verifiedRef = razorpayPaymentId;
@@ -1420,8 +1440,8 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         res.json({ order: stripOrderForCustomer(verifiedOrder) });
       } catch (err) {
         const statusCode = (err as Error & { statusCode?: number })?.statusCode;
-        if (statusCode === 403) {
-          return res.status(403).json({ error: (err as Error).message });
+        if (statusCode === 400 || statusCode === 403 || statusCode === 503) {
+          return res.status(statusCode).json({ error: (err as Error).message });
         }
         deps.handleApiError(res, err, 'Payment verification failed.');
       }
