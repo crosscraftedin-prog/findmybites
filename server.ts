@@ -26,7 +26,7 @@ app.use(
 app.use('/api/db', createSupabaseApiRouter());
 
 const CRAWLER_UA_RE =
-  /(googlebot|bingbot|yandex|baiduspider|duckduckbot|slurp|facebookexternalhit|facebot|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot)/i;
+  /(googlebot|google-inspectiontool|bingbot|yandex|baiduspider|duckduckbot|slurp|facebookexternalhit|facebot|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot)/i;
 
 function resolveBaseUrl(req: express.Request): string {
   if (process.env.APP_URL && !process.env.APP_URL.includes('MY_APP_URL')) {
@@ -45,6 +45,7 @@ app.get('/robots.txt', (req, res) => {
       'Allow: /',
       'Disallow: /api/',
       'Disallow: /claim',
+      'Disallow: /mystery-boxes/order/',
       '',
       `Sitemap: ${baseUrl}/sitemap.xml`,
     ].join('\n')
@@ -71,7 +72,6 @@ app.use(async (req, res, next) => {
 
   const p = req.path || '/';
   if (
-    p === '/' ||
     p.startsWith('/api/') ||
     p.startsWith('/assets/') ||
     p.startsWith('/icons/') ||

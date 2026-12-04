@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>FindMyBites Hyderabad | Order Custom Cakes, Christmas Boxes, Party Catering &amp; Decor</title>
+    <title>FindMyBites Hyderabad | Custom Cakes, Catering &amp; Decor</title>
     <meta
       name="description"
-      content="Order custom cakes, Christmas boxes, party catering &amp; decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission."
+      content="Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission."
     />
     <meta
       name="keywords"
@@ -20,6 +20,15 @@
     <meta name="apple-mobile-web-app-title" content="FindMyBites" />
     <meta name="mobile-web-app-capable" content="yes" />
 
+    <!-- Preload LCP Hero Image -->
+    <link
+      rel="preload"
+      as="image"
+      href="/src/assets/images/hero_findmybites_feast_1795190930696.webp"
+      type="image/webp"
+      fetchpriority="high"
+    />
+
     <!-- Favicon & PWA Icons (manifest link is injected automatically by vite-plugin-pwa) -->
     <link rel="icon" type="image/x-icon" href="/favicon.ico?v=3" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3" />
@@ -32,11 +41,11 @@
     <meta property="og:site_name" content="FindMyBites" />
     <meta
       property="og:title"
-      content="FindMyBites Hyderabad | Order Custom Cakes, Christmas Boxes, Party Catering &amp; Decor"
+      content="FindMyBites Hyderabad | Custom Cakes, Catering &amp; Decor"
     />
     <meta
       property="og:description"
-      content="Order custom cakes, Christmas boxes, party catering &amp; decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission."
+      content="Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission."
     />
     <meta property="og:url" content="https://www.findmybites.com/" />
     <meta property="og:image" content="https://www.findmybites.com/og-cover.png" />
@@ -51,11 +60,11 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta
       name="twitter:title"
-      content="FindMyBites Hyderabad | Order Custom Cakes, Christmas Boxes, Party Catering &amp; Decor"
+      content="FindMyBites Hyderabad | Custom Cakes, Catering &amp; Decor"
     />
     <meta
       name="twitter:description"
-      content="Order custom cakes, Christmas boxes, party catering &amp; decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission."
+      content="Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission."
     />
     <meta name="twitter:image" content="https://www.findmybites.com/og-cover.png" />
     <meta
@@ -63,7 +72,7 @@
       content="FindMyBites - custom cakes and party vendors in Hyderabad"
     />
 
-    <!-- Default Organization, WebSite (SearchAction), OfferCatalog & FAQ Structured Data (JSON-LD) -->
+    <!-- Default Organization, WebSite (SearchAction) & OfferCatalog Structured Data (JSON-LD) -->
     <script type="application/ld+json" id="fmb-base-schema">
       {
         "@context": "https://schema.org",
@@ -93,7 +102,7 @@
               "addressRegion": "Telangana",
               "addressCountry": "IN"
             },
-            "description": "Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.",
+            "description": "Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.",
             "areaServed": ["Hyderabad", "Telangana", "IN"]
           },
           {
@@ -115,38 +124,9 @@
             "@type": "OfferCatalog",
             "name": "FindMyBites Hyderabad — Custom Cakes, Mystery Boxes & Party Catering",
             "itemListElement": [
-              { "@type": "Offer", "itemOffered": { "@type": "Service", "name": "Custom Cakes in Hyderabad", "url": "https://www.findmybites.com/category/custom-cakes" } },
-              { "@type": "Offer", "itemOffered": { "@type": "Service", "name": "Mystery Boxes in Hyderabad", "url": "https://www.findmybites.com/#mystery-boxes" } },
-              { "@type": "Offer", "itemOffered": { "@type": "Service", "name": "Party Catering in Hyderabad", "url": "https://www.findmybites.com/category/catering-services" } }
-            ]
-          },
-          {
-            "@type": "FAQPage",
-            "mainEntity": [
-              {
-                "@type": "Question",
-                "name": "How do I order custom cakes or eggless birthday cakes from local home bakers in Hyderabad on FindMyBites?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "Browse FindMyBites by locality across Hyderabad — including Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur, and Secunderabad — to discover trusted home bakers and party vendors. Compare real menu prices in INR and chat directly on WhatsApp with 0% commission."
-                }
-              },
-              {
-                "@type": "Question",
-                "name": "Are there any delivery app markups or middleman commissions on FindMyBites?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "No. FindMyBites is a 0% commission platform. You order directly from the home baker or caterer via WhatsApp or their direct storefront at actual bakery menu prices."
-                }
-              },
-              {
-                "@type": "Question",
-                "name": "Can home bakers and party caterers create a free storefront link on FindMyBites?",
-                "acceptedAnswer": {
-                  "@type": "Answer",
-                  "text": "Yes. Every home baker, caterer, live counter, or party vendor in Hyderabad can list for free in 2 minutes and immediately get a custom storefront link (findmybites.com/v/your-store) with direct WhatsApp ordering."
-                }
-              }
+              { "@type": "Offer", "itemOffered": { "@type": "Service", "name": "Custom Cakes in Hyderabad", "url": "https://www.findmybites.com/hyderabad/custom-cakes" } },
+              { "@type": "Offer", "itemOffered": { "@type": "Service", "name": "Mystery Boxes in Hyderabad", "url": "https://www.findmybites.com/mystery-boxes" } },
+              { "@type": "Offer", "itemOffered": { "@type": "Service", "name": "Party Catering in Hyderabad", "url": "https://www.findmybites.com/hyderabad/catering-services" } }
             ]
           }
         ]
@@ -156,7 +136,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@600&display=swap"
       rel="stylesheet"
     />
 
@@ -190,12 +170,20 @@
       <main style="font-family:Inter,system-ui,sans-serif;max-width:900px;margin:0 auto;padding:32px 20px;line-height:1.6;color:#111827">
         <h1>FindMyBites Hyderabad — Custom Cakes, Christmas Boxes, Party Catering &amp; Decor</h1>
         <p>
-          Order custom cakes, Christmas boxes, party catering &amp; decor from trusted home bakers and vendors in Hyderabad
+          Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad
           (Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur &amp; Secunderabad). Chat on WhatsApp. 0% commission.
         </p>
+        <nav aria-label="Explore FindMyBites">
+          <a href="/city/hyderabad">Hyderabad Vendors</a> ·
+          <a href="/hyderabad/custom-cakes">Custom Cakes</a> ·
+          <a href="/hyderabad/catering-services">Party Catering</a> ·
+          <a href="/mystery-boxes">Mystery Boxes</a> ·
+          <a href="/box-and-bite">BOX &amp; BITE Corporate Gifting</a> ·
+          <a href="/for-bakers">For Bakers &amp; Vendors</a>
+        </nav>
         <hr style="margin:24px 0;border:none;border-top:1px solid #e5e7eb" />
         <footer>
-          <p><strong>Operated by:</strong> FindMyBites (Hyderabad, Telangana, India)</p>
+          <p><strong>FindMyBites</strong> · Operated by JOSHUASUSHEEL KUMAR GOWADA (Hyderabad, Telangana, India)</p>
           <p><strong>Email:</strong> <a href="mailto:hello@findmybites.com">hello@findmybites.com</a> | <strong>Phone:</strong> <a href="tel:+919052681374">+91 90526 81374</a></p>
           <nav aria-label="Legal and Policies">
             <a href="/contact">Contact Us</a> ·

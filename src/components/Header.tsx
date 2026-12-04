@@ -25,6 +25,8 @@ interface HeaderProps {
   user: User | null;
   isAdmin?: boolean;
   pendingTransferCount?: number;
+  pendingApprovalCount?: number;
+  openStoreReportsCount?: number;
   myVendorCount: number;
   onOpenSaved?: () => void;
   onOpenBookings?: () => void;
@@ -46,14 +48,27 @@ export function Header({
   user,
   isAdmin,
   pendingTransferCount = 0,
+  pendingApprovalCount = 0,
+  openStoreReportsCount = 0,
   myVendorCount,
   onOpenListBusiness,
   onOpenDashboard,
   onOpenAdminPanel,
   onOpenClaimStore,
+  onOpenBoxAndBite,
+  onOpenMysteryBoxes,
   onSignIn,
   onNotice,
 }: HeaderProps) {
+  const adminAlertCount = pendingApprovalCount + openStoreReportsCount;
+  const adminBadgeCount = adminAlertCount + pendingTransferCount;
+  const adminBadgeTooltip = [
+    pendingApprovalCount > 0 ? `${pendingApprovalCount} pending store approval${pendingApprovalCount === 1 ? '' : 's'}` : '',
+    openStoreReportsCount > 0 ? `${openStoreReportsCount} open store report${openStoreReportsCount === 1 ? '' : 's'}` : '',
+    pendingTransferCount > 0 ? `${pendingTransferCount} pending transfer${pendingTransferCount === 1 ? '' : 's'}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <header className="sticky top-0 z-50 w-full overflow-x-clip border-b border-border bg-background/90 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80">
       <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-3 sm:h-16 sm:gap-4 sm:px-5 lg:px-8">
@@ -102,6 +117,28 @@ export function Header({
           >
             <Snowflake className="size-3.5" aria-hidden="true" />
             Christmas
+          </a>
+          <a
+            href="/mystery-boxes"
+            onClick={(e) => {
+              if (!onOpenMysteryBoxes || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenMysteryBoxes();
+            }}
+            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
+          >
+            Mystery Boxes
+          </a>
+          <a
+            href="/box-and-bite"
+            onClick={(e) => {
+              if (!onOpenBoxAndBite || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenBoxAndBite();
+            }}
+            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
+          >
+            BOX &amp; BITE
           </a>
         </nav>
 
@@ -164,13 +201,19 @@ export function Header({
               type="button"
               onClick={onOpenAdminPanel}
               className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-neutral-950 px-2.5 text-xs font-extrabold text-amber-300 shadow-sm transition-colors hover:bg-neutral-900 dark:bg-amber-500/15 dark:text-amber-300 sm:h-9 sm:gap-1.5 sm:px-3 whitespace-nowrap shrink-0"
-              title="Open Admin Concierge Panel"
+              title={adminBadgeTooltip ? `Admin Panel · ${adminBadgeTooltip}` : 'Open Admin Concierge Panel'}
             >
               <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">Admin</span>
-              {pendingTransferCount > 0 && (
-                <span className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-black leading-none text-neutral-950">
-                  {pendingTransferCount}
+              {adminBadgeCount > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-black leading-none ${
+                    adminAlertCount > 0
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-amber-500 text-neutral-950'
+                  }`}
+                >
+                  {adminBadgeCount}
                 </span>
               )}
             </button>
@@ -187,6 +230,8 @@ export function Header({
                 <img
                   src={user.photoURL}
                   alt={user.displayName || 'Account'}
+                  width={20}
+                  height={20}
                   referrerPolicy="no-referrer"
                   className="size-5 rounded-full object-cover"
                 />
@@ -253,6 +298,28 @@ export function Header({
         >
           <Snowflake className="size-3" aria-hidden="true" />
           Christmas
+        </a>
+        <a
+          href="/mystery-boxes"
+          onClick={(e) => {
+            if (!onOpenMysteryBoxes || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onOpenMysteryBoxes();
+          }}
+          className="shrink-0 rounded-full border border-border bg-card px-3 py-1 font-semibold text-foreground hover:border-brand"
+        >
+          Mystery Boxes
+        </a>
+        <a
+          href="/box-and-bite"
+          onClick={(e) => {
+            if (!onOpenBoxAndBite || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onOpenBoxAndBite();
+          }}
+          className="shrink-0 rounded-full border border-border bg-card px-3 py-1 font-semibold text-foreground hover:border-brand"
+        >
+          BOX &amp; BITE
         </a>
         {!user && onOpenClaimStore && (
           <button

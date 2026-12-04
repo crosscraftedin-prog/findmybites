@@ -2,5 +2,6 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /claim
+Disallow: /mystery-boxes/order/
 
 Sitemap: https://www.findmybites.com/sitemap.xml

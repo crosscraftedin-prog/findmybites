@@ -1,9 +1,15 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
+  Copy,
   Crown,
+  ExternalLink,
   ImagePlus,
   Loader2,
   LocateFixed,
@@ -12,7 +18,9 @@ import {
   MessageCircle,
   Package,
   Plus,
+  QrCode,
   RefreshCw,
+  Share2,
   Snowflake,
   Trash2,
   Upload,
@@ -73,7 +81,15 @@ import {
 } from '../data/vendors';
 import { compressImageFile, parseCoordsFromMapsLink } from '../utils/imageUpload';
 import { requestBrowserGpsLocation, resolveRegionFromCoords } from '../utils/geolocation';
+import {
+  FREE_PLAN_MAX_PRODUCTS,
+  HYDERABAD_LOCALITIES,
+  hasDisallowedText,
+  normalizeWhatsAppNumber,
+  sanitizePlainText,
+} from '../utils/vendorValidation';
 import { FoodTypeIcon } from './FoodTypeBadge';
+import { QrPosterModal } from './QrPosterModal';
 import { StateCoveragePicker } from './StateCoveragePicker';
 
 interface ListBusinessModalProps {
@@ -85,14 +101,23 @@ interface ListBusinessModalProps {
   existingSlugs?: string[];
   currency: CurrencyCode;
   user: User | null;
+  isAdmin?: boolean;
   razorpayLive?: boolean;
   businessPhone?: string;
   onSignIn: () => Promise<void>;
   onClose: () => void;
+  onOpenLegalPolicy?: (tab: 'terms' | 'privacy' | 'refunds') => void;
+  onOpenStorefront?: (vendor: Vendor) => void;
+  onOpenDashboard?: (vendor: Vendor) => void;
   onAddVendor: (
     vendor: Vendor,
-    options?: { wantsBusinessCheckout?: boolean; billingCycle?: BillingCycle }
-  ) => Promise<void> | void;
+    options?: {
+      wantsBusinessCheckout?: boolean;
+      billingCycle?: BillingCycle;
+      legalConsentAccepted?: boolean;
+      confirmDuplicatePhone?: boolean;
+    }
+  ) => Promise<Vendor | void> | Vendor | void;
 }
 
 interface DraftProduct {
@@ -115,7 +140,7 @@ const COUNTRY_DEFAULT_COORDS: Record<
   Exclude<LaunchCountry, 'All'>,
   { city: string; lat: number; lng: number; phonePrefix: string }
 > = {
-  India: { city: 'Mumbai', lat: 19.076, lng: 72.8777, phonePrefix: '91' },
+  India: { city: 'Hyderabad', lat: 17.385, lng: 78.4867, phonePrefix: '91' },
   'Dubai / UAE': { city: 'Dubai', lat: 25.2048, lng: 55.2708, phonePrefix: '971' },
   'Sri Lanka': { city: 'Colombo', lat: 6.9271, lng: 79.8612, phonePrefix: '94' },
   Pakistan: { city: 'Lahore', lat: 31.5204, lng: 74.3587, phonePrefix: '92' },
@@ -161,18 +186,34 @@ export function ListBusinessModal({
   existingSlugs = [],
   currency,
   user,
+  isAdmin = false,
   razorpayLive = false,
   businessPhone,
   onSignIn,
   onClose,
+  onOpenLegalPolicy,
+  onOpenStorefront,
+  onOpenDashboard,
   onAddVendor,
 }: ListBusinessModalProps) {
-  const isAdminCreator = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
+  const isAdminCreator = Boolean(isAdmin);
   const allowPaidSelection = razorpayLive || isAdminCreator;
   const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
   const [submitting, setSubmitting] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [duplicatePhoneWarning, setDuplicatePhoneWarning] = useState<{
+    existingVendorName: string;
+    existingVendorSlug: string;
+  } | null>(null);
+  const [legalConsentAccepted, setLegalConsentAccepted] = useState(false);
+  const [showOptionalDetails, setShowOptionalDetails] = useState(
+    Boolean(initialChristmasSpecial || (allowPaidSelection && initialPlanTier === 'business'))
+  );
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [createdVendor, setCreatedVendor] = useState<Vendor | null>(null);
+  const [copiedLiveLink, setCopiedLiveLink] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [marketplace, setMarketplace] = useState<'food' | 'party'>('food');
   const [name, setName] = useState('');
   const [category, setCategory] = useState<string>(FOOD_CATEGORIES[0]);
@@ -250,7 +291,15 @@ export function ListBusinessModal({
 
   useEffect(() => {
     if (isOpen) {
+      setCreatedVendor(null);
+      setCopiedLiveLink(false);
+      setQrOpen(false);
+      setDuplicatePhoneWarning(null);
+      setSubmitError(null);
       setChristmasSpecial(initialChristmasSpecial);
+      if (initialChristmasSpecial || (allowPaidSelection && initialPlanTier === 'business')) {
+        setShowOptionalDetails(true);
+      }
       if (!name.trim()) {
         setCountry(defaultCountry);
         const firstState = STATES_BY_COUNTRY[defaultCountry][0];
@@ -530,8 +579,10 @@ export function ListBusinessModal({
     );
   };
 
+  const maxDraftProducts = isPaidPlan || isAdminCreator ? 150 : FREE_PLAN_MAX_PRODUCTS;
+
   const addDraftProduct = () => {
-    if (products.length >= 25) return;
+    if (products.length >= maxDraftProducts) return;
     setProducts((prev) => [
       ...prev,
       {
@@ -564,18 +615,45 @@ export function ListBusinessModal({
     return '$$$$';
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitStorefront = async (confirmDuplicatePhone = false) => {
     setSubmitError(null);
-    if (!name.trim() || !city.trim() || !tagline.trim()) {
-      setSubmitError('Please fill in Business Name, City, and Short Headline.');
+    if (!confirmDuplicatePhone) {
+      setDuplicatePhoneWarning(null);
+    }
+
+    const cleanName = sanitizePlainText(name, 100);
+    const cleanCity = sanitizePlainText(city, 80);
+    const cleanArea = sanitizePlainText(area, 100) || cleanCity;
+    const cleanTagline =
+      sanitizePlainText(tagline, 200) ||
+      `${category} in ${cleanArea}${cleanArea !== cleanCity ? `, ${cleanCity}` : ''} · Direct WhatsApp Orders`;
+
+    if (cleanName.length < 2) {
+      setSubmitError('Please enter your Business / Kitchen Name (at least 2 characters).');
       return;
     }
-    const rawWaDigits = whatsappNumber.replace(/[^\d]/g, '');
-    if (rawWaDigits.length < 8) {
-      setSubmitError('Please enter a valid WhatsApp number with country code (e.g. 919876543210).');
+    if (cleanCity.length < 2) {
+      setSubmitError('Please select or enter your City.');
       return;
     }
+    if (hasDisallowedText(name) || hasDisallowedText(tagline)) {
+      setSubmitError('Please use plain text without HTML or scripts in your business name and headline.');
+      return;
+    }
+
+    const phoneCheck = normalizeWhatsAppNumber(whatsappNumber, country);
+    if (!phoneCheck.ok) {
+      setSubmitError(phoneCheck.error || 'Please enter a valid WhatsApp number.');
+      return;
+    }
+
+    if (!isAdminCreator && !legalConsentAccepted) {
+      setSubmitError(
+        'Please tick the box to accept the Terms of Service, Privacy Policy & Refund Policy.'
+      );
+      return;
+    }
+
     if (isPaidPlan && billingCycle === 'monthly' && !autoPayAccepted) return;
     if (!user) {
       await onSignIn();
@@ -642,17 +720,16 @@ export function ListBusinessModal({
         : undefined;
 
     const coverImg = coverDataUrl || defaultCover;
-    const digits =
-      rawWaDigits.startsWith(fallback.phonePrefix) || rawWaDigits.length >= 11
-        ? rawWaDigits
-        : `${fallback.phonePrefix}${rawWaDigits}`;
+    const digits = phoneCheck.digits;
 
-    const finalProducts: VendorProduct[] = products.map((p, idx) => {
+    const nonEmptyDrafts = products.filter((p) => p.name.trim().length > 0);
+    const boundedDrafts = nonEmptyDrafts.slice(0, maxDraftProducts);
+    const finalProducts: VendorProduct[] = boundedDrafts.map((p, idx) => {
       const priceUsd = Math.max(1, localToUsd(p.priceLocal, formCurrency));
       const formattedServes = formatProductServesLabel(p.unitQuantity, p.unitType, p.serves);
       return {
         id: `prod-${Date.now()}-${idx + 1}`,
-        name: p.name.trim() || `${category} Package ${idx + 1}`,
+        name: sanitizePlainText(p.name, 100) || `${category} Package ${idx + 1}`,
         serves: formattedServes,
         ...(p.unitType !== 'custom' ? { unitQuantity: p.unitQuantity.trim() || '1' } : {}),
         unitType: p.unitType,
@@ -662,21 +739,22 @@ export function ListBusinessModal({
           ? { colorOptions: p.colorOptions }
           : {}),
         ...(isPaidPlan && customBuilderEnabled && p.builderSection.trim()
-          ? { builderSection: p.builderSection.trim().slice(0, 60) }
+          ? { builderSection: sanitizePlainText(p.builderSection, 60) }
           : {}),
         ...(isPaidPlan && customBuilderEnabled && p.builderPresets.length > 0
           ? { builderPresets: p.builderPresets }
           : {}),
         priceUsd,
         description:
-          p.description.trim() ||
-          `Direct WhatsApp booking with ${name.trim()} in ${city.trim()}, ${stateName}.`,
+          sanitizePlainText(p.description, 400) ||
+          `Direct WhatsApp booking with ${cleanName} in ${cleanCity}, ${stateName}.`,
         image: p.image || coverImg,
         ...(idx === 0 ? { tag: isPaidPlan ? 'Featured' : 'Popular' } : {}),
       };
     });
 
-    const minProdPriceUsd = Math.min(...finalProducts.map((p) => p.priceUsd));
+    const minProdPriceUsd =
+      finalProducts.length > 0 ? Math.min(...finalProducts.map((p) => p.priceUsd)) : 0;
     const parsedStartingLocal = Number(startingPriceLocal);
     const hasCustomStartingPrice = Number.isFinite(parsedStartingLocal) && parsedStartingLocal > 0;
     const minPriceUsd = hasCustomStartingPrice
@@ -693,15 +771,15 @@ export function ListBusinessModal({
       slug,
       bioHandle,
       ...(googleMapsUrl ? { googleMapsUrl } : {}),
-      name: name.trim(),
+      name: cleanName,
       marketplace,
       category,
       ...(extraCategories.filter((c) => c && c !== category).length > 0
         ? { extraCategories: extraCategories.filter((c) => c && c !== category) }
         : {}),
-      city: city.trim(),
+      city: cleanCity,
       state: stateName,
-      area: area.trim() || city.trim(),
+      area: cleanArea,
       country,
       lat,
       lng,
@@ -718,7 +796,7 @@ export function ListBusinessModal({
         startingPriceUnit:
           startingPriceUnit.trim() || suggestStartingPriceUnitForCategory(category, marketplace),
         ...(startingPriceLabel.trim()
-          ? { startingPriceLabel: startingPriceLabel.trim().slice(0, 40) }
+          ? { startingPriceLabel: sanitizePlainText(startingPriceLabel, 40) }
           : {}),
         ...(hasCustomStartingPrice ? { customStartingPrice: true } : {}),
         ...(secondaryStartingPriceUsd
@@ -729,12 +807,12 @@ export function ListBusinessModal({
                 startingPriceUnit.trim() ||
                 suggestStartingPriceUnitForCategory(category, marketplace),
               ...(secondaryPriceLabel.trim()
-                ? { secondaryStartingPriceLabel: secondaryPriceLabel.trim().slice(0, 40) }
+                ? { secondaryStartingPriceLabel: sanitizePlainText(secondaryPriceLabel, 40) }
                 : {}),
             }
           : {}),
       },
-      priceTier: computeTier(minPriceUsd),
+      priceTier: computeTier(minPriceUsd || 50),
       startingPriceUsd: minPriceUsd,
       rating: 0,
       reviewCount: 0,
@@ -742,10 +820,10 @@ export function ListBusinessModal({
         ? 'Replies within 10 mins on WhatsApp'
         : 'Replies within 30 mins on WhatsApp',
       verified: false,
-      tagline: tagline.trim(),
-      description: `${tagline.trim()} Published directly on FindMyBites × PimpMyParty with a dedicated one-page storefront and direct WhatsApp ordering across ${area.trim() || city.trim()}, ${city.trim()}, ${stateName}.`,
+      tagline: cleanTagline,
+      description: `${cleanTagline} Published directly on FindMyBites × PimpMyParty with a dedicated storefront and direct WhatsApp ordering across ${cleanArea}, ${cleanCity}, ${stateName}.`,
       christmasSpecial,
-      christmasOffer: christmasOffer.trim() || undefined,
+      christmasOffer: sanitizePlainText(christmasOffer, 160) || undefined,
       customBuilderEnabled: isPaidPlan && marketplace === 'food' && customBuilderEnabled,
       customBuilderMode:
         isPaidPlan && marketplace === 'food' && customBuilderEnabled ? customBuilderMode : undefined,
@@ -758,12 +836,12 @@ export function ListBusinessModal({
           ? Math.max(0, Math.min(500, localToUsd(customBuilderPackagingLocal, formCurrency)))
           : undefined,
       serviceAreas: [
-        area.trim() || city.trim(),
-        city.trim(),
+        cleanArea,
+        cleanCity,
         stateName,
         ...extraCities
           .split(',')
-          .map((s) => s.trim())
+          .map((s) => sanitizePlainText(s, 80))
           .filter(Boolean),
       ].filter((v, i, arr) => v && arr.indexOf(v) === i),
       allStatesCoverage,
@@ -783,9 +861,11 @@ export function ListBusinessModal({
     };
 
     try {
-      await onAddVendor(newVendor, {
+      const saved = await onAddVendor(newVendor, {
         wantsBusinessCheckout: razorpayLive && isPaidPlan,
         billingCycle,
+        legalConsentAccepted: legalConsentAccepted || isAdminCreator,
+        confirmDuplicatePhone,
       });
       setName('');
       setExtraCategories([]);
@@ -803,6 +883,8 @@ export function ListBusinessModal({
       setCoverDataUrl('');
       setMapsPaste('');
       setSubmitError(null);
+      setDuplicatePhoneWarning(null);
+      setLegalConsentAccepted(false);
       setProducts([
         {
           id: `draft-${Date.now()}`,
@@ -820,52 +902,573 @@ export function ListBusinessModal({
           image: '',
         },
       ]);
-      onClose();
+
+      // If going straight into Razorpay Business checkout, close this modal so checkout opens cleanly
+      if (razorpayLive && isPaidPlan && !isAdminCreator) {
+        onClose();
+      } else {
+        setCreatedVendor(saved ?? newVendor);
+      }
     } catch (err) {
-      setSubmitError(
-        err instanceof Error
-          ? err.message
-          : 'Could not publish storefront right now. Please try again.'
-      );
+      const apiErr = err as Error & {
+        code?: string;
+        existingVendorName?: string;
+        existingVendorSlug?: string;
+      };
+      if (apiErr?.code === 'DUPLICATE_PHONE') {
+        setDuplicatePhoneWarning({
+          existingVendorName: apiErr.existingVendorName || 'Existing Store',
+          existingVendorSlug: apiErr.existingVendorSlug || '',
+        });
+        setSubmitError(null);
+      } else {
+        setSubmitError(
+          err instanceof Error
+            ? err.message
+            : 'Could not publish storefront right now. Please try again.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void submitStorefront(false);
+  };
+
+  const livePhonePreview = whatsappNumber.trim()
+    ? normalizeWhatsAppNumber(whatsappNumber, country)
+    : null;
+  const isHyderabadSelected =
+    country === 'India' &&
+    (city.trim().toLowerCase() === 'hyderabad' || city.trim().toLowerCase() === 'secunderabad');
+
+  if (createdVendor) {
+    const origin =
+      typeof window !== 'undefined' && window.location.origin.startsWith('http')
+        ? window.location.origin
+        : 'https://findmybites.com';
+    const liveUrl = `${origin}/v/${createdVendor.slug}`;
+    const isPendingApproval = createdVendor.status === 'pending_review';
+    const waShareText = `Hi! Order fresh from ${createdVendor.name} (${createdVendor.area || createdVendor.city}) directly on FindMyBites — 0% commission!\n${liveUrl}`;
+    const waShareHref = `https://wa.me/?text=${encodeURIComponent(waShareText)}`;
+
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2.5 sm:p-4 backdrop-blur-[2px]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Storefront created"
+        onClick={onClose}
+      >
+        <div
+          className="max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl sm:p-6"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span
+                className={`grid size-11 shrink-0 place-items-center rounded-2xl ${
+                  isPendingApproval
+                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                    : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                <CheckCircle2 className="size-6" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-lg font-extrabold text-foreground">
+                  {isPendingApproval ? 'Submitted for Quick Review!' : 'Your Store is Live!'}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {isPendingApproval
+                    ? 'Our Hyderabad team will review & activate your page shortly.'
+                    : 'Share your link on WhatsApp Status & Instagram right now.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={onClose}
+              className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mt-4 rounded-2xl border border-border bg-muted/40 p-3.5">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+              Your Storefront Link
+            </p>
+            <div className="mt-1.5 flex items-center gap-2">
+              <p className="min-w-0 flex-1 truncate rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs font-bold text-foreground">
+                {liveUrl}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(liveUrl);
+                  setCopiedLiveLink(true);
+                  window.setTimeout(() => setCopiedLiveLink(false), 2500);
+                }}
+                className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+              >
+                {copiedLiveLink ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                {copiedLiveLink ? 'Copied!' : 'Copy'}
+              </button>
+            </div>
+            {isPendingApproval && (
+              <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
+                While waiting for approval, you can already add photos &amp; menu items from your Vendor Dashboard.
+              </p>
+            )}
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <a
+              href={waShareHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-[#1ebe5d]"
+            >
+              <Share2 className="size-4" aria-hidden="true" />
+              Share on WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-bold text-foreground hover:border-brand hover:text-brand"
+            >
+              <QrCode className="size-4 text-brand" aria-hidden="true" />
+              Download QR Poster
+            </button>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-brand-border/60 bg-brand-soft/30 p-3.5 text-xs">
+            <p className="font-extrabold text-foreground">Next quick steps to get orders faster:</p>
+            <ul className="mt-1.5 space-y-1 text-muted-foreground">
+              <li>1. Upload your own cover photo (food or cake photo works best)</li>
+              <li>2. Add at least 3 menu items with prices</li>
+              <li>3. Put your link in Instagram Bio &amp; WhatsApp Status</li>
+            </ul>
+          </div>
+
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+            {onOpenDashboard && (
+              <button
+                type="button"
+                onClick={() => {
+                  const v = createdVendor;
+                  onClose();
+                  onOpenDashboard(v);
+                }}
+                className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-sm font-extrabold text-brand-foreground hover:bg-brand-hover"
+              >
+                Open Setup Checklist &amp; Add Menu
+              </button>
+            )}
+            {onOpenStorefront && (
+              <button
+                type="button"
+                onClick={() => {
+                  const v = createdVendor;
+                  onClose();
+                  onOpenStorefront(v);
+                }}
+                className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-bold text-foreground hover:border-brand hover:text-brand"
+              >
+                <ExternalLink className="size-4" aria-hidden="true" />
+                View Storefront
+              </button>
+            )}
+          </div>
+        </div>
+
+        <QrPosterModal vendor={qrOpen ? createdVendor : null} onClose={() => setQrOpen(false)} />
+      </div>
+    );
+  }
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="List your business and create vendor page"
       onClick={onClose}
     >
       <div
-        className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
+        className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-card/95 px-6 py-4 backdrop-blur">
-          <div>
-            <h2 className="text-lg font-extrabold text-foreground">
-              Launch Your One-Page Vendor Website
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card/95 px-4 py-3.5 backdrop-blur sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <h2 className="text-base font-extrabold text-foreground sm:text-lg">
+              Create Your Free Store Page
             </h2>
             <p className="text-xs text-muted-foreground">
-              Upload your logo, cover &amp; product photos, set your local currency &amp; map pin
+              Takes under 1 minute · Just 4 quick details · 0% commission
             </p>
           </div>
           <button
             type="button"
             aria-label="Close modal"
             onClick={onClose}
-            className="flex size-9 cursor-pointer items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-6 p-6">
-          {/* 1. Plan Selection (Free vs Monthly Auto-Pay SaaS) */}
-          <div>
+        <form onSubmit={handleSubmit} className="space-y-5 p-4 sm:p-6">
+          {/* ESSENTIALS: ONLY 4 REQUIRED FIELDS */}
+          <div className="space-y-4">
+            {/* Field 1: Business Name */}
+            <div>
+              <label htmlFor="biz-name" className="block text-xs font-bold text-foreground">
+                1. Business / Home Kitchen Name <span className="text-rose-500">*</span>
+              </label>
+              <input
+                id="biz-name"
+                type="text"
+                required
+                maxLength={100}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Priya's Home Bakery (మీ షాప్ పేరు / दुकान का नाम)"
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
+
+            {/* Field 2: WhatsApp Number */}
+            <div>
+              <label
+                htmlFor="biz-wa"
+                className="flex items-center gap-1.5 text-xs font-bold text-foreground"
+              >
+                <MessageCircle className="size-3.5 text-[#25D366]" aria-hidden="true" />
+                2. WhatsApp Number <span className="text-rose-500">*</span>
+                <span className="font-normal text-muted-foreground">
+                  (Customers message you here)
+                </span>
+              </label>
+              <input
+                id="biz-wa"
+                type="tel"
+                inputMode="tel"
+                required
+                maxLength={20}
+                value={whatsappNumber}
+                onChange={(e) => {
+                  setWhatsappNumber(e.target.value);
+                  if (duplicatePhoneWarning) setDuplicatePhoneWarning(null);
+                }}
+                placeholder={country === 'India' ? '10-digit number, e.g. 98480 12345' : `${COUNTRY_DEFAULT_COORDS[country].phonePrefix}9876543210`}
+                className="mt-1.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2.5 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
+              />
+              {livePhonePreview && (
+                <p
+                  className={`mt-1 text-[11px] font-semibold ${
+                    livePhonePreview.ok
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  {livePhonePreview.ok
+                    ? `✓ WhatsApp link ready: ${livePhonePreview.display}`
+                    : livePhonePreview.error}
+                </p>
+              )}
+            </div>
+
+            {/* Field 3: City & Locality (Hyderabad-first quick tap) */}
+            <div className="rounded-xl border border-border bg-muted/25 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="biz-area-quick" className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                  <MapPin className="size-3.5 text-brand" aria-hidden="true" />
+                  3. City &amp; Locality <span className="text-rose-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowLocationPicker((prev) => !prev)}
+                  className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+                >
+                  {showLocationPicker ? 'Hide city selector' : `${city}, ${stateName} · Change city`}
+                </button>
+              </div>
+
+              {isHyderabadSelected && (
+                <div className="mt-2.5">
+                  <p className="text-[11px] text-muted-foreground">
+                    Tap your Hyderabad / Secunderabad area (helps local customers find you):
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {HYDERABAD_LOCALITIES.map((loc) => {
+                      const active = area.trim().toLowerCase() === loc.toLowerCase();
+                      return (
+                        <button
+                          key={loc}
+                          type="button"
+                          onClick={() => {
+                            setArea(loc);
+                            if (loc === 'Secunderabad') {
+                              handleCityChange('Secunderabad');
+                            } else {
+                              handleCityChange('Hyderabad');
+                            }
+                          }}
+                          className={`min-h-[34px] cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                            active
+                              ? 'border-brand bg-brand text-brand-foreground'
+                              : 'border-border bg-background text-foreground hover:border-brand/60'
+                          }`}
+                        >
+                          {loc}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <input
+                id="biz-area-quick"
+                type="text"
+                maxLength={100}
+                value={area}
+                onChange={(e) => setArea(e.target.value)}
+                placeholder={
+                  isHyderabadSelected
+                    ? 'Or type another area (e.g. Sainikpuri, Attapur, Financial District)'
+                    : `Area / locality in ${city}`
+                }
+                className="mt-2.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+              />
+
+              {showLocationPicker && (
+                <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-border/70 pt-3 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="biz-country-quick" className="block text-[11px] font-semibold text-foreground">
+                      Country
+                    </label>
+                    <select
+                      id="biz-country-quick"
+                      value={country}
+                      onChange={(e) => handleCountryChange(e.target.value as Exclude<LaunchCountry, 'All'>)}
+                      className="mt-1 min-h-[42px] w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+                    >
+                      {LAUNCH_COUNTRIES.filter((c) => c !== 'All').map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="biz-state-quick" className="block text-[11px] font-semibold text-foreground">
+                      {COUNTRY_REGION_LABEL[country]}
+                    </label>
+                    <select
+                      id="biz-state-quick"
+                      value={stateName}
+                      onChange={(e) => handleStateChange(e.target.value)}
+                      className="mt-1 min-h-[42px] w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+                    >
+                      {statesForCountry.map((st) => (
+                        <option key={st.name} value={st.name}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="biz-city-quick" className="block text-[11px] font-semibold text-foreground">
+                      City
+                    </label>
+                    {customCityMode ||
+                    (activeStateObj && !activeStateObj.cities.includes(city) && city.trim() !== '') ? (
+                      <input
+                        id="biz-city-quick"
+                        type="text"
+                        required
+                        maxLength={80}
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder="Enter city name"
+                        className="mt-1 min-h-[42px] w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+                      />
+                    ) : (
+                      <select
+                        id="biz-city-quick"
+                        value={city}
+                        onChange={(e) => handleCityChange(e.target.value)}
+                        className="mt-1 min-h-[42px] w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+                      >
+                        {(activeStateObj?.cities || [city]).map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (customCityMode) {
+                          setCustomCityMode(false);
+                          if (activeStateObj?.cities[0]) handleCityChange(activeStateObj.cities[0]);
+                        } else {
+                          setCustomCityMode(true);
+                          setCity('');
+                        }
+                      }}
+                      className="mt-1 cursor-pointer text-[10px] font-bold text-brand hover:underline"
+                    >
+                      {customCityMode ? 'Pick from list' : '+ Type custom city'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Field 4: Category & Marketplace */}
+            <div className="space-y-2.5">
+              <label htmlFor="biz-cat" className="block text-xs font-bold text-foreground">
+                4. What do you sell or offer? <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMarketplace('food');
+                    const unit = suggestStartingPriceUnitForCategory(FOOD_CATEGORIES[0], 'food');
+                    setStartingPriceUnit(unit);
+                    setSecondaryPriceUnit(unit);
+                  }}
+                  className={`min-h-[40px] cursor-pointer rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
+                    marketplace === 'food'
+                      ? 'bg-[#ef6c22] text-white shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Food, Cakes &amp; Catering
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMarketplace('party');
+                    const unit = suggestStartingPriceUnitForCategory(PARTY_CATEGORIES[0], 'party');
+                    setStartingPriceUnit(unit);
+                    setSecondaryPriceUnit(unit);
+                  }}
+                  className={`min-h-[40px] cursor-pointer rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
+                    marketplace === 'party'
+                      ? 'bg-[#db2fb2] text-white shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Decor, Events &amp; Party
+                </button>
+              </div>
+              <select
+                id="biz-cat"
+                value={category}
+                onChange={(e) => {
+                  const nextCat = e.target.value;
+                  setCategory(nextCat);
+                  setExtraCategories((prev) => prev.filter((c) => c !== nextCat));
+                  const nextUnit = suggestStartingPriceUnitForCategory(nextCat, marketplace);
+                  setStartingPriceUnit(nextUnit);
+                  setSecondaryPriceUnit(nextUnit);
+                  const suggestedMode = suggestBuilderModeForCategory(nextCat);
+                  setCustomBuilderMode(suggestedMode);
+                  setCustomBuilderMinQty(getCustomBuilderModeConfig(suggestedMode).defaultMinQty);
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
+              >
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Quick Optional Cover Photo Row (Camera or Gallery on mobile) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-background p-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src={coverDataUrl || defaultCover}
+                  alt="Store cover preview"
+                  className="h-12 w-16 shrink-0 rounded-lg object-cover ring-1 ring-border"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-foreground">
+                    Store Photo <span className="font-normal text-muted-foreground">(Optional — add now or later)</span>
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Take a photo or choose from phone gallery
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand-soft/50 px-3 py-2 text-xs font-bold text-brand hover:bg-brand-soft">
+                  <ImagePlus className="size-3.5" aria-hidden="true" />
+                  {coverDataUrl ? 'Change Photo' : 'Add Photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleCoverUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+                {coverDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setCoverDataUrl('')}
+                    className="cursor-pointer text-xs font-semibold text-muted-foreground hover:text-rose-500"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+            {uploadError && (
+              <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+                {uploadError}
+              </p>
+            )}
+          </div>
+
+          {/* COLLAPSIBLE OPTIONAL DETAILS ACCORDION */}
+          <div className="rounded-2xl border border-border bg-muted/20">
+            <button
+              type="button"
+              onClick={() => setShowOptionalDetails((prev) => !prev)}
+              className="flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left"
+            >
+              <div>
+                <p className="text-xs font-extrabold text-foreground">
+                  Optional: Add headline, products, extra cities or Business Plan details
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Skip this for now to launch faster — you can edit everything anytime in your dashboard.
+                </p>
+              </div>
+              {showOptionalDetails ? (
+                <ChevronUp className="size-4 shrink-0 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+              )}
+            </button>
+
+            {showOptionalDetails && (
+              <div className="space-y-6 border-t border-border p-4 sm:p-5">
+                {/* Optional 1: Plan Selection (Free vs Business Plan) */}
+                <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                 1. Choose Your Listing Plan
@@ -1038,90 +1641,8 @@ export function ListBusinessModal({
             )}
           </div>
 
-          {/* 2. Marketplace & Core Info */}
+          {/* Optional Extra Categories & Headline */}
           <div className="space-y-4 border-t border-border pt-5">
-            <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-              2. Marketplace &amp; Business Details
-            </p>
-            <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMarketplace('food');
-                  const unit = suggestStartingPriceUnitForCategory(FOOD_CATEGORIES[0], 'food');
-                  setStartingPriceUnit(unit);
-                  setSecondaryPriceUnit(unit);
-                }}
-                className={`cursor-pointer rounded-lg py-2 text-xs font-bold transition-colors ${
-                  marketplace === 'food'
-                    ? 'bg-[#ef6c22] text-white shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                FindMyBites · Food &amp; Catering
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMarketplace('party');
-                  const unit = suggestStartingPriceUnitForCategory(PARTY_CATEGORIES[0], 'party');
-                  setStartingPriceUnit(unit);
-                  setSecondaryPriceUnit(unit);
-                }}
-                className={`cursor-pointer rounded-lg py-2 text-xs font-bold transition-colors ${
-                  marketplace === 'party'
-                    ? 'bg-[#db2fb2] text-white shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                PimpMyParty · Decor &amp; Events
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="biz-name" className="block text-xs font-semibold text-foreground">
-                  Business Name
-                </label>
-                <input
-                  id="biz-name"
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Govada Foods or Velvet Whisk Bakery"
-                  className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="biz-cat" className="block text-xs font-semibold text-foreground">
-                  Primary Category
-                </label>
-                <select
-                  id="biz-cat"
-                  value={category}
-                  onChange={(e) => {
-                    const nextCat = e.target.value;
-                    setCategory(nextCat);
-                    setExtraCategories((prev) => prev.filter((c) => c !== nextCat));
-                    const nextUnit = suggestStartingPriceUnitForCategory(nextCat, marketplace);
-                    setStartingPriceUnit(nextUnit);
-                    setSecondaryPriceUnit(nextUnit);
-                    const suggestedMode = suggestBuilderModeForCategory(nextCat);
-                    setCustomBuilderMode(suggestedMode);
-                    setCustomBuilderMinQty(getCustomBuilderModeConfig(suggestedMode).defaultMinQty);
-                  }}
-                  className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
-                >
-                  {categories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
             <div className="rounded-xl border border-border bg-muted/25 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <label className="block text-xs font-semibold text-foreground">
@@ -1165,40 +1686,19 @@ export function ListBusinessModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="biz-wa"
-                  className="flex items-center gap-1 text-xs font-semibold text-foreground"
-                >
-                  <MessageCircle className="size-3.5 text-[#25D366]" aria-hidden="true" />
-                  WhatsApp Number (with country code)
-                </label>
-                <input
-                  id="biz-wa"
-                  type="tel"
-                  required
-                  value={whatsappNumber}
-                  onChange={(e) => setWhatsappNumber(e.target.value)}
-                  placeholder={`${COUNTRY_DEFAULT_COORDS[country].phonePrefix}9876543210`}
-                  className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="biz-tagline" className="block text-xs font-semibold text-foreground">
-                  Short Storefront Headline &amp; Specialties
-                </label>
-                <input
-                  id="biz-tagline"
-                  type="text"
-                  required
-                  value={tagline}
-                  onChange={(e) => setTagline(e.target.value)}
-                  placeholder="e.g. Custom eggless cakes, live counters & wedding snacks"
-                  className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
-                />
-              </div>
+            <div>
+              <label htmlFor="biz-tagline" className="block text-xs font-semibold text-foreground">
+                Short Storefront Headline &amp; Specialties (Optional)
+              </label>
+              <input
+                id="biz-tagline"
+                type="text"
+                maxLength={200}
+                value={tagline}
+                onChange={(e) => setTagline(e.target.value)}
+                placeholder="e.g. Custom eggless cakes, live counters & wedding snacks"
+                className="mt-1.5 min-h-[44px] w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
+              />
             </div>
 
             {/* Storefront Starting Price Card Display */}
@@ -1788,22 +2288,22 @@ export function ListBusinessModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                  5. Products &amp; Packages ({currencyMeta.code} {currencyMeta.symbol.trim()}) ·{' '}
-                  {products.length}/150
+                  Products &amp; Packages ({currencyMeta.code} {currencyMeta.symbol.trim()}) ·{' '}
+                  {products.length}/{maxDraftProducts}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {isPaidPlan && customBuilderEnabled
-                    ? `Add individual ${getCustomBuilderModeConfig(customBuilderMode).label.toLowerCase()} items with per-item prices so customers can mix & match`
-                    : marketplace === 'food' && !isPaidPlan
-                      ? 'Add your per-plate catering packages & what you offer (or cakes/dishes) with photos & local prices'
+                  {!isPaidPlan && !isAdminCreator
+                    ? `Free Plan includes up to ${FREE_PLAN_MAX_PRODUCTS} products. Leave blank to add them later in your dashboard.`
+                    : isPaidPlan && customBuilderEnabled
+                      ? `Add individual ${getCustomBuilderModeConfig(customBuilderMode).label.toLowerCase()} items with per-item prices so customers can mix & match`
                       : 'Add your cakes, counters, snack boxes or decor packages with photos & local prices'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={addDraftProduct}
-                disabled={products.length >= 150}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-brand bg-brand-soft/60 px-3 py-1.5 text-xs font-bold text-brand hover:bg-brand-soft disabled:opacity-50"
+                disabled={products.length >= maxDraftProducts}
+                className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-lg border border-brand bg-brand-soft/60 px-3 py-1.5 text-xs font-bold text-brand hover:bg-brand-soft disabled:opacity-50"
               >
                 <Plus className="size-3.5" aria-hidden="true" />
                 Add Product
@@ -2265,24 +2765,85 @@ export function ListBusinessModal({
               </div>
             </div>
           )}
+              </div>
+            )}
+          </div>
+
+          {!razorpayLive && !showOptionalDetails && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-border/50 bg-brand-soft/25 px-3.5 py-2.5 text-xs">
+              <span className="text-foreground">
+                <strong>Free Plan</strong> includes up to {FREE_PLAN_MAX_PRODUCTS} products &amp; WhatsApp ordering. Founding Vendor ₹199/mo opening soon.
+              </span>
+              <a
+                href={foundingWaitlistHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 font-bold text-emerald-700 hover:underline dark:text-emerald-400"
+              >
+                <MessageCircle className="size-3.5" aria-hidden="true" />
+                Join the Founding Vendor waitlist
+              </a>
+            </div>
+          )}
+
+          {/* Required Legal Consent Checkbox */}
+          {!isAdminCreator && (
+            <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={legalConsentAccepted}
+                  onChange={(e) => setLegalConsentAccepted(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 accent-[#ef6c22]"
+                />
+                <span className="leading-relaxed">
+                  I confirm I own or represent this business and agree to the FindMyBites{' '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenLegalPolicy?.('terms')}
+                    className="cursor-pointer font-bold text-brand underline"
+                  >
+                    Terms of Service
+                  </button>
+                  ,{' '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenLegalPolicy?.('privacy')}
+                    className="cursor-pointer font-bold text-brand underline"
+                  >
+                    Privacy Policy
+                  </button>{' '}
+                  &amp;{' '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenLegalPolicy?.('refunds')}
+                    className="cursor-pointer font-bold text-brand underline"
+                  >
+                    Refund Policy
+                  </button>
+                  .
+                </span>
+              </label>
+            </div>
+          )}
 
           {!user ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-border bg-brand-soft/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-border bg-brand-soft/40 p-3.5">
               <div className="flex items-start gap-2.5 text-xs">
                 <Cloud className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
                 <div>
                   <p className="font-bold text-foreground">
-                    Sign in or create a free account to save your storefront to the live cloud
+                    Sign in to publish &amp; manage your store anytime
                   </p>
                   <p className="mt-0.5 text-muted-foreground">
-                    Works with Google, Email, or Phone + Password so you can edit products anytime.
+                    Google, Phone + Password, or Email — takes 10 seconds.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => void onSignIn()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover whitespace-nowrap"
+                className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover whitespace-nowrap"
               >
                 <LogIn className="size-3.5" aria-hidden="true" />
                 Sign In / Sign Up
@@ -2291,8 +2852,45 @@ export function ListBusinessModal({
           ) : (
             <p className="inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
               <Cloud className="size-3.5" aria-hidden="true" />
-              Publishing live to Cloud as <strong>{user.displayName || user.email}</strong>
+              Publishing to Cloud as <strong>{user.displayName || user.email}</strong>
             </p>
+          )}
+
+          {duplicatePhoneWarning && (
+            <div className="rounded-xl border border-amber-500/45 bg-amber-500/10 p-3.5 text-xs">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="font-extrabold text-amber-900 dark:text-amber-200">
+                    A store already uses this WhatsApp number
+                  </p>
+                  <p className="text-amber-800/90 dark:text-amber-300/90">
+                    <strong>{duplicatePhoneWarning.existingVendorName}</strong>
+                    {duplicatePhoneWarning.existingVendorSlug
+                      ? ` (findmybites.com/v/${duplicatePhoneWarning.existingVendorSlug})`
+                      : ''}{' '}
+                    is already listed with this number. If you already own that store, edit it from your Vendor Dashboard instead of creating a duplicate.
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void submitStorefront(true)}
+                      className="min-h-[38px] cursor-pointer rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      Yes, create a 2nd store with this number
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDuplicatePhoneWarning(null)}
+                      className="min-h-[38px] cursor-pointer rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground"
+                    >
+                      Change WhatsApp Number
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
 
           {submitError && (
@@ -2301,31 +2899,31 @@ export function ListBusinessModal({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+          <div className="flex flex-col-reverse gap-2.5 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Check className="size-3.5 text-emerald-500" aria-hidden="true" />
-              Creates live one-page website + QR poster + WhatsApp link instantly
+              <Check className="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+              Instant store link + QR poster + WhatsApp button
             </p>
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="cursor-pointer rounded-lg border border-border px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground whitespace-nowrap"
+                className="min-h-[44px] flex-1 cursor-pointer rounded-xl border border-border px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground sm:flex-none whitespace-nowrap"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting || (isPaidPlan && billingCycle === 'monthly' && !autoPayAccepted)}
-                className="cursor-pointer rounded-lg bg-brand px-5 py-2 text-sm font-bold text-brand-foreground hover:bg-brand-hover disabled:opacity-50 whitespace-nowrap"
+                className="min-h-[44px] flex-1 cursor-pointer rounded-xl bg-brand px-5 py-2 text-sm font-extrabold text-brand-foreground hover:bg-brand-hover disabled:opacity-50 sm:flex-none whitespace-nowrap"
               >
                 {submitting
-                  ? 'Publishing to Cloud…'
+                  ? 'Publishing…'
                   : !user
-                    ? 'Sign In & Publish'
+                    ? 'Sign In & Create Store'
                     : isPaidPlan
                       ? `Activate ${selectedPlanMeta.name} & Publish`
-                      : 'Publish Free Listing'}
+                      : 'Create Free Store'}
               </button>
             </div>
           </div>

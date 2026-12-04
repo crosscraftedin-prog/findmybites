@@ -12,6 +12,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  Flag,
   Globe2,
   Heart,
   Image as ImageIcon,
@@ -56,6 +57,7 @@ import {
   getVendorStartingPriceLabel,
   getVendorStartingPriceUnit,
   isCustomBuilderActive,
+  isPaidPlanTier,
   isVendorFssaiVerified,
   localizeProductNameForLocation,
   sanitizeSafeHttpUrl,
@@ -65,16 +67,32 @@ import {
 import {
   createReviewInCloud,
   deleteReviewInCloud,
+  reportStoreInCloud,
   subscribeVendorMetric,
   subscribeVendorReviews,
 } from '../services/firestoreService';
+import { STORE_REPORT_REASONS } from '../utils/vendorValidation';
 import { DirectOrderCheckoutModal } from './DirectOrderCheckoutModal';
 import { FoodTypeBadge, FoodTypeIcon } from './FoodTypeBadge';
 import { ProductShareModal } from './ProductShareModal';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
 import { VendorCustomBoxBuilder } from './VendorCustomBoxBuilder';
-import { slugifySeoSegment } from '../utils/seoDirectory';
+import { humanizeSeoSegment, slugifySeoSegment } from '../utils/seoDirectory';
+
+const STATE_SLUGS_SKIP_LOCALITY = new Set([
+  'telangana',
+  'andhra-pradesh',
+  'maharashtra',
+  'karnataka',
+  'tamil-nadu',
+  'uttar-pradesh',
+  'delhi-ncr',
+  'kerala',
+  'west-bengal',
+  'gujarat',
+  'rajasthan',
+]);
 
 export interface VendorMetrics {
   views: number;
@@ -95,6 +113,8 @@ interface VendorWebsiteViewProps {
   onEditStorefront?: (vendor: Vendor) => void;
   onOpenBioLink?: (vendor: Vendor) => void;
   onNavigateSeoPath?: (path: string) => void;
+  relatedVendors?: Vendor[];
+  onSelectVendor?: (vendor: Vendor) => void;
   onClose: () => void;
   onToggleSave: (vendorId: string) => void;
   onCreateBooking: (booking: BookingEnquiry) => void;
@@ -118,6 +138,8 @@ export function VendorWebsiteView({
   onEditStorefront,
   onOpenBioLink,
   onNavigateSeoPath,
+  relatedVendors = [],
+  onSelectVendor,
   onClose,
   onToggleSave,
   onCreateBooking,
@@ -163,6 +185,13 @@ export function VendorWebsiteView({
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<string>(STORE_REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportContact, setReportContact] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportDone, setReportDone] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   useEffect(() => {
     if (vendor) {
@@ -209,6 +238,12 @@ export function VendorWebsiteView({
       setNotes('');
       setReviewComment('');
       setReviewStatus(null);
+      setReportOpen(false);
+      setReportReason(STORE_REPORT_REASONS[0]);
+      setReportDetails('');
+      setReportContact('');
+      setReportDone(false);
+      setReportError(null);
 
       if (deepLinkedProduct) {
         const scrollTimer = window.setTimeout(() => {
@@ -266,82 +301,7 @@ export function VendorWebsiteView({
     return () => window.removeEventListener('keydown', handleKey);
   }, [vendor, qrOpen, promoCardOpen, shareProductTarget, lightboxImg, checkoutOpen, onClose]);
 
-  // Inject LocalBusiness JSON-LD with sameAs (Google Maps & Instagram) for SEO
-  useEffect(() => {
-    if (!vendor) return;
-    const sameAs: string[] = [];
-    const safeMaps = vendor.googleMapsUrl ? sanitizeSafeHttpUrl(vendor.googleMapsUrl) : null;
-    if (safeMaps) sameAs.push(safeMaps);
-    if (vendor.instagramHandle?.trim()) {
-      const rawIg = vendor.instagramHandle.trim();
-      const igHref = /^https?:\/\//i.test(rawIg)
-        ? sanitizeSafeHttpUrl(rawIg)
-        : `https://instagram.com/${rawIg.replace(/^@+/, '').replace(/[^a-zA-Z0-9._]/g, '')}`;
-      if (igHref) sameAs.push(igHref);
-    }
-
-    const ldJson: Record<string, unknown> = {
-      '@context': 'https://schema.org',
-      '@type': vendor.marketplace === 'food' ? 'FoodEstablishment' : 'LocalBusiness',
-      name: vendor.name,
-      description: vendor.description || vendor.tagline,
-      url: `https://www.findmybites.com/v/${vendor.slug}`,
-      telephone: vendor.whatsappNumber ? `+${vendor.whatsappNumber}` : undefined,
-      address: {
-        '@type': 'PostalAddress',
-        addressLocality: vendor.city,
-        addressRegion: vendor.state,
-        addressCountry: vendor.country,
-      },
-      areaServed: activeLocationLabel || vendor.city,
-      geo: {
-        '@type': 'GeoCoordinates',
-        latitude: vendor.lat,
-        longitude: vendor.lng,
-      },
-      ...(vendor.products.length > 0
-        ? {
-            hasOfferCatalog: {
-              '@type': 'OfferCatalog',
-              name: `${vendor.name} Catalog in ${activeLocationLabel || vendor.city}`,
-              itemListElement: vendor.products.slice(0, 20).map((p) => ({
-                '@type': 'Offer',
-                itemOffered: {
-                  '@type': vendor.marketplace === 'party' ? 'Service' : 'Product',
-                  name: localizeProductNameForLocation(p.name, activeLocationLabel || vendor.city),
-                  description: p.description,
-                },
-              })),
-            },
-          }
-        : {}),
-      ...(sameAs.length > 0 ? { sameAs } : {}),
-      ...(vendor.reviewCount > 0 && vendor.rating > 0
-        ? {
-            aggregateRating: {
-              '@type': 'AggregateRating',
-              ratingValue: vendor.rating,
-              reviewCount: vendor.reviewCount,
-            },
-          }
-        : {}),
-    };
-
-    const scriptId = 'fmb-vendor-jsonld';
-    let scriptEl = document.getElementById(scriptId) as HTMLScriptElement | null;
-    if (!scriptEl) {
-      scriptEl = document.createElement('script');
-      scriptEl.id = scriptId;
-      scriptEl.type = 'application/ld+json';
-      document.head.appendChild(scriptEl);
-    }
-    scriptEl.textContent = JSON.stringify(ldJson);
-
-    return () => {
-      const existing = document.getElementById(scriptId);
-      if (existing) existing.remove();
-    };
-  }, [vendor, activeLocationLabel]);
+  // Vendor structured data (JSON-LD) is managed centrally by useSeoMeta.ts to avoid duplicates.
 
   const getProductMinQty = (product?: VendorProduct): number =>
     product?.isPackage && product.minOrderQty && product.minOrderQty > 1
@@ -830,7 +790,8 @@ export function VendorWebsiteView({
                   <h1 className="text-lg font-extrabold text-foreground sm:text-xl">
                     {vendor.name}
                   </h1>
-                  {(vendor.verified || isVendorFssaiVerified(vendor)) && (
+                  {vendor.claimStatus !== 'pending' &&
+                    (vendor.verified || isVendorFssaiVerified(vendor)) && (
                     <span
                       className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
                       title={
@@ -882,51 +843,85 @@ export function VendorWebsiteView({
 
         <div className="relative mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
           {/* Semantic Breadcrumb Navigation (mirrors BreadcrumbList JSON-LD) */}
-          <nav
-            aria-label="Breadcrumb"
-            className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-white/75"
-          >
-            <a
-              href="/"
-              onClick={(e) => {
-                e.preventDefault();
-                onClose();
-              }}
-              className="font-semibold hover:text-white"
-            >
-              Home
-            </a>
-            <ChevronRight className="size-3.5 text-white/50" aria-hidden="true" />
-            <a
-              href={`/city/${slugifySeoSegment(vendor.city)}`}
-              onClick={(e) => {
-                if (onNavigateSeoPath) {
-                  e.preventDefault();
-                  onNavigateSeoPath(`/city/${slugifySeoSegment(vendor.city)}`);
-                }
-              }}
-              className="font-semibold hover:text-white"
-            >
-              {vendor.city}
-            </a>
-            <ChevronRight className="size-3.5 text-white/50" aria-hidden="true" />
-            <a
-              href={`/${slugifySeoSegment(vendor.city)}/${slugifySeoSegment(vendor.category)}`}
-              onClick={(e) => {
-                if (onNavigateSeoPath) {
-                  e.preventDefault();
-                  onNavigateSeoPath(
-                    `/${slugifySeoSegment(vendor.city)}/${slugifySeoSegment(vendor.category)}`
-                  );
-                }
-              }}
-              className="font-semibold hover:text-white"
-            >
-              {vendor.category}
-            </a>
-            <ChevronRight className="size-3.5 text-white/50" aria-hidden="true" />
-            <span className="font-bold text-white">{vendor.name}</span>
-          </nav>
+          {(() => {
+            const citySlug = slugifySeoSegment(vendor.city);
+            const areaSlug = slugifySeoSegment(vendor.area || '');
+            const catSlug = slugifySeoSegment(vendor.category);
+            const isBaker =
+              vendor.marketplace !== 'party' &&
+              (vendor.category.toLowerCase().includes('baker') ||
+                vendor.category.toLowerCase().includes('cake') ||
+                vendor.category.toLowerCase().includes('dessert'));
+            const localityHref =
+              areaSlug && areaSlug !== citySlug && !STATE_SLUGS_SKIP_LOCALITY.has(areaSlug)
+                ? `/${citySlug}/${areaSlug}/${isBaker ? 'custom-cakes' : catSlug}`
+                : null;
+            const areaDisplay = humanizeSeoSegment(vendor.area || '');
+            const cityDisplay = humanizeSeoSegment(vendor.city || 'Hyderabad');
+
+            return (
+              <nav
+                aria-label="Breadcrumb"
+                className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-white/75"
+              >
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onClose();
+                  }}
+                  className="font-semibold hover:text-white"
+                >
+                  Home
+                </a>
+                <ChevronRight className="size-3.5 text-white/50" aria-hidden="true" />
+                <a
+                  href={`/city/${citySlug}`}
+                  onClick={(e) => {
+                    if (onNavigateSeoPath) {
+                      e.preventDefault();
+                      onNavigateSeoPath(`/city/${citySlug}`);
+                    }
+                  }}
+                  className="font-semibold hover:text-white"
+                >
+                  {cityDisplay}
+                </a>
+                {localityHref && areaDisplay && (
+                  <>
+                    <ChevronRight className="size-3.5 text-white/50" aria-hidden="true" />
+                    <a
+                      href={localityHref}
+                      onClick={(e) => {
+                        if (onNavigateSeoPath) {
+                          e.preventDefault();
+                          onNavigateSeoPath(localityHref);
+                        }
+                      }}
+                      className="font-semibold hover:text-white"
+                    >
+                      {areaDisplay}
+                    </a>
+                  </>
+                )}
+                <ChevronRight className="size-3.5 text-white/50" aria-hidden="true" />
+                <a
+                  href={`/${citySlug}/${catSlug}`}
+                  onClick={(e) => {
+                    if (onNavigateSeoPath) {
+                      e.preventDefault();
+                      onNavigateSeoPath(`/${citySlug}/${catSlug}`);
+                    }
+                  }}
+                  className="font-semibold hover:text-white"
+                >
+                  {vendor.category}
+                </a>
+                <ChevronRight className="size-3.5 text-white/50" aria-hidden="true" />
+                <span className="font-bold text-white">{vendor.name}</span>
+              </nav>
+            );
+          })()}
 
           <div className="max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-xs text-white/90">
@@ -935,10 +930,15 @@ export function VendorWebsiteView({
                   DEMO
                 </span>
               )}
-              {isPaid && (
+              {isPaid && vendor.claimStatus !== 'pending' && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-1 font-bold text-brand-foreground">
                   <Crown className="size-3" aria-hidden="true" />
                   Business Partner
+                </span>
+              )}
+              {vendor.claimStatus === 'pending' && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/90 backdrop-blur-md">
+                  Listing created by FindMyBites · Owner claim pending
                 </span>
               )}
               <span className="font-semibold">{getVendorAllCategories(vendor).join(' · ')}</span>
@@ -972,7 +972,8 @@ export function VendorWebsiteView({
               <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:text-5xl">
                 {vendor.name}
               </h1>
-              {(vendor.verified || isVendorFssaiVerified(vendor)) && (
+              {vendor.claimStatus !== 'pending' &&
+                (vendor.verified || isVendorFssaiVerified(vendor)) && (
                 <span
                   className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-100 backdrop-blur-md"
                   title={
@@ -2443,22 +2444,157 @@ export function VendorWebsiteView({
         </section>
         )}
 
-        <div className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-border bg-card/70 px-5 py-4 text-center sm:flex-row sm:text-left">
-          <div>
-            <p className="text-sm font-bold text-foreground">
-              Want to explore more bakers, caterers &amp; live counters?
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Return to FindMyBites Home to compare more local stores near you.
-            </p>
-          </div>
+        {/* Internal Linking: More Local Vendors & Locality Directory */}
+        {(() => {
+          const citySlug = slugifySeoSegment(vendor.city);
+          const areaSlug = slugifySeoSegment(vendor.area || '');
+          const catSlug = slugifySeoSegment(vendor.category);
+          const isBaker =
+            vendor.marketplace !== 'party' &&
+            (vendor.category.toLowerCase().includes('baker') ||
+              vendor.category.toLowerCase().includes('cake') ||
+              vendor.category.toLowerCase().includes('dessert'));
+          const localityHref =
+            areaSlug && areaSlug !== citySlug && !STATE_SLUGS_SKIP_LOCALITY.has(areaSlug)
+              ? `/${citySlug}/${areaSlug}/${isBaker ? 'custom-cakes' : catSlug}`
+              : null;
+          const areaDisplay = humanizeSeoSegment(vendor.area || '');
+          const cityDisplay = humanizeSeoSegment(vendor.city || 'Hyderabad');
+
+          const peerVendors = relatedVendors
+            .filter(
+              (other) =>
+                other.id !== vendor.id &&
+                !other.isDemo &&
+                other.products.length > 0 &&
+                slugifySeoSegment(other.city) === citySlug
+            )
+            .sort((a, b) => {
+              const aSameCat = a.category === vendor.category ? 1 : 0;
+              const bSameCat = b.category === vendor.category ? 1 : 0;
+              if (bSameCat !== aSameCat) return bSameCat - aSameCat;
+              const aSameArea = slugifySeoSegment(a.area) === areaSlug ? 1 : 0;
+              const bSameArea = slugifySeoSegment(b.area) === areaSlug ? 1 : 0;
+              return bSameArea - aSameArea;
+            })
+            .slice(0, 6);
+
+          return (
+            <section className="space-y-4 rounded-2xl border border-border bg-card/70 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-foreground">
+                    More Local Vendors in {cityDisplay}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Compare other {cityDisplay} bakers, caterers and party vendors with direct
+                    WhatsApp ordering.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                  {localityHref && areaDisplay && (
+                    <a
+                      href={localityHref}
+                      onClick={(e) => {
+                        if (onNavigateSeoPath && !e.metaKey && !e.ctrlKey) {
+                          e.preventDefault();
+                          onNavigateSeoPath(localityHref);
+                        }
+                      }}
+                      className="rounded-lg border border-border bg-background px-3 py-1.5 text-foreground transition-colors hover:border-brand hover:text-brand"
+                    >
+                      More in {areaDisplay} →
+                    </a>
+                  )}
+                  <a
+                    href={`/${citySlug}/${catSlug}`}
+                    onClick={(e) => {
+                      if (onNavigateSeoPath && !e.metaKey && !e.ctrlKey) {
+                        e.preventDefault();
+                        onNavigateSeoPath(`/${citySlug}/${catSlug}`);
+                      }
+                    }}
+                    className="rounded-lg border border-border bg-background px-3 py-1.5 text-foreground transition-colors hover:border-brand hover:text-brand"
+                  >
+                    All {vendor.category} in {cityDisplay} →
+                  </a>
+                </div>
+              </div>
+
+              {peerVendors.length > 0 && (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {peerVendors.map((other) => (
+                    <a
+                      key={other.id}
+                      href={`/v/${encodeURIComponent(other.slug)}`}
+                      onClick={(e) => {
+                        if (onSelectVendor && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                          e.preventDefault();
+                          onSelectVendor(other);
+                        }
+                      }}
+                      className="flex items-center gap-3 rounded-xl border border-border bg-background p-3 transition-colors hover:border-brand"
+                    >
+                      <img
+                        src={other.image}
+                        alt={`${other.name} - ${other.category} in ${humanizeSeoSegment(other.area)}, ${humanizeSeoSegment(other.city)}`}
+                        width={56}
+                        height={56}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="size-14 shrink-0 rounded-lg object-cover"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-foreground">{other.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {other.category} · {humanizeSeoSegment(other.area)}
+                        </p>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-col items-center justify-between gap-3 border-t border-border pt-4 text-center sm:flex-row sm:text-left">
+                <div>
+                  <p className="text-sm font-bold text-foreground">
+                    Want to explore more bakers, caterers &amp; party vendors?
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Return to FindMyBites Home to browse local stores across {cityDisplay}.
+                  </p>
+                </div>
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      onClose();
+                    }
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover whitespace-nowrap"
+                >
+                  <ArrowLeft className="size-4" aria-hidden="true" />
+                  Back to Home · Browse More Stores
+                </a>
+              </div>
+            </section>
+          );
+        })()}
+
+        <div className="flex items-center justify-center pt-1 pb-3">
           <button
             type="button"
-            onClick={onClose}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover whitespace-nowrap"
+            onClick={() => {
+              setReportDone(false);
+              setReportError(null);
+              setReportOpen(true);
+            }}
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
           >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            Back to Home · Browse More Stores
+            <Flag className="size-3.5" aria-hidden="true" />
+            Report this store (wrong number, fake listing, or issue)
           </button>
         </div>
       </main>
@@ -2581,7 +2717,7 @@ export function VendorWebsiteView({
           )}
 
           <div className="flex shrink-0 items-center gap-2">
-            {basketItems.length > 0 && !isOrderingPaused && (
+            {basketItems.length > 0 && !isOrderingPaused && isPaidPlanTier(vendor.planTier) && (
               <button
                 type="button"
                 onClick={() => {
@@ -2677,6 +2813,157 @@ export function VendorWebsiteView({
             className="max-h-[86vh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           />
+        </div>
+      )}
+
+      {reportOpen && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Report this store"
+          onClick={() => setReportOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-base font-extrabold text-foreground">
+                  <Flag className="size-4 text-rose-600" aria-hidden="true" />
+                  Report {vendor.name}
+                </h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Reports go straight to the FindMyBites moderation team for review.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportOpen(false)}
+                aria-label="Close report dialog"
+                className="grid size-8 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {reportDone ? (
+              <div className="mt-4 space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-center">
+                <p className="text-sm font-bold text-emerald-800 dark:text-emerald-200">
+                  Thank you — report received
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Our team will check this listing and take action if needed.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setReportOpen(false)}
+                  className="mt-1 inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl bg-brand px-4 py-2 text-xs font-bold text-brand-foreground"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setReportError(null);
+                  if (reportDetails.trim().length < 8) {
+                    setReportError('Please share a short note (at least 8 characters) explaining the issue.');
+                    return;
+                  }
+                  setReportSubmitting(true);
+                  try {
+                    await reportStoreInCloud(vendor.id, {
+                      reason: reportReason,
+                      details: reportDetails.trim(),
+                      reporterContact: reportContact.trim() || user?.email || undefined,
+                    });
+                    setReportDone(true);
+                    setReportDetails('');
+                  } catch (err) {
+                    setReportError(
+                      err instanceof Error ? err.message : 'Could not submit report. Please try again.'
+                    );
+                  } finally {
+                    setReportSubmitting(false);
+                  }
+                }}
+                className="mt-4 space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-foreground">
+                    What is the issue?
+                  </label>
+                  <select
+                    value={reportReason}
+                    onChange={(e) => setReportReason(e.target.value)}
+                    className="min-h-[42px] w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                  >
+                    {STORE_REPORT_REASONS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-foreground">
+                    Details *
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    minLength={8}
+                    maxLength={800}
+                    value={reportDetails}
+                    onChange={(e) => setReportDetails(e.target.value)}
+                    placeholder="e.g., This WhatsApp number belongs to someone else, or prices/photos are misleading."
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-foreground">
+                    Your phone or email (optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={reportContact}
+                    onChange={(e) => setReportContact(e.target.value)}
+                    placeholder="Only if you want an update from our team"
+                    className="min-h-[40px] w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
+                  />
+                </div>
+
+                {reportError && (
+                  <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                    {reportError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setReportOpen(false)}
+                    className="min-h-[40px] cursor-pointer rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-bold text-foreground"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={reportSubmitting}
+                    className="min-h-[40px] cursor-pointer rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    {reportSubmitting ? 'Sending...' : 'Submit Report'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
     </div>

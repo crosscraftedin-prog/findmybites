@@ -1,6 +1,5 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ADMIN_EMAIL } from '../firebase';
 import {
   BadgeCheck,
   BarChart3,
@@ -109,6 +108,11 @@ import {
 } from '../services/firestoreService';
 import { requestBrowserGpsLocation } from '../utils/geolocation';
 import { compressDataUrlImage, compressImageFile } from '../utils/imageUpload';
+import {
+  FREE_PLAN_MAX_PRODUCTS,
+  isValidUpiId,
+  normalizeWhatsAppNumber,
+} from '../utils/vendorValidation';
 import { RazorpaySubscriptionModal } from './RazorpaySubscriptionModal';
 import { FoodTypeBadge, FoodTypeIcon } from './FoodTypeBadge';
 import { PromoCardModal } from './PromoCardModal';
@@ -120,6 +124,7 @@ import { VendorMysteryBoxTab } from './mysterybox/VendorMysteryBoxTab';
 interface VendorDashboardModalProps {
   isOpen: boolean;
   user: User | null;
+  isAdmin?: boolean;
   myVendors: Vendor[];
   vendorLeads: BookingEnquiry[];
   openEventRequests: EventRequest[];
@@ -138,6 +143,184 @@ interface VendorDashboardModalProps {
   onOpenGrowthHub?: () => void;
   onTrackShare?: (vendorId: string) => void;
   onNotify: (msg: string) => void;
+}
+
+function StoreOnboardingChecklist({
+  vendor,
+  onEditStore,
+  onAddProduct,
+  onOpenQr,
+  onShared,
+}: {
+  vendor: Vendor;
+  onEditStore: () => void;
+  onAddProduct: () => void;
+  onOpenQr: () => void;
+  onShared: (vendorId: string) => void;
+}) {
+  const storageKey = `fmb_store_shared_${vendor.id}`;
+  const [sharedDone, setSharedDone] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(storageKey) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const hasCustomPhoto = Boolean(
+    vendor.image &&
+      !vendor.image.startsWith('/src/assets/images/') &&
+      !vendor.image.includes('cat-bakers.png')
+  );
+  const hasThreeProducts = vendor.products.length >= 3;
+  const hasValidWhatsApp = normalizeWhatsAppNumber(vendor.whatsappNumber, vendor.country).ok;
+
+  const completedCount =
+    (hasCustomPhoto ? 1 : 0) +
+    (hasThreeProducts ? 1 : 0) +
+    (hasValidWhatsApp ? 1 : 0) +
+    (sharedDone ? 1 : 0);
+
+  if (completedCount === 4) return null;
+
+  const origin =
+    typeof window !== 'undefined' && window.location.origin.startsWith('http')
+      ? window.location.origin
+      : 'https://findmybites.com';
+  const liveUrl = `${origin}/v/${vendor.slug}`;
+  const waShareHref = `https://wa.me/?text=${encodeURIComponent(
+    `Hi! Order fresh from ${vendor.name} (${vendor.area || vendor.city}) on FindMyBites — 0% commission!\n${liveUrl}`
+  )}`;
+
+  const markShared = () => {
+    setSharedDone(true);
+    try {
+      window.localStorage.setItem(storageKey, '1');
+    } catch {
+      // ignore storage errors
+    }
+    onShared(vendor.id);
+  };
+
+  return (
+    <div className="mt-3 rounded-xl border border-brand-border/70 bg-brand-soft/25 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-extrabold text-foreground">
+            Store Setup Checklist · {completedCount}/4 done
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            Complete these 4 quick steps so Hyderabad customers trust &amp; order from your page faster.
+          </p>
+        </div>
+        <div className="h-2 w-28 overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full bg-brand transition-all"
+            style={{ width: `${(completedCount / 4) * 100}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+          <span className="flex items-center gap-2 font-semibold text-foreground">
+            <CheckCircle2
+              className={`size-4 shrink-0 ${hasCustomPhoto ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
+            />
+            Add your own cover photo
+          </span>
+          {!hasCustomPhoto && (
+            <button
+              type="button"
+              onClick={onEditStore}
+              className="shrink-0 cursor-pointer rounded-md bg-brand-soft px-2 py-1 text-[11px] font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+            >
+              Upload
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+          <span className="flex items-center gap-2 font-semibold text-foreground">
+            <CheckCircle2
+              className={`size-4 shrink-0 ${hasThreeProducts ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
+            />
+            Add 3+ products ({Math.min(vendor.products.length, 3)}/3)
+          </span>
+          {!hasThreeProducts && (
+            <button
+              type="button"
+              onClick={onAddProduct}
+              className="shrink-0 cursor-pointer rounded-md bg-brand-soft px-2 py-1 text-[11px] font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+            >
+              + Add
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+          <span className="flex items-center gap-2 font-semibold text-foreground">
+            <CheckCircle2
+              className={`size-4 shrink-0 ${hasValidWhatsApp ? 'text-emerald-500' : 'text-amber-500'}`}
+            />
+            Confirm WhatsApp number
+          </span>
+          {!hasValidWhatsApp && (
+            <button
+              type="button"
+              onClick={onEditStore}
+              className="shrink-0 cursor-pointer rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-500 hover:text-white dark:text-amber-300"
+            >
+              Fix
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+          <span className="flex items-center gap-2 font-semibold text-foreground">
+            <CheckCircle2
+              className={`size-4 shrink-0 ${sharedDone ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
+            />
+            Share link &amp; QR poster
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(liveUrl);
+                setCopiedLink(true);
+                markShared();
+                window.setTimeout(() => setCopiedLink(false), 2000);
+              }}
+              className="cursor-pointer rounded-md border border-border px-2 py-1 text-[10px] font-bold text-foreground hover:border-brand"
+            >
+              {copiedLink ? 'Copied' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                markShared();
+                onOpenQr();
+              }}
+              className="cursor-pointer rounded-md border border-border px-2 py-1 text-[10px] font-bold text-foreground hover:border-brand"
+            >
+              QR
+            </button>
+            <a
+              href={waShareHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={markShared}
+              className="rounded-md bg-[#25D366] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#1ebe5d]"
+            >
+              WhatsApp
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function StorefrontAnalyticsStrip({
@@ -259,6 +442,7 @@ function StorefrontAnalyticsStrip({
 export function VendorDashboardModal({
   isOpen,
   user,
+  isAdmin = false,
   myVendors,
   vendorLeads,
   openEventRequests,
@@ -278,7 +462,7 @@ export function VendorDashboardModal({
   onTrackShare,
   onNotify,
 }: VendorDashboardModalProps) {
-  const isRootAdminUser = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
+  const isRootAdminUser = Boolean(isAdmin);
   const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
   const [tab, setTab] = useState<'storefronts' | 'growth' | 'board' | 'leads' | 'mystery-boxes'>(
     'storefronts'
@@ -375,9 +559,7 @@ export function VendorDashboardModal({
   const [editOrderAdvancePercent, setEditOrderAdvancePercent] = useState(30);
   const [editFestivalPreorderOpen, setEditFestivalPreorderOpen] = useState(false);
   const [editFestivalName, setEditFestivalName] = useState<FestivalPreorderName>('Christmas');
-  const isAdminEditor = Boolean(
-    user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
-  );
+  const isAdminEditor = Boolean(isAdmin);
   const [editFssaiNumber, setEditFssaiNumber] = useState('');
   const [editVerified, setEditVerified] = useState(false);
   const [editOrderTimeSlots, setEditOrderTimeSlots] = useState(
@@ -716,6 +898,17 @@ export function VendorDashboardModal({
           : undefined;
 
       const isBusinessEdit = isPaidPlanTier(editPlanTier);
+      const phoneCheck = normalizeWhatsAppNumber(editWhatsapp, vendor.country);
+      if (!phoneCheck.ok) {
+        onNotify(phoneCheck.error || 'Please enter a valid WhatsApp number before saving.');
+        setBusyId(null);
+        return;
+      }
+      if (editOrderUpiId.trim() && !isValidUpiId(editOrderUpiId.trim())) {
+        onNotify('Please enter a valid UPI ID (for example: yourname@okaxis).');
+        setBusyId(null);
+        return;
+      }
       const cleanedFssai = editFssaiNumber.replace(/[\s-]+/g, '');
       if (isAdminEditor && cleanedFssai.length > 0 && !/^\d{14}$/.test(cleanedFssai)) {
         onNotify('FSSAI license number must be exactly 14 digits before saving.');
@@ -808,7 +1001,7 @@ export function VendorDashboardModal({
         extraCategories: cleanedExtraCategories,
         tagline: editTagline,
         description: editDescription,
-        whatsappNumber: editWhatsapp,
+        whatsappNumber: phoneCheck.digits,
         promoBanner: editPromoBanner,
         startingPriceUsd: nextStartingPriceUsd,
         christmasSpecial: editChristmasSpecial,
@@ -850,7 +1043,7 @@ export function VendorDashboardModal({
           ? []
           : editServiceStates.filter((s) => s && s !== (editState.trim() || vendor.state)),
       });
-      const isRootAdmin = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
+      const isRootAdmin = Boolean(isAdmin);
       const needsRazorpayUpgrade =
         razorpayLive && !isRootAdmin && !isPaidPlanTier(vendor.planTier) && isPaidPlanTier(editPlanTier);
       setEditingVendorId(null);
@@ -955,7 +1148,7 @@ export function VendorDashboardModal({
   };
 
   const handleUpgradePlan = async (vendor: Vendor, nextPlan: PlanTier) => {
-    const isRootAdmin = user?.email?.toLowerCase() === 'crosscraftedin@gmail.com';
+    const isRootAdmin = Boolean(isAdmin);
     if (nextPlan !== 'free' && !isRootAdmin) {
       if (!razorpayLive) {
         onNotify('Online plan payments open soon. Join the Founding Vendor waitlist on WhatsApp.');
@@ -1254,6 +1447,17 @@ export function VendorDashboardModal({
   const handleSaveProduct = async (e: FormEvent, vendor: Vendor) => {
     e.preventDefault();
     if (!prodName.trim()) return;
+    if (
+      !isAdminEditor &&
+      !isPaidPlanTier(vendor.planTier) &&
+      !editingProductId &&
+      vendor.products.length >= FREE_PLAN_MAX_PRODUCTS
+    ) {
+      onNotify(
+        `Free Plan stores can list up to ${FREE_PLAN_MAX_PRODUCTS} products. Upgrade to the Business Plan for unlimited products.`
+      );
+      return;
+    }
     setBusyId(vendor.id);
     try {
       const cleanedVariants: VendorProductVariant[] = prodVariants
@@ -1777,12 +1981,18 @@ export function VendorDashboardModal({
                                 </h3>
                                 <span
                                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                    isPaused
-                                      ? 'bg-amber-500/15 text-amber-600'
-                                      : 'bg-emerald-500/15 text-emerald-600'
+                                    v.status === 'pending_review'
+                                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                      : isPaused
+                                        ? 'bg-amber-500/15 text-amber-600'
+                                        : 'bg-emerald-500/15 text-emerald-600'
                                   }`}
                                 >
-                                  {isPaused ? 'Paused' : 'Live in Cloud'}
+                                  {v.status === 'pending_review'
+                                    ? 'Pending Admin Review'
+                                    : isPaused
+                                      ? 'Paused'
+                                      : 'Live in Cloud'}
                                 </span>
                                 {v.planTier !== 'free' && (
                                   <span className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand">
@@ -2000,6 +2210,15 @@ export function VendorDashboardModal({
                               )}
                             </div>
                           </div>
+
+                          {/* Onboarding Setup Checklist (until all 4 milestones complete) */}
+                          <StoreOnboardingChecklist
+                            vendor={v}
+                            onEditStore={() => startEditingVendor(v)}
+                            onAddProduct={() => openAddProductForm(v.id, false)}
+                            onOpenQr={() => setQrVendor(v)}
+                            onShared={(vid) => onTrackShare?.(vid)}
+                          />
 
                           {/* Real Cloud Analytics Strip */}
                           <StorefrontAnalyticsStrip
@@ -3665,32 +3884,69 @@ export function VendorDashboardModal({
                               </div>
                             )}
 
-                            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-                              {v.marketplace !== 'party' && (
+                            {!isAdminEditor &&
+                            !isPaidPlanTier(v.planTier) &&
+                            v.products.length >= FREE_PLAN_MAX_PRODUCTS ? (
+                              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+                                <span className="font-semibold text-amber-900 dark:text-amber-200">
+                                  Free Plan limit reached ({v.products.length}/{FREE_PLAN_MAX_PRODUCTS} products). Edit or remove an existing item, or upgrade for unlimited products.
+                                </span>
+                                {razorpayLive ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRazorpayBillingCycle('monthly');
+                                      setRazorpayBillingVendor(v);
+                                    }}
+                                    className="cursor-pointer rounded-lg bg-brand px-3 py-1.5 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover"
+                                  >
+                                    Upgrade to Business Plan
+                                  </button>
+                                ) : (
+                                  <a
+                                    href={foundingWaitlistHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#1ebe5d]"
+                                  >
+                                    <MessageCircle className="size-3.5" aria-hidden="true" />
+                                    Join the Founding Vendor waitlist
+                                  </a>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                                {!isAdminEditor && !isPaidPlanTier(v.planTier) && (
+                                  <span className="mr-auto text-[11px] font-semibold text-muted-foreground">
+                                    Free Plan: {v.products.length}/{FREE_PLAN_MAX_PRODUCTS} products used
+                                  </span>
+                                )}
+                                {v.marketplace !== 'party' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openAddProductForm(v.id, true)}
+                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3.5 py-2 text-xs font-extrabold text-amber-900 transition-colors hover:bg-amber-500 hover:text-white dark:text-amber-200"
+                                  >
+                                    <Plus className="size-3.5" aria-hidden="true" />
+                                    {addingProductForId === v.id && !editingProductId && prodIsPackage
+                                      ? 'Close Package Form'
+                                      : 'Add Ready-Made Package'}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => openAddProductForm(v.id, true)}
-                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-500/15 px-3.5 py-2 text-xs font-extrabold text-amber-900 transition-colors hover:bg-amber-500 hover:text-white dark:text-amber-200"
+                                  onClick={() => openAddProductForm(v.id, false)}
+                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand-soft/70 px-3.5 py-2 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground"
                                 >
                                   <Plus className="size-3.5" aria-hidden="true" />
-                                  {addingProductForId === v.id && !editingProductId && prodIsPackage
-                                    ? 'Close Package Form'
-                                    : 'Add Ready-Made Package'}
+                                  {addingProductForId === v.id && !editingProductId && !prodIsPackage
+                                    ? 'Close Form'
+                                    : v.marketplace === 'party'
+                                      ? 'Add Event Package / Service'
+                                      : 'Add Product / Dish'}
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => openAddProductForm(v.id, false)}
-                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand-soft/70 px-3.5 py-2 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground"
-                              >
-                                <Plus className="size-3.5" aria-hidden="true" />
-                                {addingProductForId === v.id && !editingProductId && !prodIsPackage
-                                  ? 'Close Form'
-                                  : v.marketplace === 'party'
-                                    ? 'Add Event Package / Service'
-                                    : 'Add Product / Dish'}
-                              </button>
-                            </div>
+                              </div>
+                            )}
 
                             {addingProductForId === v.id && (
                               <form

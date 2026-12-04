@@ -143,6 +143,8 @@ export function MysteryBoxHomepageSection({
               <div className="aspect-[16/10] w-full overflow-hidden bg-[#14261E]">
                 <img
                   src={heroImage}
+                  width={640}
+                  height={400}
                   loading="lazy"
                   decoding="async"
                   referrerPolicy="no-referrer"
@@ -199,6 +201,8 @@ export function MysteryBoxHomepageSection({
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#1A2922]">
                   <img
                     src={imgSrc}
+                    width={320}
+                    height={240}
                     referrerPolicy="no-referrer"
                     alt={`Closed sealed ${pkg.name} ${theme.isChristmas ? 'Christmas gift box' : 'mystery gift box'}`}
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"

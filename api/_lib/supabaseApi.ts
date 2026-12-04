@@ -6,27 +6,51 @@ import { registerMysteryBoxRoutes } from './mysteryBoxApi.ts';
 import { registerRazorpayRoutes } from './razorpayApi.ts';
 import { checkServerlessRateLimit, extractClientIp, hashRateLimitKey } from './rateLimit.ts';
 
-const ADMIN_EMAIL = 'crosscraftedin@gmail.com';
+const FALLBACK_ADMIN_EMAIL = 'crosscraftedin@gmail.com';
+let warnedMissingAdminEmailsEnv = false;
+
+function getAdminEmails(): string[] {
+  const raw = (process.env.ADMIN_EMAILS || '').trim();
+  if (raw) {
+    const parsed = raw
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter((entry) => entry.includes('@'));
+    if (parsed.length > 0) {
+      return parsed;
+    }
+  }
+  if (!warnedMissingAdminEmailsEnv) {
+    warnedMissingAdminEmailsEnv = true;
+    console.warn(
+      '[Admin Auth] ADMIN_EMAILS environment variable is not set; falling back to the default server admin email. Set ADMIN_EMAILS in your deployment environment variables.'
+    );
+  }
+  return [FALLBACK_ADMIN_EMAIL];
+}
+
+function getPrimaryAdminEmail(): string {
+  return getAdminEmails()[0] || FALLBACK_ADMIN_EMAIL;
+}
+
 const MEDIA_BUCKET = 'marketplace-media';
 const DEFAULT_FALLBACK_IMAGE = '/src/assets/images/vendor_wedding_cake_1795190931172.webp';
 const FIREBASE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
-function loadFirebaseConfig(): { projectId: string; firestoreDatabaseId: string } {
+function loadFirebaseConfig(): { projectId: string } {
   const fallback = {
     projectId: (
       process.env.FIREBASE_PROJECT_ID ||
       process.env.VITE_FIREBASE_PROJECT_ID ||
       'gen-lang-client-0613198330'
     ).trim(),
-    firestoreDatabaseId: 'ai-studio-findmybitespimpm-e62e8cda-3b00-4f15-9a37-e7c06c6009f7',
   };
   try {
     const raw = fs.readFileSync(new URL('../../firebase-applet-config.json', import.meta.url), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    const parsed = JSON.parse(raw) as { projectId?: string };
     return {
       projectId: parsed.projectId || fallback.projectId,
-      firestoreDatabaseId: parsed.firestoreDatabaseId || fallback.firestoreDatabaseId,
     };
   } catch {
     return fallback;
@@ -34,23 +58,6 @@ function loadFirebaseConfig(): { projectId: string; firestoreDatabaseId: string 
 }
 
 const firebaseConfig = loadFirebaseConfig();
-
-const claimLookupAttempts = new Map<string, { count: number; resetAt: number }>();
-function checkClaimLookupRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const windowMs = 15 * 60 * 1000;
-  const maxAttempts = 25;
-  const entry = claimLookupAttempts.get(ip);
-  if (!entry || now > entry.resetAt) {
-    claimLookupAttempts.set(ip, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (entry.count >= maxAttempts) {
-    return false;
-  }
-  entry.count += 1;
-  return true;
-}
 
 export interface DecodedIdToken {
   uid: string;
@@ -229,6 +236,7 @@ export interface ApiRequest {
 export interface ApiResponse {
   status: (code: number) => ApiResponse;
   json: (payload: unknown) => unknown;
+  setHeader?: (name: string, value: string) => void;
   headersSent?: boolean;
 }
 
@@ -303,6 +311,11 @@ function wrapNodeResponse(res: ServerResponse & Partial<ApiResponse>): ApiRespon
       statusCode = code;
       res.statusCode = code;
       return wrapped;
+    },
+    setHeader(name: string, value: string) {
+      if (!res.headersSent) {
+        res.setHeader(name, value);
+      }
     },
     json(payload: unknown) {
       if (!res.headersSent) {
@@ -409,11 +422,11 @@ function createMicroRouter(): MicroRouter {
 }
 
 export function isRootAdmin(user: DecodedIdToken | undefined): boolean {
-  return Boolean(
-    user?.email_verified === true &&
-      typeof user.email === 'string' &&
-      user.email.toLowerCase() === ADMIN_EMAIL
-  );
+  if (user?.email_verified !== true || typeof user.email !== 'string') {
+    return false;
+  }
+  const normalized = user.email.trim().toLowerCase();
+  return getAdminEmails().includes(normalized);
 }
 
 function isAuthenticatedAccount(user: DecodedIdToken): boolean {
@@ -507,9 +520,81 @@ async function ensureUniqueVendorSlug(
   return `${base}-${Date.now().toString().slice(-6)}`;
 }
 
+const FREE_PLAN_MAX_PRODUCTS = 10;
+const LEGAL_CONSENT_VERSION = '2026-12-01';
+
+const BLOCKED_CONTENT_PATTERNS: RegExp[] = [
+  /<\s*script/i,
+  /javascript\s*:/i,
+  /\bonerror\s*=/i,
+  /\bonload\s*=/i,
+  /\b(porn|xxx|escort|betting\s+app|casino\s+bonus|telegram\s+drugs)\b/i,
+];
+
+function stripHtmlAndControl(raw: string): string {
+  return raw
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function assertCleanUserText(raw: unknown, fieldLabel: string): void {
+  if (typeof raw !== 'string' || !raw.trim()) return;
+  for (const pattern of BLOCKED_CONTENT_PATTERNS) {
+    if (pattern.test(raw)) {
+      throw createHttpError(
+        400,
+        `${fieldLabel} contains disallowed markup or restricted content. Please use plain text.`
+      );
+    }
+  }
+}
+
 function clampStr(raw: unknown, min: number, max: number, fallback: string): string {
-  const trimmed = typeof raw === 'string' ? raw.trim().slice(0, max) : '';
-  return trimmed.length >= min ? trimmed : fallback;
+  const cleaned = typeof raw === 'string' ? stripHtmlAndControl(raw).slice(0, max) : '';
+  return cleaned.length >= min ? cleaned : fallback;
+}
+
+function validateAndNormalizePhone(raw: unknown, countryRaw?: unknown): string {
+  const cleaned = typeof raw === 'string' ? raw.trim() : '';
+  let digits = cleaned.replace(/\D/g, '');
+  if (!digits) {
+    throw createHttpError(400, 'Please enter a valid WhatsApp number.');
+  }
+  if (digits.startsWith('00') && digits.length > 10) {
+    digits = digits.slice(2);
+  }
+  const country = typeof countryRaw === 'string' ? countryRaw.trim().toLowerCase() : 'india';
+  const isIndia = !country || country === 'india';
+
+  if (isIndia) {
+    if (digits.startsWith('0') && digits.length === 11) {
+      digits = digits.slice(1);
+    } else if (digits.startsWith('910') && digits.length === 13) {
+      digits = `91${digits.slice(3)}`;
+    }
+    if (digits.length === 10) {
+      digits = `91${digits}`;
+    }
+    if (!/^91[6-9]\d{9}$/.test(digits)) {
+      throw createHttpError(
+        400,
+        'Enter a valid 10-digit Indian WhatsApp number starting with 6, 7, 8, or 9.'
+      );
+    }
+    const local10 = digits.slice(2);
+    if (/^(\d)\1{9}$/.test(local10) || local10 === '9876543210' || local10 === '9820001122') {
+      throw createHttpError(400, 'Please enter your real WhatsApp number so customers can reach you.');
+    }
+    return digits;
+  }
+
+  digits = digits.replace(/^0+/, '');
+  if (digits.length < 8 || digits.length > 15 || /^(\d)\1{7,}$/.test(digits)) {
+    throw createHttpError(400, 'Enter a valid WhatsApp number with country code (8–15 digits).');
+  }
+  return digits;
 }
 
 function sanitizeDigits(raw: unknown): string {
@@ -558,6 +643,60 @@ function createHttpError(status: number, message: string): Error & { status: num
   return Object.assign(new Error(message), { status });
 }
 
+function countInlineDataUrls(payload: Record<string, unknown>): number {
+  let count = 0;
+  const check = (val: unknown) => {
+    if (typeof val === 'string' && val.trim().startsWith('data:')) count += 1;
+  };
+  check(payload.image);
+  check(payload.logo);
+  if (Array.isArray(payload.gallery)) {
+    for (const g of payload.gallery) check(g);
+  }
+  if (Array.isArray(payload.products)) {
+    for (const p of payload.products) {
+      if (p && typeof p === 'object') check((p as Record<string, unknown>).image);
+    }
+  }
+  return count;
+}
+
+async function enforceImageUploadRateLimit(
+  supabase: SupabaseClient,
+  uid: string,
+  clientIp: string,
+  uploadCount: number
+): Promise<void> {
+  if (uploadCount <= 0) return;
+  if (uploadCount > 15) {
+    throw createHttpError(400, 'You can upload at most 15 images per save. Please save in smaller batches.');
+  }
+  const userRl = await checkServerlessRateLimit(
+    supabase,
+    hashRateLimitKey('vendor-img-upload-user', uid),
+    60 * 60,
+    40
+  );
+  if (!userRl.allowed) {
+    throw createHttpError(
+      429,
+      `Hourly image upload limit reached. Please try again in ${Math.ceil(userRl.retryAfterSeconds / 60)} minute(s).`
+    );
+  }
+  const ipRl = await checkServerlessRateLimit(
+    supabase,
+    hashRateLimitKey('vendor-img-upload-ip', clientIp),
+    60 * 60,
+    60
+  );
+  if (!ipRl.allowed) {
+    throw createHttpError(
+      429,
+      `Too many image uploads from this network. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`
+    );
+  }
+}
+
 async function uploadDataUrlIfNeeded(
   supabase: SupabaseClient,
   value: unknown,
@@ -567,7 +706,11 @@ async function uploadDataUrlIfNeeded(
   const trimmed = value.trim();
   if (!trimmed) return '';
   if (!trimmed.startsWith('data:')) {
-    return trimmed.slice(0, 2000);
+    const safeUrl = sanitizeSafeHttpUrl(trimmed);
+    if (!safeUrl) {
+      throw createHttpError(400, 'Invalid image URL. Please upload a JPEG, PNG, or WebP photo.');
+    }
+    return safeUrl.slice(0, 2000);
   }
 
   const match = trimmed.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
@@ -605,13 +748,14 @@ async function uploadDataUrlIfNeeded(
 async function normalizeProductsForStorage(
   supabase: SupabaseClient,
   vendorId: string,
-  rawProducts: unknown
+  rawProducts: unknown,
+  maxProducts = 300
 ): Promise<Record<string, unknown>[]> {
   if (!Array.isArray(rawProducts)) return [];
   const validUnits = new Set(['kg', 'g', 'pcs', 'box', 'dozen', 'pax', 'custom']);
   const validPresets = new Set(['veg', 'non-veg', 'party']);
 
-  const bounded = rawProducts.slice(0, 300);
+  const bounded = rawProducts.slice(0, maxProducts);
   return Promise.all(
     bounded.map(async (item, idx) => {
       const p = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
@@ -745,6 +889,14 @@ const GBP_MAPS_LINK_ID = '__gbp_maps__';
 const GBP_REVIEW_LINK_ID = '__gbp_review__';
 const ORDERING_CONFIG_LINK_ID = '__fmb_ordering_config__';
 const EXTRA_CATEGORIES_LINK_ID = '__fmb_extra_categories__';
+const LEGAL_CONSENT_LINK_ID = '__fmb_legal_consent__';
+
+interface StoredLegalConsent {
+  acceptedAt: string;
+  acceptedByUid: string;
+  termsVersion: string;
+  privacyVersion: string;
+}
 
 function sanitizeExtraCategories(raw: unknown, primaryCategory?: string): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -804,56 +956,67 @@ interface StoredOrderingConfig {
 
 function sanitizeOrderingConfig(
   raw: unknown,
-  opts?: { allowAdminVerificationFields?: boolean; existing?: StoredOrderingConfig; strictFssai?: boolean }
+  opts?: {
+    allowAdminVerificationFields?: boolean;
+    allowPaidOrderingFeatures?: boolean;
+    existing?: StoredOrderingConfig;
+    strictFssai?: boolean;
+  }
 ): StoredOrderingConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const o = raw as Record<string, unknown>;
-  const upiId =
+  const allowPaid = opts?.allowPaidOrderingFeatures !== false;
+  const rawUpi =
     typeof o.upiId === 'string' ? o.upiId.trim().replace(/\s+/g, '').slice(0, 80) : undefined;
+  if (rawUpi && !/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$/.test(rawUpi)) {
+    throw createHttpError(400, 'Please enter a valid UPI ID (for example: yourname@okaxis).');
+  }
+  const upiId = rawUpi || undefined;
   const upiPayeeName =
     typeof o.upiPayeeName === 'string' && o.upiPayeeName.trim()
-      ? o.upiPayeeName.trim().slice(0, 60)
+      ? stripHtmlAndControl(o.upiPayeeName).slice(0, 60)
       : undefined;
   const paymentLinkUrl = sanitizeSafeHttpUrl(o.paymentLinkUrl);
   const timeSlots = Array.isArray(o.timeSlots)
     ? o.timeSlots
-        .map((s) => (typeof s === 'string' ? s.trim().slice(0, 40) : ''))
+        .map((s) => (typeof s === 'string' ? stripHtmlAndControl(s).slice(0, 40) : ''))
         .filter(Boolean)
         .slice(0, 8)
     : undefined;
-  const promoCodes = Array.isArray(o.promoCodes)
-    ? o.promoCodes
-        .slice(0, 12)
-        .map((item) => {
-          if (!item || typeof item !== 'object') return null;
-          const p = item as Record<string, unknown>;
-          const code =
-            typeof p.code === 'string'
-              ? p.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24)
-              : '';
-          if (!code) return null;
-          const type: 'percent' | 'flat' = p.type === 'flat' ? 'flat' : 'percent';
-          const value = Math.max(0, Math.min(type === 'percent' ? 80 : 10000, Number(p.value) || 0));
-          if (value <= 0) return null;
-          const minOrderUsd =
-            typeof p.minOrderUsd === 'number' && p.minOrderUsd > 0
-              ? Math.min(10000, Number(p.minOrderUsd))
-              : undefined;
-          const expiresAt =
-            typeof p.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.expiresAt.trim())
-              ? p.expiresAt.trim()
-              : undefined;
-          return {
-            code,
-            type,
-            value,
-            ...(minOrderUsd ? { minOrderUsd } : {}),
-            ...(expiresAt ? { expiresAt } : {}),
-            active: p.active !== false,
-          };
-        })
-        .filter((x): x is NonNullable<typeof x> => Boolean(x))
-    : undefined;
+  const promoCodes =
+    allowPaid && Array.isArray(o.promoCodes)
+      ? o.promoCodes
+          .slice(0, 12)
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null;
+            const p = item as Record<string, unknown>;
+            const code =
+              typeof p.code === 'string'
+                ? p.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24)
+                : '';
+            if (!code) return null;
+            const type: 'percent' | 'flat' = p.type === 'flat' ? 'flat' : 'percent';
+            const value = Math.max(0, Math.min(type === 'percent' ? 80 : 10000, Number(p.value) || 0));
+            if (value <= 0) return null;
+            const minOrderUsd =
+              typeof p.minOrderUsd === 'number' && p.minOrderUsd > 0
+                ? Math.min(10000, Number(p.minOrderUsd))
+                : undefined;
+            const expiresAt =
+              typeof p.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.expiresAt.trim())
+                ? p.expiresAt.trim()
+                : undefined;
+            return {
+              code,
+              type,
+              value,
+              ...(minOrderUsd ? { minOrderUsd } : {}),
+              ...(expiresAt ? { expiresAt } : {}),
+              active: p.active !== false,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      : undefined;
 
   // FSSAI & phoneVerified are admin-only verification fields.
   let resolvedFssai: string | undefined;
@@ -903,10 +1066,10 @@ function sanitizeOrderingConfig(
     ...(typeof o.minAdvanceHours === 'number' && o.minAdvanceHours >= 0
       ? { minAdvanceHours: Math.min(336, Math.round(o.minAdvanceHours)) }
       : {}),
-    ...(typeof o.maxOrdersPerDay === 'number' && o.maxOrdersPerDay >= 1
+    ...(allowPaid && typeof o.maxOrdersPerDay === 'number' && o.maxOrdersPerDay >= 1
       ? { maxOrdersPerDay: Math.min(500, Math.round(o.maxOrdersPerDay)) }
       : {}),
-    ...(Array.isArray(o.blockedDates)
+    ...(allowPaid && Array.isArray(o.blockedDates)
       ? (() => {
           const validDates = Array.from(
             new Set(
@@ -920,8 +1083,8 @@ function sanitizeOrderingConfig(
           return validDates.length > 0 ? { blockedDates: validDates } : {};
         })()
       : {}),
-    ...(o.advancePaymentEnabled === true ? { advancePaymentEnabled: true } : {}),
-    ...(typeof o.advancePercent === 'number' && o.advancePercent >= 10 && o.advancePercent <= 90
+    ...(allowPaid && o.advancePaymentEnabled === true ? { advancePaymentEnabled: true } : {}),
+    ...(allowPaid && typeof o.advancePercent === 'number' && o.advancePercent >= 10 && o.advancePercent <= 90
       ? { advancePercent: Math.round(o.advancePercent) }
       : {}),
     ...(o.festivalPreorderOpen === true ? { festivalPreorderOpen: true } : {}),
@@ -942,20 +1105,20 @@ function sanitizeOrderingConfig(
       ? { billingCycle: o.billingCycle }
       : {}),
     ...(typeof o.startingPriceUnit === 'string' && o.startingPriceUnit.trim()
-      ? { startingPriceUnit: o.startingPriceUnit.trim().slice(0, 32) }
+      ? { startingPriceUnit: stripHtmlAndControl(o.startingPriceUnit).slice(0, 32) }
       : {}),
     ...(typeof o.startingPriceLabel === 'string' && o.startingPriceLabel.trim()
-      ? { startingPriceLabel: o.startingPriceLabel.trim().slice(0, 40) }
+      ? { startingPriceLabel: stripHtmlAndControl(o.startingPriceLabel).slice(0, 40) }
       : {}),
     ...(o.customStartingPrice === true ? { customStartingPrice: true } : {}),
     ...(typeof o.secondaryStartingPriceUsd === 'number' && o.secondaryStartingPriceUsd > 0
       ? { secondaryStartingPriceUsd: Math.min(100000, Number(o.secondaryStartingPriceUsd)) }
       : {}),
     ...(typeof o.secondaryStartingPriceUnit === 'string' && o.secondaryStartingPriceUnit.trim()
-      ? { secondaryStartingPriceUnit: o.secondaryStartingPriceUnit.trim().slice(0, 32) }
+      ? { secondaryStartingPriceUnit: stripHtmlAndControl(o.secondaryStartingPriceUnit).slice(0, 32) }
       : {}),
     ...(typeof o.secondaryStartingPriceLabel === 'string' && o.secondaryStartingPriceLabel.trim()
-      ? { secondaryStartingPriceLabel: o.secondaryStartingPriceLabel.trim().slice(0, 40) }
+      ? { secondaryStartingPriceLabel: stripHtmlAndControl(o.secondaryStartingPriceLabel).slice(0, 40) }
       : {}),
   };
 }
@@ -966,12 +1129,14 @@ function extractGbpAndCustomLinks(raw: unknown): {
   googleReviewUrl?: string;
   orderingConfig?: StoredOrderingConfig;
   extraCategories?: string[];
+  legalConsent?: StoredLegalConsent;
 } {
   if (!Array.isArray(raw)) return {};
   let googleMapsUrl: string | undefined;
   let googleReviewUrl: string | undefined;
   let orderingConfig: StoredOrderingConfig | undefined;
   let extraCategories: string[] | undefined;
+  let legalConsent: StoredLegalConsent | undefined;
   const regular: Array<{ id: string; title: string; url: string; badge?: string }> = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
@@ -994,6 +1159,20 @@ function extractGbpAndCustomLinks(raw: unknown): {
       extraCategories = sanitizeExtraCategories(obj.categories);
       continue;
     }
+    if (id === LEGAL_CONSENT_LINK_ID) {
+      if (obj.consent && typeof obj.consent === 'object') {
+        const c = obj.consent as Record<string, unknown>;
+        if (typeof c.acceptedAt === 'string' && typeof c.acceptedByUid === 'string') {
+          legalConsent = {
+            acceptedAt: c.acceptedAt,
+            acceptedByUid: c.acceptedByUid,
+            termsVersion: typeof c.termsVersion === 'string' ? c.termsVersion : LEGAL_CONSENT_VERSION,
+            privacyVersion: typeof c.privacyVersion === 'string' ? c.privacyVersion : LEGAL_CONSENT_VERSION,
+          };
+        }
+      }
+      continue;
+    }
     if (url && typeof obj.title === 'string' && obj.title.trim()) {
       regular.push({
         id: id || `link-${regular.length + 1}`,
@@ -1009,6 +1188,7 @@ function extractGbpAndCustomLinks(raw: unknown): {
     googleReviewUrl,
     orderingConfig,
     extraCategories,
+    legalConsent,
   };
 }
 
@@ -1020,7 +1200,9 @@ function buildStoredCustomLinks(
   nextOrderingConfig?: unknown,
   nextExtraCategories?: unknown,
   primaryCategory?: string,
-  allowAdminVerificationFields = false
+  allowAdminVerificationFields = false,
+  allowPaidOrderingFeatures = true,
+  newLegalConsent?: StoredLegalConsent
 ): Array<Record<string, unknown>> {
   const existing = extractGbpAndCustomLinks(existingRaw);
   const regularSource = Array.isArray(nextCustomLinks)
@@ -1035,19 +1217,20 @@ function buildStoredCustomLinks(
       id === GBP_MAPS_LINK_ID ||
       id === GBP_REVIEW_LINK_ID ||
       id === ORDERING_CONFIG_LINK_ID ||
-      id === EXTRA_CATEGORIES_LINK_ID
+      id === EXTRA_CATEGORIES_LINK_ID ||
+      id === LEGAL_CONSENT_LINK_ID
     ) {
       continue;
     }
     const safeUrl = sanitizeSafeHttpUrl(l.url);
-    const title = typeof l.title === 'string' ? l.title.trim().slice(0, 60) : '';
+    const title = typeof l.title === 'string' ? stripHtmlAndControl(l.title).slice(0, 60) : '';
     if (!safeUrl || !title) continue;
     regular.push({
       id,
       title,
       url: safeUrl.slice(0, 300),
       ...(typeof l.badge === 'string' && l.badge.trim()
-        ? { badge: l.badge.trim().slice(0, 24) }
+        ? { badge: stripHtmlAndControl(l.badge).slice(0, 24) }
         : {}),
     });
   }
@@ -1064,6 +1247,7 @@ function buildStoredCustomLinks(
     nextOrderingConfig !== undefined
       ? sanitizeOrderingConfig(nextOrderingConfig, {
           allowAdminVerificationFields,
+          allowPaidOrderingFeatures,
           existing: existing.orderingConfig,
         })
       : existing.orderingConfig;
@@ -1071,6 +1255,7 @@ function buildStoredCustomLinks(
     nextExtraCategories !== undefined
       ? sanitizeExtraCategories(nextExtraCategories, primaryCategory)
       : sanitizeExtraCategories(existing.extraCategories, primaryCategory);
+  const resolvedLegalConsent = newLegalConsent ?? existing.legalConsent;
 
   if (resolvedMaps) {
     regular.push({
@@ -1100,6 +1285,14 @@ function buildStoredCustomLinks(
       title: 'Extra Categories',
       url: '',
       categories: resolvedExtraCategories,
+    });
+  }
+  if (resolvedLegalConsent) {
+    regular.push({
+      id: LEGAL_CONSENT_LINK_ID,
+      title: 'Legal Consent',
+      url: '',
+      consent: resolvedLegalConsent,
     });
   }
   return regular;
@@ -1333,7 +1526,21 @@ function rowToChristmasDish(row: Record<string, unknown>) {
   };
 }
 
+const CLAIM_EXPIRY_DAYS = 14;
+const CLAIM_EXPIRY_MS = CLAIM_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+const EXPIRED_CLAIM_ERROR = 'This claim link has expired. Ask FindMyBites for a new one.';
+
+function isClaimExpired(row: Record<string, unknown>): boolean {
+  const raw = typeof row.expires_at === 'string' ? row.expires_at.trim() : '';
+  if (!raw) return false;
+  const expiresMs = Date.parse(raw);
+  return Number.isFinite(expiresMs) && expiresMs <= Date.now();
+}
+
 function rowToStoreClaim(row: Record<string, unknown>) {
+  const rawExpires = typeof row.expires_at === 'string' && row.expires_at ? row.expires_at : '';
+  const expiresMs = rawExpires ? Date.parse(rawExpires) : NaN;
+  const expiresAtIso = Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : undefined;
   return {
     id: String(row.claim_id || ''),
     vendorId: String(row.vendor_id || ''),
@@ -1346,24 +1553,36 @@ function rowToStoreClaim(row: Record<string, unknown>) {
     claimedBy: typeof row.claimed_by === 'string' ? row.claimed_by : undefined,
     createdAt: formatDateLabel(row.created_at),
     updatedAt: formatDateLabel(row.updated_at),
+    expiresAt: expiresAtIso ? formatDateLabel(expiresAtIso) : undefined,
+    expiresAtIso,
   };
 }
 
 const PASSCODE_LOCK_DAYS = 30;
 const PASSCODE_LOCK_MS = PASSCODE_LOCK_DAYS * 24 * 60 * 60 * 1000;
 
-function rowToAdminTransfer(row: Record<string, unknown>) {
-  const rawIssued =
-    typeof row.updated_at === 'string' && row.updated_at
-      ? row.updated_at
-      : typeof row.created_at === 'string' && row.created_at
-        ? row.created_at
-        : '';
+function rowToAdminTransfer(
+  row: Record<string, unknown>,
+  claimRow?: Record<string, unknown> | null
+) {
+  const rawCreated = typeof row.created_at === 'string' && row.created_at ? row.created_at : '';
+  const createdMs = rawCreated ? Date.parse(rawCreated) : NaN;
+  const createdAtIso = Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : undefined;
+  const rawUpdated = typeof row.updated_at === 'string' && row.updated_at ? row.updated_at : '';
+  const updatedMs = rawUpdated ? Date.parse(rawUpdated) : NaN;
+  const updatedAtIso = Number.isFinite(updatedMs) ? new Date(updatedMs).toISOString() : undefined;
+  const rawIssued = rawUpdated || rawCreated;
   const issuedMs = rawIssued ? Date.parse(rawIssued) : NaN;
   const issuedAtIso = Number.isFinite(issuedMs) ? new Date(issuedMs).toISOString() : undefined;
   const lockedUntilIso = Number.isFinite(issuedMs)
     ? new Date(issuedMs + PASSCODE_LOCK_MS).toISOString()
     : undefined;
+  const rawExpires =
+    claimRow && typeof claimRow.expires_at === 'string' && claimRow.expires_at
+      ? claimRow.expires_at
+      : '';
+  const expiresMs = rawExpires ? Date.parse(rawExpires) : NaN;
+  const expiresAtIso = Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : undefined;
 
   return {
     vendorId: String(row.vendor_id || ''),
@@ -1377,8 +1596,12 @@ function rowToAdminTransfer(row: Record<string, unknown>) {
     createdBy: String(row.created_by || ''),
     createdAt: formatDateLabel(row.created_at),
     updatedAt: formatDateLabel(row.updated_at),
+    createdAtIso,
+    updatedAtIso,
     issuedAtIso,
     lockedUntilIso,
+    expiresAt: expiresAtIso ? formatDateLabel(expiresAtIso) : undefined,
+    expiresAtIso,
   };
 }
 
@@ -1398,6 +1621,190 @@ function handleApiError(res: Response, err: unknown, fallback: string) {
   return res.status(status).json({ error: message || fallback });
 }
 
+export interface AdminAuditEntry {
+  id: string;
+  at: string;
+  actorEmail: string;
+  actorUid: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  targetLabel?: string;
+  details?: string;
+}
+
+const LEGACY_ADMIN_AUDIT_ROW_ID = 'admin_audit_log';
+const SAFE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const SAFE_UPI_RE = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,40}$/;
+
+let adminAuditLegacyMigrated = false;
+
+async function ensureAdminAuditLogMigrated(supabase: SupabaseClient): Promise<void> {
+  if (adminAuditLegacyMigrated) return;
+  try {
+    const { count, error: countErr } = await supabase
+      .from('admin_audit_logs')
+      .select('id', { count: 'exact', head: true });
+    if (countErr) {
+      console.warn('[Admin Audit Log migration check warning]:', countErr.message);
+      return;
+    }
+    if ((count ?? 0) > 0) {
+      adminAuditLegacyMigrated = true;
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('site_settings')
+      .select('site_keywords')
+      .eq('id', LEGACY_ADMIN_AUDIT_ROW_ID)
+      .maybeSingle();
+    adminAuditLegacyMigrated = true;
+
+    if (error || !data || typeof data.site_keywords !== 'string' || !data.site_keywords.trim()) {
+      return;
+    }
+    const parsed = JSON.parse(data.site_keywords);
+    if (!Array.isArray(parsed) || parsed.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const rows = (parsed as AdminAuditEntry[])
+      .filter((item) => item && typeof item === 'object' && typeof item.id === 'string' && item.id)
+      .map((item) => ({
+        id: String(item.id).slice(0, 120),
+        created_at:
+          typeof item.at === 'string' && !Number.isNaN(Date.parse(item.at)) ? item.at : nowIso,
+        actor_email: String(item.actorEmail || 'admin').slice(0, 120),
+        actor_uid: String(item.actorUid || '').slice(0, 80),
+        action: String(item.action || 'admin_action').slice(0, 60),
+        target_type: String(item.targetType || 'resource').slice(0, 40),
+        target_id: String(item.targetId || '').slice(0, 120),
+        target_label: item.targetLabel ? String(item.targetLabel).slice(0, 120) : '',
+        details: item.details ? String(item.details).slice(0, 240) : '',
+      }));
+
+    if (rows.length > 0) {
+      const { error: upsertErr } = await supabase
+        .from('admin_audit_logs')
+        .upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+      if (upsertErr) {
+        console.warn('[Admin Audit Log legacy import warning]:', upsertErr.message);
+      }
+    }
+  } catch (err) {
+    console.warn(
+      '[Admin Audit Log legacy import warning]:',
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+interface AdminAuditLogPageResult {
+  entries: AdminAuditEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+}
+
+async function readAdminAuditLog(
+  supabase: SupabaseClient,
+  pageRaw = 1,
+  pageSizeRaw = 20
+): Promise<AdminAuditLogPageResult> {
+  await ensureAdminAuditLogMigrated(supabase);
+  const page = Math.max(1, Math.floor(Number(pageRaw) || 1));
+  const pageSize = Math.max(1, Math.min(50, Math.floor(Number(pageSizeRaw) || 20)));
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  const { data, error, count } = await supabase
+    .from('admin_audit_logs')
+    .select(
+      'id, created_at, actor_email, actor_uid, action, target_type, target_id, target_label, details',
+      { count: 'exact' }
+    )
+    .order('created_at', { ascending: false })
+    .range(from, to);
+
+  if (error) {
+    if (error.code === '42501' || /permission denied/i.test(String(error.message || ''))) {
+      console.warn(
+        `[Admin Audit Log] Permission denied reading public.admin_audit_logs (${error.message}). Grant service_role access on public.admin_audit_logs in Supabase SQL Editor.`
+      );
+      return {
+        entries: [],
+        total: 0,
+        page,
+        pageSize,
+        hasMore: false,
+      };
+    }
+    throw new Error(`Failed to read admin audit log: ${error.message}`);
+  }
+
+  const entries: AdminAuditEntry[] = (data || []).map((row) => {
+    const r = row as Record<string, unknown>;
+    const targetLabel = typeof r.target_label === 'string' && r.target_label ? r.target_label : undefined;
+    const details = typeof r.details === 'string' && r.details ? r.details : undefined;
+    return {
+      id: String(r.id || ''),
+      at: String(r.created_at || ''),
+      actorEmail: String(r.actor_email || 'admin'),
+      actorUid: String(r.actor_uid || ''),
+      action: String(r.action || 'admin_action'),
+      targetType: String(r.target_type || 'resource'),
+      targetId: String(r.target_id || ''),
+      ...(targetLabel ? { targetLabel } : {}),
+      ...(details ? { details } : {}),
+    };
+  });
+
+  const total = typeof count === 'number' ? count : entries.length;
+  return {
+    entries,
+    total,
+    page,
+    pageSize,
+    hasMore: from + entries.length < total,
+  };
+}
+
+async function recordAdminAuditLog(
+  supabase: SupabaseClient,
+  user: DecodedIdToken | undefined,
+  entry: {
+    action: string;
+    targetType: string;
+    targetId: string;
+    targetLabel?: string;
+    details?: string;
+  }
+): Promise<void> {
+  if (!user) return;
+  try {
+    await ensureAdminAuditLogMigrated(supabase);
+    const nowIso = new Date().toISOString();
+    const row = {
+      id: `aud-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+      created_at: nowIso,
+      actor_email: String(user.email || 'admin').slice(0, 120),
+      actor_uid: String(user.uid || '').slice(0, 80),
+      action: String(entry.action || 'admin_action').slice(0, 60),
+      target_type: String(entry.targetType || 'resource').slice(0, 40),
+      target_id: String(entry.targetId || '').slice(0, 120),
+      target_label: entry.targetLabel ? String(entry.targetLabel).slice(0, 120) : '',
+      details: entry.details ? String(entry.details).slice(0, 240) : '',
+    };
+    const { error } = await supabase.from('admin_audit_logs').insert(row);
+    if (error) {
+      console.warn('[Admin Audit Log write warning]:', error.message);
+    }
+  } catch (err) {
+    console.warn('[Admin Audit Log write warning]:', err instanceof Error ? err.message : err);
+  }
+}
+
 export function createSupabaseApiRouter(): MicroRouter {
   const router = createMicroRouter();
 
@@ -1407,6 +1814,50 @@ export function createSupabaseApiRouter(): MicroRouter {
       process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
     );
     res.json({ ok: configured });
+  });
+
+  // --- AUTH STATUS (server-verified Firebase token -> admin capability flag) ---
+  router.get('/auth/me', async (req, res) => {
+    res.setHeader?.('Cache-Control', 'no-store');
+    const rawHeader = req.headers.authorization;
+    const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+    if (!header || !header.startsWith('Bearer ')) {
+      return res.json({ authenticated: false, isAdmin: false });
+    }
+    const token = header.slice('Bearer '.length).trim();
+    if (!token) {
+      return res.json({ authenticated: false, isAdmin: false });
+    }
+    try {
+      const decoded = await verifyFirebaseIdToken(token);
+      if (!isAuthenticatedAccount(decoded)) {
+        return res.json({ authenticated: false, isAdmin: false });
+      }
+      return res.json({
+        authenticated: true,
+        isAdmin: isRootAdmin(decoded),
+        uid: decoded.uid,
+      });
+    } catch {
+      return res.status(401).json({
+        authenticated: false,
+        isAdmin: false,
+        error: 'Invalid or expired session.',
+      });
+    }
+  });
+
+  // --- ADMIN AUDIT LOG (strictly admin-only, backed by public.admin_audit_logs with pagination) ---
+  router.get('/admin/audit-log', requireAdmin, async (req, res) => {
+    try {
+      const supabase = getSupabase();
+      const page = Number(req.query?.page) || 1;
+      const pageSize = Number(req.query?.pageSize) || 20;
+      const result = await readAdminAuditLog(supabase, page, pageSize);
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err, 'Failed to load admin audit log.');
+    }
   });
 
   // --- VENDORS ---
@@ -1461,13 +1912,106 @@ export function createSupabaseApiRouter(): MicroRouter {
       const supabase = getSupabase();
       const user = req.user!;
       const admin = isRootAdmin(user);
+      const clientIp = extractClientIp(req.headers, req.ip);
       const body = (req.body || {}) as Record<string, unknown>;
       const vendor = (body.vendor && typeof body.vendor === 'object'
         ? body.vendor
         : body) as Record<string, unknown>;
-      const requestedStatus =
-        body.initialStatus === 'pending_review' ? 'pending_review' : 'active';
-      const resolvedStatus = admin ? 'active' : requestedStatus;
+
+      // Rate-limit store creation and inline image uploads for non-admin accounts
+      if (!admin) {
+        const userRl = await checkServerlessRateLimit(
+          supabase,
+          hashRateLimitKey('vendor-create-user', user.uid),
+          60 * 60,
+          5
+        );
+        if (!userRl.allowed) {
+          return res.status(429).json({
+            error: `Store creation limit reached (5/hour). Please try again in ${Math.ceil(userRl.retryAfterSeconds / 60)} minute(s).`,
+            retryAfterSeconds: userRl.retryAfterSeconds,
+          });
+        }
+        const ipRl = await checkServerlessRateLimit(
+          supabase,
+          hashRateLimitKey('vendor-create-ip', clientIp),
+          60 * 60,
+          10
+        );
+        if (!ipRl.allowed) {
+          return res.status(429).json({
+            error: `Too many store signups from this network. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+            retryAfterSeconds: ipRl.retryAfterSeconds,
+          });
+        }
+        await enforceImageUploadRateLimit(
+          supabase,
+          user.uid,
+          clientIp,
+          countInlineDataUrls(vendor)
+        );
+      }
+
+      // Require explicit Terms, Privacy & Refund acceptance for self-signup
+      if (!admin && body.legalConsentAccepted !== true) {
+        return res.status(400).json({
+          error: 'Please accept the Terms of Service, Privacy Policy & Refund Policy before creating your store.',
+        });
+      }
+
+      assertCleanUserText(vendor.name, 'Business name');
+      assertCleanUserText(vendor.tagline, 'Headline');
+      assertCleanUserText(vendor.description, 'Description');
+      assertCleanUserText(vendor.promoBanner, 'Promo banner');
+      assertCleanUserText(vendor.christmasOffer, 'Seasonal offer');
+
+      const resolvedCountry = clampStr(vendor.country, 2, 60, 'India');
+      const normalizedWhatsApp = validateAndNormalizePhone(vendor.whatsappNumber, resolvedCountry);
+
+      // Check for duplicate WhatsApp number unless explicitly confirmed by the user
+      if (!admin && body.confirmDuplicatePhone !== true) {
+        const suffix10 = normalizedWhatsApp.slice(-10);
+        const { data: dupRows } = await supabase
+          .from('vendors')
+          .select('id, name, slug, whatsapp_number, status')
+          .or(`whatsapp_number.eq.${normalizedWhatsApp},whatsapp_number.eq.${suffix10}`)
+          .limit(1);
+        const dup = Array.isArray(dupRows) && dupRows.length > 0 ? dupRows[0] : null;
+        if (dup) {
+          return res.status(409).json({
+            error: `A store named "${String(dup.name || 'Existing Store')}" is already registered with this WhatsApp number.`,
+            code: 'DUPLICATE_PHONE',
+            existingVendorName: String(dup.name || 'Existing Store'),
+            existingVendorSlug: String(dup.slug || ''),
+          });
+        }
+      }
+
+      // Server-side enforcement of Require Admin Approval setting (never trust client initialStatus)
+      let resolvedStatus: 'active' | 'pending_review' = 'active';
+      if (!admin) {
+        const { data: settingsRow } = await supabase
+          .from('site_settings')
+          .select('require_vendor_approval')
+          .eq('id', 'global')
+          .maybeSingle();
+        if (settingsRow?.require_vendor_approval === true) {
+          resolvedStatus = 'pending_review';
+        }
+      }
+
+      const resolvedPlanTier =
+        admin && (vendor.planTier === 'pro' || vendor.planTier === 'business')
+          ? vendor.planTier
+          : 'free';
+      const isPaidStore = resolvedPlanTier === 'business' || resolvedPlanTier === 'pro';
+
+      if (!admin && !isPaidStore && Array.isArray(vendor.products) && vendor.products.length > FREE_PLAN_MAX_PRODUCTS) {
+        return res.status(400).json({
+          error: `Free Plan stores can list up to ${FREE_PLAN_MAX_PRODUCTS} products. Remove extra items or upgrade to the Business Plan for unlimited products.`,
+        });
+      }
+
       let vendorId = sanitizeId(
         vendor.id || `${sanitizeSlug(vendor.slug || vendor.name)}-${Date.now().toString().slice(-4)}`,
         'vendor'
@@ -1503,28 +2047,41 @@ export function createSupabaseApiRouter(): MicroRouter {
             )
           ).filter(Boolean)
         : [];
-      const products = await normalizeProductsForStorage(supabase, vendorId, vendor.products);
+      const products = await normalizeProductsForStorage(
+        supabase,
+        vendorId,
+        vendor.products,
+        admin || isPaidStore ? 300 : FREE_PLAN_MAX_PRODUCTS
+      );
 
       const nowIso = new Date().toISOString();
+      const legalConsentRecord: StoredLegalConsent | undefined =
+        body.legalConsentAccepted === true
+          ? {
+              acceptedAt: nowIso,
+              acceptedByUid: user.uid,
+              termsVersion: LEGAL_CONSENT_VERSION,
+              privacyVersion: LEGAL_CONSENT_VERSION,
+            }
+          : undefined;
+      const resolvedCategory = clampStr(vendor.category, 2, 80, 'Bakers & Cakes');
+      const resolvedCity = clampStr(vendor.city, 2, 80, 'Hyderabad');
       const row = {
         id: vendorId,
         owner_id: user.uid,
         slug,
         name: clampStr(vendor.name, 2, 100, 'My Vendor Studio'),
         marketplace: vendor.marketplace === 'party' ? 'party' : 'food',
-        category: clampStr(vendor.category, 2, 80, 'Bakers & Cakes'),
-        country: clampStr(vendor.country, 2, 60, 'India'),
+        category: resolvedCategory,
+        country: resolvedCountry,
         state: clampStr(vendor.state, 1, 80, 'Telangana'),
-        city: clampStr(vendor.city, 2, 80, 'Hyderabad'),
-        area: clampStr(vendor.area || vendor.city, 1, 100, String(vendor.city || 'City Center')),
+        city: resolvedCity,
+        area: clampStr(vendor.area || resolvedCity, 1, 100, resolvedCity),
         lat: Math.max(-90, Math.min(90, Number(vendor.lat) || 17.385)),
         lng: Math.max(-180, Math.min(180, Number(vendor.lng) || 78.4867)),
-        whatsapp_number: sanitizeDigits(vendor.whatsappNumber),
+        whatsapp_number: normalizedWhatsApp,
         // Non-admin storefronts start on Free until Razorpay subscription payment is verified
-        plan_tier:
-          admin && (vendor.planTier === 'pro' || vendor.planTier === 'business')
-            ? vendor.planTier
-            : 'free',
+        plan_tier: resolvedPlanTier,
         monthly_auto_pay: admin ? Boolean(vendor.monthlyAutoPay) : false,
         price_tier:
           vendor.priceTier === '$' ||
@@ -1544,39 +2101,37 @@ export function createSupabaseApiRouter(): MicroRouter {
         ),
         verified: admin ? Boolean(vendor.verified) : false,
         status: resolvedStatus,
-        tagline: clampStr(vendor.tagline, 1, 200, 'Local event specialist'),
+        tagline: clampStr(vendor.tagline, 1, 200, `${resolvedCategory} in ${resolvedCity}`),
         description: clampStr(
           vendor.description || vendor.tagline,
           1,
           1500,
-          'Local event specialist.'
+          `${resolvedCategory} in ${resolvedCity} — direct WhatsApp ordering with 0% commission.`
         ),
         promo_banner:
           typeof vendor.promoBanner === 'string' && vendor.promoBanner.trim()
-            ? vendor.promoBanner.trim().slice(0, 140)
+            ? stripHtmlAndControl(vendor.promoBanner).slice(0, 140) || null
             : null,
         christmas_special: Boolean(vendor.christmasSpecial),
         christmas_offer:
           typeof vendor.christmasOffer === 'string' && vendor.christmasOffer.trim()
-            ? vendor.christmasOffer.trim().slice(0, 160)
+            ? stripHtmlAndControl(vendor.christmasOffer).slice(0, 160) || null
             : null,
         service_areas: Array.isArray(vendor.serviceAreas)
-          ? vendor.serviceAreas.map((s) => String(s).trim().slice(0, 100)).filter(Boolean).slice(0, 25)
-          : [String(vendor.city || 'Hyderabad')],
+          ? vendor.serviceAreas.map((s) => stripHtmlAndControl(String(s)).slice(0, 100)).filter(Boolean).slice(0, 25)
+          : [resolvedCity],
         all_states_coverage: Boolean(vendor.allStatesCoverage),
         service_states: Array.isArray(vendor.serviceStates)
-          ? vendor.serviceStates.map((s) => String(s).trim().slice(0, 80)).filter(Boolean).slice(0, 40)
+          ? vendor.serviceStates.map((s) => stripHtmlAndControl(String(s)).slice(0, 80)).filter(Boolean).slice(0, 40)
           : [],
         specialties: Array.isArray(vendor.specialties)
-          ? vendor.specialties.map((s) => String(s).trim().slice(0, 100)).filter(Boolean).slice(0, 10)
-          : [String(vendor.category || 'Bakers & Cakes')],
+          ? vendor.specialties.map((s) => stripHtmlAndControl(String(s)).slice(0, 100)).filter(Boolean).slice(0, 10)
+          : [resolvedCategory],
         image,
         logo,
         gallery,
         products,
-        custom_builder_enabled:
-          (vendor.planTier === 'pro' || vendor.planTier === 'business') &&
-          Boolean(vendor.customBuilderEnabled),
+        custom_builder_enabled: admin && isPaidStore && Boolean(vendor.customBuilderEnabled),
         custom_builder_mode:
           vendor.customBuilderMode === 'snackbox' ||
           vendor.customBuilderMode === 'mealbox' ||
@@ -1601,7 +2156,7 @@ export function createSupabaseApiRouter(): MicroRouter {
             : null,
         instagram_handle:
           typeof vendor.instagramHandle === 'string' && vendor.instagramHandle.trim()
-            ? vendor.instagramHandle.trim().slice(0, 80)
+            ? stripHtmlAndControl(vendor.instagramHandle).slice(0, 80)
             : null,
         custom_links: buildStoredCustomLinks(
           [],
@@ -1610,8 +2165,10 @@ export function createSupabaseApiRouter(): MicroRouter {
           vendor.googleReviewUrl,
           vendor.orderingConfig,
           vendor.extraCategories,
-          clampStr(vendor.category, 2, 80, 'Bakers & Cakes'),
-          admin
+          resolvedCategory,
+          admin,
+          admin || isPaidStore,
+          legalConsentRecord
         ),
         claim_status: 'none',
         created_at: nowIso,
@@ -1620,6 +2177,15 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const { data, error } = await supabase.from('vendors').insert(row).select('*').single();
       if (error) throw new Error(error.message);
+
+      await recordAdminAuditLog(supabase, user, {
+        action: admin ? 'vendor_created_by_admin' : 'vendor_signup',
+        targetType: 'vendor',
+        targetId: vendorId,
+        targetLabel: row.name,
+        details: `status=${resolvedStatus} · city=${resolvedCity} · category=${resolvedCategory} · products=${products.length}${legalConsentRecord ? ` · terms=${LEGAL_CONSENT_VERSION}` : ''}`,
+      });
+
       res.status(201).json({ vendor: rowToVendor(data as Record<string, unknown>) });
     } catch (err) {
       handleApiError(res, err, 'Failed to create storefront.');
@@ -1635,7 +2201,7 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const { data: existing, error: fetchErr } = await supabase
         .from('vendors')
-        .select('id, owner_id, status, plan_tier, category, custom_links')
+        .select('id, owner_id, status, plan_tier, category, country, custom_links')
         .eq('id', vendorId)
         .maybeSingle();
 
@@ -1648,6 +2214,22 @@ export function createSupabaseApiRouter(): MicroRouter {
       }
 
       const updates = (req.body || {}) as Record<string, unknown>;
+      if (!admin) {
+        const clientIp = extractClientIp(req.headers, req.ip);
+        await enforceImageUploadRateLimit(
+          supabase,
+          user.uid,
+          clientIp,
+          countInlineDataUrls(updates)
+        );
+      }
+
+      assertCleanUserText(updates.name, 'Business name');
+      assertCleanUserText(updates.tagline, 'Headline');
+      assertCleanUserText(updates.description, 'Description');
+      assertCleanUserText(updates.promoBanner, 'Promo banner');
+      assertCleanUserText(updates.christmasOffer, 'Seasonal offer');
+
       const patch: Record<string, unknown> = {
         updated_at: new Date().toISOString(),
       };
@@ -1663,11 +2245,11 @@ export function createSupabaseApiRouter(): MicroRouter {
       if (updates.description !== undefined)
         patch.description = clampStr(updates.description, 1, 1500, 'Local vendor');
       if (updates.promoBanner !== undefined)
-        patch.promo_banner = String(updates.promoBanner || '').trim().slice(0, 140) || null;
+        patch.promo_banner = stripHtmlAndControl(String(updates.promoBanner || '')).slice(0, 140) || null;
       if (updates.christmasSpecial !== undefined)
         patch.christmas_special = Boolean(updates.christmasSpecial);
       if (updates.christmasOffer !== undefined)
-        patch.christmas_offer = String(updates.christmasOffer || '').trim().slice(0, 160) || null;
+        patch.christmas_offer = stripHtmlAndControl(String(updates.christmasOffer || '')).slice(0, 160) || null;
       if (updates.bioHandle !== undefined) {
         const cleanHandle = String(updates.bioHandle || '')
           .toLowerCase()
@@ -1685,7 +2267,25 @@ export function createSupabaseApiRouter(): MicroRouter {
         patch.bio_theme = updates.bioTheme;
       }
       if (updates.instagramHandle !== undefined)
-        patch.instagram_handle = String(updates.instagramHandle || '').trim().slice(0, 80) || null;
+        patch.instagram_handle = stripHtmlAndControl(String(updates.instagramHandle || '')).slice(0, 80) || null;
+      if (updates.whatsappNumber !== undefined) {
+        patch.whatsapp_number = validateAndNormalizePhone(
+          updates.whatsappNumber,
+          existing.country || 'India'
+        );
+      }
+      if (updates.planTier === 'free' || updates.planTier === 'pro' || updates.planTier === 'business') {
+        const currentlyPaid = existing.plan_tier === 'business' || existing.plan_tier === 'pro';
+        const wantsPaid = updates.planTier === 'business' || updates.planTier === 'pro';
+        // Non-admin users can downgrade to free anytime, but upgrading to Business Plan requires verified Razorpay checkout
+        if (admin || !wantsPaid || currentlyPaid) {
+          patch.plan_tier = updates.planTier;
+        }
+      }
+      const effectivePlanTier =
+        (typeof patch.plan_tier === 'string' ? patch.plan_tier : existing.plan_tier) || 'free';
+      const effectiveIsPaid = effectivePlanTier === 'business' || effectivePlanTier === 'pro';
+
       if (
         Array.isArray(updates.customLinks) ||
         updates.googleMapsUrl !== undefined ||
@@ -1705,18 +2305,9 @@ export function createSupabaseApiRouter(): MicroRouter {
           updates.orderingConfig,
           updates.extraCategories,
           resolvedPrimaryCategory,
-          admin
+          admin,
+          admin || effectiveIsPaid
         );
-      }
-      if (updates.whatsappNumber !== undefined)
-        patch.whatsapp_number = sanitizeDigits(updates.whatsappNumber);
-      if (updates.planTier === 'free' || updates.planTier === 'pro' || updates.planTier === 'business') {
-        const currentlyPaid = existing.plan_tier === 'business' || existing.plan_tier === 'pro';
-        const wantsPaid = updates.planTier === 'business' || updates.planTier === 'pro';
-        // Non-admin users can downgrade to free anytime, but upgrading to Business Plan requires verified Razorpay checkout
-        if (admin || !wantsPaid || currentlyPaid) {
-          patch.plan_tier = updates.planTier;
-        }
       }
       if (updates.monthlyAutoPay !== undefined) {
         if (admin || updates.monthlyAutoPay === false) {
@@ -1765,11 +2356,18 @@ export function createSupabaseApiRouter(): MicroRouter {
         ).filter(Boolean);
       }
       if (Array.isArray(updates.products)) {
-        patch.products = await normalizeProductsForStorage(supabase, vendorId, updates.products);
+        if (!admin && !effectiveIsPaid && updates.products.length > FREE_PLAN_MAX_PRODUCTS) {
+          return res.status(400).json({
+            error: `Free Plan stores can list up to ${FREE_PLAN_MAX_PRODUCTS} products. Upgrade to the Business Plan for unlimited products.`,
+          });
+        }
+        patch.products = await normalizeProductsForStorage(
+          supabase,
+          vendorId,
+          updates.products,
+          admin || effectiveIsPaid ? 300 : FREE_PLAN_MAX_PRODUCTS
+        );
       }
-      const effectivePlanTier =
-        (typeof patch.plan_tier === 'string' ? patch.plan_tier : existing.plan_tier) || 'free';
-      const effectiveIsPaid = effectivePlanTier === 'business' || effectivePlanTier === 'pro';
       if (updates.customBuilderEnabled !== undefined) {
         patch.custom_builder_enabled = effectiveIsPaid && Boolean(updates.customBuilderEnabled);
       } else if (!effectiveIsPaid && patch.plan_tier === 'free') {
@@ -1855,6 +2453,21 @@ export function createSupabaseApiRouter(): MicroRouter {
         .select('*')
         .single();
       if (error) throw new Error(error.message);
+      if (admin) {
+        const changedKeys = Object.keys(patch).filter((k) => k !== 'updated_at');
+        const detailParts: string[] = [];
+        if (patch.status !== undefined) detailParts.push(`status=${String(patch.status)}`);
+        if (patch.plan_tier !== undefined) detailParts.push(`plan=${String(patch.plan_tier)}`);
+        if (patch.verified !== undefined) detailParts.push(`verified=${String(patch.verified)}`);
+        if (detailParts.length === 0) detailParts.push(`fields: ${changedKeys.slice(0, 5).join(', ')}`);
+        await recordAdminAuditLog(supabase, user, {
+          action: 'vendor_updated',
+          targetType: 'vendor',
+          targetId: vendorId,
+          targetLabel: String((data as Record<string, unknown>)?.name || vendorId),
+          details: detailParts.join(' · '),
+        });
+      }
       res.json({ vendor: rowToVendor(data as Record<string, unknown>) });
     } catch (err) {
       handleApiError(res, err, 'Failed to update storefront.');
@@ -1870,7 +2483,7 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const { data: existing } = await supabase
         .from('vendors')
-        .select('owner_id')
+        .select('owner_id, name')
         .eq('id', vendorId)
         .maybeSingle();
 
@@ -1882,6 +2495,15 @@ export function createSupabaseApiRouter(): MicroRouter {
       }
       const { error } = await supabase.from('vendors').delete().eq('id', vendorId);
       if (error) throw new Error(error.message);
+      if (admin) {
+        await recordAdminAuditLog(supabase, user, {
+          action: 'vendor_deleted',
+          targetType: 'vendor',
+          targetId: vendorId,
+          targetLabel: String(existing.name || vendorId),
+          details: 'Storefront permanently deleted',
+        });
+      }
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to delete storefront.');
@@ -2018,10 +2640,130 @@ export function createSupabaseApiRouter(): MicroRouter {
     }
   });
 
+  // Public store abuse/impersonation report endpoint (stored in event_requests for Admin triage, hidden from public/vendor Event Board)
+  router.post('/vendors/:vendorId/report', async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('store-report-ip', clientIp),
+        15 * 60,
+        5
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({
+          error: `Too many reports submitted from this device. Please try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minute(s).`,
+          retryAfterSeconds: rl.retryAfterSeconds,
+        });
+      }
+
+      const vendorId = sanitizeId(req.params.vendorId);
+      const { data: vendorRow } = await supabase
+        .from('vendors')
+        .select('id, name, slug, city, state, country')
+        .eq('id', vendorId)
+        .maybeSingle();
+      if (!vendorRow) {
+        return res.status(404).json({ error: 'Storefront not found.' });
+      }
+
+      let reporterUid = 'guest';
+      let reporterEmail = '';
+      try {
+        const authHeader = String(req.headers?.authorization || '');
+        if (authHeader.startsWith('Bearer ')) {
+          const decoded = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+          if (decoded?.uid) {
+            reporterUid = decoded.uid;
+            reporterEmail = decoded.email || '';
+          }
+        }
+      } catch {
+        // guest reporting stays allowed
+      }
+
+      const reason = clampStr(req.body?.reason, 3, 100, 'Store issue');
+      const rawDetails = clampStr(req.body?.details, 5, 600, '');
+      if (!rawDetails || rawDetails.length < 5) {
+        return res.status(400).json({ error: 'Please share a brief note (at least 5 characters) explaining the issue.' });
+      }
+      const reporterContact = clampStr(
+        req.body?.reporterContact || reporterEmail,
+        0,
+        80,
+        'Anonymous visitor'
+      );
+
+      const reportId = sanitizeId(`rep-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`, 'rep');
+      const nowIso = new Date().toISOString();
+      const formattedDetails = `[STORE REPORT] Store: ${String(vendorRow.name)} (/v/${String(vendorRow.slug)} · id:${String(vendorRow.id)}) | Reason: ${reason} | Details: ${rawDetails} | Reporter: ${reporterContact}`.slice(0, 800);
+
+      const row = {
+        id: reportId,
+        customer_id: reporterUid,
+        customer_name: reporterContact.slice(0, 60) || 'Visitor',
+        occasion: 'Store Report',
+        categories: ['Store Report'],
+        country: String(vendorRow.country || 'India'),
+        state: String(vendorRow.state || 'Telangana'),
+        city: String(vendorRow.city || 'Hyderabad'),
+        event_date: nowIso.slice(0, 10),
+        guests: 1,
+        budget_usd: 0,
+        details: formattedDetails,
+        status: 'open',
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      const { error } = await supabase.from('event_requests').insert(row);
+      if (error) throw new Error(error.message);
+
+      await recordAdminAuditLog(
+        supabase,
+        { uid: reporterUid, email: reporterEmail || undefined, name: reporterContact },
+        {
+          action: 'store_reported',
+          targetType: 'vendor',
+          targetId: String(vendorRow.id),
+          targetLabel: String(vendorRow.name),
+          details: `${reason} — ${rawDetails.slice(0, 120)}`,
+        }
+      );
+
+      res.status(201).json({ ok: true, id: reportId });
+    } catch (err) {
+      handleApiError(res, err, 'Could not submit store report.');
+    }
+  });
+
   router.post('/bookings', requireAuth, async (req: AuthedRequest, res) => {
     try {
       const supabase = getSupabase();
       const user = req.user!;
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const userRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('booking-create-user', user.uid),
+        15 * 60,
+        15
+      );
+      if (!userRl.allowed) {
+        return res.status(429).json({
+          error: `Too many enquiries sent. Please try again in ${Math.ceil(userRl.retryAfterSeconds / 60)} minute(s).`,
+        });
+      }
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('booking-create-ip', clientIp),
+        15 * 60,
+        25
+      );
+      if (!ipRl.allowed) {
+        return res.status(429).json({
+          error: `Too many enquiries from this network. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+        });
+      }
       const b = (req.body?.booking || req.body || {}) as Record<string, unknown>;
       const bookingId = sanitizeId(b.id || `bk-${Date.now()}`, 'bk');
       const nowIso = new Date().toISOString();
@@ -2040,7 +2782,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         guests: Math.max(1, Math.min(100000, Math.round(Number(b.guests) || 50))),
         customer_name: clampStr(b.customerName, 1, 100, 'Customer'),
         customer_email: clampStr(b.customerEmail, 3, 160, user.email || 'customer@example.com'),
-        notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 1000) : '',
+        notes: typeof b.notes === 'string' ? stripHtmlAndControl(b.notes).slice(0, 1000) : '',
         status: 'Confirmed Enquiry',
         created_at: nowIso,
         updated_at: nowIso,
@@ -2145,6 +2887,14 @@ export function createSupabaseApiRouter(): MicroRouter {
       const oc = extracted.orderingConfig;
       const vendorPlan = String(vendorRow?.plan_tier || 'free');
       const isBusinessVendor = Boolean(vendorRow && (vendorPlan === 'business' || vendorPlan === 'pro'));
+
+      // Direct online ordering checkout is a Business Plan feature
+      if (vendorRow && !isBusinessVendor) {
+        res.status(403).json({
+          error: 'Direct online ordering is available on Business Plan stores. Please tap WhatsApp to send your order directly to this vendor.',
+        });
+        return;
+      }
 
       // Enforce Business Plan holiday dates and daily order limits server-side
       if (isBusinessVendor && vendorRow) {
@@ -2380,6 +3130,14 @@ export function createSupabaseApiRouter(): MicroRouter {
         .update({ status: nextStatus, updated_at: new Date().toISOString() })
         .eq('id', bookingId);
       if (error) throw new Error(error.message);
+      if (admin) {
+        await recordAdminAuditLog(supabase, user, {
+          action: 'booking_status_updated',
+          targetType: 'booking',
+          targetId: bookingId,
+          details: `status=${nextStatus}`,
+        });
+      }
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to update booking status.');
@@ -2395,7 +3153,7 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const { data: existing } = await supabase
         .from('bookings')
-        .select('customer_id')
+        .select('customer_id, reference, vendor_name')
         .eq('id', bookingId)
         .maybeSingle();
       if (!existing) return res.status(404).json({ error: 'Booking not found.' });
@@ -2404,6 +3162,15 @@ export function createSupabaseApiRouter(): MicroRouter {
       }
       const { error } = await supabase.from('bookings').delete().eq('id', bookingId);
       if (error) throw new Error(error.message);
+      if (admin) {
+        await recordAdminAuditLog(supabase, user, {
+          action: 'booking_deleted',
+          targetType: 'booking',
+          targetId: bookingId,
+          targetLabel: String(existing.reference || existing.vendor_name || bookingId),
+          details: 'Booking record deleted by admin',
+        });
+      }
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to delete booking.');
@@ -2513,6 +3280,30 @@ export function createSupabaseApiRouter(): MicroRouter {
     try {
       const supabase = getSupabase();
       const user = req.user!;
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('review-create-user', user.uid),
+        15 * 60,
+        10
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({
+          error: `Too many reviews posted. Please try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minute(s).`,
+        });
+      }
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('review-create-ip', clientIp),
+        15 * 60,
+        20
+      );
+      if (!ipRl.allowed) {
+        return res.status(429).json({
+          error: `Too many reviews from this network. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+        });
+      }
+      assertCleanUserText(req.body?.comment, 'Review comment');
       const vendorId = sanitizeId(req.body?.vendorId);
       const reviewId = sanitizeId(`rev-${vendorId.slice(0, 24)}-${Date.now()}`, 'rev');
       const row = {
@@ -2546,7 +3337,7 @@ export function createSupabaseApiRouter(): MicroRouter {
       const reviewId = sanitizeId(req.params.reviewId);
       const { data: existing } = await supabase
         .from('reviews')
-        .select('author_id')
+        .select('author_id, author_name, vendor_id')
         .eq('id', reviewId)
         .maybeSingle();
       if (!existing) return res.status(404).json({ error: 'Review not found.' });
@@ -2555,6 +3346,15 @@ export function createSupabaseApiRouter(): MicroRouter {
       }
       const { error } = await supabase.from('reviews').delete().eq('id', reviewId);
       if (error) throw new Error(error.message);
+      if (admin) {
+        await recordAdminAuditLog(supabase, user, {
+          action: 'review_deleted',
+          targetType: 'review',
+          targetId: reviewId,
+          targetLabel: String(existing.author_name || reviewId),
+          details: `vendorId=${String(existing.vendor_id || '')}`,
+        });
+      }
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to delete review.');
@@ -2569,6 +3369,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         .from('event_requests')
         .select('*')
         .eq('status', 'open')
+        .neq('occasion', 'Store Report')
         .order('created_at', { ascending: false })
         .limit(100);
       if (error) throw new Error(error.message);
@@ -2587,6 +3388,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         .from('event_requests')
         .select('*')
         .eq('customer_id', req.user!.uid)
+        .neq('occasion', 'Store Report')
         .order('created_at', { ascending: false });
       if (error) throw new Error(error.message);
       res.json({
@@ -2618,10 +3420,40 @@ export function createSupabaseApiRouter(): MicroRouter {
     try {
       const supabase = getSupabase();
       const user = req.user!;
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('event-req-user', user.uid),
+        15 * 60,
+        10
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({
+          error: `Too many event requests posted. Please try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minute(s).`,
+        });
+      }
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('event-req-ip', clientIp),
+        15 * 60,
+        20
+      );
+      if (!ipRl.allowed) {
+        return res.status(429).json({
+          error: `Too many requests from this network. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+        });
+      }
       const input = (req.body || {}) as Record<string, unknown>;
+      assertCleanUserText(input.details, 'Event details');
       const requestId = sanitizeId(`req-${Date.now()}`, 'req');
+      const rawOccasion = clampStr(input.occasion, 2, 60, 'Celebration');
+      const safeOccasion =
+        rawOccasion.toLowerCase() === 'store report' ? 'Celebration' : rawOccasion;
       const categories = Array.isArray(input.categories)
-        ? input.categories.map((c) => String(c).trim().slice(0, 80)).filter(Boolean).slice(0, 4)
+        ? input.categories
+            .map((c) => stripHtmlAndControl(String(c)).slice(0, 80))
+            .filter((c) => c && c.toLowerCase() !== 'store report')
+            .slice(0, 4)
         : ['Bakers & Cakes'];
       const nowIso = new Date().toISOString();
       const row = {
@@ -2633,7 +3465,7 @@ export function createSupabaseApiRouter(): MicroRouter {
           80,
           'Host'
         ),
-        occasion: clampStr(input.occasion, 2, 60, 'Celebration'),
+        occasion: safeOccasion,
         categories: categories.length > 0 ? categories : ['Bakers & Cakes'],
         country: clampStr(input.country, 2, 60, 'India'),
         state: clampStr(input.state, 2, 80, 'Telangana'),
@@ -2679,6 +3511,14 @@ export function createSupabaseApiRouter(): MicroRouter {
         .update({ status, updated_at: new Date().toISOString() })
         .eq('id', requestId);
       if (error) throw new Error(error.message);
+      if (admin) {
+        await recordAdminAuditLog(supabase, user, {
+          action: 'event_request_updated',
+          targetType: 'event_request',
+          targetId: requestId,
+          details: `status=${status}`,
+        });
+      }
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to update event request.');
@@ -2694,7 +3534,7 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const { data: existing } = await supabase
         .from('event_requests')
-        .select('customer_id')
+        .select('customer_id, occasion')
         .eq('id', requestId)
         .maybeSingle();
       if (!existing) return res.status(404).json({ error: 'Event request not found.' });
@@ -2703,6 +3543,15 @@ export function createSupabaseApiRouter(): MicroRouter {
       }
       const { error } = await supabase.from('event_requests').delete().eq('id', requestId);
       if (error) throw new Error(error.message);
+      if (admin) {
+        await recordAdminAuditLog(supabase, user, {
+          action: 'event_request_deleted',
+          targetType: 'event_request',
+          targetId: requestId,
+          targetLabel: String(existing.occasion || requestId),
+          details: 'Event request permanently deleted',
+        });
+      }
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to delete event request.');
@@ -2918,6 +3767,29 @@ export function createSupabaseApiRouter(): MicroRouter {
       const supabase = getSupabase();
       const s = (req.body || {}) as Record<string, unknown>;
       const nowIso = new Date().toISOString();
+
+      // Validate contact email & manual UPI handle before writing
+      if (typeof s.contactEmail === 'string' && s.contactEmail.trim()) {
+        if (!SAFE_EMAIL_RE.test(s.contactEmail.trim())) {
+          return res.status(400).json({ error: 'Please enter a valid support email address.' });
+        }
+      }
+      if (typeof s.manualUpiId === 'string' && s.manualUpiId.trim()) {
+        if (!SAFE_UPI_RE.test(s.manualUpiId.trim())) {
+          return res.status(400).json({
+            error: 'Manual UPI ID must be in valid handle@bank format (e.g. findmybites@okaxis).',
+          });
+        }
+      }
+      if (typeof s.manualUpiQrUrl === 'string' && s.manualUpiQrUrl.trim()) {
+        const rawQrCheck = s.manualUpiQrUrl.trim();
+        if (!rawQrCheck.startsWith('data:image/') && !/^https:\/\//i.test(rawQrCheck)) {
+          return res.status(400).json({
+            error: 'UPI QR URL must be an HTTPS link or an uploaded image.',
+          });
+        }
+      }
+
       const row = {
         id: 'global',
         require_vendor_approval: Boolean(s.requireVendorApproval),
@@ -2970,7 +3842,7 @@ export function createSupabaseApiRouter(): MicroRouter {
           if (rawQr.startsWith('data:image/')) {
             const uploaded = await uploadDataUrlIfNeeded(supabase, rawQr, 'site-settings/upi-qr');
             manualUpiQrUrl = uploaded || '';
-          } else if (/^https?:\/\//i.test(rawQr)) {
+          } else if (/^https:\/\//i.test(rawQr)) {
             manualUpiQrUrl = rawQr.slice(0, 500);
           }
         }
@@ -2994,6 +3866,14 @@ export function createSupabaseApiRouter(): MicroRouter {
         );
         if (paymentErr) throw new Error(paymentErr.message);
       }
+
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'site_settings_updated',
+        targetType: 'site_settings',
+        targetId: 'global',
+        targetLabel: 'Site Controls',
+        details: `razorpayLive=${Boolean(s.razorpayLive)} · requireApproval=${Boolean(s.requireVendorApproval)} · promo=${Boolean(s.promoEnabled)}`,
+      });
 
       res.json({ ok: true });
     } catch (err) {
@@ -3063,6 +3943,13 @@ export function createSupabaseApiRouter(): MicroRouter {
         .select('*')
         .single();
       if (error) throw new Error(error.message);
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'christmas_dish_saved',
+        targetType: 'christmas_dish',
+        targetId: dishId,
+        targetLabel: row.name,
+        details: `₹${row.price_inr_per_guest}/guest · active=${row.active}`,
+      });
       res.json({ dish: rowToChristmasDish(data as Record<string, unknown>) });
     } catch (err) {
       handleApiError(res, err, 'Failed to save Christmas dish.');
@@ -3075,6 +3962,11 @@ export function createSupabaseApiRouter(): MicroRouter {
       const dishId = sanitizeId(req.params.dishId);
       const { error } = await supabase.from('christmas_dishes').delete().eq('id', dishId);
       if (error) throw new Error(error.message);
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'christmas_dish_deleted',
+        targetType: 'christmas_dish',
+        targetId: dishId,
+      });
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to delete Christmas dish.');
@@ -3091,11 +3983,18 @@ export function createSupabaseApiRouter(): MicroRouter {
       ]);
       if (transfersRes.error) throw new Error(transfersRes.error.message);
       if (claimsRes.error) throw new Error(claimsRes.error.message);
+      const claimRows = (claimsRes.data || []) as Record<string, unknown>[];
+      const claimsByClaimId = new Map<string, Record<string, unknown>>();
+      for (const c of claimRows) {
+        const id = String(c.claim_id || '');
+        if (id) claimsByClaimId.set(id, c);
+      }
       res.json({
-        transfers: (transfersRes.data || []).map((r) =>
-          rowToAdminTransfer(r as Record<string, unknown>)
-        ),
-        claims: (claimsRes.data || []).map((r) => rowToStoreClaim(r as Record<string, unknown>)),
+        transfers: (transfersRes.data || []).map((r) => {
+          const row = r as Record<string, unknown>;
+          return rowToAdminTransfer(row, claimsByClaimId.get(String(row.claim_id || '')));
+        }),
+        claims: claimRows.map((r) => rowToStoreClaim(r)),
       });
     } catch (err) {
       handleApiError(res, err, 'Failed to load store transfers.');
@@ -3106,21 +4005,130 @@ export function createSupabaseApiRouter(): MicroRouter {
     try {
       const supabase = getSupabase();
       const user = req.user!;
-      const { vendor, targetPhone, passcode, claimId } = req.body as {
+      const createRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('concierge-create', user.uid),
+        60 * 60,
+        30
+      );
+      if (!createRl.allowed) {
+        res.setHeader?.('Retry-After', String(createRl.retryAfterSeconds));
+        return res.status(429).json({
+          error: 'Too many stores created in the last hour. Please pause and try again shortly.',
+        });
+      }
+
+      const {
+        vendor,
+        targetPhone,
+        passcode,
+        claimId,
+        confirmGrantBusiness,
+        confirmDuplicatePhone,
+      } = req.body as {
         vendor: Record<string, unknown>;
         targetPhone: string;
         passcode: string;
         claimId: string;
+        confirmGrantBusiness?: boolean;
+        confirmDuplicatePhone?: boolean;
       };
-      const cleanPhone = sanitizeDigits(targetPhone);
+
+      if (!vendor || typeof vendor !== 'object') {
+        return res.status(400).json({ error: 'Vendor details are required.' });
+      }
+
+      const resolvedCountry = clampStr(vendor.country, 2, 60, 'India');
+      const cleanPhone = validateAndNormalizePhone(targetPhone, resolvedCountry);
       const cleanPasscode = String(passcode || '')
         .toUpperCase()
         .replace(/[^A-Z0-9-]/g, '')
         .slice(0, 24);
+      if (cleanPasscode.replace(/-/g, '').length < 6) {
+        return res.status(400).json({ error: 'Secret key must be at least 6 characters.' });
+      }
       const safeClaimId = String(claimId || '').toLowerCase();
       if (!/^[a-f0-9]{64}$/.test(safeClaimId)) {
         return res.status(400).json({ error: 'Invalid claim token.' });
       }
+
+      assertCleanUserText(vendor.name, 'Business name');
+      assertCleanUserText(vendor.tagline, 'Headline');
+      assertCleanUserText(vendor.description, 'Description');
+      assertCleanUserText(vendor.promoBanner, 'Promo banner');
+      assertCleanUserText(vendor.christmasOffer, 'Seasonal offer');
+
+      const resolvedPlanTier: 'free' | 'business' | 'pro' =
+        vendor.planTier === 'pro' || vendor.planTier === 'business' ? vendor.planTier : 'free';
+      const isPaidPlan = resolvedPlanTier === 'business' || resolvedPlanTier === 'pro';
+
+      if (isPaidPlan && confirmGrantBusiness !== true) {
+        return res.status(400).json({
+          error:
+            'Please tick the Business Plan confirmation checkbox before granting a paid plan without Razorpay billing.',
+        });
+      }
+
+      if (
+        !isPaidPlan &&
+        Array.isArray(vendor.products) &&
+        vendor.products.length > FREE_PLAN_MAX_PRODUCTS
+      ) {
+        return res.status(400).json({
+          error: `Free Plan stores can list up to ${FREE_PLAN_MAX_PRODUCTS} products. Remove extra items or grant Business Plan.`,
+        });
+      }
+
+      // Validate FSSAI format on server if provided
+      const rawOrderingConfig =
+        vendor.orderingConfig && typeof vendor.orderingConfig === 'object'
+          ? { ...(vendor.orderingConfig as Record<string, unknown>) }
+          : undefined;
+      let hasFssai = false;
+      if (rawOrderingConfig && typeof rawOrderingConfig.fssaiNumber === 'string') {
+        const cleanedFssai = rawOrderingConfig.fssaiNumber.replace(/[\s-]+/g, '');
+        if (cleanedFssai) {
+          if (!/^\d{14}$/.test(cleanedFssai)) {
+            return res.status(400).json({
+              error: 'FSSAI license number must be exactly 14 digits.',
+            });
+          }
+          rawOrderingConfig.fssaiNumber = cleanedFssai;
+          hasFssai = true;
+        } else {
+          delete rawOrderingConfig.fssaiNumber;
+        }
+      }
+      // Do not mark phoneVerified on unclaimed admin-created stores
+      if (rawOrderingConfig) {
+        delete rawOrderingConfig.phoneVerified;
+      }
+
+      // Duplicate WhatsApp number guard unless admin explicitly confirmed
+      if (confirmDuplicatePhone !== true) {
+        const suffix10 = cleanPhone.slice(-10);
+        const { data: dupRows } = await supabase
+          .from('vendors')
+          .select('id, name, slug, whatsapp_number, status')
+          .or(`whatsapp_number.eq.${cleanPhone},whatsapp_number.eq.${suffix10}`)
+          .limit(1);
+        const dup = Array.isArray(dupRows) && dupRows.length > 0 ? dupRows[0] : null;
+        if (dup) {
+          return res.status(409).json({
+            error: `A store named "${String(dup.name || 'Existing Store')}" already uses this WhatsApp number.`,
+            code: 'DUPLICATE_PHONE',
+            existingVendorName: String(dup.name || 'Existing Store'),
+            existingVendorSlug: String(dup.slug || ''),
+          });
+        }
+      }
+
+      await enforceImageUploadRateLimit(
+        supabase,
+        user.uid,
+        extractClientIp(req.headers, req.ip),
+        countInlineDataUrls(vendor)
+      );
 
       let vendorId = sanitizeId(
         vendor.id || `${sanitizeSlug(vendor.slug || vendor.name)}-${Date.now().toString().slice(-4)}`,
@@ -3132,7 +4140,10 @@ export function createSupabaseApiRouter(): MicroRouter {
         .eq('id', vendorId)
         .maybeSingle();
       if (existingConciergeId) {
-        vendorId = sanitizeId(`${vendorId.slice(0, 96)}-${crypto.randomBytes(3).toString('hex')}`, 'vendor');
+        vendorId = sanitizeId(
+          `${vendorId.slice(0, 96)}-${crypto.randomBytes(3).toString('hex')}`,
+          'vendor'
+        );
       }
 
       const slug = await ensureUniqueVendorSlug(supabase, vendor.slug || vendor.name);
@@ -3150,25 +4161,31 @@ export function createSupabaseApiRouter(): MicroRouter {
       const logo = vendor.logo
         ? await uploadDataUrlIfNeeded(supabase, vendor.logo, `vendors/${vendorId}/logo`)
         : null;
-      const products = await normalizeProductsForStorage(supabase, vendorId, vendor.products);
+      const products = await normalizeProductsForStorage(
+        supabase,
+        vendorId,
+        vendor.products,
+        isPaidPlan ? 300 : FREE_PLAN_MAX_PRODUCTS
+      );
 
+      const resolvedCategory = clampStr(vendor.category, 2, 80, 'Bakers & Cakes');
       const vendorRow = {
         id: vendorId,
         owner_id: user.uid,
         slug,
         name,
         marketplace: vendor.marketplace === 'party' ? 'party' : 'food',
-        category: clampStr(vendor.category, 2, 80, 'Bakers & Cakes'),
-        country: clampStr(vendor.country, 2, 60, 'India'),
+        category: resolvedCategory,
+        country: resolvedCountry,
         state: clampStr(vendor.state, 1, 80, 'Telangana'),
         city: clampStr(vendor.city, 2, 80, 'Hyderabad'),
         area: clampStr(vendor.area || vendor.city, 1, 100, String(vendor.city || 'Hyderabad')),
         lat: Math.max(-90, Math.min(90, Number(vendor.lat) || 17.385)),
         lng: Math.max(-180, Math.min(180, Number(vendor.lng) || 78.4867)),
         whatsapp_number: cleanPhone,
-        plan_tier:
-          vendor.planTier === 'pro' || vendor.planTier === 'business' ? vendor.planTier : 'free',
-        monthly_auto_pay: Boolean(vendor.monthlyAutoPay),
+        plan_tier: resolvedPlanTier,
+        // Admin-granted Business plans do not have Razorpay AutoPay active
+        monthly_auto_pay: false,
         price_tier: typeof vendor.priceTier === 'string' ? vendor.priceTier : '$$',
         starting_price_usd: Math.max(0, Math.min(100000, Number(vendor.startingPriceUsd) || 0)),
         rating: 0,
@@ -3179,7 +4196,8 @@ export function createSupabaseApiRouter(): MicroRouter {
           80,
           'Replies within 15 mins on WhatsApp'
         ),
-        verified: Boolean(vendor.verified),
+        // Never mark unclaimed admin-created stores as Verified publicly before the owner claims
+        verified: false,
         status: 'active',
         tagline: clampStr(vendor.tagline, 1, 200, 'Artisan cakes & custom local orders'),
         description: clampStr(
@@ -3190,41 +4208,49 @@ export function createSupabaseApiRouter(): MicroRouter {
         ),
         promo_banner:
           typeof vendor.promoBanner === 'string' && vendor.promoBanner.trim()
-            ? vendor.promoBanner.trim().slice(0, 140)
+            ? stripHtmlAndControl(vendor.promoBanner).slice(0, 140)
             : null,
         christmas_special: Boolean(vendor.christmasSpecial),
         christmas_offer:
           typeof vendor.christmasOffer === 'string' && vendor.christmasOffer.trim()
-            ? vendor.christmasOffer.trim().slice(0, 160)
+            ? stripHtmlAndControl(vendor.christmasOffer).slice(0, 160)
             : null,
         service_areas: Array.isArray(vendor.serviceAreas)
-          ? vendor.serviceAreas.map((s) => String(s).trim().slice(0, 100)).filter(Boolean).slice(0, 10)
-          : [String(vendor.city || 'Hyderabad')],
+          ? vendor.serviceAreas
+              .map((s) => stripHtmlAndControl(String(s)).slice(0, 100))
+              .filter(Boolean)
+              .slice(0, 10)
+          : [clampStr(vendor.city, 2, 80, 'Hyderabad')],
         all_states_coverage: Boolean(vendor.allStatesCoverage),
         service_states: Array.isArray(vendor.serviceStates)
-          ? vendor.serviceStates.map((s) => String(s).trim().slice(0, 80)).filter(Boolean).slice(0, 40)
+          ? vendor.serviceStates
+              .map((s) => stripHtmlAndControl(String(s)).slice(0, 80))
+              .filter(Boolean)
+              .slice(0, 40)
           : [],
         specialties: Array.isArray(vendor.specialties)
-          ? vendor.specialties.map((s) => String(s).trim().slice(0, 100)).filter(Boolean).slice(0, 10)
-          : [String(vendor.category || 'Bakers & Cakes')],
+          ? vendor.specialties
+              .map((s) => stripHtmlAndControl(String(s)).slice(0, 100))
+              .filter(Boolean)
+              .slice(0, 10)
+          : [resolvedCategory],
         image,
         logo,
         products,
-        custom_builder_enabled:
-          (vendor.planTier === 'pro' || vendor.planTier === 'business') &&
-          Boolean(vendor.customBuilderEnabled),
+        custom_builder_enabled: isPaidPlan && Boolean(vendor.customBuilderEnabled),
         custom_builder_mode:
-          vendor.customBuilderMode === 'snackbox' ||
-          vendor.customBuilderMode === 'mealbox' ||
-          vendor.customBuilderMode === 'catering'
+          isPaidPlan &&
+          (vendor.customBuilderMode === 'snackbox' ||
+            vendor.customBuilderMode === 'mealbox' ||
+            vendor.customBuilderMode === 'catering')
             ? vendor.customBuilderMode
             : null,
         custom_builder_min_qty:
-          vendor.customBuilderMinQty !== undefined
+          isPaidPlan && vendor.customBuilderMinQty !== undefined
             ? Math.max(1, Math.min(5000, Math.round(Number(vendor.customBuilderMinQty) || 10)))
             : null,
         custom_builder_packaging_usd:
-          vendor.customBuilderPackagingUsd !== undefined
+          isPaidPlan && vendor.customBuilderPackagingUsd !== undefined
             ? Math.max(0, Math.min(500, Number(vendor.customBuilderPackagingUsd) || 0))
             : null,
         bio_handle: sanitizeBioHandle(vendor.bioHandle),
@@ -3237,16 +4263,18 @@ export function createSupabaseApiRouter(): MicroRouter {
             : null,
         instagram_handle:
           typeof vendor.instagramHandle === 'string' && vendor.instagramHandle.trim()
-            ? vendor.instagramHandle.trim().slice(0, 80)
+            ? stripHtmlAndControl(vendor.instagramHandle).slice(0, 80)
             : null,
         custom_links: buildStoredCustomLinks(
           [],
           vendor.customLinks,
           vendor.googleMapsUrl,
           vendor.googleReviewUrl,
-          vendor.orderingConfig,
+          rawOrderingConfig,
           vendor.extraCategories,
-          clampStr(vendor.category, 2, 80, 'Bakers & Cakes')
+          resolvedCategory,
+          true,
+          isPaidPlan
         ),
         claim_status: 'pending',
         created_at: nowIso,
@@ -3260,6 +4288,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         .single();
       if (vErr) throw new Error(vErr.message);
 
+      const expiresAtIso = new Date(Date.now() + CLAIM_EXPIRY_MS).toISOString();
       const { error: cErr } = await supabase.from('store_claims').upsert(
         {
           claim_id: safeClaimId,
@@ -3271,6 +4300,7 @@ export function createSupabaseApiRouter(): MicroRouter {
           created_by: user.uid,
           created_at: nowIso,
           updated_at: nowIso,
+          expires_at: expiresAtIso,
         },
         { onConflict: 'claim_id' }
       );
@@ -3295,9 +4325,19 @@ export function createSupabaseApiRouter(): MicroRouter {
         .single();
       if (tErr) throw new Error(tErr.message);
 
+      await recordAdminAuditLog(supabase, user, {
+        action: isPaidPlan ? 'concierge_store_created_business_grant' : 'concierge_store_created',
+        targetType: 'vendor',
+        targetId: vendorId,
+        targetLabel: name,
+        details: `plan=${resolvedPlanTier} · verified=false · fssai=${hasFssai} · phoneLast4=${phoneLast4} · expiresAt=${expiresAtIso}${confirmDuplicatePhone ? ' · duplicatePhoneConfirmed=true' : ''}`,
+      });
+
       res.status(201).json({
         vendor: rowToVendor(savedVendor as Record<string, unknown>),
-        transfer: rowToAdminTransfer(savedTransfer as Record<string, unknown>),
+        transfer: rowToAdminTransfer(savedTransfer as Record<string, unknown>, {
+          expires_at: expiresAtIso,
+        }),
       });
     } catch (err) {
       handleApiError(res, err, 'Failed to create concierge store transfer.');
@@ -3308,27 +4348,82 @@ export function createSupabaseApiRouter(): MicroRouter {
     try {
       const supabase = getSupabase();
       const user = req.user!;
-      const { vendorId, vendorName, vendorSlug, targetPhone, passcode, claimId, previousClaimId } =
-        req.body as Record<string, string>;
+      const issueRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('concierge-issue', user.uid),
+        60 * 60,
+        40
+      );
+      if (!issueRl.allowed) {
+        res.setHeader?.('Retry-After', String(issueRl.retryAfterSeconds));
+        return res.status(429).json({ error: 'Too many passcode operations in the last hour. Please pause and retry.' });
+      }
+      const body = req.body as Record<string, unknown>;
+      const vendorId = String(body.vendorId || '');
+      const vendorName = String(body.vendorName || '');
+      const vendorSlug = String(body.vendorSlug || '');
+      const targetPhone = String(body.targetPhone || '');
+      const passcode = String(body.passcode || '');
+      const claimId = String(body.claimId || '');
+      const previousClaimId = String(body.previousClaimId || '');
+      const forceRegenerate = body.forceRegenerate === true;
+
       const safeVendorId = sanitizeId(vendorId);
-      const cleanPhone = sanitizeDigits(targetPhone);
-      const cleanPasscode = String(passcode || '')
+      const { data: vendorRowMeta } = await supabase
+        .from('vendors')
+        .select('country')
+        .eq('id', safeVendorId)
+        .maybeSingle();
+      const vendorCountry =
+        vendorRowMeta && typeof vendorRowMeta.country === 'string' && vendorRowMeta.country
+          ? vendorRowMeta.country
+          : 'India';
+      const cleanPhone = validateAndNormalizePhone(targetPhone, vendorCountry);
+      const cleanPasscode = passcode
         .toUpperCase()
         .replace(/[^A-Z0-9-]/g, '')
         .slice(0, 24);
-      const safeClaimId = String(claimId || '').toLowerCase();
+      if (cleanPasscode.length < 6) {
+        return res.status(400).json({ error: 'Passcode must be at least 6 characters.' });
+      }
+      const safeClaimId = claimId.toLowerCase();
       if (!/^[a-f0-9]{64}$/.test(safeClaimId)) {
         return res.status(400).json({ error: 'Invalid claim token.' });
       }
 
-      // Enforce 30-day passcode lock: keep the exact same passcode unchanged for 1 month
       const { data: existingTransfer } = await supabase
         .from('admin_transfers')
         .select('*')
         .eq('vendor_id', safeVendorId)
         .maybeSingle();
 
-      if (existingTransfer && existingTransfer.status === 'pending') {
+      let existingClaimExpired = false;
+      const existingClaimId =
+        existingTransfer && typeof existingTransfer.claim_id === 'string'
+          ? existingTransfer.claim_id.toLowerCase()
+          : '';
+      if (existingClaimId && /^[a-f0-9]{64}$/.test(existingClaimId)) {
+        const { data: existingClaimRow } = await supabase
+          .from('store_claims')
+          .select('status, expires_at')
+          .eq('claim_id', existingClaimId)
+          .maybeSingle();
+        if (
+          existingClaimRow &&
+          (existingClaimRow.status === 'revoked' ||
+            isClaimExpired(existingClaimRow as Record<string, unknown>))
+        ) {
+          existingClaimExpired = true;
+        }
+      }
+
+      // Preserve existing code on accidental duplicate clicks unless admin explicitly clicked Regenerate or the claim expired
+      if (
+        !forceRegenerate &&
+        !existingClaimExpired &&
+        existingTransfer &&
+        existingTransfer.status === 'pending'
+      ) {
         const rawIssued =
           typeof existingTransfer.updated_at === 'string' && existingTransfer.updated_at
             ? existingTransfer.updated_at
@@ -3339,26 +4434,34 @@ export function createSupabaseApiRouter(): MicroRouter {
         if (Number.isFinite(issuedMs)) {
           const unlockMs = issuedMs + PASSCODE_LOCK_MS;
           if (Date.now() < unlockMs) {
-            if (String(existingTransfer.claim_id || '').toLowerCase() === safeClaimId) {
+            if (existingClaimId === safeClaimId) {
               return res.json({
                 transfer: rowToAdminTransfer(existingTransfer as Record<string, unknown>),
               });
             }
             const unlockLabel = formatDateLabel(new Date(unlockMs).toISOString());
             return res.status(409).json({
-              error: `Passcode ${String(existingTransfer.passcode || '')} is locked for 30 days (until ${unlockLabel}) so the same code stays valid for the baker.`,
+              error: `Active passcode is locked until ${unlockLabel}. Use Regenerate in the Passcodes tab to issue a new code.`,
             });
           }
         }
       }
 
       const nowIso = new Date().toISOString();
+      const expiresAtIso = new Date(Date.now() + CLAIM_EXPIRY_MS).toISOString();
 
-      if (previousClaimId && previousClaimId !== safeClaimId && /^[a-f0-9]{64}$/.test(previousClaimId)) {
+      const oldClaimIdsToRevoke = Array.from(
+        new Set(
+          [previousClaimId.toLowerCase(), existingClaimId].filter(
+            (id) => id && id !== safeClaimId && /^[a-f0-9]{64}$/.test(id)
+          )
+        )
+      );
+      for (const oldId of oldClaimIdsToRevoke) {
         await supabase
           .from('store_claims')
           .update({ status: 'revoked', updated_at: nowIso })
-          .eq('claim_id', previousClaimId)
+          .eq('claim_id', oldId)
           .eq('status', 'pending');
       }
 
@@ -3382,6 +4485,7 @@ export function createSupabaseApiRouter(): MicroRouter {
           created_by: user.uid,
           created_at: nowIso,
           updated_at: nowIso,
+          expires_at: expiresAtIso,
         },
         { onConflict: 'claim_id' }
       );
@@ -3407,7 +4511,19 @@ export function createSupabaseApiRouter(): MicroRouter {
         .single();
       if (tErr) throw new Error(tErr.message);
 
-      res.json({ transfer: rowToAdminTransfer(savedTransfer as Record<string, unknown>) });
+      await recordAdminAuditLog(supabase, user, {
+        action: forceRegenerate ? 'passcode_regenerated' : 'passcode_issued',
+        targetType: 'transfer',
+        targetId: safeVendorId,
+        targetLabel: name,
+        details: `phoneLast4=${phoneLast4} · expiresAt=${expiresAtIso}`,
+      });
+
+      res.json({
+        transfer: rowToAdminTransfer(savedTransfer as Record<string, unknown>, {
+          expires_at: expiresAtIso,
+        }),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to issue transfer.');
     }
@@ -3416,6 +4532,17 @@ export function createSupabaseApiRouter(): MicroRouter {
   router.post('/concierge/revoke', requireAdmin, async (req: AuthedRequest, res) => {
     try {
       const supabase = getSupabase();
+      const user = req.user!;
+      const revokeRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('concierge-revoke', user.uid),
+        60 * 60,
+        40
+      );
+      if (!revokeRl.allowed) {
+        res.setHeader?.('Retry-After', String(revokeRl.retryAfterSeconds));
+        return res.status(429).json({ error: 'Too many revoke requests in the last hour.' });
+      }
       const safeVendorId = sanitizeId(req.body?.vendorId);
       const claimId = String(req.body?.claimId || '').toLowerCase();
       const nowIso = new Date().toISOString();
@@ -3435,35 +4562,128 @@ export function createSupabaseApiRouter(): MicroRouter {
         .from('admin_transfers')
         .update({ status: 'revoked', updated_at: nowIso })
         .eq('vendor_id', safeVendorId);
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'passcode_revoked',
+        targetType: 'transfer',
+        targetId: safeVendorId,
+        details: 'Transfer passcode revoked',
+      });
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to revoke transfer.');
     }
   });
 
+  router.post('/concierge/log-send', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const user = req.user!;
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('concierge-send-log', user.uid),
+        15 * 60,
+        60
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({ error: 'Rate limit reached.' });
+      }
+      const safeVendorId = sanitizeId(req.body?.vendorId);
+      const vendorName = clampStr(req.body?.vendorName, 1, 100, 'Storefront');
+      const channel = req.body?.channel === 'copy' ? 'copy' : 'whatsapp';
+      await recordAdminAuditLog(supabase, user, {
+        action: 'handover_sent',
+        targetType: 'transfer',
+        targetId: safeVendorId,
+        targetLabel: vendorName,
+        details: `Handover message ${channel === 'copy' ? 'copied' : 'opened in WhatsApp'}`,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err, 'Failed to log handover send.');
+    }
+  });
+
   router.post('/concierge/claim-lookup', async (req, res) => {
     try {
-      const clientIp =
-        (typeof req.headers['x-forwarded-for'] === 'string'
-          ? req.headers['x-forwarded-for'].split(',')[0].trim()
-          : req.ip) || 'unknown';
-      if (!checkClaimLookupRateLimit(clientIp)) {
-        return res
-          .status(429)
-          .json({ error: 'Too many passcode attempts. Please wait a few minutes and try again.' });
-      }
       const supabase = getSupabase();
-      const claimId = String(req.body?.claimId || '').toLowerCase();
-      if (!/^[a-f0-9]{64}$/.test(claimId)) {
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('claim-lookup', clientIp),
+        15 * 60,
+        15
+      );
+      if (!ipRl.allowed) {
+        res.setHeader?.('Retry-After', String(ipRl.retryAfterSeconds));
+        return res.status(429).json({
+          error: 'Too many passcode attempts. Please wait 15 minutes or ask FindMyBites on WhatsApp for help.',
+        });
+      }
+
+      const rawStoreKey = typeof req.body?.storeKey === 'string' ? req.body.storeKey.trim().toLowerCase().slice(0, 120) : '';
+      const rawClaimIds: string[] = Array.isArray(req.body?.claimIds)
+        ? (req.body.claimIds as unknown[]).map((c) => String(c || '').toLowerCase())
+        : [String(req.body?.claimId || '').toLowerCase()];
+      const validClaimIds = Array.from(
+        new Set(rawClaimIds.filter((c) => /^[a-f0-9]{64}$/.test(c)))
+      ).slice(0, 6);
+
+      // Per-store lockout: max 5 attempts per store (or phone-keyed bucket) per 15 minutes
+      const storeScope = rawStoreKey || validClaimIds[0]?.slice(0, 16) || clientIp;
+      const storeRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('claim-store-lock', storeScope),
+        15 * 60,
+        5
+      );
+      if (!storeRl.allowed) {
+        if (storeRl.currentCount === 6) {
+          await recordAdminAuditLog(supabase, undefined, {
+            action: 'claim_lockout',
+            targetType: 'transfer',
+            targetId: rawStoreKey || 'unknown-store',
+            details: `Store claim locked for 15 minutes after 5 failed attempts`,
+          });
+        }
+        res.setHeader?.('Retry-After', String(storeRl.retryAfterSeconds));
+        return res.status(429).json({
+          error:
+            'Too many wrong passcode attempts for this store. Locked for 15 minutes — reply to FindMyBites on WhatsApp if you need a fresh code.',
+        });
+      }
+
+      if (validClaimIds.length === 0) {
         return res.json({ claim: null });
       }
-      const { data } = await supabase
+
+      const { data: rows } = await supabase
         .from('store_claims')
         .select('*')
-        .eq('claim_id', claimId)
-        .maybeSingle();
-      if (!data) return res.json({ claim: null });
-      res.json({ claim: rowToStoreClaim(data as Record<string, unknown>), claimId });
+        .in('claim_id', validClaimIds);
+      const list = (rows || []) as Record<string, unknown>[];
+      const data =
+        list.find((r) => r.status === 'pending') ||
+        list.find((r) => r.status === 'claimed') ||
+        list[0];
+      if (!data) {
+        return res.json({ claim: null });
+      }
+      if (data.status === 'pending' && isClaimExpired(data)) {
+        return res.status(410).json({ error: EXPIRED_CLAIM_ERROR });
+      }
+      if (data.status === 'revoked') {
+        return res.json({ claim: null });
+      }
+      if (data.status === 'claimed') {
+        return res.status(409).json({
+          error:
+            'This store has already been claimed. Switch to the "Sign In" tab to open your Vendor Portal.',
+        });
+      }
+      res.json({
+        claim: rowToStoreClaim(data),
+        claimId: String(data.claim_id || ''),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to look up store claim.');
     }
@@ -3473,10 +4693,32 @@ export function createSupabaseApiRouter(): MicroRouter {
     try {
       const supabase = getSupabase();
       const user = req.user!;
+      const clientIp = extractClientIp(req.headers, req.ip);
       const claimId = String(req.body?.claimId || '').toLowerCase();
       const vendorId = sanitizeId(req.body?.vendorId);
       if (!/^[a-f0-9]{64}$/.test(claimId)) {
         return res.status(400).json({ error: 'Invalid claim token.' });
+      }
+
+      const [userRl, storeRl, ipRl] = await Promise.all([
+        checkServerlessRateLimit(supabase, hashRateLimitKey('claim-redeem-user', user.uid), 15 * 60, 5),
+        checkServerlessRateLimit(supabase, hashRateLimitKey('claim-redeem-store', vendorId), 15 * 60, 5),
+        checkServerlessRateLimit(supabase, hashRateLimitKey('claim-redeem-ip', clientIp), 15 * 60, 10),
+      ]);
+      if (!userRl.allowed || !storeRl.allowed || !ipRl.allowed) {
+        if (storeRl.currentCount === 6 || userRl.currentCount === 6) {
+          await recordAdminAuditLog(supabase, user, {
+            action: 'claim_lockout',
+            targetType: 'transfer',
+            targetId: vendorId,
+            details: 'Redeem rate limit triggered after repeated attempts',
+          });
+        }
+        const retryAfter = Math.max(userRl.retryAfterSeconds, storeRl.retryAfterSeconds, ipRl.retryAfterSeconds);
+        res.setHeader?.('Retry-After', String(retryAfter));
+        return res.status(429).json({
+          error: 'Too many claim attempts. Please wait 15 minutes and try again.',
+        });
       }
 
       const { data: claim } = await supabase
@@ -3484,8 +4726,29 @@ export function createSupabaseApiRouter(): MicroRouter {
         .select('*')
         .eq('claim_id', claimId)
         .maybeSingle();
-      if (!claim || claim.status !== 'pending' || claim.vendor_id !== vendorId) {
-        return res.status(400).json({ error: 'Claim ticket is invalid or already redeemed.' });
+      if (!claim || claim.vendor_id !== vendorId) {
+        return res.status(400).json({
+          error: 'Could not verify this store claim. Please double-check your phone number and secret code.',
+        });
+      }
+      if (claim.status === 'claimed') {
+        return res.status(409).json({
+          error: 'This store has already been claimed. Switch to "Sign In" to access your Vendor Portal.',
+        });
+      }
+      if (claim.status !== 'pending') {
+        return res.status(400).json({
+          error: 'This claim link is no longer active. Ask FindMyBites on WhatsApp for a fresh code.',
+        });
+      }
+      if (isClaimExpired(claim as Record<string, unknown>)) {
+        return res.status(410).json({ error: EXPIRED_CLAIM_ERROR });
+      }
+      if (typeof claim.created_by === 'string' && claim.created_by === user.uid) {
+        return res.status(400).json({
+          error:
+            'You are signed into the FindMyBites admin account that created this store. Sign out or switch to the baker’s Google/phone account to claim it.',
+        });
       }
 
       const nowIso = new Date().toISOString();
@@ -3494,11 +4757,26 @@ export function createSupabaseApiRouter(): MicroRouter {
         .update({ status: 'claimed', claimed_by: user.uid, updated_at: nowIso })
         .eq('claim_id', claimId)
         .eq('status', 'pending')
+        .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
         .select('claim_id')
         .maybeSingle();
       if (cErr) throw new Error(cErr.message);
       if (!claimedRow) {
-        return res.status(409).json({ error: 'This store claim ticket was already redeemed.' });
+        const { data: latestClaim } = await supabase
+          .from('store_claims')
+          .select('status, expires_at')
+          .eq('claim_id', claimId)
+          .maybeSingle();
+        if (
+          latestClaim &&
+          latestClaim.status === 'pending' &&
+          isClaimExpired(latestClaim as Record<string, unknown>)
+        ) {
+          return res.status(410).json({ error: EXPIRED_CLAIM_ERROR });
+        }
+        return res.status(409).json({
+          error: 'This store has already been claimed. Switch to "Sign In" to access your Vendor Portal.',
+        });
       }
 
       const { data: updatedVendor, error: vErr } = await supabase
@@ -3519,6 +4797,14 @@ export function createSupabaseApiRouter(): MicroRouter {
         .update({ status: 'claimed', updated_at: nowIso })
         .eq('vendor_id', vendorId);
 
+      await recordAdminAuditLog(supabase, user, {
+        action: 'store_claimed',
+        targetType: 'vendor',
+        targetId: vendorId,
+        targetLabel: String(claim.vendor_name || updatedVendor?.name || 'Storefront'),
+        details: `Claimed by user ${user.uid.slice(0, 12)}…`,
+      });
+
       res.json({
         ok: true,
         vendor: updatedVendor ? rowToVendor(updatedVendor as Record<string, unknown>) : undefined,
@@ -3528,137 +4814,6 @@ export function createSupabaseApiRouter(): MicroRouter {
     }
   });
 
-  // --- ONE-TIME ADMIN MIGRATION: Import Bite Bloom (+21 products) from Firestore into Supabase + Storage ---
-  router.post('/admin/migrate-bitebloom', requireAdmin, async (_req, res) => {
-    try {
-      const supabase = getSupabase();
-      const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/vendors/custom-1795253095228`;
-      const resp = await fetch(firestoreUrl);
-      if (!resp.ok) {
-        return res.status(502).json({ error: `Could not fetch Bite Bloom from Firestore (${resp.status}).` });
-      }
-      const doc = (await resp.json()) as { fields?: Record<string, unknown> };
-      const f = doc.fields || {};
-      const str = (k: string, fb = '') => {
-        const entry = f[k] as { stringValue?: string } | undefined;
-        return typeof entry?.stringValue === 'string' ? entry.stringValue : fb;
-      };
-      const num = (k: string, fb = 0) => {
-        const entry = f[k] as { doubleValue?: number; integerValue?: string } | undefined;
-        if (typeof entry?.doubleValue === 'number') return entry.doubleValue;
-        if (typeof entry?.integerValue === 'string') return Number(entry.integerValue) || fb;
-        return fb;
-      };
-      const bool = (k: string, fb = false) => {
-        const entry = f[k] as { booleanValue?: boolean } | undefined;
-        return typeof entry?.booleanValue === 'boolean' ? entry.booleanValue : fb;
-      };
-      const strArr = (k: string) => {
-        const entry = f[k] as { arrayValue?: { values?: Array<{ stringValue?: string }> } } | undefined;
-        return (entry?.arrayValue?.values || [])
-          .map((v) => v.stringValue || '')
-          .filter(Boolean);
-      };
-
-      const rawProdValues =
-        ((f.products as { arrayValue?: { values?: Array<{ mapValue?: { fields?: Record<string, unknown> } }> } })
-          ?.arrayValue?.values || []);
-
-      const parsedProducts = rawProdValues.map((pv, idx) => {
-        const pf = pv.mapValue?.fields || {};
-        const pStr = (k: string, fb = '') => {
-          const e = pf[k] as { stringValue?: string } | undefined;
-          return typeof e?.stringValue === 'string' ? e.stringValue : fb;
-        };
-        const pNum = (k: string, fb = 0) => {
-          const e = pf[k] as { doubleValue?: number; integerValue?: string } | undefined;
-          if (typeof e?.doubleValue === 'number') return e.doubleValue;
-          if (typeof e?.integerValue === 'string') return Number(e.integerValue) || fb;
-          return fb;
-        };
-        const pStrArr = (k: string) => {
-          const e = pf[k] as { arrayValue?: { values?: Array<{ stringValue?: string }> } } | undefined;
-          return (e?.arrayValue?.values || []).map((v) => v.stringValue || '').filter(Boolean);
-        };
-        return {
-          id: pStr('id', `prod-${idx + 1}`),
-          name: pStr('name', `Product ${idx + 1}`),
-          serves: pStr('serves', '1 pc'),
-          unitQuantity: pStr('unitQuantity') || undefined,
-          unitType: pStr('unitType') || undefined,
-          foodType: pStr('foodType') || undefined,
-          dietaryTags: pStrArr('dietaryTags'),
-          builderSection: pStr('builderSection') || undefined,
-          builderPresets: pStrArr('builderPresets'),
-          priceUsd: pNum('priceUsd', 1),
-          description: pStr('description', ''),
-          image: pStr('image', '/src/assets/images/cat-bakers.png'),
-          tag: pStr('tag') || undefined,
-        };
-      });
-
-      const vendorId = 'custom-1795253095228';
-      const coverUrl = await uploadDataUrlIfNeeded(supabase, str('image'), `vendors/${vendorId}/cover`);
-      const logoUrl = str('logo')
-        ? await uploadDataUrlIfNeeded(supabase, str('logo'), `vendors/${vendorId}/logo`)
-        : null;
-      const products = await normalizeProductsForStorage(supabase, vendorId, parsedProducts);
-
-      const nowIso = new Date().toISOString();
-      const row = {
-        id: vendorId,
-        owner_id: str('ownerId'),
-        slug: str('slug', 'bite-bloom'),
-        name: str('name', 'Bite Bloom'),
-        marketplace: str('marketplace', 'food'),
-        category: str('category', 'Snack Boxes & Party Platters'),
-        country: str('country', 'India'),
-        state: str('state', 'Telangana'),
-        city: str('city', 'Hyderabad'),
-        area: str('area', 'Hyderabad'),
-        lat: num('lat', 17.526227),
-        lng: num('lng', 78.496478),
-        whatsapp_number: str('whatsappNumber', '919052681374'),
-        plan_tier: str('planTier', 'business'),
-        monthly_auto_pay: bool('monthlyAutoPay', true),
-        price_tier: str('priceTier', '$$'),
-        starting_price_usd: num('startingPriceUsd', 1.12),
-        rating: num('rating', 5),
-        review_count: Math.round(num('reviewCount', 0)),
-        response_time: str('responseTime', 'Replies within 30 mins on WhatsApp'),
-        verified: bool('verified', true),
-        status: str('status', 'active'),
-        tagline: str('tagline', 'Curated Snack Boxes for Every Occasion'),
-        description: str('description', 'Curated Snack Boxes for Every Occasion.'),
-        christmas_special: bool('christmasSpecial', false),
-        service_areas: strArr('serviceAreas'),
-        specialties: strArr('specialties'),
-        image: coverUrl || '/src/assets/images/cat-bakers.png',
-        logo: logoUrl,
-        products,
-        custom_builder_enabled: bool('customBuilderEnabled', true),
-        custom_builder_mode: str('customBuilderMode', 'snackbox') || 'snackbox',
-        custom_builder_min_qty: Math.round(num('customBuilderMinQty', 10)) || 10,
-        claim_status: 'none',
-        created_at: nowIso,
-        updated_at: nowIso,
-      };
-
-      const { data, error } = await supabase
-        .from('vendors')
-        .upsert(row, { onConflict: 'id' })
-        .select('*')
-        .single();
-      if (error) throw new Error(error.message);
-      res.json({
-        ok: true,
-        productCount: products.length,
-        vendor: rowToVendor(data as Record<string, unknown>),
-      });
-    } catch (err) {
-      handleApiError(res, err, 'Failed to migrate Bite Bloom.');
-    }
-  });
 
   // =========================================================================
   // BOX & BITE SELF-OWNED CORPORATE CATALOG (Admin Upload + Supabase Storage)
@@ -3946,6 +5101,14 @@ export function createSupabaseApiRouter(): MicroRouter {
         products: nextProducts,
       });
 
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'box_bite_product_saved',
+        targetType: 'box_bite_product',
+        targetId: productId,
+        targetLabel: name,
+        details: `sample=₹${samplePriceInr} · active=${sanitizedProduct.active}`,
+      });
+
       res.json({ product: sanitizedProduct });
     } catch (err) {
       handleApiError(res, err, 'Failed to save BOX & BITE product.');
@@ -3961,6 +5124,11 @@ export function createSupabaseApiRouter(): MicroRouter {
       await writeBoxBiteCatalog(supabase, {
         ...catalog,
         products: nextProducts,
+      });
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'box_bite_product_deleted',
+        targetType: 'box_bite_product',
+        targetId: productId,
       });
       res.json({ ok: true });
     } catch (err) {
@@ -4011,6 +5179,14 @@ export function createSupabaseApiRouter(): MicroRouter {
         builderItems: nextItems,
       });
 
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'box_bite_item_saved',
+        targetType: 'box_bite_item',
+        targetId: itemId,
+        targetLabel: String(sanitizedItem.name || itemId),
+        details: `available=${String(sanitizedItem.available)}`,
+      });
+
       res.json({ item: sanitizedItem });
     } catch (err) {
       handleApiError(res, err, 'Failed to save builder item.');
@@ -4027,6 +5203,11 @@ export function createSupabaseApiRouter(): MicroRouter {
         ...catalog,
         builderItems: nextItems,
       });
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'box_bite_item_deleted',
+        targetType: 'box_bite_item',
+        targetId: itemId,
+      });
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to delete builder item.');
@@ -4041,6 +5222,7 @@ export function createSupabaseApiRouter(): MicroRouter {
     mediaBucket: MEDIA_BUCKET,
     uploadDataUrlIfNeeded,
     handleApiError,
+    recordAdminAuditLog,
   });
 
   registerRazorpayRoutes(router, {
@@ -4048,7 +5230,7 @@ export function createSupabaseApiRouter(): MicroRouter {
     requireAuth,
     isRootAdmin,
     mediaBucket: MEDIA_BUCKET,
-    adminEmail: ADMIN_EMAIL,
+    adminEmail: getPrimaryAdminEmail(),
     handleApiError,
   });
 

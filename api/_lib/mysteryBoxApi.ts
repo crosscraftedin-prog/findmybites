@@ -28,16 +28,12 @@ export async function verifyMysteryBoxOrderFromRazorpayWebhook(
   paidAmountInr: number
 ): Promise<boolean> {
   return withMysteryBoxLock(async () => {
-    const [{ data: orderRow, error: orderErr }, packagesData] = await Promise.all([
+    const [{ data: orderRow, error: orderErr }, packages] = await Promise.all([
       supabase.from('mystery_box_orders').select('payload').eq('id', orderId).maybeSingle(),
-      readJsonFromBucket<{ packages?: MysteryBoxPackage[] }>(supabase, mediaBucket, PACKAGES_OBJECT, {}),
+      loadPackagesFromTable(supabase, mediaBucket),
     ]);
     if (orderErr || !orderRow?.payload) return false;
     const order = orderRow.payload as MysteryBoxOrder;
-    const packages =
-      Array.isArray(packagesData.packages) && packagesData.packages.length > 0
-        ? packagesData.packages
-        : DEFAULT_MYSTERY_BOX_PACKAGES;
 
     if (order.paymentStatus === 'verified') return true;
     if (order.paymentStatus === 'refunded' || order.deliveryStatus === 'cancelled') return false;
@@ -50,10 +46,7 @@ export async function verifyMysteryBoxOrderFromRazorpayWebhook(
         stockCount: Math.max(0, packages[pkgIdx].stockCount - 1),
         updatedAt: new Date().toISOString(),
       };
-      await writeJsonToBucket(supabase, mediaBucket, PACKAGES_OBJECT, {
-        packages,
-        updatedAt: new Date().toISOString(),
-      });
+      await savePackagesToTable(supabase, packages);
     }
 
     const nowIso = new Date().toISOString();
@@ -133,6 +126,31 @@ export interface MysteryBoxRouterDeps {
     pathPrefix: string
   ) => Promise<string | null>;
   handleApiError: (res: MicroRes, err: unknown, fallback: string) => unknown;
+  recordAdminAuditLog?: (
+    supabase: SupabaseClient,
+    user: DecodedUser | undefined,
+    entry: {
+      action: string;
+      targetType: string;
+      targetId: string;
+      targetLabel?: string;
+      details?: string;
+    }
+  ) => Promise<void>;
+}
+
+function sanitizeSafeImageRef(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (
+    trimmed.startsWith('preset:') ||
+    trimmed.startsWith('/') ||
+    /^https:\/\//i.test(trimmed)
+  ) {
+    return trimmed.slice(0, 500);
+  }
+  return fallback;
 }
 
 const PACKAGES_OBJECT = 'mystery-boxes/packages.json';
@@ -279,20 +297,136 @@ async function readJsonFromBucket<T>(
   }
 }
 
-async function writeJsonToBucket(
+// Legacy public-bucket JSON writers removed: packages & marketing now live in private RLS tables.
+let packagesMigrationChecked = false;
+let marketingMigrationChecked = false;
+let warnedPackagesPermission = false;
+let warnedMarketingPermission = false;
+
+function isTablePermissionDenied(
+  err: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!err) return false;
+  return err.code === '42501' || /permission denied/i.test(String(err.message || ''));
+}
+
+const PRIVATE_TABLE_GRANT_HINT =
+  'Run `GRANT ALL ON TABLE public.mystery_box_packages, public.mystery_box_marketing, public.admin_audit_logs TO service_role;` in Supabase SQL Editor and ensure SUPABASE_SERVICE_ROLE_KEY is set to your service_role / secret key.';
+
+async function loadPackagesFromTable(
   supabase: SupabaseClient,
-  bucket: string,
-  objectPath: string,
-  payload: unknown
-): Promise<void> {
-  const buffer = Buffer.from(JSON.stringify(payload), 'utf8');
-  const { error } = await supabase.storage.from(bucket).upload(objectPath, buffer, {
-    contentType: 'application/json',
-    cacheControl: '0',
-    upsert: true,
-  });
+  mediaBucket: string
+): Promise<MysteryBoxPackage[]> {
+  const { data, error } = await supabase
+    .from('mystery_box_packages')
+    .select('id, payload');
   if (error) {
-    throw new Error(error.message);
+    if (isTablePermissionDenied(error)) {
+      if (!warnedPackagesPermission) {
+        warnedPackagesPermission = true;
+        console.warn(
+          `[MysteryBox] Permission denied reading public.mystery_box_packages (${error.message}). Falling back to default packages. ${PRIVATE_TABLE_GRANT_HINT}`
+        );
+      }
+      return DEFAULT_MYSTERY_BOX_PACKAGES;
+    }
+    throw new Error(`Failed to load Mystery Box packages: ${error.message}`);
+  }
+
+  const fromTable = (data || [])
+    .map((row) => (row as { payload?: MysteryBoxPackage }).payload)
+    .filter((p): p is MysteryBoxPackage => Boolean(p && typeof p === 'object' && p.id));
+
+  if (fromTable.length > 0) {
+    packagesMigrationChecked = true;
+    return fromTable.sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99));
+  }
+
+  // Safe one-time migration: only runs if table is empty and not yet checked in this process.
+  // Never overwrites existing table rows and never writes back to the public bucket.
+  if (!packagesMigrationChecked) {
+    packagesMigrationChecked = true;
+    const legacy = await readJsonFromBucket<{ packages?: MysteryBoxPackage[] }>(
+      supabase,
+      mediaBucket,
+      PACKAGES_OBJECT,
+      {}
+    );
+    if (Array.isArray(legacy.packages) && legacy.packages.length > 0) {
+      const nowIso = new Date().toISOString();
+      const rows = legacy.packages
+        .filter((p): p is MysteryBoxPackage => Boolean(p && typeof p === 'object' && p.id))
+        .map((p) => ({
+          id: p.id,
+          payload: p,
+          updated_at: p.updatedAt || nowIso,
+        }));
+      if (rows.length > 0) {
+        const { error: importErr } = await supabase
+          .from('mystery_box_packages')
+          .upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+        if (importErr) {
+          console.warn('[MysteryBox packages legacy import warning]:', importErr.message);
+        } else {
+          return rows
+            .map((r) => r.payload)
+            .sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99));
+        }
+      }
+    }
+  }
+
+  return DEFAULT_MYSTERY_BOX_PACKAGES;
+}
+
+async function savePackagesToTable(
+  supabase: SupabaseClient,
+  packages: MysteryBoxPackage[]
+): Promise<void> {
+  packagesMigrationChecked = true;
+  const nowIso = new Date().toISOString();
+  const keepIds = new Set<string>();
+
+  if (packages.length > 0) {
+    const rows = packages.map((pkg) => {
+      keepIds.add(pkg.id);
+      return {
+        id: pkg.id,
+        payload: { ...pkg, updatedAt: pkg.updatedAt || nowIso },
+        updated_at: nowIso,
+      };
+    });
+    const { error } = await supabase
+      .from('mystery_box_packages')
+      .upsert(rows, { onConflict: 'id' });
+    if (error) {
+      if (isTablePermissionDenied(error)) {
+        throw new Error(
+          `Permission denied saving public.mystery_box_packages. ${PRIVATE_TABLE_GRANT_HINT}`
+        );
+      }
+      throw new Error(`Failed to save Mystery Box packages: ${error.message}`);
+    }
+  }
+
+  // Sync removed packages from the private table so admin deletions persist
+  const { data: existingRows, error: listErr } = await supabase
+    .from('mystery_box_packages')
+    .select('id');
+  if (listErr) {
+    throw new Error(`Failed to sync Mystery Box packages: ${listErr.message}`);
+  }
+  const staleIds = (existingRows || [])
+    .map((r) => String((r as { id?: string }).id || ''))
+    .filter((id) => id && !keepIds.has(id));
+  if (staleIds.length > 0) {
+    const { error: delErr } = await supabase
+      .from('mystery_box_packages')
+      .delete()
+      .in('id', staleIds);
+    if (delErr) {
+      throw new Error(`Failed to remove deleted Mystery Box packages: ${delErr.message}`);
+    }
   }
 }
 
@@ -309,8 +443,15 @@ const LEGACY_PUBLIC_TAGLINES = new Set([
 
 const PUBLIC_CATEGORY_LEAK_RE = /\b(bakery|goodies|same[- ]day)\b/i;
 
-function stripPublicPackageSecrets(pkg: MysteryBoxPackage): MysteryBoxPackage {
-  const { curatedItems: _hidden, ...publicPkg } = pkg;
+function stripPublicPackageSecrets(
+  pkg: MysteryBoxPackage
+): Omit<MysteryBoxPackage, 'curatedItems' | 'packagingCostInr' | 'estimatedDeliveryCostInr'> {
+  const {
+    curatedItems: _hiddenItems,
+    packagingCostInr: _hiddenPackagingCost,
+    estimatedDeliveryCostInr: _hiddenDeliveryCost,
+    ...publicPkg
+  } = pkg;
   const seededMatch = DEFAULT_MYSTERY_BOX_PACKAGES.find((d) => d.id === pkg.id);
   const rawTagline = (publicPkg.tagline || '').trim();
   const isLegacyTagline = LEGACY_PUBLIC_TAGLINES.has(rawTagline.toLowerCase());
@@ -378,7 +519,9 @@ function normalizeSeasonalEdition(raw: unknown): MysteryBoxSeasonalEdition {
   return 'christmas';
 }
 
-function sanitizePublicMarketing(marketing: MysteryBoxMarketingConfig): MysteryBoxMarketingConfig {
+function sanitizePublicMarketing(
+  marketing: MysteryBoxMarketingConfig
+): Omit<MysteryBoxMarketingConfig, 'platformCommissionPercent'> {
   const edition = normalizeSeasonalEdition(marketing.seasonalEdition);
   const preset = MYSTERY_BOX_SEASONAL_PRESETS[edition];
   const rawHeadline = (marketing.campaignHeadline || '').trim();
@@ -400,8 +543,9 @@ function sanitizePublicMarketing(marketing: MysteryBoxMarketingConfig): MysteryB
     (edition === 'christmas' &&
       rawBanner.toLowerCase().startsWith('use code unwrap100'));
 
+  const { platformCommissionPercent: _hiddenCommission, ...publicMarketing } = marketing;
   return {
-    ...marketing,
+    ...publicMarketing,
     seasonalEdition: edition,
     campaignHeadline: shouldUpgradeHeadline ? preset.campaignHeadline : rawHeadline || preset.campaignHeadline,
     campaignTagline: shouldUpgradeTagline ? preset.campaignTagline : rawTagline || preset.campaignTagline,
@@ -420,10 +564,17 @@ function stripOrderForCustomer(order: MysteryBoxOrder): MysteryBoxOrder {
     platformCommissionInr: undefined,
     netProfitInr: undefined,
     contentsAuditLog: undefined,
+    vendorFulfillments: undefined,
   };
   if (order.paymentStatus !== 'verified') {
     base.assignedItems = undefined;
     base.assignedTotalRetailValueInr = undefined;
+  } else if (Array.isArray(order.assignedItems)) {
+    // Strip wholesale vendorContributionCostInr from revealed items
+    base.assignedItems = order.assignedItems.map((item) => {
+      const { vendorContributionCostInr: _hiddenCost, ...safeItem } = item;
+      return safeItem as MysteryBoxAssignedItem;
+    });
   }
   return base;
 }
@@ -621,26 +772,14 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
   };
 
   async function loadPackages(supabase: SupabaseClient): Promise<MysteryBoxPackage[]> {
-    const stored = await readJsonFromBucket<{ packages?: MysteryBoxPackage[] }>(
-      supabase,
-      deps.mediaBucket,
-      PACKAGES_OBJECT,
-      {}
-    );
-    if (Array.isArray(stored.packages) && stored.packages.length > 0) {
-      return stored.packages.sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99));
-    }
-    return DEFAULT_MYSTERY_BOX_PACKAGES;
+    return loadPackagesFromTable(supabase, deps.mediaBucket);
   }
 
   async function savePackages(
     supabase: SupabaseClient,
     packages: MysteryBoxPackage[]
   ): Promise<void> {
-    await writeJsonToBucket(supabase, deps.mediaBucket, PACKAGES_OBJECT, {
-      packages,
-      updatedAt: new Date().toISOString(),
-    });
+    return savePackagesToTable(supabase, packages);
   }
 
   async function loadOrders(supabase: SupabaseClient): Promise<MysteryBoxOrder[]> {
@@ -719,30 +858,94 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
   }
 
   async function loadMarketing(supabase: SupabaseClient): Promise<MysteryBoxMarketingConfig> {
-    const stored = await readJsonFromBucket<Partial<MysteryBoxMarketingConfig>>(
-      supabase,
-      deps.mediaBucket,
-      MARKETING_OBJECT,
-      {}
-    );
-    return {
-      ...DEFAULT_MARKETING_CONFIG,
-      ...stored,
-      coupons:
-        Array.isArray(stored.coupons) && stored.coupons.length > 0
-          ? stored.coupons
-          : DEFAULT_MARKETING_CONFIG.coupons,
-    };
+    const { data, error } = await supabase
+      .from('mystery_box_marketing')
+      .select('payload')
+      .eq('id', 'default')
+      .maybeSingle();
+    if (error) {
+      if (isTablePermissionDenied(error)) {
+        if (!warnedMarketingPermission) {
+          warnedMarketingPermission = true;
+          console.warn(
+            `[MysteryBox] Permission denied reading public.mystery_box_marketing (${error.message}). Falling back to default marketing settings. ${PRIVATE_TABLE_GRANT_HINT}`
+          );
+        }
+        return DEFAULT_MARKETING_CONFIG;
+      }
+      throw new Error(`Failed to load Mystery Box marketing settings: ${error.message}`);
+    }
+
+    const fromTable = (data as { payload?: Partial<MysteryBoxMarketingConfig> } | null)?.payload;
+    if (fromTable && typeof fromTable === 'object' && Object.keys(fromTable).length > 0) {
+      marketingMigrationChecked = true;
+      return {
+        ...DEFAULT_MARKETING_CONFIG,
+        ...fromTable,
+        coupons:
+          Array.isArray(fromTable.coupons) && fromTable.coupons.length > 0
+            ? fromTable.coupons
+            : DEFAULT_MARKETING_CONFIG.coupons,
+      };
+    }
+
+    // Safe one-time migration: only runs if table row is absent and not yet checked in this process.
+    // Never overwrites an existing row and never writes back to the public bucket.
+    if (!marketingMigrationChecked) {
+      marketingMigrationChecked = true;
+      const legacy = await readJsonFromBucket<Partial<MysteryBoxMarketingConfig>>(
+        supabase,
+        deps.mediaBucket,
+        MARKETING_OBJECT,
+        {}
+      );
+      if (legacy && typeof legacy === 'object' && Object.keys(legacy).length > 0) {
+        const merged: MysteryBoxMarketingConfig = {
+          ...DEFAULT_MARKETING_CONFIG,
+          ...legacy,
+          coupons:
+            Array.isArray(legacy.coupons) && legacy.coupons.length > 0
+              ? legacy.coupons
+              : DEFAULT_MARKETING_CONFIG.coupons,
+        };
+        const nowIso = new Date().toISOString();
+        const { error: importErr } = await supabase
+          .from('mystery_box_marketing')
+          .upsert(
+            { id: 'default', payload: merged, updated_at: merged.updatedAt || nowIso },
+            { onConflict: 'id', ignoreDuplicates: true }
+          );
+        if (importErr) {
+          console.warn('[MysteryBox marketing legacy import warning]:', importErr.message);
+        }
+        return merged;
+      }
+    }
+
+    return DEFAULT_MARKETING_CONFIG;
   }
 
   async function saveMarketing(
     supabase: SupabaseClient,
     marketing: MysteryBoxMarketingConfig
   ): Promise<void> {
-    await writeJsonToBucket(supabase, deps.mediaBucket, MARKETING_OBJECT, {
+    marketingMigrationChecked = true;
+    const nowIso = new Date().toISOString();
+    const payload: MysteryBoxMarketingConfig = {
       ...marketing,
-      updatedAt: new Date().toISOString(),
-    });
+      updatedAt: nowIso,
+    };
+    const { error } = await supabase
+      .from('mystery_box_marketing')
+      .upsert({ id: 'default', payload, updated_at: nowIso }, { onConflict: 'id' });
+    if (error) {
+      if (isTablePermissionDenied(error)) {
+        throw new Error(
+          `Permission denied saving public.mystery_box_marketing. ${PRIVATE_TABLE_GRANT_HINT}`
+        );
+      }
+      throw new Error(`Failed to save Mystery Box marketing settings: ${error.message}`);
+    }
   }
 
   async function loadPaymentControls(supabase: SupabaseClient): Promise<{
@@ -1611,9 +1814,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
       const uploadedImage = p.image
         ? await deps.uploadDataUrlIfNeeded(supabase, p.image, `mystery-boxes/pkg-${packageId}`)
         : null;
-      const imageValue =
-        uploadedImage ||
-        (typeof p.image === 'string' && p.image.trim() ? p.image.trim() : 'preset:celebration');
+      const imageValue = uploadedImage || sanitizeSafeImageRef(p.image, 'preset:celebration');
 
       const theme: MysteryBoxTheme =
         typeof p.theme === 'string' && VALID_THEMES.has(p.theme as MysteryBoxTheme)
@@ -1668,9 +1869,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
             0,
             Math.min(100000, Math.round(Number(item.retailValueInr) || 180))
           ),
-          image:
-            uploadedItemImg ||
-            (typeof item.image === 'string' && item.image.trim() ? item.image.trim() : imageValue),
+          image: uploadedItemImg || sanitizeSafeImageRef(item.image, imageValue),
           dietary:
             item.dietary === 'veg' || item.dietary === 'non-veg' || item.dietary === 'mixed'
               ? item.dietary
@@ -1758,6 +1957,14 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         await savePackages(supabase, next);
       });
 
+      await deps.recordAdminAuditLog?.(supabase, req.user, {
+        action: 'mystery_box_package_saved',
+        targetType: 'mystery_box_package',
+        targetId: packageId,
+        targetLabel: savedPkg.name,
+        details: `price=₹${savedPkg.priceInr} · stock=${savedPkg.stockCount} · active=${savedPkg.active}`,
+      });
+
       res.json({ package: savedPkg });
     } catch (err) {
       deps.handleApiError(res, err, 'Failed to save Mystery Box package.');
@@ -1775,6 +1982,11 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           const current = await loadPackages(supabase);
           const next = current.filter((item) => item.id !== packageId);
           await savePackages(supabase, next);
+        });
+        await deps.recordAdminAuditLog?.(supabase, req.user, {
+          action: 'mystery_box_package_deleted',
+          targetType: 'mystery_box_package',
+          targetId: packageId,
         });
         res.json({ ok: true });
       } catch (err) {
@@ -1882,7 +2094,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
                 vendorId: clampStr(obj.vendorId, 1, 80, 'fmb-central'),
                 vendorName: clampStr(obj.vendorName, 2, 100, 'Partner Baker'),
                 showVendorName: obj.showVendorName !== false,
-                image: clampStr(obj.image, 0, 500, current.packageImage),
+                image: sanitizeSafeImageRef(obj.image, current.packageImage),
                 dietary:
                   obj.dietary === 'veg' || obj.dietary === 'non-veg' || obj.dietary === 'mixed'
                     ? obj.dietary
@@ -1927,6 +2139,23 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         orders[idx] = next;
         await saveOrders(supabase, orders);
         return next;
+      });
+
+      const auditDetails: string[] = [];
+      if (body.markPaid === true) auditDetails.push('marked_paid_manual_upi');
+      if (typeof body.deliveryStatus === 'string') auditDetails.push(`delivery=${body.deliveryStatus}`);
+      if (typeof body.payoutVendorId === 'string') {
+        auditDetails.push(`payout(${body.payoutVendorId})=${String(body.payoutStatus || '')}`);
+      }
+      if (Array.isArray(body.overrideAssignedItems)) {
+        auditDetails.push(`contents_override: ${clampStr(body.overrideReason, 0, 120)}`);
+      }
+      await deps.recordAdminAuditLog?.(supabase, admin, {
+        action: body.markPaid === true ? 'mystery_box_marked_paid' : 'mystery_box_order_updated',
+        targetType: 'mystery_box_order',
+        targetId: updatedOrder.id,
+        targetLabel: updatedOrder.orderRef,
+        details: auditDetails.join(' · ') || 'Order updated',
       });
 
       res.json({ order: updatedOrder });
@@ -1974,6 +2203,14 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           return next;
         });
 
+        await deps.recordAdminAuditLog?.(supabase, req.user, {
+          action: 'mystery_box_submission_updated',
+          targetType: 'mystery_box_submission',
+          targetId: submissionId,
+          targetLabel: updated.productName,
+          details: `status=${updated.status}`,
+        });
+
         res.json({ submission: updated });
       } catch (err) {
         deps.handleApiError(res, err, 'Failed to update vendor submission.');
@@ -2009,6 +2246,13 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           };
         })
         .filter((c): c is MysteryBoxCoupon => c !== null);
+
+      const rawUpi = typeof m.upiHandle === 'string' ? m.upiHandle.trim() : '';
+      if (rawUpi && !/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9.-]{2,40}$/.test(rawUpi)) {
+        return res.status(400).json({
+          error: 'UPI handle must be in valid handle@bank format (e.g. findmybites@upi).',
+        });
+      }
 
       const seasonalEdition = normalizeSeasonalEdition(m.seasonalEdition);
       const editionPreset = MYSTERY_BOX_SEASONAL_PRESETS[seasonalEdition];
@@ -2052,7 +2296,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           0,
           Math.min(50, Math.round(Number(m.platformCommissionPercent) ?? 18))
         ),
-        upiHandle: clampStr(m.upiHandle, 4, 80, DEFAULT_MARKETING_CONFIG.upiHandle),
+        upiHandle: clampStr(rawUpi, 4, 80, DEFAULT_MARKETING_CONFIG.upiHandle),
         upiMerchantName: clampStr(
           m.upiMerchantName,
           2,
@@ -2065,6 +2309,14 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
 
       await withMysteryBoxLock(async () => {
         await saveMarketing(supabase, saved);
+      });
+
+      await deps.recordAdminAuditLog?.(supabase, req.user, {
+        action: 'mystery_box_marketing_saved',
+        targetType: 'mystery_box_marketing',
+        targetId: 'marketing',
+        targetLabel: `Edition: ${saved.seasonalEdition}`,
+        details: `coupons=${saved.coupons.length} · commission=${saved.platformCommissionPercent}%`,
       });
 
       res.json({ marketing: saved });

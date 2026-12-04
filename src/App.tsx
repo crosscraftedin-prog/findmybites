@@ -132,6 +132,9 @@ const VendorWebsiteView = lazy(() =>
 const BoxBitePortal = lazy(() =>
   import('./components/boxbite/BoxBitePortal').then((m) => ({ default: m.BoxBitePortal }))
 );
+const ForBakersPage = lazy(() =>
+  import('./components/ForBakersPage').then((m) => ({ default: m.ForBakersPage }))
+);
 import {
   AdminTransferRecord,
   BookingEnquiry,
@@ -163,6 +166,7 @@ import {
   buildFoundingWaitlistWhatsAppUrl,
   formatPlanPrice,
   getBusinessPlan,
+  getBusinessWhatsAppDigits,
   getVendorAllCategories,
   getVendorBioHandle,
   getVendorQuickTags,
@@ -173,13 +177,14 @@ import {
   vendorCoversState,
   vendorMatchesCategory,
 } from './data/vendors';
-import { ADMIN_EMAIL, auth, formatUserDisplayLabel, signOutUser } from './firebase';
-import { useSeoMeta } from './hooks/useSeoMeta';
+import { auth, formatUserDisplayLabel, signOutUser } from './firebase';
+import { ActiveStandaloneSeoView, useSeoMeta } from './hooks/useSeoMeta';
 import {
   AdminReviewRecord,
   createBookingInCloud,
   createVendorInCloud,
   ensureUserProfile,
+  fetchAuthMe,
   fetchRecentPublicReviews,
   incrementVendorMetricInCloud,
   subscribeActiveVendors,
@@ -529,14 +534,7 @@ const HERO_META = {
   },
 } as const;
 
-const COUNTRY_COVERAGE_MARKETS = [
-  { country: 'India' as const, cities: 'Hyderabad · Secunderabad · Bengaluru · Mumbai · Delhi NCR' },
-  { country: 'Dubai / UAE' as const, cities: 'Dubai · Abu Dhabi · Sharjah' },
-  { country: 'Pakistan' as const, cities: 'Lahore · Karachi · Islamabad' },
-  { country: 'Sri Lanka' as const, cities: 'Colombo · Kandy · Galle' },
-  { country: 'Bangladesh' as const, cities: 'Dhaka · Chattogram · Sylhet' },
-  { country: 'Nepal' as const, cities: 'Kathmandu · Lalitpur · Pokhara' },
-];
+const COMING_SOON_CITIES = ['Bengaluru', 'Mumbai', 'Delhi NCR'] as const;
 
 export default function App() {
   const [ecosystem, setEcosystem] = useState<Ecosystem>('FINDMYBITES');
@@ -658,6 +656,7 @@ export default function App() {
   const [editVendorId, setEditVendorId] = useState<string | null>(null);
   const [pricingKitOpen, setPricingKitOpen] = useState(false);
   const [growthHubOpen, setGrowthHubOpen] = useState(false);
+  const [forBakersOpen, setForBakersOpen] = useState(false);
   const [boxAndBiteOpen, setBoxAndBiteOpen] = useState(false);
   const [boxAndBiteSection, setBoxAndBiteSection] = useState<'top' | 'builder' | 'quote'>('top');
   const [mysteryBoxOpen, setMysteryBoxOpen] = useState(false);
@@ -797,6 +796,27 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, authUser]);
 
+  const [isAdminUser, setIsAdminUser] = useState(false);
+
+  // Verify admin capability on the server via Firebase ID token (no admin email in client bundle)
+  useEffect(() => {
+    let active = true;
+    if (!authReady || !authUser) {
+      setIsAdminUser(false);
+      return;
+    }
+    void fetchAuthMe(authUser)
+      .then((status) => {
+        if (active) setIsAdminUser(Boolean(status.isAdmin));
+      })
+      .catch(() => {
+        if (active) setIsAdminUser(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authReady, authUser]);
+
   // Attach owner-scoped vendor & lead listeners only when needed (avoids duplicating active vendor reads)
   useEffect(() => {
     if (!authReady || !authUser) {
@@ -806,14 +826,8 @@ export default function App() {
       return;
     }
 
-    const isAdminAccount = Boolean(
-      authUser.emailVerified &&
-        authUser.email &&
-        authUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
-    );
-
     const unsubs: Array<() => void> = [];
-    if (!isAdminAccount || (dashboardOpen && !adminPanelOpen)) {
+    if (!isAdminUser || (dashboardOpen && !adminPanelOpen)) {
       unsubs.push(subscribeMyVendors(authUser.uid, setMyCloudVendors));
     }
     if (dashboardOpen) {
@@ -824,7 +838,7 @@ export default function App() {
     return () => {
       unsubs.forEach((fn) => fn());
     };
-  }, [authReady, authUser, dashboardOpen, adminPanelOpen]);
+  }, [authReady, authUser, isAdminUser, dashboardOpen, adminPanelOpen]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -915,12 +929,6 @@ export default function App() {
     const t = window.setTimeout(() => setShareFriendToastOpen(false), 10000);
     return () => window.clearTimeout(t);
   }, [shareFriendToastOpen]);
-
-  const isAdminUser = Boolean(
-    authUser?.emailVerified &&
-      authUser?.email &&
-      authUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
-  );
 
   const allowDemoVendors = isAdminUser && showDemoVendors;
 
@@ -1033,15 +1041,21 @@ export default function App() {
     [effectiveAdminVendors]
   );
 
+  const openStoreReportsCount = useMemo(
+    () =>
+      adminAllEventRequests.filter(
+        (r) => r.occasion === 'Store Report' && r.status === 'open'
+      ).length,
+    [adminAllEventRequests]
+  );
+
   const pendingTransferCount = useMemo(() => {
     const claimedIds = new Set(
       adminStoreClaims.filter((c) => c.status === 'claimed').map((c) => c.id)
     );
-    return (
-      adminTransfers.filter((t) => t.status === 'pending' && !claimedIds.has(t.claimId)).length +
-      pendingApprovalCount
-    );
-  }, [adminTransfers, adminStoreClaims, pendingApprovalCount]);
+    return adminTransfers.filter((t) => t.status === 'pending' && !claimedIds.has(t.claimId))
+      .length;
+  }, [adminTransfers, adminStoreClaims]);
 
   const dashboardVendors = useMemo(() => {
     if (!isAdminUser) return myCloudVendors;
@@ -1123,8 +1137,24 @@ export default function App() {
   };
 
   const handleNavigateSeoPath = (path: string) => {
+    const clean = path.replace(/\/+$/, '').toLowerCase();
+    if (clean === '/mystery-boxes') {
+      setForBakersOpen(false);
+      openMysteryBoxes('shop');
+      return;
+    }
+    if (clean === '/box-and-bite') {
+      setForBakersOpen(false);
+      openBoxAndBite('top');
+      return;
+    }
+    if (clean === '/for-bakers') {
+      openForBakers();
+      return;
+    }
     const resolved = resolveSeoDirectoryRoute(path);
     if (!resolved) return;
+    setForBakersOpen(false);
     applySeoDirectoryRoute(resolved);
     try {
       window.history.pushState({ seoPath: resolved.canonicalPath }, '', resolved.canonicalPath);
@@ -1174,7 +1204,16 @@ export default function App() {
 
     const syncRouteFromUrl = (fromPopState: boolean) => {
       const pathname = window.location.pathname;
-      if (
+      if (pathname === '/for-bakers' || pathname === '/for-bakers/') {
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setMysteryBoxOpen(false);
+        setForBakersOpen(true);
+      } else if (
         pathname === '/mystery-boxes' ||
         pathname.startsWith('/mystery-boxes/')
       ) {
@@ -1184,6 +1223,7 @@ export default function App() {
         setPricingKitOpen(false);
         setGrowthHubOpen(false);
         setBoxAndBiteOpen(false);
+        setForBakersOpen(false);
         if (pathname.startsWith('/mystery-boxes/order/')) {
           const ordId = decodeURIComponent(pathname.slice('/mystery-boxes/order/'.length)).replace(
             /\/$/,
@@ -1208,6 +1248,7 @@ export default function App() {
         setPricingKitOpen(false);
         setGrowthHubOpen(false);
         setMysteryBoxOpen(false);
+        setForBakersOpen(false);
         setBoxAndBiteSection(pathname.includes('builder') ? 'builder' : pathname.includes('quote') ? 'quote' : 'top');
         setBoxAndBiteOpen(true);
       } else if (
@@ -1222,6 +1263,7 @@ export default function App() {
         setSeoDirectoryRoute(null);
         setBoxAndBiteOpen(false);
         setPricingKitOpen(false);
+        setForBakersOpen(false);
         setGrowthHubOpen(true);
       } else if (
         pathname === '/pricing-kit' ||
@@ -1233,6 +1275,7 @@ export default function App() {
         setSeoDirectoryRoute(null);
         setBoxAndBiteOpen(false);
         setGrowthHubOpen(false);
+        setForBakersOpen(false);
         setPricingKitOpen(true);
       } else if (pathname === '/claim' || pathname.startsWith('/claim/')) {
         const slugPart = pathname.startsWith('/claim/')
@@ -1241,6 +1284,7 @@ export default function App() {
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
+        setForBakersOpen(false);
         setClaimHintSlug(slugPart || null);
         setClaimModalTab('claim');
         setClaimModalOpen(true);
@@ -1248,6 +1292,7 @@ export default function App() {
         const handle = decodeURIComponent(pathname.slice(5)).replace(/\/$/, '').toLowerCase();
         const matched = findVendorBySlugOrAlias(handle);
         if (matched) {
+          setForBakersOpen(false);
           setActiveVendor(null);
           setBioVendor((prev) => (prev?.id === matched.id ? prev : matched));
         }
@@ -1255,6 +1300,7 @@ export default function App() {
         const handle = decodeURIComponent(pathname.slice(2)).replace(/\/$/, '').toLowerCase();
         const matched = findVendorBySlugOrAlias(handle);
         if (matched) {
+          setForBakersOpen(false);
           setActiveVendor(null);
           setBioVendor((prev) => (prev?.id === matched.id ? prev : matched));
         }
@@ -1262,12 +1308,14 @@ export default function App() {
         const slug = decodeURIComponent(pathname.slice(3)).replace(/\/$/, '').toLowerCase();
         const matched = findVendorBySlugOrAlias(slug);
         if (matched) {
+          setForBakersOpen(false);
           setBioVendor(null);
           setActiveVendor((prev) => (prev?.id === matched.id ? prev : matched));
         }
       } else {
         const seoResolved = resolveSeoDirectoryRoute(pathname);
         if (seoResolved) {
+          setForBakersOpen(false);
           applySeoDirectoryRoute(seoResolved);
         } else if (fromPopState) {
           setActiveVendor(null);
@@ -1275,6 +1323,7 @@ export default function App() {
           setClaimModalOpen(false);
           setPricingKitOpen(false);
           setGrowthHubOpen(false);
+          setForBakersOpen(false);
           setBoxAndBiteOpen(false);
           setMysteryBoxOpen(false);
           setSeoDirectoryRoute(null);
@@ -1340,6 +1389,31 @@ export default function App() {
       }
     }
   }, [resolvedActiveVendor, resolvedBioVendor, allVendors]);
+
+  const openForBakers = () => {
+    setActiveVendor(null);
+    setBioVendor(null);
+    setSeoDirectoryRoute(null);
+    setBoxAndBiteOpen(false);
+    setMysteryBoxOpen(false);
+    setForBakersOpen(true);
+    try {
+      window.history.pushState({ forBakers: true }, '', '/for-bakers');
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const closeForBakers = () => {
+    setForBakersOpen(false);
+    try {
+      if (window.location.pathname === '/for-bakers' || window.location.pathname === '/for-bakers/') {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
 
   const openBoxAndBite = (section: 'top' | 'builder' | 'quote' = 'top') => {
     setBoxAndBiteSection(section);
@@ -1796,9 +1870,18 @@ export default function App() {
     seoDirectoryRoute,
   ]);
 
+  const activeSeoView: ActiveStandaloneSeoView = forBakersOpen
+    ? 'for-bakers'
+    : mysteryBoxOpen
+      ? 'mystery-boxes'
+      : boxAndBiteOpen
+        ? 'box-and-bite'
+        : legalPolicyTab ?? 'home';
+
   useSeoMeta({
     activeVendor: resolvedActiveVendor ?? resolvedBioVendor,
     seoDirectoryRoute,
+    activeView: activeSeoView,
     matchingVendors: filteredVendors,
     siteSettings,
     selectedCategory,
@@ -1839,14 +1922,6 @@ export default function App() {
       })
       .slice(0, 3);
   }, [ecoVendors, selectedCountry, selectedState, activeSelectedCity]);
-
-  const countryRealCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const v of activeNonDemoVendors) {
-      counts.set(v.country, (counts.get(v.country) ?? 0) + 1);
-    }
-    return counts;
-  }, [activeNonDemoVendors]);
 
   const savedVendors = useMemo(
     () => allVendors.filter((v) => savedIds.includes(v.id)),
@@ -2000,11 +2075,19 @@ export default function App() {
 
   const razorpayLive = Boolean(siteSettings.razorpayLive);
   const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(siteSettings.contactPhone);
+  const cityWaitlistHref = `https://wa.me/${getBusinessWhatsAppDigits(siteSettings.contactPhone)}?text=${encodeURIComponent(
+    "Hi, I'd love FindMyBites in my city! Please add me to the city waitlist."
+  )}`;
 
   const handleAddVendor = async (
     vendor: Vendor,
-    options?: { wantsBusinessCheckout?: boolean; billingCycle?: BillingCycle }
-  ) => {
+    options?: {
+      wantsBusinessCheckout?: boolean;
+      billingCycle?: BillingCycle;
+      legalConsentAccepted?: boolean;
+      confirmDuplicatePhone?: boolean;
+    }
+  ): Promise<Vendor> => {
     let savedVendor = vendor;
     const requiresApproval = !isAdminUser && siteSettings.requireVendorApproval;
     if (authUser) {
@@ -2012,7 +2095,11 @@ export default function App() {
         vendor,
         authUser.uid,
         isAdminUser,
-        requiresApproval ? 'pending_review' : 'active'
+        requiresApproval ? 'pending_review' : 'active',
+        {
+          legalConsentAccepted: options?.legalConsentAccepted,
+          confirmDuplicatePhone: options?.confirmDuplicatePhone,
+        }
       );
     } else {
       setCustomVendors((prev) => [vendor, ...prev]);
@@ -2034,17 +2121,17 @@ export default function App() {
       setNotice(
         `${savedVendor.name} created! Complete Razorpay Auto-Pay below to activate your Business Plan.`
       );
-      return;
+      return savedVendor;
     }
 
     setNotice(
       savedVendor.status === 'pending_review'
         ? `"${savedVendor.name}" submitted for Admin Review! Your link (${liveUrl}) will go live once approved.`
         : savedVendor.planTier === 'free'
-          ? `${savedVendor.name} is LIVE at ${liveUrl} — opening your storefront!`
+          ? `${savedVendor.name} is LIVE at ${liveUrl}! Share your link or QR poster below.`
           : `${savedVendor.name} is LIVE at ${liveUrl} on the Business Plan!`
     );
-    setActiveVendor(savedVendor);
+    return savedVendor;
   };
 
   const handleHeroSearch = (e: FormEvent) => {
@@ -2134,6 +2221,8 @@ export default function App() {
         user={authUser}
         isAdmin={isAdminUser}
         pendingTransferCount={pendingTransferCount}
+        pendingApprovalCount={pendingApprovalCount}
+        openStoreReportsCount={openStoreReportsCount}
         myVendorCount={dashboardVendors.length}
         onOpenSaved={() => setDrawerTab('saved')}
         onOpenBookings={() => setDrawerTab('bookings')}
@@ -2327,6 +2416,7 @@ export default function App() {
               route={seoDirectoryRoute}
               matchingCount={filteredVendors.length}
               matchingVendors={filteredVendors}
+              allActiveVendors={activeNonDemoVendors}
               currency={currency}
               onNavigateSeoPath={handleNavigateSeoPath}
               onClearRoute={handleClearSeoRoute}
@@ -2372,7 +2462,12 @@ export default function App() {
                 {hero.eyebrow}
               </span>
 
-              {seoDirectoryRoute ? (
+              {seoDirectoryRoute ||
+              resolvedActiveVendor ||
+              resolvedBioVendor ||
+              forBakersOpen ||
+              boxAndBiteOpen ||
+              mysteryBoxOpen ? (
                 <h2 className="mt-4 text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
                   {hero.headlineLead}{' '}
                   <span
@@ -2752,6 +2847,8 @@ export default function App() {
                   <img
                     src={BOXBITE_IMAGES.heroEditorial}
                     alt="BOX & BITE corporate food gift box packaging"
+                    width={640}
+                    height={360}
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
@@ -2843,6 +2940,8 @@ export default function App() {
                     <img
                       src={cat.image}
                       alt={cat.label}
+                      width={240}
+                      height={300}
                       loading="lazy"
                       decoding="async"
                       referrerPolicy="no-referrer"
@@ -3472,63 +3571,48 @@ export default function App() {
           </div>
         </section>
 
-        {/* 6. 6 LAUNCH COUNTRIES FOOTPRINT */}
+        {/* 6. LAUNCHING IN HYDERABAD */}
         <section className="border-b border-border bg-muted/30">
-          <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
-            <div className="mx-auto max-w-2xl text-center">
-              <p className="flex items-center justify-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand">
-                <Globe2 className="size-4" aria-hidden="true" /> Launching in Hyderabad &amp; Expanding
-              </p>
-              <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
-                Hyderabad first, with other cities ready to explore
-              </h2>
-              <p className="mt-2 text-muted-foreground">
-                Start with trusted home bakers, caterers, and party vendors in Hyderabad &amp;
-                Secunderabad, or switch to another city anytime.
-              </p>
-            </div>
+          <div className="mx-auto max-w-4xl px-4 py-14 text-center sm:px-6 lg:px-8 lg:py-20">
+            <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-brand">
+              <MapPin className="size-4" aria-hidden="true" /> Hyderabad &amp; Secunderabad
+            </p>
+            <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+              Launching in Hyderabad
+            </h2>
+            <p className="mx-auto mt-3 max-w-2xl text-base text-muted-foreground">
+              Trusted home bakers, caterers and party vendors in Hyderabad &amp; Secunderabad. More
+              cities coming soon.
+            </p>
 
-            <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {(() => {
-                const maxRealCount = Math.max(
-                  1,
-                  ...COUNTRY_COVERAGE_MARKETS.map(
-                    (item) => countryRealCounts.get(item.country) ?? 0
-                  )
-                );
-                return COUNTRY_COVERAGE_MARKETS.map((c) => {
-                  const realCount = countryRealCounts.get(c.country) ?? 0;
-                  const pct = realCount > 0 ? Math.max(12, Math.round((realCount / maxRealCount) * 100)) : 0;
-                  return (
-                    <button
-                      key={c.country}
-                      type="button"
-                      onClick={() => jumpToCountry(c.country)}
-                      className="cursor-pointer rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-brand hover:shadow-md"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-foreground">{c.country}</span>
-                        {realCount > 0 ? (
-                          <span className="font-mono text-sm font-bold tabular-nums text-brand">
-                            {realCount} {realCount === 1 ? 'vendor' : 'vendors'}
-                          </span>
-                        ) : (
-                          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                            Coming soon
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 truncate text-xs text-muted-foreground">{c.cities}</p>
-                      <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-fuchsia-500 transition-all"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </button>
-                  );
-                });
-              })()}
+            <div className="mt-8 rounded-2xl border border-border bg-card p-6 shadow-xs sm:p-7">
+              <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Coming soon
+              </p>
+              <ul className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                {COMING_SOON_CITIES.map((cityName) => (
+                  <li
+                    key={cityName}
+                    className="inline-flex items-center gap-2 rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold text-foreground"
+                  >
+                    <MapPin className="size-3.5 text-brand" aria-hidden="true" />
+                    <span>{cityName}</span>
+                    <span className="text-xs font-medium text-muted-foreground">· Coming soon</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-6">
+                <a
+                  href={cityWaitlistHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-5 py-3 text-sm font-bold text-white shadow-xs transition-colors hover:bg-[#1ebe5d]"
+                >
+                  <MessageCircle className="size-4" aria-hidden="true" />
+                  Want us in your city? Join the waitlist
+                </a>
+              </div>
             </div>
           </div>
         </section>
@@ -3542,8 +3626,8 @@ export default function App() {
               </p>
               <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
                 {currency === 'INR'
-                  ? 'Unlock Direct Online Ordering from ₹199/mo'
-                  : `Unlock Direct Online Ordering from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo`}
+                  ? 'Start Free forever. Unlock Direct Online Ordering from ₹199/mo'
+                  : `Start Free forever. Unlock Direct Online Ordering from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo`}
               </h2>
               <p className="mt-2 text-muted-foreground">
                 No confusing tiers, no order commissions. Pay monthly with simple auto-pay or pay
@@ -4048,6 +4132,20 @@ export default function App() {
               <h4 className="text-sm font-semibold text-foreground">Vendors &amp; AI</h4>
               <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
                 <li>
+                  <a
+                    href="/for-bakers"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        openForBakers();
+                      }
+                    }}
+                    className="font-semibold text-foreground transition-colors hover:text-brand"
+                  >
+                    For Bakers &amp; Party Vendors
+                  </a>
+                </li>
+                <li>
                   <button
                     type="button"
                     onClick={() => handleOpenListModal('free')}
@@ -4080,20 +4178,23 @@ export default function App() {
                   </button>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPricingKitOpen(true);
-                      try {
-                        window.history.pushState({}, '', '/pricing-kit');
-                      } catch {
-                        // ignore
+                  <a
+                    href="/pricing-kit"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        setPricingKitOpen(true);
+                        try {
+                          window.history.pushState({}, '', '/pricing-kit');
+                        } catch {
+                          // ignore
+                        }
                       }
                     }}
-                    className="cursor-pointer transition-colors hover:text-brand"
+                    className="transition-colors hover:text-brand"
                   >
                     Cake Pricing Kit (For Bakers)
-                  </button>
+                  </a>
                 </li>
                 <li>
                   <button
@@ -4105,13 +4206,32 @@ export default function App() {
                   </button>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => openBoxAndBite('top')}
-                    className="cursor-pointer font-semibold transition-colors hover:text-brand"
+                  <a
+                    href="/mystery-boxes"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        openMysteryBoxes('shop');
+                      }
+                    }}
+                    className="font-semibold transition-colors hover:text-brand"
+                  >
+                    Mystery Dessert Boxes
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/box-and-bite"
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                        e.preventDefault();
+                        openBoxAndBite('top');
+                      }
+                    }}
+                    className="font-semibold transition-colors hover:text-brand"
                   >
                     BOX &amp; BITE Corporate Gifting
-                  </button>
+                  </a>
                 </li>
               </ul>
             </div>
@@ -4311,7 +4431,7 @@ export default function App() {
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="space-y-1 text-xs text-muted-foreground">
                 <p>
-                  © 2026 FindMyBites × PimpMyParty. Operated by{' '}
+                  © 2026 FindMyBites. Operated by{' '}
                   <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> ({LEGAL_ENTITY_INFO.location}).
                 </p>
                 {(() => {
@@ -4439,7 +4559,7 @@ export default function App() {
       </footer>
 
       {/* Sticky Mobile WhatsApp Button for Christmas Orders */}
-      {!resolvedActiveVendor && !resolvedBioVendor && !boxAndBiteOpen && !mysteryBoxOpen && (
+      {!resolvedActiveVendor && !resolvedBioVendor && !forBakersOpen && !boxAndBiteOpen && !mysteryBoxOpen && (
         <a
           href={`https://wa.me/${CHRISTMAS_BOOKING_WHATSAPP}?text=${encodeURIComponent(
             'Hi, I want to know about Christmas orders'
@@ -4543,6 +4663,8 @@ export default function App() {
             onEditStorefront={handleEditStorefront}
             onOpenBioLink={handleOpenBioLink}
             onNavigateSeoPath={handleNavigateSeoPath}
+            relatedVendors={activeNonDemoVendors}
+            onSelectVendor={(nextVendor) => setActiveVendor(nextVendor)}
             onClose={() => setActiveVendor(null)}
             onToggleSave={toggleSave}
             onCreateBooking={handleCreateBooking}
@@ -4595,10 +4717,21 @@ export default function App() {
             existingSlugs={allVendors.flatMap((v) => [v.slug, getVendorBioHandle(v)])}
             currency={currency}
             user={authUser}
+            isAdmin={isAdminUser}
             razorpayLive={razorpayLive}
             businessPhone={siteSettings.contactPhone}
             onSignIn={handleSignIn}
             onClose={() => setListModalOpen(false)}
+            onOpenLegalPolicy={(tab) => openLegalPolicy(tab === 'refunds' ? 'refund' : tab)}
+            onOpenStorefront={(v) => {
+              setListModalOpen(false);
+              setActiveVendor(v);
+            }}
+            onOpenDashboard={(v) => {
+              setListModalOpen(false);
+              setEditVendorId(v.id);
+              setDashboardOpen(true);
+            }}
             onAddVendor={handleAddVendor}
           />
         )}
@@ -4607,6 +4740,7 @@ export default function App() {
           <VendorDashboardModal
             isOpen={dashboardOpen}
             user={authUser}
+            isAdmin={isAdminUser}
             myVendors={dashboardVendors}
             vendorLeads={vendorLeads}
             openEventRequests={openEventRequests}
@@ -4661,6 +4795,8 @@ export default function App() {
         {legalPolicyTab && (
           <LegalPoliciesModal
             activeTab={legalPolicyTab}
+            contactEmail={siteSettings.contactEmail}
+            contactPhone={siteSettings.contactPhone}
             onSelectTab={openLegalPolicy}
             onClose={closeLegalPolicy}
           />
@@ -4731,6 +4867,7 @@ export default function App() {
               }
             }}
             initialTab={claimModalTab}
+            hintVendorSlug={claimHintSlug || undefined}
             hintVendorName={
               claimHintSlug
                 ? allVendors.find(
@@ -4847,6 +4984,22 @@ export default function App() {
           />
         )}
 
+        {forBakersOpen && (
+          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+            <ForBakersPage
+              razorpayLive={razorpayLive}
+              contactPhone={siteSettings.contactPhone}
+              contactEmail={siteSettings.contactEmail}
+              onClose={closeForBakers}
+              onStartFreeListing={() => {
+                closeForBakers();
+                handleOpenListModal('free');
+              }}
+              onNavigateSeoPath={handleNavigateSeoPath}
+            />
+          </div>
+        )}
+
         {boxAndBiteOpen && (
           <BoxBitePortal
             isOpen={boxAndBiteOpen}
@@ -4903,6 +5056,7 @@ export default function App() {
             claimModalOpen ||
             pricingKitOpen ||
             growthHubOpen ||
+            forBakersOpen ||
             boxAndBiteOpen ||
             mysteryBoxOpen ||
             shareVendor ||

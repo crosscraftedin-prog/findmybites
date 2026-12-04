@@ -1107,6 +1107,8 @@ export interface StoreClaim {
   claimedBy?: string;
   createdAt: string;
   updatedAt: string;
+  expiresAt?: string;
+  expiresAtIso?: string;
 }
 
 export const PASSCODE_LOCK_DAYS = 30;
@@ -1122,8 +1124,12 @@ export interface AdminTransferRecord {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+  createdAtIso?: string;
+  updatedAtIso?: string;
   issuedAtIso?: string;
   lockedUntilIso?: string;
+  expiresAt?: string;
+  expiresAtIso?: string;
 }
 
 export function normalizePhoneDigits(raw: string): string {
@@ -1146,7 +1152,7 @@ export function formatDisplayPasscode(raw: string): string {
 export function generateTransferPasscode(): string {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   const digits = '23456789';
-  const bytes = new Uint8Array(12);
+  const bytes = new Uint8Array(16);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     crypto.getRandomValues(bytes);
   } else {
@@ -1158,12 +1164,14 @@ export function generateTransferPasscode(): string {
     letters[bytes[0] % letters.length],
     letters[bytes[1] % letters.length],
     letters[bytes[2] % letters.length],
-    digits[bytes[3] % digits.length],
+    letters[bytes[3] % letters.length],
     digits[bytes[4] % digits.length],
     digits[bytes[5] % digits.length],
+    digits[bytes[6] % digits.length],
+    digits[bytes[7] % digits.length],
   ];
   for (let i = chars.length - 1; i > 0; i -= 1) {
-    const j = bytes[6 + i] % (i + 1);
+    const j = bytes[8 + i] % (i + 1);
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
   return chars.join('');
@@ -1363,7 +1371,7 @@ export function getBusinessPlan(): SaasPlan {
   return SAAS_PLANS.find((p) => p.id === 'business') ?? SAAS_PLANS[SAAS_PLANS.length - 1];
 }
 
-export const HERO_FOOD_IMAGE = '/src/assets/images/hero-findmybites.png';
+export const HERO_FOOD_IMAGE = '/src/assets/images/hero_findmybites_feast_1795190930696.webp';
 export const HERO_PARTY_IMAGE = '/src/assets/images/hero-pimpmpyparty.png';
 
 export const IMG_CAKE = '/src/assets/images/vendor_wedding_cake_1795190931172.webp';

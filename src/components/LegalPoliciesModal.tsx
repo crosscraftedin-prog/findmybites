@@ -14,14 +14,11 @@ export type LegalPolicyTab = 'contact' | 'terms' | 'privacy' | 'refund' | 'shipp
 
 export const LEGAL_ENTITY_INFO = {
   legalName: 'JOSHUASUSHEEL KUMAR GOWADA',
-  brandName: 'FindMyBites (FindMyBites × PimpMyParty · BOX & BITE)',
-  email: 'bookingjosh@gmail.com',
-  secondaryEmail: 'govadafc@gmail.com',
+  brandName: 'FindMyBites',
+  email: 'hello@findmybites.com',
   supportEmail: 'hello@findmybites.com',
   phoneDisplay: '+91 90526 81374',
-  phoneDigits: '9052681374',
-  secondaryPhoneDisplay: '+91 77998 74374',
-  secondaryPhoneDigits: '7799874374',
+  phoneDigits: '919052681374',
   location: 'Hyderabad, Telangana, India',
   website: 'https://www.findmybites.com',
   lastUpdated: 'December 2026',
@@ -51,6 +48,8 @@ export function resolveLegalTabFromPath(pathname: string): LegalPolicyTab | null
 
 interface LegalPoliciesModalProps {
   activeTab: LegalPolicyTab | null;
+  contactEmail?: string;
+  contactPhone?: string;
   onSelectTab: (tab: LegalPolicyTab) => void;
   onClose: () => void;
 }
@@ -65,6 +64,8 @@ const TABS: Array<{ id: LegalPolicyTab; label: string; icon: typeof FileText }> 
 
 export function LegalPoliciesModal({
   activeTab,
+  contactEmail,
+  contactPhone,
   onSelectTab,
   onClose,
 }: LegalPoliciesModalProps) {
@@ -78,6 +79,13 @@ export function LegalPoliciesModal({
   }, [activeTab, onClose]);
 
   if (!activeTab) return null;
+
+  const resolvedEmail = (contactEmail || '').trim() || LEGAL_ENTITY_INFO.email;
+  const resolvedPhoneDisplay = (contactPhone || '').trim() || LEGAL_ENTITY_INFO.phoneDisplay;
+  const rawDigits = resolvedPhoneDisplay.replace(/\D/g, '');
+  const resolvedTelHref = rawDigits
+    ? `tel:+${rawDigits.startsWith('91') || rawDigits.length > 10 ? rawDigits : `91${rawDigits}`}`
+    : `tel:+${LEGAL_ENTITY_INFO.phoneDigits}`;
 
   return (
     <div
@@ -95,7 +103,7 @@ export function LegalPoliciesModal({
         <div className="flex items-start justify-between gap-3 border-b border-border bg-background px-5 py-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-brand">
-              FindMyBites Legal &amp; Compliance
+              FindMyBites Legal &amp; Support
             </p>
             <h2 id="legal-policy-title" className="mt-0.5 text-lg font-extrabold text-foreground">
               {TABS.find((t) => t.id === activeTab)?.label}
@@ -140,7 +148,8 @@ export function LegalPoliciesModal({
             <div className="space-y-4">
               <p className="text-foreground">
                 We are here to help with custom bakery orders, curated dessert &amp; gifting boxes,
-                catering inquiries, vendor storefront subscriptions, and payment or refund support.
+                catering inquiries, vendor storefront subscriptions, and payment or refund support
+                in Hyderabad.
               </p>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -173,20 +182,13 @@ export function LegalPoliciesModal({
                   <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                     Phone / WhatsApp Support
                   </p>
-                  <div className="mt-1 space-y-1">
+                  <div className="mt-1">
                     <a
-                      href={`tel:+91${LEGAL_ENTITY_INFO.phoneDigits}`}
+                      href={resolvedTelHref}
                       className="flex items-center gap-1.5 font-mono text-sm font-bold text-brand hover:underline"
                     >
                       <Phone className="size-4" aria-hidden="true" />
-                      {LEGAL_ENTITY_INFO.phoneDisplay}
-                    </a>
-                    <a
-                      href={`tel:+91${LEGAL_ENTITY_INFO.secondaryPhoneDigits}`}
-                      className="flex items-center gap-1.5 font-mono text-sm font-bold text-brand hover:underline"
-                    >
-                      <Phone className="size-4" aria-hidden="true" />
-                      {LEGAL_ENTITY_INFO.secondaryPhoneDisplay}
+                      {resolvedPhoneDisplay}
                     </a>
                   </div>
                 </div>
@@ -195,25 +197,15 @@ export function LegalPoliciesModal({
                   <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                     Official Email Support
                   </p>
-                  <div className="mt-1 space-y-1">
+                  <div className="mt-1">
                     <a
-                      href={`mailto:${LEGAL_ENTITY_INFO.email}`}
+                      href={`mailto:${resolvedEmail}`}
                       className="flex items-center gap-1.5 text-sm font-bold text-brand hover:underline"
                     >
                       <Mail className="size-4" aria-hidden="true" />
-                      {LEGAL_ENTITY_INFO.email}
-                    </a>
-                    <a
-                      href={`mailto:${LEGAL_ENTITY_INFO.secondaryEmail}`}
-                      className="flex items-center gap-1.5 text-sm font-bold text-brand hover:underline"
-                    >
-                      <Mail className="size-4" aria-hidden="true" />
-                      {LEGAL_ENTITY_INFO.secondaryEmail}
+                      {resolvedEmail}
                     </a>
                   </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    General inquiries: {LEGAL_ENTITY_INFO.supportEmail}
-                  </p>
                 </div>
               </div>
             </div>
@@ -222,7 +214,7 @@ export function LegalPoliciesModal({
           {activeTab === 'terms' && (
             <div className="space-y-3.5">
               <p>
-                Welcome to <strong className="text-foreground">FindMyBites</strong> (
+                Welcome to <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (
                 <code className="font-mono text-xs">{LEGAL_ENTITY_INFO.website}</code>), owned and
                 operated by <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>
                 . By accessing our platform, purchasing curated gifting/bakery boxes, ordering from
@@ -262,23 +254,12 @@ export function LegalPoliciesModal({
                 These terms are governed by the laws of India, with jurisdiction in Hyderabad,
                 Telangana. For any dispute or support query, contact{' '}
                 <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> at{' '}
-                <a href={`mailto:${LEGAL_ENTITY_INFO.email}`} className="text-brand underline">
-                  {LEGAL_ENTITY_INFO.email}
-                </a>{' '}
-                /{' '}
-                <a href={`mailto:${LEGAL_ENTITY_INFO.secondaryEmail}`} className="text-brand underline">
-                  {LEGAL_ENTITY_INFO.secondaryEmail}
+                <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
+                  {resolvedEmail}
                 </a>{' '}
                 or{' '}
-                <a href={`tel:+91${LEGAL_ENTITY_INFO.phoneDigits}`} className="text-brand underline">
-                  {LEGAL_ENTITY_INFO.phoneDisplay}
-                </a>{' '}
-                /{' '}
-                <a
-                  href={`tel:+91${LEGAL_ENTITY_INFO.secondaryPhoneDigits}`}
-                  className="text-brand underline"
-                >
-                  {LEGAL_ENTITY_INFO.secondaryPhoneDisplay}
+                <a href={resolvedTelHref} className="text-brand underline">
+                  {resolvedPhoneDisplay}
                 </a>
                 .
               </p>
@@ -289,7 +270,7 @@ export function LegalPoliciesModal({
             <div className="space-y-3.5">
               <p>
                 <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>{' '}
-                (&quot;FindMyBites&quot;) respects your privacy and is committed to protecting your
+                (&quot;{LEGAL_ENTITY_INFO.brandName}&quot;) respects your privacy and is committed to protecting your
                 personal information in accordance with applicable Indian data protection laws.
               </p>
               <h3 className="font-bold text-foreground">1. Information We Collect</h3>
@@ -316,8 +297,8 @@ export function LegalPoliciesModal({
                 We never sell your personal data. Information is shared only with delivery partners
                 or the specific baker/storefront you choose to order from. To request data deletion
                 or updates, email{' '}
-                <a href={`mailto:${LEGAL_ENTITY_INFO.email}`} className="text-brand underline">
-                  {LEGAL_ENTITY_INFO.email}
+                <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
+                  {resolvedEmail}
                 </a>
                 .
               </p>
@@ -327,7 +308,7 @@ export function LegalPoliciesModal({
           {activeTab === 'refund' && (
             <div className="space-y-3.5">
               <p>
-                At <strong className="text-foreground">FindMyBites</strong> (operated by{' '}
+                At <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (operated by{' '}
                 <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>), we
                 follow a clear and fair Refund &amp; Cancellation Policy for perishable bakery/food
                 orders and digital SaaS subscriptions.
@@ -348,7 +329,7 @@ export function LegalPoliciesModal({
                 <li>
                   <strong className="text-foreground">Damaged or Wrong Item:</strong> If an order
                   arrives damaged in transit or differs from your confirmed order, share a photo on
-                  WhatsApp ({LEGAL_ENTITY_INFO.phoneDisplay}) or email ({LEGAL_ENTITY_INFO.email})
+                  WhatsApp ({resolvedPhoneDisplay}) or email ({resolvedEmail})
                   within <strong>4 hours</strong> of delivery for a full refund or free replacement.
                 </li>
               </ul>
@@ -372,7 +353,7 @@ export function LegalPoliciesModal({
             <div className="space-y-3.5">
               <p>
                 This Shipping &amp; Delivery Policy applies to all orders placed through{' '}
-                <strong className="text-foreground">FindMyBites</strong> (operated by{' '}
+                <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (operated by{' '}
                 <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>).
               </p>
               <h3 className="font-bold text-foreground">1. Fresh Bakery, Catering &amp; Curated Boxes</h3>
@@ -397,9 +378,9 @@ export function LegalPoliciesModal({
               <h3 className="font-bold text-foreground">4. Delivery Support</h3>
               <p>
                 For delivery tracking or rescheduling, reach us at{' '}
-                <strong className="text-foreground">{LEGAL_ENTITY_INFO.phoneDisplay}</strong> or{' '}
-                <a href={`mailto:${LEGAL_ENTITY_INFO.email}`} className="text-brand underline">
-                  {LEGAL_ENTITY_INFO.email}
+                <strong className="text-foreground">{resolvedPhoneDisplay}</strong> or{' '}
+                <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
+                  {resolvedEmail}
                 </a>
                 .
               </p>
@@ -410,9 +391,8 @@ export function LegalPoliciesModal({
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-background px-5 py-3 text-xs text-muted-foreground">
           <span>
-            {LEGAL_ENTITY_INFO.legalName} · {LEGAL_ENTITY_INFO.email} ·{' '}
-            {LEGAL_ENTITY_INFO.secondaryEmail} · {LEGAL_ENTITY_INFO.phoneDisplay} ·{' '}
-            {LEGAL_ENTITY_INFO.secondaryPhoneDisplay}
+            {LEGAL_ENTITY_INFO.brandName} · {LEGAL_ENTITY_INFO.legalName} · {resolvedEmail} ·{' '}
+            {resolvedPhoneDisplay}
           </span>
           <button
             type="button"

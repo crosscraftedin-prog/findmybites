@@ -1,8 +1,11 @@
-import { ChangeEvent, useCallback, useEffect, useState } from 'react';
+import { ChangeEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Edit3,
   Gift,
@@ -14,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   ShieldCheck,
   Store,
   Trash2,
@@ -53,6 +57,12 @@ import {
   updateAdminVendorSubmission,
 } from '../../services/mysteryBoxService';
 import { compressImageFile } from '../../utils/imageUpload';
+import {
+  isSafeAdminImageUrl,
+  maskAddress,
+  maskPhone,
+  sanitizeCsvCell,
+} from '../../utils/adminSafety';
 
 interface AdminMysteryBoxTabProps {
   user: User | null;
@@ -99,7 +109,22 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
   const [subTab, setSubTab] = useState<SubTab>('packages');
   const [state, setState] = useState<AdminMysteryBoxState | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Confirmations, PII masking & list search/filter/pagination
+  const [confirmDeletePkgId, setConfirmDeletePkgId] = useState<string | null>(null);
+  const [confirmMarkPaidId, setConfirmMarkPaidId] = useState<string | null>(null);
+  const [confirmRefundOrderId, setConfirmRefundOrderId] = useState<string | null>(null);
+  const [confirmRejectSubId, setConfirmRejectSubId] = useState<string | null>(null);
+  const [revealedOrderIds, setRevealedOrderIds] = useState<Record<string, boolean>>({});
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
+  const [orderPage, setOrderPage] = useState(1);
+  const [subSearch, setSubSearch] = useState('');
+  const [subStatusFilter, setSubStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [subPage, setSubPage] = useState(1);
+  const LIST_PAGE_SIZE = 15;
 
   // Package editor state
   const [editingPkg, setEditingPkg] = useState<MysteryBoxPackage | null>(null);
@@ -119,12 +144,15 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
   const loadState = useCallback(async () => {
     if (!user) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await fetchAdminMysteryBoxState(user);
       setState(data);
       setMarketingDraft(data.marketing);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to load Mystery Boxes admin state.');
+      const msg = err instanceof Error ? err.message : 'Failed to load Mystery Boxes admin state.';
+      setLoadError(msg);
+      onNotify(msg);
     } finally {
       setLoading(false);
     }
@@ -161,6 +189,10 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
 
   const handleSavePackage = async () => {
     if (!editingPkg) return;
+    if (!isSafeAdminImageUrl(editingPkg.image || '')) {
+      onNotify('Package image must be an uploaded photo, preset, or valid https:// URL.');
+      return;
+    }
     setSaving(true);
     try {
       const payload: MysteryBoxPackage = {
@@ -389,7 +421,7 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
       o.deliveryStatus,
     ]);
     const csv = [headers, ...rows]
-      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .map((r) => r.map((v) => sanitizeCsvCell(v)).join(','))
       .join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -407,11 +439,56 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
   const pendingSubmissionsCount = submissions.filter((s) => s.status === 'pending').length;
   const finance = state?.finance;
 
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (orderStatusFilter === 'payment_pending' && o.paymentStatus === 'verified') return false;
+      if (
+        orderStatusFilter !== 'all' &&
+        orderStatusFilter !== 'payment_pending' &&
+        o.deliveryStatus !== orderStatusFilter
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = `${o.orderRef} ${o.packageName} ${o.customerName} ${o.customerPhone} ${o.deliveryCity}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [orders, orderSearch, orderStatusFilter]);
+
+  const orderTotalPages = Math.max(1, Math.ceil(filteredOrders.length / LIST_PAGE_SIZE));
+  const safeOrderPage = Math.min(orderPage, orderTotalPages);
+  const paginatedOrders = useMemo(
+    () => filteredOrders.slice((safeOrderPage - 1) * LIST_PAGE_SIZE, safeOrderPage * LIST_PAGE_SIZE),
+    [filteredOrders, safeOrderPage]
+  );
+
+  const filteredSubmissions = useMemo(() => {
+    const q = subSearch.trim().toLowerCase();
+    return submissions.filter((s) => {
+      if (subStatusFilter !== 'all' && s.status !== subStatusFilter) return false;
+      if (q) {
+        const hay = `${s.productName} ${s.vendorName} ${s.city} ${s.category}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [submissions, subSearch, subStatusFilter]);
+
+  const subTotalPages = Math.max(1, Math.ceil(filteredSubmissions.length / LIST_PAGE_SIZE));
+  const safeSubPage = Math.min(subPage, subTotalPages);
+  const paginatedSubmissions = useMemo(
+    () => filteredSubmissions.slice((safeSubPage - 1) * LIST_PAGE_SIZE, safeSubPage * LIST_PAGE_SIZE),
+    [filteredSubmissions, safeSubPage]
+  );
+
   return (
     <div className="space-y-5">
       {/* Top Sub-Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-2.5 sm:flex-row sm:items-center sm:justify-between sm:p-3">
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {[
             { id: 'packages' as const, label: `Packages (${packages.length})`, icon: Gift },
             { id: 'orders' as const, label: `Orders (${orders.length})`, icon: Truck },
@@ -427,7 +504,7 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
               key={id}
               type="button"
               onClick={() => setSubTab(id)}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
                 subTab === id
                   ? 'bg-[#6B21A8] text-white'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -442,12 +519,28 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
           type="button"
           onClick={() => void loadState()}
           disabled={loading}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-bold text-foreground hover:bg-accent"
+          className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-bold text-foreground hover:bg-accent"
         >
           <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           Refresh
         </button>
       </div>
+
+      {loadError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <AlertCircle className="size-4 shrink-0" />
+            {loadError}
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadState()}
+            className="min-h-[34px] cursor-pointer rounded-lg bg-rose-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {loading && !state ? (
         <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
@@ -529,22 +622,46 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
                     <button
                       type="button"
                       onClick={() => openPkgEditor(pkg)}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#6B21A8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#581C87]"
+                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#6B21A8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#581C87]"
                     >
                       <Edit3 className="size-3.5" aria-hidden="true" />
                       Edit Package &amp; Contents
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeletePackage(pkg)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:hover:bg-red-950/40"
-                    >
-                      <Trash2 className="size-3.5" aria-hidden="true" />
-                    </button>
+                    {confirmDeletePkgId === pkg.id ? (
+                      <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-xs font-bold">
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={async () => {
+                            await handleDeletePackage(pkg);
+                            setConfirmDeletePkgId(null);
+                          }}
+                          className="min-h-[32px] cursor-pointer rounded bg-red-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-red-700"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePkgId(null)}
+                          className="min-h-[32px] cursor-pointer px-2 text-[11px] text-foreground"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeletePkgId(pkg.id)}
+                        aria-label={`Delete ${pkg.name}`}
+                        className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:hover:bg-red-950/40"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -556,133 +673,284 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
       {/* SUB-TAB 2: ORDERS & TRACKING */}
       {subTab === 'orders' && (
         <div className="space-y-4">
-          <h3 className="text-base font-extrabold text-foreground">
-            Mystery Box Orders, Unboxing Status &amp; Fulfillment ({orders.length})
-          </h3>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <h3 className="text-base font-extrabold text-foreground">
+              Mystery Box Orders, Unboxing Status &amp; Fulfillment ({orders.length})
+            </h3>
+            {orders.length > 0 && (
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <select
+                  aria-label="Filter orders by status"
+                  value={orderStatusFilter}
+                  onChange={(e) => {
+                    setOrderStatusFilter(e.target.value);
+                    setOrderPage(1);
+                  }}
+                  className="min-h-[38px] rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-bold"
+                >
+                  <option value="all">All Orders</option>
+                  <option value="payment_pending">Payment Pending</option>
+                  {(Object.keys(DELIVERY_STATUS_META) as MysteryBoxDeliveryStatus[]).map((st) => (
+                    <option key={st} value={st}>
+                      {DELIVERY_STATUS_META[st].label}
+                    </option>
+                  ))}
+                </select>
+                <div className="relative sm:w-56">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={orderSearch}
+                    onChange={(e) => {
+                      setOrderSearch(e.target.value);
+                      setOrderPage(1);
+                    }}
+                    placeholder="Search ref, customer, city..."
+                    className="min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           {orders.length === 0 ? (
             <p className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
               No Mystery Box orders placed yet. Orders will appear here as soon as customers check out.
             </p>
+          ) : filteredOrders.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
+              No Mystery Box orders match your search or filter.
+            </p>
           ) : (
             <div className="space-y-3">
-              {orders.map((order) => (
-                <div
-                  key={order.id}
-                  className="space-y-3 rounded-2xl border border-border bg-card p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <p className="text-[11px] font-bold uppercase text-[#6B21A8] dark:text-purple-300">
-                        {order.orderRef} · Payment: {order.paymentStatus.toUpperCase()}
-                        {order.paymentProviderRef ? ` (${order.paymentProviderRef})` : ''} ·{' '}
-                        {order.unboxedAt ? 'UNWRAPPED' : 'SEALED'}
-                      </p>
-                      <h4 className="text-sm font-extrabold text-foreground">
-                        {order.packageName} · {formatInr(order.totalPaidInr)} ·{' '}
-                        {order.customerName} ({order.customerPhone})
-                      </h4>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Deliver {order.deliveryDate} ({order.deliverySlot}) · {order.deliveryCity} —{' '}
-                        {order.deliveryAddress}
-                        {order.isGift ? ` · GIFT for ${order.recipientName} (${order.recipientPhone})` : ''}
-                      </p>
+              {paginatedOrders.map((order) => {
+                const piiVisible = Boolean(revealedOrderIds[order.id]);
+                return (
+                  <div
+                    key={order.id}
+                    className="space-y-3 rounded-2xl border border-border bg-card p-3.5 sm:p-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold uppercase text-[#6B21A8] dark:text-purple-300">
+                          {order.orderRef} · Payment: {order.paymentStatus.toUpperCase()}
+                          {order.paymentProviderRef ? ` (${order.paymentProviderRef})` : ''} ·{' '}
+                          {order.unboxedAt ? 'UNWRAPPED' : 'SEALED'}
+                        </p>
+                        <h4 className="break-words text-sm font-extrabold text-foreground">
+                          {order.packageName} · {formatInr(order.totalPaidInr)} ·{' '}
+                          {order.customerName} (
+                          <span className="font-mono">
+                            {piiVisible ? order.customerPhone : maskPhone(order.customerPhone)}
+                          </span>
+                          )
+                        </h4>
+                        <p className="mt-0.5 break-words text-xs text-muted-foreground">
+                          Deliver {order.deliveryDate} ({order.deliverySlot}) · {order.deliveryCity} —{' '}
+                          {piiVisible ? order.deliveryAddress : maskAddress(order.deliveryAddress)}
+                          {order.isGift
+                            ? ` · GIFT for ${order.recipientName} (${
+                                piiVisible ? order.recipientPhone : maskPhone(order.recipientPhone)
+                              })`
+                            : ''}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedOrderIds((prev) => ({
+                              ...prev,
+                              [order.id]: !prev[order.id],
+                            }))
+                          }
+                          className="mt-1.5 cursor-pointer rounded border border-border bg-background px-2 py-0.5 text-[10px] font-bold text-foreground hover:border-brand"
+                        >
+                          {piiVisible ? 'Hide Phone & Address' : 'Show Phone & Address'}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {order.paymentStatus !== 'verified' &&
+                          order.paymentStatus !== 'refunded' &&
+                          order.deliveryStatus !== 'cancelled' &&
+                          (confirmMarkPaidId === order.id ? (
+                            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-500/10 px-2.5 py-1.5 text-xs">
+                              <span className="font-bold text-emerald-900 dark:text-emerald-200">
+                                Confirm {formatInr(order.totalPaidInr)} received?
+                              </span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await handleMarkOrderPaid(order);
+                                  setConfirmMarkPaidId(null);
+                                }}
+                                className="min-h-[32px] cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-emerald-700"
+                              >
+                                Yes, Release Unboxing
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmMarkPaidId(null)}
+                                className="min-h-[32px] cursor-pointer px-2 text-[11px] font-bold text-foreground"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmMarkPaidId(order.id)}
+                              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                              Mark Paid &amp; Release Unboxing
+                            </button>
+                          ))}
+                        <select
+                          aria-label="Update Mystery Box delivery status"
+                          value={order.deliveryStatus}
+                          onChange={(e) => {
+                            const nextStatus = e.target.value as MysteryBoxDeliveryStatus;
+                            if (nextStatus === 'refunded' && order.deliveryStatus !== 'refunded') {
+                              setConfirmRefundOrderId(order.id);
+                              return;
+                            }
+                            void handleOrderStatusChange(order.id, nextStatus);
+                          }}
+                          className="min-h-[38px] rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground"
+                        >
+                          {(Object.keys(DELIVERY_STATUS_META) as MysteryBoxDeliveryStatus[]).map(
+                            (st) => (
+                              <option key={st} value={st}>
+                                {DELIVERY_STATUS_META[st].label}
+                              </option>
+                            )
+                          )}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverrideOrder(order);
+                            setOverrideItems((order.assignedItems || []).map((i) => ({ ...i })));
+                            setOverrideReason('');
+                          }}
+                          className="min-h-[38px] cursor-pointer rounded-xl border border-border px-3 py-1.5 text-xs font-bold text-foreground hover:bg-accent"
+                        >
+                          Inspect / Audited Override
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {order.paymentStatus !== 'verified' &&
-                        order.paymentStatus !== 'refunded' &&
-                        order.deliveryStatus !== 'cancelled' && (
+                    {confirmRefundOrderId === order.id && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs">
+                        <span className="font-semibold text-amber-900 dark:text-amber-200">
+                          Mark <strong>{order.orderRef}</strong> as Refunded? Note: this updates order status only — issue the money refund separately in Razorpay / UPI.
+                        </span>
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => void handleMarkOrderPaid(order)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700"
+                            onClick={async () => {
+                              await handleOrderStatusChange(order.id, 'refunded');
+                              setConfirmRefundOrderId(null);
+                            }}
+                            className="min-h-[34px] cursor-pointer rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700"
                           >
-                            <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                            Mark Paid &amp; Release Unboxing
+                            Confirm Refunded
                           </button>
-                        )}
-                      <select
-                        value={order.deliveryStatus}
-                        onChange={(e) =>
-                          void handleOrderStatusChange(
-                            order.id,
-                            e.target.value as MysteryBoxDeliveryStatus
-                          )
-                        }
-                        className="rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground"
-                      >
-                        {(Object.keys(DELIVERY_STATUS_META) as MysteryBoxDeliveryStatus[]).map(
-                          (st) => (
-                            <option key={st} value={st}>
-                              {DELIVERY_STATUS_META[st].label}
-                            </option>
-                          )
-                        )}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOverrideOrder(order);
-                          setOverrideItems((order.assignedItems || []).map((i) => ({ ...i })));
-                          setOverrideReason('');
-                        }}
-                        className="cursor-pointer rounded-xl border border-border px-3 py-1.5 text-xs font-bold text-foreground hover:bg-accent"
-                      >
-                        Inspect / Audited Override
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Assigned Items Summary & Vendor Payout Controls */}
-                  <div className="rounded-xl bg-muted/50 p-3 text-xs">
-                    <p className="font-bold text-foreground">
-                      Locked Box Contents ({order.assignedItems?.length || 0} items · Retail{' '}
-                      {formatInr(order.assignedTotalRetailValueInr || 0)} · Net Profit{' '}
-                      <span className="text-emerald-600">{formatInr(order.netProfitInr || 0)}</span>):
-                    </p>
-                    <p className="mt-1 text-muted-foreground">
-                      {(order.assignedItems || [])
-                        .map((i) => `${i.productName} (${i.quantity} ${i.unitLabel} — ${i.vendorName})`)
-                        .join(' · ')}
-                    </p>
-                    {(order.vendorFulfillments || []).length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {(order.vendorFulfillments || []).map((vf) => (
-                          <div
-                            key={vf.vendorId}
-                            className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px]"
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRefundOrderId(null)}
+                            className="min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold"
                           >
-                            <span className="font-semibold text-foreground">
-                              {vf.vendorName}: {formatInr(vf.totalVendorCostInr)} ({vf.status})
-                            </span>
-                            <select
-                              value={vf.payoutStatus}
-                              onChange={(e) =>
-                                void handlePayoutStatusChange(
-                                  order.id,
-                                  vf.vendorId,
-                                  e.target.value as 'pending' | 'scheduled' | 'paid'
-                                )
-                              }
-                              className="rounded border border-border bg-card px-1.5 py-0.5 text-[11px] font-bold"
-                            >
-                              <option value="pending">Payout Pending</option>
-                              <option value="scheduled">Scheduled</option>
-                              <option value="paid">Paid</option>
-                            </select>
-                          </div>
-                        ))}
+                            Cancel
+                          </button>
+                        </div>
                       </div>
                     )}
-                    {(order.contentsAuditLog || []).length > 0 && (
-                      <p className="mt-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                        Audit log: {order.contentsAuditLog!.length} admin edit(s) — last reason:{' '}
-                        “{order.contentsAuditLog![order.contentsAuditLog!.length - 1].reason}”
+
+                    {/* Assigned Items Summary & Vendor Payout Controls */}
+                    <div className="rounded-xl bg-muted/50 p-3 text-xs">
+                      <p className="font-bold text-foreground">
+                        Locked Box Contents ({order.assignedItems?.length || 0} items · Retail{' '}
+                        {formatInr(order.assignedTotalRetailValueInr || 0)} · Net Profit{' '}
+                        <span className="text-emerald-600">{formatInr(order.netProfitInr || 0)}</span>):
                       </p>
-                    )}
+                      <p className="mt-1 text-muted-foreground">
+                        {(order.assignedItems || [])
+                          .map((i) => `${i.productName} (${i.quantity} ${i.unitLabel} — ${i.vendorName})`)
+                          .join(' · ')}
+                      </p>
+                      {(order.vendorFulfillments || []).length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {(order.vendorFulfillments || []).map((vf) => (
+                            <div
+                              key={vf.vendorId}
+                              className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px]"
+                            >
+                              <span className="font-semibold text-foreground">
+                                {vf.vendorName}: {formatInr(vf.totalVendorCostInr)} ({vf.status})
+                              </span>
+                              <select
+                                value={vf.payoutStatus}
+                                onChange={(e) =>
+                                  void handlePayoutStatusChange(
+                                    order.id,
+                                    vf.vendorId,
+                                    e.target.value as 'pending' | 'scheduled' | 'paid'
+                                  )
+                                }
+                                className="rounded border border-border bg-card px-1.5 py-0.5 text-[11px] font-bold"
+                              >
+                                <option value="pending">Payout Pending</option>
+                                <option value="scheduled">Scheduled</option>
+                                <option value="paid">Paid</option>
+                              </select>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {(order.contentsAuditLog || []).length > 0 && (
+                        <p className="mt-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                          Audit log: {order.contentsAuditLog!.length} admin edit(s) — last reason:{' '}
+                          “{order.contentsAuditLog![order.contentsAuditLog!.length - 1].reason}”
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {orderTotalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">
+                    Showing {(safeOrderPage - 1) * LIST_PAGE_SIZE + 1}–
+                    {Math.min(safeOrderPage * LIST_PAGE_SIZE, filteredOrders.length)} of{' '}
+                    {filteredOrders.length} orders
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safeOrderPage <= 1}
+                      onClick={() => setOrderPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                    >
+                      <ChevronLeft className="size-3.5" />
+                      Prev
+                    </button>
+                    <span className="px-2 font-mono font-bold">
+                      {safeOrderPage} / {orderTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeOrderPage >= orderTotalPages}
+                      onClick={() => setOrderPage((p) => Math.min(orderTotalPages, p + 1))}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                    >
+                      Next
+                      <ChevronRight className="size-3.5" />
+                    </button>
                   </div>
                 </div>
-              ))}
+              )}
             </div>
           )}
         </div>
@@ -691,63 +959,158 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
       {/* SUB-TAB 3: VENDOR PARTICIPATION SUBMISSIONS */}
       {subTab === 'vendors' && (
         <div className="space-y-4">
-          <h3 className="text-base font-extrabold text-foreground">
-            Vendor Product Submissions for Mystery Boxes ({submissions.length})
-          </h3>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <h3 className="text-base font-extrabold text-foreground">
+              Vendor Product Submissions for Mystery Boxes ({submissions.length})
+            </h3>
+            {submissions.length > 0 && (
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <select
+                  aria-label="Filter submissions by status"
+                  value={subStatusFilter}
+                  onChange={(e) => {
+                    setSubStatusFilter(e.target.value as 'all' | 'pending' | 'approved' | 'rejected');
+                    setSubPage(1);
+                  }}
+                  className="min-h-[38px] rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-bold"
+                >
+                  <option value="all">All Submissions</option>
+                  <option value="pending">Pending ({pendingSubmissionsCount})</option>
+                  <option value="approved">Approved ({approvedSubmissions.length})</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+                <div className="relative sm:w-56">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={subSearch}
+                    onChange={(e) => {
+                      setSubSearch(e.target.value);
+                      setSubPage(1);
+                    }}
+                    placeholder="Search vendor or product..."
+                    className="min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           {submissions.length === 0 ? (
             <p className="rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">
               No vendor submissions yet. Bakers can submit products from their Vendor Dashboard → Mystery Boxes tab.
             </p>
+          ) : filteredSubmissions.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-border bg-card p-6 text-center text-xs text-muted-foreground">
+              No vendor submissions match your filter.
+            </p>
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {submissions.map((sub) => (
-                <div
-                  key={sub.id}
-                  className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-card p-4"
-                >
-                  <div className="flex gap-3">
-                    <img
-                      src={resolveMysteryBoxImage(sub.image, 'hero')}
-                      alt={sub.productName}
-                      className="size-16 shrink-0 rounded-xl object-cover"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-bold uppercase text-[#6B21A8] dark:text-purple-300">
-                        {sub.vendorName} ({sub.city}) · {sub.status}
-                      </p>
-                      <h4 className="truncate text-sm font-extrabold text-foreground">
-                        {sub.productName}
-                      </h4>
-                      <p className="text-xs text-muted-foreground">
-                        Contribution: <strong>{formatInr(sub.contributionPriceInr)}</strong> · Retail:{' '}
-                        {formatInr(sub.retailValueInr)} · Qty: {sub.quantityAvailable}{' '}
-                        {sub.unitLabel}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        Prep {sub.prepTimeHours}h · {sub.bestBefore} · {sub.dietary}
-                      </p>
+            <>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {paginatedSubmissions.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-card p-4"
+                  >
+                    <div className="flex gap-3">
+                      <img
+                        src={resolveMysteryBoxImage(sub.image, 'hero')}
+                        alt={sub.productName}
+                        className="size-16 shrink-0 rounded-xl object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold uppercase text-[#6B21A8] dark:text-purple-300">
+                          {sub.vendorName} ({sub.city}) · {sub.status}
+                        </p>
+                        <h4 className="truncate text-sm font-extrabold text-foreground">
+                          {sub.productName}
+                        </h4>
+                        <p className="text-xs text-muted-foreground">
+                          Contribution: <strong>{formatInr(sub.contributionPriceInr)}</strong> · Retail:{' '}
+                          {formatInr(sub.retailValueInr)} · Qty: {sub.quantityAvailable}{' '}
+                          {sub.unitLabel}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          Prep {sub.prepTimeHours}h · {sub.bestBefore} · {sub.dietary}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleSubmissionAction(sub, 'approved')}
+                        className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                      >
+                        <Check className="size-3.5" aria-hidden="true" />
+                        Approve
+                      </button>
+                      {confirmRejectSubId === sub.id ? (
+                        <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-xs font-bold">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await handleSubmissionAction(sub, 'rejected');
+                              setConfirmRejectSubId(null);
+                            }}
+                            className="min-h-[30px] cursor-pointer rounded bg-red-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-red-700"
+                          >
+                            Confirm Reject
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRejectSubId(null)}
+                            className="min-h-[30px] cursor-pointer px-2 text-[11px] text-foreground"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRejectSubId(sub.id)}
+                          className="min-h-[36px] cursor-pointer rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:border-red-900/50"
+                        >
+                          Reject
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-2 border-t border-border pt-2.5">
+                ))}
+              </div>
+
+              {subTotalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">
+                    Showing {(safeSubPage - 1) * LIST_PAGE_SIZE + 1}–
+                    {Math.min(safeSubPage * LIST_PAGE_SIZE, filteredSubmissions.length)} of{' '}
+                    {filteredSubmissions.length} submissions
+                  </span>
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => void handleSubmissionAction(sub, 'approved')}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                      disabled={safeSubPage <= 1}
+                      onClick={() => setSubPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
                     >
-                      <Check className="size-3.5" aria-hidden="true" />
-                      Approve
+                      <ChevronLeft className="size-3.5" />
+                      Prev
                     </button>
+                    <span className="px-2 font-mono font-bold">
+                      {safeSubPage} / {subTotalPages}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => void handleSubmissionAction(sub, 'rejected')}
-                      className="cursor-pointer rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:border-red-900/50"
+                      disabled={safeSubPage >= subTotalPages}
+                      onClick={() => setSubPage((p) => Math.min(subTotalPages, p + 1))}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
                     >
-                      Reject
+                      Next
+                      <ChevronRight className="size-3.5" />
                     </button>
                   </div>
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </div>
       )}

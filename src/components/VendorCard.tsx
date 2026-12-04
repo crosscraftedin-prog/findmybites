@@ -62,7 +62,10 @@ export function VendorCard({
   onTrackWhatsAppClick,
 }: VendorCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const isUnclaimed = vendor.claimStatus === 'pending';
   const isPaid = hasActiveBusinessPlan(vendor);
+  const showFeaturedBadge = isPaid && !isUnclaimed;
+  const showVerifiedBadge = !isUnclaimed && (vendor.verified || isVendorFssaiVerified(vendor));
   const coverageLabel = getVendorCoverageLabel(vendor, browsingState, browsingCity);
   const isMultiState = Boolean(coverageLabel);
   const isDifferentCity = Boolean(
@@ -114,14 +117,14 @@ export function VendorCard({
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
 
         {/* Top-Left Card Badges: DEMO Label + Paid Priority Featured Label + Custom Box / Plate Builder Highlight */}
-        {(vendor.isDemo || isPaid || builderModeConfig) && (
+        {(vendor.isDemo || showFeaturedBadge || builderModeConfig) && (
           <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
             {vendor.isDemo && (
               <div className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-neutral-950 shadow-md">
                 DEMO
               </div>
             )}
-            {isPaid && (
+            {showFeaturedBadge && (
               <div className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-brand-foreground shadow-md">
                 <Crown className="size-3" aria-hidden="true" />
                 Featured
@@ -231,17 +234,14 @@ export function VendorCard({
       </div>
 
       <div className="flex flex-1 flex-col p-4">
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => onSelect(vendor)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onSelect(vendor);
-            }
+        <a
+          href={`/v/${encodeURIComponent(vendor.slug)}`}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onSelect(vendor);
           }}
-          className="cursor-pointer focus-visible:outline-2"
+          className="block cursor-pointer focus-visible:outline-2"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
@@ -260,7 +260,7 @@ export function VendorCard({
                 {vendor.name}
               </h3>
             </div>
-            {(vendor.verified || isVendorFssaiVerified(vendor)) && (
+            {showVerifiedBadge && (
               <BadgeCheck
                 className="size-4 shrink-0 text-brand"
                 aria-label={
@@ -343,7 +343,7 @@ export function VendorCard({
               </span>
             )}
           </div>
-        </div>
+        </a>
 
         {/* Direct Action Row: Open One-Page Website + Direct WhatsApp (+ Owner Edit Storefront) */}
         <div className="mt-auto space-y-2 border-t border-border/70 pt-3 mt-4">
@@ -361,9 +361,13 @@ export function VendorCard({
             </button>
           )}
           <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onSelect(vendor)}
+            <a
+              href={`/v/${encodeURIComponent(vendor.slug)}`}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onSelect(vendor);
+              }}
               className={`inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
                 builderModeConfig
                   ? 'border-brand bg-brand text-brand-foreground hover:bg-brand-hover'
@@ -381,7 +385,7 @@ export function VendorCard({
                   View Website
                 </>
               )}
-            </button>
+            </a>
 
             <a
               href={buildWhatsAppUrl(vendor, cardWaText)}

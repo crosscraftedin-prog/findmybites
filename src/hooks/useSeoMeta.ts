@@ -11,12 +11,27 @@ import {
 } from '../data/vendors';
 import {
   ResolvedSeoDirectoryRoute,
+  buildShortSeoTitle,
+  humanizeSeoSegment,
   slugifySeoSegment,
+  trimSeoTextAtWordBoundary,
 } from '../utils/seoDirectory';
+
+export type ActiveStandaloneSeoView =
+  | 'home'
+  | 'for-bakers'
+  | 'mystery-boxes'
+  | 'box-and-bite'
+  | 'contact'
+  | 'terms'
+  | 'privacy'
+  | 'refund'
+  | 'shipping';
 
 interface SeoMetaOptions {
   activeVendor: Vendor | null;
   seoDirectoryRoute?: ResolvedSeoDirectoryRoute | null;
+  activeView?: ActiveStandaloneSeoView;
   matchingVendors?: Vendor[];
   siteSettings?: SiteSettings;
   selectedCategory: string;
@@ -24,6 +39,28 @@ interface SeoMetaOptions {
   selectedState: string;
   ecosystem: 'FINDMYBITES' | 'PIMPMYPARTY';
 }
+
+const DEFAULT_HYDERABAD_TITLE = 'FindMyBites Hyderabad | Custom Cakes, Catering & Decor';
+const DEFAULT_HYDERABAD_DESCRIPTION =
+  'Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.';
+const DEFAULT_HYDERABAD_KEYWORDS =
+  'custom cakes hyderabad, home bakers hyderabad, christmas boxes hyderabad, party catering hyderabad, party decor hyderabad, FindMyBites';
+
+const STALE_MULTI_COUNTRY_RE = /\b(dubai|sri\s*lanka|pakistan|bangladesh|nepal)\b/i;
+
+const STATE_NAME_SLUGS = new Set([
+  'telangana',
+  'andhra-pradesh',
+  'maharashtra',
+  'karnataka',
+  'tamil-nadu',
+  'uttar-pradesh',
+  'delhi-ncr',
+  'kerala',
+  'west-bengal',
+  'gujarat',
+  'rajasthan',
+]);
 
 const COUNTRY_ISO_CODE: Record<string, string> = {
   India: 'IN',
@@ -47,7 +84,6 @@ function buildServesCuisine(vendor: Vendor): string[] {
   if (catLower.includes('baker') || catLower.includes('cake')) {
     items.add('Bakery');
     items.add('Custom Cakes');
-    items.add('Eggless Cakes');
     items.add('Desserts');
   } else if (catLower.includes('catering') || catLower.includes('counter')) {
     items.add('Indian Catering');
@@ -62,6 +98,16 @@ function buildServesCuisine(vendor: Vendor): string[] {
     if (spec.trim()) items.add(spec.trim());
   }
   return Array.from(items);
+}
+
+function isVendorIndexable(vendor: Vendor): boolean {
+  if (vendor.isDemo) return false;
+  if (!vendor.products || vendor.products.length === 0) return false;
+  const img = (vendor.image || '').trim();
+  if (!img || img.includes('cat-bakers.png') || img.includes('images.unsplash.com/photo-1578985545062')) {
+    return false;
+  }
+  return true;
 }
 
 function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
@@ -99,9 +145,40 @@ function upsertJsonLd(id: string, payload: Record<string, unknown> | null) {
   }
 }
 
+function resolveHomepageTitleAndDescription(siteSettings: SiteSettings): {
+  title: string;
+  description: string;
+  keywords: string;
+} {
+  const rawTitle = (siteSettings.siteTitle || '').trim();
+  const rawDesc = (siteSettings.siteDescription || '').trim();
+  const rawKw = (siteSettings.siteKeywords || '').trim();
+
+  const titleIsValidHyderabad =
+    Boolean(rawTitle) &&
+    !STALE_MULTI_COUNTRY_RE.test(rawTitle) &&
+    /hyderabad/i.test(rawTitle);
+  const descIsValidHyderabad =
+    Boolean(rawDesc) &&
+    !STALE_MULTI_COUNTRY_RE.test(rawDesc) &&
+    /hyderabad/i.test(rawDesc);
+
+  return {
+    title: titleIsValidHyderabad
+      ? trimSeoTextAtWordBoundary(rawTitle, 60)
+      : DEFAULT_HYDERABAD_TITLE,
+    description: descIsValidHyderabad
+      ? trimSeoTextAtWordBoundary(rawDesc, 155)
+      : DEFAULT_HYDERABAD_DESCRIPTION,
+    keywords:
+      rawKw && !STALE_MULTI_COUNTRY_RE.test(rawKw) ? rawKw : DEFAULT_HYDERABAD_KEYWORDS,
+  };
+}
+
 export function useSeoMeta({
   activeVendor,
   seoDirectoryRoute = null,
+  activeView = 'home',
   matchingVendors = [],
   siteSettings = DEFAULT_SITE_SETTINGS,
   selectedCategory,
@@ -111,12 +188,13 @@ export function useSeoMeta({
 }: SeoMetaOptions) {
   useEffect(() => {
     const origin = window.location.origin;
-    const baseUrl = origin + window.location.pathname;
+    const homeDefaults = resolveHomepageTitleAndDescription(siteSettings);
 
-    let title = siteSettings.siteTitle || DEFAULT_SITE_SETTINGS.siteTitle;
-    let description = siteSettings.siteDescription || DEFAULT_SITE_SETTINGS.siteDescription;
-    let keywords = siteSettings.siteKeywords || DEFAULT_SITE_SETTINGS.siteKeywords;
-    let canonical = baseUrl;
+    let title = homeDefaults.title;
+    let description = homeDefaults.description;
+    let keywords = homeDefaults.keywords;
+    let canonical = `${origin}/`;
+    let robotsContent = 'index, follow, max-image-preview:large, max-snippet:-1';
 
     if (activeVendor) {
       const isPartyVendor = activeVendor.marketplace === 'party';
@@ -125,43 +203,112 @@ export function useSeoMeta({
         (activeVendor.category.toLowerCase().includes('baker') ||
           activeVendor.category.toLowerCase().includes('cake') ||
           activeVendor.category.toLowerCase().includes('dessert'));
-      const brandLabel = isPartyVendor ? 'PimpMyParty by FindMyBites' : 'FindMyBites';
+      const areaDisplay = humanizeSeoSegment(activeVendor.area || '');
+      const cityDisplay = humanizeSeoSegment(activeVendor.city || 'Hyderabad');
       const activeLocForSeo =
         selectedState &&
         selectedState !== 'All' &&
         selectedState !== activeVendor.state &&
         vendorCoversState(activeVendor, selectedState)
           ? selectedState
-          : `${activeVendor.area}, ${activeVendor.city}`;
+          : areaDisplay && slugifySeoSegment(areaDisplay) !== slugifySeoSegment(cityDisplay)
+            ? `${areaDisplay}, ${cityDisplay}`
+            : cityDisplay;
       const activeCityOrState =
         selectedState &&
         selectedState !== 'All' &&
         selectedState !== activeVendor.state &&
         vendorCoversState(activeVendor, selectedState)
           ? selectedState
-          : activeVendor.city;
-      title =
-        activeVendor.seoTitle?.trim() ||
-        `${activeVendor.name} – ${activeVendor.category} in ${activeLocForSeo} | ${brandLabel}`;
-      description =
+          : cityDisplay;
+
+      title = activeVendor.seoTitle?.trim()
+        ? trimSeoTextAtWordBoundary(activeVendor.seoTitle.trim(), 60)
+        : buildShortSeoTitle(
+            `${activeVendor.name} – ${activeVendor.category} in ${cityDisplay}`,
+            'FindMyBites'
+          );
+      description = trimSeoTextAtWordBoundary(
         activeVendor.seoDescription?.trim() ||
-        `${activeVendor.tagline} ${isPartyVendor ? 'Book' : 'Order from'} ${activeVendor.name} in ${activeLocForSeo} directly on WhatsApp with 0% commission via ${brandLabel}.`;
+          `${activeVendor.tagline || activeVendor.category} ${isPartyVendor ? 'Book' : 'Order from'} ${activeVendor.name} in ${activeLocForSeo} directly on WhatsApp with 0% commission via FindMyBites.`,
+        155
+      );
       const allCatKeywords = getVendorAllCategories(activeVendor)
         .map((c) => `${c} in ${activeCityOrState}`)
         .join(', ');
       keywords =
         activeVendor.seoKeywords?.trim() ||
         (isPartyVendor
-          ? `${activeVendor.name}, ${allCatKeywords}, ${activeLocForSeo} ${activeVendor.category.toLowerCase()}, event vendors in ${activeCityOrState}, PimpMyParty`
+          ? `${activeVendor.name}, ${allCatKeywords}, ${activeLocForSeo} ${activeVendor.category.toLowerCase()}, event vendors in ${activeCityOrState}`
           : isBakerVendor
             ? `${activeVendor.name}, ${allCatKeywords}, ${activeLocForSeo} ${activeVendor.category.toLowerCase()}, home bakers in ${activeCityOrState}`
             : `${activeVendor.name}, ${allCatKeywords}, ${activeLocForSeo} ${activeVendor.category.toLowerCase()}, party catering in ${activeCityOrState}`);
       canonical = `${origin}/v/${activeVendor.slug}`;
+      if (activeVendor.isDemo) {
+        robotsContent = 'noindex, nofollow';
+      } else if (!isVendorIndexable(activeVendor)) {
+        robotsContent = 'noindex, follow';
+      }
+    } else if (activeView === 'for-bakers') {
+      title = 'For Bakers & Party Vendors in Hyderabad | FindMyBites';
+      description =
+        'Create a free website, bio-link, QR poster and WhatsApp ordering menu for your Hyderabad bakery, catering or decor business. 0% commission.';
+      keywords =
+        'list bakery hyderabad, home baker website hyderabad, free cake shop website, whatsapp ordering bakers, FindMyBites for bakers';
+      canonical = `${origin}/for-bakers`;
+    } else if (activeView === 'mystery-boxes') {
+      title = 'Mystery Dessert Boxes in Hyderabad | FindMyBites';
+      description =
+        'Order curated mystery dessert and bakery boxes from local Hyderabad home bakers. Fresh bakes delivered to your doorstep with transparent INR pricing.';
+      keywords =
+        'mystery gift box hyderabad, dessert box hyderabad, surprise bakery box hyderabad, FindMyBites mystery boxes';
+      canonical = `${origin}/mystery-boxes`;
+    } else if (activeView === 'box-and-bite') {
+      title = 'BOX & BITE Corporate Gifting Hyderabad | FindMyBites';
+      description =
+        'Order curated corporate gift hampers, festive boxes and return gifts in Hyderabad from BOX & BITE by FindMyBites. Samples and bulk pricing in INR.';
+      keywords =
+        'corporate gifting hyderabad, return gifts hyderabad, christmas hampers hyderabad, box and bite findmybites';
+      canonical = `${origin}/box-and-bite`;
+    } else if (activeView === 'contact') {
+      title = 'Contact FindMyBites Hyderabad | Support & Inquiries';
+      description =
+        'Contact FindMyBites in Hyderabad for custom cake orders, curated dessert boxes, corporate gifting and vendor onboarding support.';
+      canonical = `${origin}/contact`;
+    } else if (activeView === 'terms') {
+      title = 'Terms & Conditions | FindMyBites Hyderabad';
+      description =
+        'Terms and conditions governing FindMyBites storefront listings, curated gifting boxes, and vendor subscriptions in Hyderabad.';
+      canonical = `${origin}/terms`;
+    } else if (activeView === 'privacy') {
+      title = 'Privacy Policy | FindMyBites Hyderabad';
+      description =
+        'Privacy policy explaining how FindMyBites collects, uses, and protects customer and vendor information.';
+      canonical = `${origin}/privacy`;
+    } else if (activeView === 'refund') {
+      title = 'Refund & Cancellation Policy | FindMyBites Hyderabad';
+      description =
+        'Refund and cancellation policy for bakery orders, curated dessert boxes, corporate hampers, and vendor Business Plan subscriptions on FindMyBites.';
+      canonical = `${origin}/refund-policy`;
+    } else if (activeView === 'shipping') {
+      title = 'Shipping & Delivery Policy | FindMyBites Hyderabad';
+      description =
+        'Shipping and local delivery timelines for fresh cakes, dessert boxes, and BOX & BITE corporate gifting hampers in Hyderabad.';
+      canonical = `${origin}/shipping-policy`;
     } else if (seoDirectoryRoute) {
-      title = seoDirectoryRoute.title;
-      description = seoDirectoryRoute.description;
+      title = trimSeoTextAtWordBoundary(seoDirectoryRoute.title, 60);
+      description = trimSeoTextAtWordBoundary(seoDirectoryRoute.description, 155);
       keywords = seoDirectoryRoute.keywords;
       canonical = `${origin}${seoDirectoryRoute.canonicalPath}`;
+
+      const indexableMatches = matchingVendors.filter((v) => isVendorIndexable(v));
+      const isStateAsLocality = Boolean(
+        seoDirectoryRoute.localitySlug &&
+          STATE_NAME_SLUGS.has(seoDirectoryRoute.localitySlug.toLowerCase())
+      );
+      if (indexableMatches.length === 0 || isStateAsLocality) {
+        robotsContent = 'noindex, follow';
+      }
     } else if (
       selectedCategory !== 'All' ||
       (selectedState !== 'All' && selectedState !== 'Telangana') ||
@@ -174,20 +321,21 @@ export function useSeoMeta({
           ? selectedCategory
           : ecosystem === 'FINDMYBITES'
             ? 'Home Bakers, Custom Cakes & Catering'
-            : 'Wedding Decor, Event Planners, DJs & Party Vendors';
+            : 'Party Decor, Catering & Event Vendors';
       const placeParts = [
         selectedState !== 'All' ? selectedState : '',
         selectedCountry !== 'All' ? selectedCountry : '',
       ].filter(Boolean);
-      const place = placeParts.length > 0 ? ` in ${placeParts.join(', ')}` : ' in India';
-      title = isPartyMode
-        ? `Best ${subject}${place} | Book Direct – PimpMyParty`
-        : `Best ${subject}${place} | Order Direct – FindMyBites`;
-      description = isPartyMode
-        ? `Compare verified ${subject.toLowerCase()}${place}. View transparent INR event packages, starting prices, reviews & book directly on WhatsApp with 0% commission.`
-        : `Compare verified ${subject.toLowerCase()}${place}. View real INR product menus, starting prices, reviews & order directly on WhatsApp with 0% commission.`;
+      const place = placeParts.length > 0 ? ` in ${placeParts.join(', ')}` : ' in Hyderabad';
+      title = buildShortSeoTitle(`${subject}${place}`, 'FindMyBites');
+      description = trimSeoTextAtWordBoundary(
+        isPartyMode
+          ? `Browse ${subject.toLowerCase()}${place} on FindMyBites. View menus and packages in INR and book directly on WhatsApp with 0% commission.`
+          : `Browse ${subject.toLowerCase()}${place} on FindMyBites. View menus in INR and order directly on WhatsApp with 0% commission.`,
+        155
+      );
+      canonical = `${origin}/`;
     } else {
-      // Preserve exact homepage SEO title, description & canonical when on root homepage
       canonical = `${origin}/`;
     }
 
@@ -204,25 +352,11 @@ export function useSeoMeta({
     const ogImage = activeVendor ? resolvePublicImage(activeVendor.image) : DEFAULT_OG_IMAGE;
     const ogImageAlt =
       activeVendor && ogImage !== DEFAULT_OG_IMAGE
-        ? `${activeVendor.name} – ${activeVendor.category} in ${activeVendor.area}, ${activeVendor.city}`
+        ? `${activeVendor.name} – ${activeVendor.category} in ${humanizeSeoSegment(activeVendor.area || '')}, ${humanizeSeoSegment(activeVendor.city || 'Hyderabad')}`
         : DEFAULT_OG_IMAGE_ALT;
 
-    const isEmptyDirectoryPage = Boolean(
-      !activeVendor &&
-        seoDirectoryRoute &&
-        matchingVendors.filter((v) => !v.isDemo).length === 0
-    );
-
     document.title = title;
-    upsertMeta(
-      'name',
-      'robots',
-      activeVendor?.isDemo
-        ? 'noindex, nofollow'
-        : isEmptyDirectoryPage
-          ? 'noindex, follow'
-          : 'index, follow, max-image-preview:large, max-snippet:-1'
-    );
+    upsertMeta('name', 'robots', robotsContent);
     upsertMeta('name', 'description', description);
     upsertMeta('name', 'keywords', keywords);
     upsertMeta('property', 'og:title', title);
@@ -253,22 +387,28 @@ export function useSeoMeta({
           : 'LocalBusiness';
       const currencyCode = COUNTRY_DEFAULT_CURRENCY[activeVendor.country] || 'INR';
       const isoCountry = COUNTRY_ISO_CODE[activeVendor.country] || 'IN';
+      const cityDisplay = humanizeSeoSegment(activeVendor.city || 'Hyderabad');
+      const areaDisplay = humanizeSeoSegment(activeVendor.area || '');
       const citySlug = slugifySeoSegment(activeVendor.city);
+      const areaSlug = slugifySeoSegment(activeVendor.area || '');
       const catSlug = slugifySeoSegment(activeVendor.category);
 
-      const signatureProducts = activeVendor.products.slice(0, 12).map((p) => {
+      // Emit clean Offer items without duplicate nested Offer or price: 0
+      const catalogItems = activeVendor.products.slice(0, 12).map((p) => {
         const localPrice = usdToLocal(p.priceUsd, currencyCode);
-        return {
+        const itemOffered: Record<string, unknown> = {
           '@type': isParty ? 'Service' : 'Product',
           name: p.name,
           description:
             p.description ||
-            `${p.name} by ${activeVendor.name} in ${activeVendor.area}, ${activeVendor.city}`,
+            `${p.name} by ${activeVendor.name} in ${areaDisplay || cityDisplay}`,
           image: resolvePublicImage(p.image),
           ...(isParty
             ? { provider: { '@type': 'LocalBusiness', name: activeVendor.name } }
             : { brand: { '@type': 'Brand', name: activeVendor.name } }),
-          offers: {
+        };
+        if (localPrice > 0) {
+          return {
             '@type': 'Offer',
             price: localPrice,
             priceCurrency: currencyCode,
@@ -276,16 +416,18 @@ export function useSeoMeta({
               p.inStock === false
                 ? 'https://schema.org/OutOfStock'
                 : 'https://schema.org/InStock',
-            url: `${canonical}?item=${encodeURIComponent(p.id)}`,
-          },
-        };
+            url: canonical,
+            itemOffered,
+          };
+        }
+        return itemOffered;
       });
 
       const businessNode: Record<string, unknown> = {
         '@type': schemaType,
         '@id': `${canonical}#business`,
         name: activeVendor.name,
-        description: activeVendor.description,
+        description: activeVendor.description || activeVendor.tagline,
         url: canonical,
         image: ogImage,
         telephone: `+${activeVendor.whatsappNumber}`,
@@ -305,8 +447,8 @@ export function useSeoMeta({
         },
         address: {
           '@type': 'PostalAddress',
-          streetAddress: activeVendor.area,
-          addressLocality: activeVendor.city,
+          streetAddress: areaDisplay || cityDisplay,
+          addressLocality: cityDisplay,
           addressRegion: activeVendor.state,
           addressCountry: isoCountry,
         },
@@ -319,25 +461,57 @@ export function useSeoMeta({
               },
             }
           : {}),
-        hasOfferCatalog: {
-          '@type': 'OfferCatalog',
-          name: isParty
-            ? `${activeVendor.name} Event Packages & Services`
-            : isBaker
-              ? `${activeVendor.name} Signature Cakes & Menu`
-              : `${activeVendor.name} Menu & Catering Packages`,
-          itemListElement: signatureProducts.map((prod) => ({
-            '@type': 'Offer',
-            itemOffered: prod,
-            price: prod.offers.price,
-            priceCurrency: currencyCode,
-          })),
-        },
+        ...(catalogItems.length > 0
+          ? {
+              hasOfferCatalog: {
+                '@type': 'OfferCatalog',
+                name: isParty
+                  ? `${activeVendor.name} Event Packages & Services`
+                  : isBaker
+                    ? `${activeVendor.name} Signature Cakes & Menu`
+                    : `${activeVendor.name} Menu & Catering Packages`,
+                itemListElement: catalogItems,
+              },
+            }
+          : {}),
       };
 
       if (!isParty) {
         businessNode.servesCuisine = buildServesCuisine(activeVendor);
       }
+
+      const breadcrumbList: Array<Record<string, unknown>> = [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: cityDisplay,
+          item: `${origin}/city/${citySlug}`,
+        },
+      ];
+      let pos = 3;
+      if (areaSlug && areaSlug !== citySlug && !STATE_NAME_SLUGS.has(areaSlug)) {
+        breadcrumbList.push({
+          '@type': 'ListItem',
+          position: pos++,
+          name: areaDisplay,
+          item: `${origin}/${citySlug}/${areaSlug}/${isBaker ? 'custom-cakes' : catSlug}`,
+        });
+      }
+      breadcrumbList.push(
+        {
+          '@type': 'ListItem',
+          position: pos++,
+          name: activeVendor.category,
+          item: `${origin}/${citySlug}/${catSlug}`,
+        },
+        {
+          '@type': 'ListItem',
+          position: pos,
+          name: activeVendor.name,
+          item: canonical,
+        }
+      );
 
       upsertJsonLd('dynamic-vendor-jsonld', {
         '@context': 'https://schema.org',
@@ -345,103 +519,90 @@ export function useSeoMeta({
           businessNode,
           {
             '@type': 'BreadcrumbList',
-            itemListElement: [
-              { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
-              {
-                '@type': 'ListItem',
-                position: 2,
-                name: activeVendor.city,
-                item: `${origin}/city/${citySlug}`,
-              },
-              {
-                '@type': 'ListItem',
-                position: 3,
-                name: activeVendor.category,
-                item: `${origin}/${citySlug}/${catSlug}`,
-              },
-              {
-                '@type': 'ListItem',
-                position: 4,
-                name: activeVendor.name,
-                item: canonical,
-              },
-            ],
+            itemListElement: breadcrumbList,
           },
         ],
       });
       upsertJsonLd('dynamic-directory-jsonld', null);
       upsertJsonLd('dynamic-faq-jsonld', null);
-    } else if (seoDirectoryRoute) {
+    } else if (seoDirectoryRoute && activeView === 'home') {
       upsertJsonLd('dynamic-vendor-jsonld', null);
 
-      const breadcrumbItems: Array<Record<string, unknown>> = [
-        { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
-      ];
-      let nextPos = 2;
+      const indexableMatches = matchingVendors.filter((v) => isVendorIndexable(v));
+      const isNoindexDir = robotsContent.startsWith('noindex');
 
-      if (seoDirectoryRoute.cityEntry) {
-        breadcrumbItems.push({
-          '@type': 'ListItem',
-          position: nextPos++,
-          name: seoDirectoryRoute.cityEntry.city,
-          item: `${origin}/city/${seoDirectoryRoute.cityEntry.slug}`,
+      if (isNoindexDir) {
+        // Never emit ItemList or FAQPage JSON-LD on noindex / empty directory pages
+        upsertJsonLd('dynamic-directory-jsonld', null);
+        upsertJsonLd('dynamic-faq-jsonld', null);
+      } else {
+        const breadcrumbItems: Array<Record<string, unknown>> = [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+        ];
+        let nextPos = 2;
+
+        if (seoDirectoryRoute.cityEntry) {
+          breadcrumbItems.push({
+            '@type': 'ListItem',
+            position: nextPos++,
+            name: seoDirectoryRoute.cityEntry.city,
+            item: `${origin}/city/${seoDirectoryRoute.cityEntry.slug}`,
+          });
+        }
+        if (seoDirectoryRoute.cityEntry && seoDirectoryRoute.localitySlug && seoDirectoryRoute.localityName) {
+          breadcrumbItems.push({
+            '@type': 'ListItem',
+            position: nextPos++,
+            name: seoDirectoryRoute.localityName,
+            item: `${origin}/${seoDirectoryRoute.cityEntry.slug}/${seoDirectoryRoute.localitySlug}/${seoDirectoryRoute.categoryEntry?.slug || 'home-bakers'}`,
+          });
+        }
+        if (seoDirectoryRoute.categoryEntry) {
+          breadcrumbItems.push({
+            '@type': 'ListItem',
+            position: nextPos++,
+            name:
+              seoDirectoryRoute.categoryEntry.shortLabel ||
+              seoDirectoryRoute.categoryEntry.displayLabel ||
+              seoDirectoryRoute.categoryEntry.category,
+            item: canonical,
+          });
+        }
+
+        upsertJsonLd('dynamic-directory-jsonld', {
+          '@context': 'https://schema.org',
+          '@graph': [
+            {
+              '@type': 'BreadcrumbList',
+              itemListElement: breadcrumbItems,
+            },
+            {
+              '@type': 'ItemList',
+              name: seoDirectoryRoute.h1,
+              numberOfItems: indexableMatches.length,
+              itemListElement: indexableMatches.slice(0, 20).map((v, idx) => ({
+                '@type': 'ListItem',
+                position: idx + 1,
+                url: `${origin}/v/${v.slug}`,
+                name: v.name,
+              })),
+            },
+          ],
+        });
+
+        upsertJsonLd('dynamic-faq-jsonld', {
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: seoDirectoryRoute.faqs.map((f) => ({
+            '@type': 'Question',
+            name: f.question,
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: f.answer,
+            },
+          })),
         });
       }
-      if (seoDirectoryRoute.cityEntry && seoDirectoryRoute.localitySlug && seoDirectoryRoute.localityName) {
-        breadcrumbItems.push({
-          '@type': 'ListItem',
-          position: nextPos++,
-          name: seoDirectoryRoute.localityName,
-          item: `${origin}/${seoDirectoryRoute.cityEntry.slug}/${seoDirectoryRoute.localitySlug}/${seoDirectoryRoute.categoryEntry?.slug || 'home-bakers'}`,
-        });
-      }
-      if (seoDirectoryRoute.categoryEntry) {
-        breadcrumbItems.push({
-          '@type': 'ListItem',
-          position: nextPos++,
-          name:
-            seoDirectoryRoute.categoryEntry.shortLabel ||
-            seoDirectoryRoute.categoryEntry.displayLabel ||
-            seoDirectoryRoute.categoryEntry.category,
-          item: canonical,
-        });
-      }
-
-      // 2. Programmatic City / Locality × Category ItemList + BreadcrumbList JSON-LD
-      upsertJsonLd('dynamic-directory-jsonld', {
-        '@context': 'https://schema.org',
-        '@graph': [
-          {
-            '@type': 'BreadcrumbList',
-            itemListElement: breadcrumbItems,
-          },
-          {
-            '@type': 'ItemList',
-            name: seoDirectoryRoute.h1,
-            numberOfItems: matchingVendors.length,
-            itemListElement: matchingVendors.slice(0, 20).map((v, idx) => ({
-              '@type': 'ListItem',
-              position: idx + 1,
-              url: `${origin}/v/${v.slug}`,
-              name: v.name,
-            })),
-          },
-        ],
-      });
-
-      // 3. FAQPage Rich Snippet JSON-LD matching visible on-page FAQs
-      upsertJsonLd('dynamic-faq-jsonld', {
-        '@context': 'https://schema.org',
-        '@type': 'FAQPage',
-        mainEntity: seoDirectoryRoute.faqs.map((f) => ({
-          '@type': 'Question',
-          name: f.question,
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: f.answer,
-          },
-        })),
-      });
     } else {
       upsertJsonLd('dynamic-vendor-jsonld', null);
       upsertJsonLd('dynamic-directory-jsonld', null);
@@ -450,6 +611,7 @@ export function useSeoMeta({
   }, [
     activeVendor,
     seoDirectoryRoute,
+    activeView,
     matchingVendors,
     siteSettings,
     selectedCategory,

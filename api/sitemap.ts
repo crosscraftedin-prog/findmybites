@@ -1,6 +1,5 @@
 // Live Dynamic Sitemap Generator (used by both Vercel /api/sitemap and Express /sitemap.xml)
-// Automatically discovers active vendors, cities, localities, and categories from Supabase
-// and combines them with Programmatic City × Locality × Category SEO landing pages.
+// Emits ONLY indexable canonical URLs backed by live non-demo vendors with real products & photos.
 
 const DEFAULT_SITE_ORIGIN = 'https://www.findmybites.com';
 
@@ -37,6 +36,31 @@ const DEMO_VENDOR_SLUGS = new Set([
   'spin360-booths-mumbai',
 ]);
 
+// State names that must never be emitted as locality URLs (e.g. /hyderabad/telangana/...)
+const STATE_NAME_SLUGS = new Set([
+  'telangana',
+  'andhra-pradesh',
+  'maharashtra',
+  'karnataka',
+  'tamil-nadu',
+  'uttar-pradesh',
+  'delhi-ncr',
+  'kerala',
+  'west-bengal',
+  'gujarat',
+  'rajasthan',
+]);
+
+// Duplicate category aliases that canonicalise to a primary slug and must not appear in sitemap
+const DUPLICATE_CATEGORY_SLUGS = new Set([
+  'birthday-cakes',
+  'custom-birthday-cakes',
+  'cakes-near-me',
+  'christmas-plum-cakes',
+  'plum-cakes',
+  'brownies-near-me',
+]);
+
 function escapeXml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -59,21 +83,26 @@ interface SupabaseVendorRow {
   slug?: string;
   bio_handle?: string | null;
   city?: string | null;
+  state?: string | null;
   area?: string | null;
   category?: string | null;
   specialties?: string[] | null;
   custom_links?: Array<Record<string, unknown>> | null;
   service_areas?: string[] | null;
+  products?: Array<Record<string, unknown>> | null;
+  image?: string | null;
   updated_at?: string | null;
 }
 
 interface ActiveCloudVendor {
   slug: string;
   citySlug?: string;
+  stateSlug?: string;
   areaSlug?: string;
   categorySlug?: string;
   extraCategorySlugs: string[];
-  tagHaystack: string;
+  isBaker: boolean;
+  catalogHaystack: string;
   serviceAreaSlugs: string[];
   lastmod?: string;
 }
@@ -89,61 +118,109 @@ function extractExtraCategories(customLinks: unknown): string[] {
     ) {
       return ((item as Record<string, unknown>).categories as unknown[])
         .map((c) => sanitizeSlugSegment(String(c || '')))
-        .filter(Boolean);
+        .filter((s) => Boolean(s) && !DUPLICATE_CATEGORY_SLUGS.has(s));
     }
   }
   return [];
 }
 
-async function fetchActiveCloudVendors(): Promise<ActiveCloudVendor[]> {
+function hasCustomPhoto(image?: string | null): boolean {
+  const img = String(image || '').trim();
+  if (!img) return false;
+  if (img.includes('cat-bakers.png')) return false;
+  if (img.includes('images.unsplash.com/photo-1578985545062')) return false;
+  return true;
+}
+
+async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
   const supaUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
   const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!supaUrl || !supaKey) return [];
 
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    const resp = await fetch(
-      `${supaUrl}/rest/v1/vendors?select=slug,bio_handle,city,area,category,specialties,custom_links,service_areas,updated_at&status=eq.active&order=updated_at.desc&limit=500`,
-      {
-        headers: {
-          apikey: supaKey,
-          Authorization: `Bearer ${supaKey}`,
-        },
-        signal: controller.signal,
-      }
-    );
-    clearTimeout(timeout);
+    const rows: SupabaseVendorRow[] = [];
+    const pageSize = 200;
+    for (let offset = 0; offset < 2000; offset += pageSize) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const resp = await fetch(
+        `${supaUrl}/rest/v1/vendors?select=slug,bio_handle,city,state,area,category,specialties,custom_links,service_areas,products,image,updated_at&status=eq.active&order=updated_at.desc&limit=${pageSize}&offset=${offset}`,
+        {
+          headers: {
+            apikey: supaKey,
+            Authorization: `Bearer ${supaKey}`,
+          },
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timeout);
+      if (!resp.ok) break;
+      const batch = (await resp.json()) as SupabaseVendorRow[];
+      if (!Array.isArray(batch) || batch.length === 0) break;
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
+    }
 
-    if (!resp.ok) return [];
-    const rows = (await resp.json()) as SupabaseVendorRow[];
     const out: ActiveCloudVendor[] = [];
     for (const row of rows) {
       const slug = sanitizeSlugSegment(row.slug || '');
       if (!slug || DEMO_VENDOR_SLUGS.has(slug)) continue;
       const bio = sanitizeSlugSegment(row.bio_handle || '');
       if (bio && DEMO_VENDOR_SLUGS.has(bio)) continue;
+
+      // Require real catalog products + custom non-placeholder photo (matches api/seo.ts isIndexableVendor)
+      const products = Array.isArray(row.products) ? row.products : [];
+      if (products.length === 0 || !hasCustomPhoto(row.image)) continue;
+
       const citySlug = sanitizeSlugSegment(row.city || '');
+      const stateSlug = sanitizeSlugSegment(row.state || '');
       const areaSlug = sanitizeSlugSegment(row.area || '');
       const categorySlug = sanitizeSlugSegment(row.category || '');
       const extraCategorySlugs = extractExtraCategories(row.custom_links);
+
+      const allCatNames = [row.category || '', ...extraCategorySlugs].join(' ').toLowerCase();
+      const isBaker =
+        allCatNames.includes('baker') ||
+        allCatNames.includes('cake') ||
+        allCatNames.includes('dessert');
+
       const specialtiesText = Array.isArray(row.specialties)
         ? row.specialties.map((s) => String(s || '')).join(' ')
         : '';
-      const tagHaystack = [row.category || '', specialtiesText, ...extraCategorySlugs]
-        .join(' ')
-        .toLowerCase();
+      const productText = products
+        .map((p) => `${String(p?.name || '')} ${String(p?.description || '')}`)
+        .join(' ');
+      const catalogHaystack = `${specialtiesText} ${productText}`.toLowerCase();
+
       const serviceAreaSlugs = Array.isArray(row.service_areas)
-        ? row.service_areas.map((s) => sanitizeSlugSegment(String(s || ''))).filter(Boolean)
+        ? row.service_areas
+            .map((s) => sanitizeSlugSegment(String(s || '')))
+            .filter(
+              (s) =>
+                Boolean(s) &&
+                s !== citySlug &&
+                s !== stateSlug &&
+                !STATE_NAME_SLUGS.has(s)
+            )
         : [];
+
       const lastmod = typeof row.updated_at === 'string' ? row.updated_at.slice(0, 10) : undefined;
       out.push({
         slug,
         citySlug: citySlug || undefined,
-        areaSlug: areaSlug || undefined,
-        categorySlug: categorySlug || undefined,
+        stateSlug: stateSlug || undefined,
+        areaSlug:
+          areaSlug &&
+          areaSlug !== citySlug &&
+          areaSlug !== stateSlug &&
+          !STATE_NAME_SLUGS.has(areaSlug)
+            ? areaSlug
+            : undefined,
+        categorySlug:
+          categorySlug && !DUPLICATE_CATEGORY_SLUGS.has(categorySlug) ? categorySlug : undefined,
         extraCategorySlugs,
-        tagHaystack,
+        isBaker,
+        catalogHaystack,
         serviceAreaSlugs,
         lastmod,
       });
@@ -154,10 +231,35 @@ async function fetchActiveCloudVendors(): Promise<ActiveCloudVendor[]> {
   }
 }
 
+function getCanonicalCategorySlugsForVendor(v: ActiveCloudVendor): string[] {
+  const slugs = new Set<string>();
+  if (v.categorySlug) slugs.add(v.categorySlug);
+  for (const extra of v.extraCategorySlugs) slugs.add(extra);
+
+  if (v.isBaker) {
+    slugs.add('home-bakers');
+    slugs.add('custom-cakes');
+    if (/\beggless\b|\begg-free\b|\begg\s+free\b/.test(v.catalogHaystack)) {
+      slugs.add('eggless-cakes');
+    }
+    if (/\bbento\b/.test(v.catalogHaystack)) {
+      slugs.add('bento-cakes');
+    }
+    if (/\bbrownie/.test(v.catalogHaystack)) {
+      slugs.add('brownies');
+    }
+    if (/\bchristmas\b|\bplum\b/.test(v.catalogHaystack)) {
+      slugs.add('christmas-cakes');
+    }
+  }
+
+  return Array.from(slugs).filter((s) => !DUPLICATE_CATEGORY_SLUGS.has(s));
+}
+
 export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Promise<string> {
   const siteOrigin = origin.replace(/\/$/, '');
   const today = new Date().toISOString().slice(0, 10);
-  const cloudVendors = await fetchActiveCloudVendors();
+  const cloudVendors = await fetchIndexableCloudVendors();
 
   const seen = new Set<string>();
   const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [];
@@ -168,41 +270,31 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
     entries.push({ loc, lastmod, changefreq, priority });
   };
 
-  // 1. Homepage & Corporate Gifting
+  // 1. Core crawler-readable landing pages
   pushUrl(`${siteOrigin}/`, '1.0', 'daily');
+  pushUrl(`${siteOrigin}/mystery-boxes`, '0.9', 'weekly');
   pushUrl(`${siteOrigin}/box-and-bite`, '0.9', 'weekly');
+  pushUrl(`${siteOrigin}/for-bakers`, '0.85', 'weekly');
+  pushUrl(`${siteOrigin}/contact`, '0.6', 'monthly');
 
-  // 2. Live Cloud Supabase Vendors + ONLY Cities, Localities & Categories with >= 1 active non-demo vendor
+  // 2. Active categories backed by >= 1 indexable non-demo vendor
   const activeCategories = new Set<string>();
   for (const v of cloudVendors) {
-    if (v.categorySlug) activeCategories.add(v.categorySlug);
-    for (const extra of v.extraCategorySlugs) activeCategories.add(extra);
+    for (const catSlug of getCanonicalCategorySlugsForVendor(v)) {
+      activeCategories.add(catSlug);
+    }
   }
   for (const cat of activeCategories) {
-    pushUrl(`${siteOrigin}/category/${encodeURIComponent(cat)}`, '0.85', 'weekly');
+    pushUrl(`${siteOrigin}/category/${encodeURIComponent(cat)}`, '0.82', 'weekly');
   }
 
+  // 3. Indexable vendor storefronts + real City, City×Category & City×Locality×Category pages
   for (const v of cloudVendors) {
     const lm = v.lastmod || today;
     // Canonical storefront URL only (/v/:slug — omit duplicate /fmb/:bioHandle URLs)
     pushUrl(`${siteOrigin}/v/${encodeURIComponent(v.slug)}`, '0.95', 'daily', lm);
 
-    // Derive ONLY locality-category slugs that genuinely match this vendor's category/tags
-    const matchingCategorySlugs = new Set<string>();
-    if (v.categorySlug) matchingCategorySlugs.add(v.categorySlug);
-    for (const extra of v.extraCategorySlugs) matchingCategorySlugs.add(extra);
-    if (/\bhome\s*baker|\bbaker(s|y)?\b/.test(v.tagHaystack)) {
-      matchingCategorySlugs.add('home-bakers');
-    }
-    if (/\bcustom\s*cake|\bcake(s)?\b/.test(v.tagHaystack)) {
-      matchingCategorySlugs.add('custom-cakes');
-    }
-    if (/\beggless\b/.test(v.tagHaystack)) {
-      matchingCategorySlugs.add('eggless-cakes');
-    }
-    if (/\bbirthday\b/.test(v.tagHaystack) && /\bcake|baker/.test(v.tagHaystack)) {
-      matchingCategorySlugs.add('birthday-cakes');
-    }
+    const matchingCategorySlugs = getCanonicalCategorySlugsForVendor(v);
 
     if (v.citySlug) {
       pushUrl(`${siteOrigin}/city/${encodeURIComponent(v.citySlug)}`, '0.85', 'daily', lm);
@@ -214,16 +306,23 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
           lm
         );
       }
+
       const vendorLocalities = new Set<string>(
         [v.areaSlug, ...v.serviceAreaSlugs].filter(
-          (loc): loc is string => Boolean(loc) && loc !== v.citySlug
+          (loc): loc is string =>
+            typeof loc === 'string' &&
+            loc.length > 0 &&
+            loc !== v.citySlug &&
+            loc !== v.stateSlug &&
+            !STATE_NAME_SLUGS.has(loc)
         )
       );
+
       for (const loc of vendorLocalities) {
         for (const catSlug of matchingCategorySlugs) {
           pushUrl(
             `${siteOrigin}/${encodeURIComponent(v.citySlug)}/${encodeURIComponent(loc)}/${encodeURIComponent(catSlug)}`,
-            '0.8',
+            '0.78',
             'weekly',
             lm
           );

@@ -602,6 +602,9 @@ export function BoxBitePortal({
                   <img
                     src={BOXBITE_IMAGES.heroEditorial}
                     alt="BOX & BITE rigid gift box filled with roasted nuts, Indian tea treats, and handmade chocolates"
+                    width={800}
+                    height={450}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                   />
@@ -721,6 +724,10 @@ export function BoxBitePortal({
                 <img
                   src={activeCategoryMeta.image}
                   alt={activeCategoryMeta.name}
+                  width={360}
+                  height={270}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
@@ -789,6 +796,10 @@ export function BoxBitePortal({
                       <img
                         src={product.image}
                         alt={product.name}
+                        width={400}
+                        height={300}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onClick={() => setActiveProduct(product)}
                         className="h-full w-full cursor-pointer object-cover transition-transform duration-300 group-hover:scale-[1.03]"

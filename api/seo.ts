@@ -1,10 +1,15 @@
 // Crawler & Social Preview Pre-Render Endpoint for Search Bots (Googlebot, Bingbot, WhatsApp, etc.)
-// Serves rich semantic HTML, exact OpenGraph tags, Breadcrumbs, FAQs, and JSON-LD Schema directly from live Supabase
-// while human browsers continue loading the fast interactive React SPA.
+// Serves semantic HTML, OpenGraph tags, Breadcrumbs, real vendor/product data, and compliant JSON-LD Schema
+// directly from live Supabase while human browsers load the interactive React SPA.
 
 const SITE_ORIGIN = 'https://www.findmybites.com';
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-cover.png`;
-const DEFAULT_OG_IMAGE_ALT = 'FindMyBites - custom cakes and party vendors in Hyderabad';
+const DEFAULT_OG_IMAGE_ALT = 'FindMyBites Hyderabad - Custom Cakes, Catering & Party Vendors';
+const DEFAULT_CONTACT_EMAIL = 'hello@findmybites.com';
+const DEFAULT_CONTACT_PHONE = '+91 90526 81374';
+const LEGAL_ENTITY_NAME = 'JOSHUASUSHEEL KUMAR GOWADA';
+const MEDIA_BUCKET = 'marketplace-media';
+const BOXBITE_CATALOG_OBJECT = 'box-and-bite/catalog.json';
 
 const COUNTRY_ISO: Record<string, string> = {
   India: 'IN',
@@ -22,6 +27,40 @@ const COUNTRY_CURRENCY: Record<string, { code: string; rate: number; symbol: str
   Pakistan: { code: 'PKR', rate: 278, symbol: 'PKR ' },
   Bangladesh: { code: 'BDT', rate: 119, symbol: '৳' },
   Nepal: { code: 'NPR', rate: 134, symbol: 'NPR ' },
+};
+
+const UPPERCASE_WORDS = new Set(['kphb', 'ncr', 'hsr', 'jp', 'btm', 'dlf', 'omr', 'hitec', 'upi', 'qr', 'dj', 'djs', 'av', 'nye']);
+
+const STATE_NAME_SLUGS = new Set([
+  'telangana',
+  'andhra-pradesh',
+  'karnataka',
+  'maharashtra',
+  'tamil-nadu',
+  'delhi',
+  'kerala',
+  'west-bengal',
+  'gujarat',
+  'rajasthan',
+  'uttar-pradesh',
+  'madhya-pradesh',
+  'punjab',
+  'haryana',
+  'bihar',
+  'odisha',
+  'assam',
+  'goa',
+  'india',
+]);
+
+// Duplicate category slugs consolidated via canonical to a single primary slug
+const CANONICAL_CATEGORY_ALIAS: Record<string, string> = {
+  'birthday-cakes': 'custom-cakes',
+  'custom-birthday-cakes': 'custom-cakes',
+  'cakes-near-me': 'custom-cakes',
+  'christmas-plum-cakes': 'christmas-cakes',
+  'plum-cakes': 'christmas-cakes',
+  'brownies-near-me': 'brownies',
 };
 
 function escapeHtml(str: string): string {
@@ -45,18 +84,60 @@ function slugifySegment(raw: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+function formatWord(w: string): string {
+  const lower = w.toLowerCase();
+  if (!lower) return '';
+  if (lower === 'and' || lower === '&') return '&';
+  if (UPPERCASE_WORDS.has(lower)) return lower.toUpperCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
 function humanizeSlug(slug: string): string {
   return slug
-    .replace(/-and-/g, ' & ')
     .split('-')
     .filter(Boolean)
-    .map((w) => {
-      if (w === 'ncr' || w === 'hsr' || w === 'jp' || w === 'btm' || w === 'dlf') {
-        return w.toUpperCase();
-      }
-      return w.charAt(0).toUpperCase() + w.slice(1);
+    .map((w) => formatWord(w))
+    .join(' ')
+    .replace(/\s+&\s+/g, ' & ');
+}
+
+function titleCasePlace(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return '';
+  return clean
+    .split(/(\s+|\/|-)/)
+    .map((part) => {
+      if (!part || /^(\s+|\/|-)$/.test(part)) return part;
+      const lower = part.toLowerCase();
+      if (UPPERCASE_WORDS.has(lower)) return lower.toUpperCase();
+      if (lower === 'and' || lower === '&') return '&';
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
     })
-    .join(' ');
+    .join('');
+}
+
+function trimAtWordBoundary(raw: string, maxLen: number): string {
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLen) return normalized;
+  const slice = normalized.slice(0, maxLen + 1);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace > Math.floor(maxLen * 0.55) ? slice.slice(0, lastSpace) : normalized.slice(0, maxLen);
+  return cut.replace(/[\s,|–\-·:;]+$/, '').trim();
+}
+
+function buildSafeTitle(primary: string, brand = 'FindMyBites'): string {
+  const suffix = ` | ${brand}`;
+  const full = `${primary.trim()}${suffix}`;
+  if (full.length <= 60) return full;
+  const maxPrimary = 60 - suffix.length;
+  if (maxPrimary >= 20) {
+    return `${trimAtWordBoundary(primary, maxPrimary)}${suffix}`;
+  }
+  return trimAtWordBoundary(primary, 60);
+}
+
+function buildSafeDescription(raw: string): string {
+  return trimAtWordBoundary(raw, 155);
 }
 
 function formatPriceRangeForCountry(priceTier: string, country: string): string {
@@ -71,6 +152,7 @@ interface VendorRecord {
   bioHandle: string;
   name: string;
   category: string;
+  extraCategories: string[];
   marketplace: string;
   city: string;
   state: string;
@@ -85,6 +167,7 @@ interface VendorRecord {
   startingPriceUsd: number;
   rating: number;
   reviewCount: number;
+  verified: boolean;
   tagline: string;
   description: string;
   image: string;
@@ -102,6 +185,29 @@ interface VendorRecord {
     inStock?: boolean;
     image?: string;
   }>;
+}
+
+interface SiteContactAndPayment {
+  contactEmail: string;
+  contactPhone: string;
+  razorpayLive: boolean;
+}
+
+interface PublicMysteryBoxPackage {
+  name: string;
+  tagline: string;
+  description: string;
+  priceInr: number;
+  itemCount: number;
+  estimatedRetailValueInr: number;
+}
+
+interface PublicBoxBiteProduct {
+  name: string;
+  description: string;
+  samplePriceInr?: number;
+  bulkStartingPriceInr?: number;
+  minOrderQty?: number;
 }
 
 const DEMO_VENDOR_SLUGS = new Set([
@@ -180,6 +286,47 @@ function isBakeryCategoryName(cat: string): boolean {
   return lower.includes('baker') || lower.includes('cake') || lower.includes('dessert');
 }
 
+function getVendorAllCategoryNames(v: VendorRecord): string[] {
+  const out = new Set<string>([v.category]);
+  for (const extra of v.extraCategories) {
+    if (extra.trim()) out.add(extra.trim());
+  }
+  return Array.from(out);
+}
+
+function isVendorBaker(v: VendorRecord): boolean {
+  return getVendorAllCategoryNames(v).some((c) => isBakeryCategoryName(c));
+}
+
+function hasCustomPhoto(vendor: VendorRecord): boolean {
+  return (
+    Boolean(vendor.image) &&
+    !vendor.image.includes('cat-bakers.png') &&
+    !vendor.image.includes('images.unsplash.com/photo-1578985545062')
+  );
+}
+
+function isIndexableVendor(vendor: VendorRecord): boolean {
+  return !vendor.isDemo && vendor.products.length > 0 && hasCustomPhoto(vendor);
+}
+
+function extractExtraCategories(customLinks: unknown): string[] {
+  if (!Array.isArray(customLinks)) return [];
+  for (const item of customLinks) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).id === '__fmb_extra_categories__' &&
+      Array.isArray((item as Record<string, unknown>).categories)
+    ) {
+      return ((item as Record<string, unknown>).categories as unknown[])
+        .map((c) => String(c || '').trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
 function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null {
   const slug = typeof row.slug === 'string' ? row.slug.trim() : '';
   const name = typeof row.name === 'string' ? row.name.trim() : '';
@@ -199,7 +346,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
               ? 'Event Package'
               : 'Signature Item',
         description: typeof p.description === 'string' ? p.description.trim() : '',
-        priceUsd: typeof p.priceUsd === 'number' ? p.priceUsd : 0,
+        priceUsd: typeof p.priceUsd === 'number' && Number.isFinite(p.priceUsd) && p.priceUsd > 0 ? p.priceUsd : 0,
         inStock: p.inStock === false ? false : true,
         image: typeof p.image === 'string' && p.image.trim() ? p.image.trim() : undefined,
       };
@@ -217,13 +364,27 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       } => p !== null
     );
 
-  const city = typeof row.city === 'string' && row.city.trim() ? row.city.trim() : 'Hyderabad';
+  const city = typeof row.city === 'string' && row.city.trim() ? titleCasePlace(row.city) : 'Hyderabad';
+  const rawArea = typeof row.area === 'string' && row.area.trim() ? row.area.trim() : city;
+  const area = titleCasePlace(rawArea);
   const serviceAreas = Array.isArray(row.service_areas)
-    ? row.service_areas.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    ? row.service_areas
+        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+        .map((s) => titleCasePlace(s))
     : [];
   const specialties = Array.isArray(row.specialties)
     ? row.specialties.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
     : [];
+  const extraCategories = extractExtraCategories(row.custom_links);
+
+  // Real starting price only: use explicit starting_price_usd > 0 or lowest priced product > 0; otherwise 0 (omit)
+  const rawStarting =
+    typeof row.starting_price_usd === 'number' && Number.isFinite(row.starting_price_usd) && row.starting_price_usd > 0
+      ? row.starting_price_usd
+      : 0;
+  const pricedProducts = products.map((p) => p.priceUsd).filter((n) => n > 0);
+  const startingPriceUsd =
+    rawStarting > 0 ? rawStarting : pricedProducts.length > 0 ? Math.min(...pricedProducts) : 0;
 
   return {
     slug,
@@ -236,27 +397,29 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
         : marketplace === 'party'
           ? 'Event & Wedding Planners'
           : 'Bakers & Cakes',
+    extraCategories,
     marketplace,
     city,
-    state: typeof row.state === 'string' && row.state.trim() ? row.state.trim() : 'Telangana',
+    state: typeof row.state === 'string' && row.state.trim() ? titleCasePlace(row.state) : 'Telangana',
     country: typeof row.country === 'string' && row.country.trim() ? row.country.trim() : 'India',
-    area: typeof row.area === 'string' && row.area.trim() ? row.area.trim() : city,
+    area,
     serviceAreas,
     specialties,
     lat: typeof row.lat === 'number' ? row.lat : 17.385,
     lng: typeof row.lng === 'number' ? row.lng : 78.4867,
     whatsappNumber: typeof row.whatsapp_number === 'string' ? row.whatsapp_number : '',
     priceTier: typeof row.price_tier === 'string' ? row.price_tier : '$$',
-    startingPriceUsd: typeof row.starting_price_usd === 'number' ? row.starting_price_usd : 8,
+    startingPriceUsd,
     rating:
       (typeof row.review_count === 'number' ? row.review_count : 0) > 0 &&
       typeof row.rating === 'number'
         ? row.rating
         : 0,
     reviewCount: typeof row.review_count === 'number' ? row.review_count : 0,
-    tagline: typeof row.tagline === 'string' ? row.tagline : '',
-    description: typeof row.description === 'string' ? row.description : '',
-    image: typeof row.image === 'string' ? row.image : '',
+    verified: row.verified === true,
+    tagline: typeof row.tagline === 'string' ? row.tagline.trim() : '',
+    description: typeof row.description === 'string' ? row.description.trim() : '',
+    image: typeof row.image === 'string' ? row.image.trim() : '',
     seoTitle:
       typeof row.seo_title === 'string' && row.seo_title.trim() ? row.seo_title.trim() : undefined,
     seoDescription:
@@ -284,42 +447,204 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
   };
 }
 
-async function queryActiveVendors(
-  extraFilter?: { fieldPath: string; value: string },
-  limit = 60
-): Promise<VendorRecord[]> {
+function getSupabaseEnv(): { supaUrl: string; supaKey: string } | null {
   const supaUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
   const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!supaUrl || !supaKey) return [];
+  if (!supaUrl || !supaKey) return null;
+  return { supaUrl, supaKey };
+}
 
-  const params = new URLSearchParams({
-    select: '*',
-    status: 'eq.active',
-    order: 'updated_at.desc',
-    limit: String(limit),
-  });
+async function queryActiveVendors(options?: {
+  fieldPath?: 'slug' | 'bioHandle';
+  value?: string;
+  cityFilter?: string;
+}): Promise<VendorRecord[]> {
+  const env = getSupabaseEnv();
+  if (!env) return [];
 
-  if (extraFilter) {
-    const column = extraFilter.fieldPath === 'bioHandle' ? 'bio_handle' : extraFilter.fieldPath;
-    params.set(column, `eq.${extraFilter.value}`);
+  // Single-record lookup
+  if (options?.fieldPath && options.value) {
+    const params = new URLSearchParams({
+      select: '*',
+      status: 'eq.active',
+      limit: '2',
+    });
+    const column = options.fieldPath === 'bioHandle' ? 'bio_handle' : options.fieldPath;
+    params.set(column, `eq.${options.value}`);
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4500);
+      const resp = await fetch(`${env.supaUrl}/rest/v1/vendors?${params.toString()}`, {
+        headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!resp.ok) return [];
+      const rows = (await resp.json()) as Array<Record<string, unknown>>;
+      return rows.map(parseSupabaseVendor).filter((v): v is VendorRecord => Boolean(v));
+    } catch {
+      return [];
+    }
   }
 
+  // Paginated fetch with optional SQL city filter (no fixed limit=100 cap)
+  const pageSize = 200;
+  const maxPages = 10;
+  const out: VendorRecord[] = [];
+  for (let page = 0; page < maxPages; page++) {
+    const params = new URLSearchParams({
+      select: '*',
+      status: 'eq.active',
+      order: 'updated_at.desc',
+      limit: String(pageSize),
+      offset: String(page * pageSize),
+    });
+    if (options?.cityFilter) {
+      const cleanCity = options.cityFilter.replace(/[*(),]/g, '').trim();
+      if (cleanCity) {
+        if (cleanCity.toLowerCase() === 'secunderabad') {
+          params.set('or', '(city.ilike.*secunderabad*,city.ilike.*hyderabad*)');
+        } else {
+          params.set('city', `ilike.*${cleanCity}*`);
+        }
+      }
+    }
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4500);
+      const resp = await fetch(`${env.supaUrl}/rest/v1/vendors?${params.toString()}`, {
+        headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!resp.ok) break;
+      const rows = (await resp.json()) as Array<Record<string, unknown>>;
+      for (const r of rows) {
+        const parsed = parseSupabaseVendor(r);
+        if (parsed) out.push(parsed);
+      }
+      if (rows.length < pageSize) break;
+    } catch {
+      break;
+    }
+  }
+  return out;
+}
+
+async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
+  const defaults: SiteContactAndPayment = {
+    contactEmail: DEFAULT_CONTACT_EMAIL,
+    contactPhone: DEFAULT_CONTACT_PHONE,
+    razorpayLive: false,
+  };
+  const env = getSupabaseEnv();
+  if (!env) return defaults;
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4500);
-    const resp = await fetch(`${supaUrl}/rest/v1/vendors?${params.toString()}`, {
-      headers: {
-        apikey: supaKey,
-        Authorization: `Bearer ${supaKey}`,
-      },
-      signal: controller.signal,
-    });
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    const resp = await fetch(
+      `${env.supaUrl}/rest/v1/site_settings?select=id,promo_enabled,site_title,site_description&id=in.(contact_info,payment_controls)`,
+      {
+        headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timeout);
+    if (!resp.ok) return defaults;
+    const rows = (await resp.json()) as Array<Record<string, unknown>>;
+    const contactRow = rows.find((r) => r.id === 'contact_info');
+    const payRow = rows.find((r) => r.id === 'payment_controls');
+    return {
+      contactEmail:
+        typeof contactRow?.site_title === 'string' && contactRow.site_title.trim()
+          ? contactRow.site_title.trim()
+          : DEFAULT_CONTACT_EMAIL,
+      contactPhone:
+        typeof contactRow?.site_description === 'string' && contactRow.site_description.trim()
+          ? contactRow.site_description.trim()
+          : DEFAULT_CONTACT_PHONE,
+      razorpayLive: Boolean(payRow?.promo_enabled),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+async function fetchPublicMysteryBoxPackages(): Promise<PublicMysteryBoxPackage[]> {
+  const env = getSupabaseEnv();
+  if (!env) return [];
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(
+      `${env.supaUrl}/rest/v1/mystery_box_packages?select=id,payload`,
+      {
+        headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
+        signal: controller.signal,
+      }
+    );
     clearTimeout(timeout);
     if (!resp.ok) return [];
-    const rows = (await resp.json()) as Array<Record<string, unknown>>;
-    return rows
-      .map((r) => parseSupabaseVendor(r))
-      .filter((v): v is VendorRecord => Boolean(v));
+    const rows = (await resp.json()) as Array<{ id?: string; payload?: Record<string, unknown> }>;
+    const pkgs: PublicMysteryBoxPackage[] = [];
+    for (const r of rows) {
+      const p = r.payload;
+      if (!p || p.isActive === false || p.active === false) continue;
+      const name = typeof p.name === 'string' ? p.name.trim() : '';
+      const priceInr = typeof p.priceInr === 'number' && p.priceInr > 0 ? Math.round(p.priceInr) : 0;
+      if (!name || !priceInr) continue;
+      // Expose strictly customer-safe fields only (never curatedItems or vendorContributionCostInr)
+      pkgs.push({
+        name,
+        tagline: typeof p.tagline === 'string' ? p.tagline.trim() : '',
+        description: typeof p.description === 'string' ? p.description.trim() : '',
+        priceInr,
+        itemCount: typeof p.itemCount === 'number' && p.itemCount > 0 ? p.itemCount : 0,
+        estimatedRetailValueInr:
+          typeof p.estimatedRetailValueInr === 'number' && p.estimatedRetailValueInr > 0
+            ? Math.round(p.estimatedRetailValueInr)
+            : 0,
+      });
+    }
+    return pkgs.sort((a, b) => a.priceInr - b.priceInr);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPublicBoxBiteProducts(): Promise<PublicBoxBiteProduct[]> {
+  const env = getSupabaseEnv();
+  if (!env) return [];
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(
+      `${env.supaUrl}/storage/v1/object/${MEDIA_BUCKET}/${BOXBITE_CATALOG_OBJECT}`,
+      {
+        headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timeout);
+    if (!resp.ok) return [];
+    const parsed = (await resp.json()) as { products?: Array<Record<string, unknown>> };
+    const products = Array.isArray(parsed.products) ? parsed.products : [];
+    return products
+      .filter((p) => p && p.active !== false && typeof p.name === 'string' && p.name.trim())
+      .map((p) => ({
+        name: String(p.name).trim(),
+        description: typeof p.description === 'string' ? p.description.trim() : '',
+        samplePriceInr:
+          typeof p.samplePriceInr === 'number' && p.samplePriceInr > 0
+            ? Math.round(p.samplePriceInr)
+            : undefined,
+        bulkStartingPriceInr:
+          typeof p.bulkStartingPriceInr === 'number' && p.bulkStartingPriceInr > 0
+            ? Math.round(p.bulkStartingPriceInr)
+            : undefined,
+        minOrderQty:
+          typeof p.minOrderQty === 'number' && p.minOrderQty > 0 ? Math.round(p.minOrderQty) : undefined,
+      }));
   } catch {
     return [];
   }
@@ -337,12 +662,9 @@ function buildServesCuisine(vendor: VendorRecord): string[] {
   const lower = vendor.category.toLowerCase();
   if (lower.includes('baker') || lower.includes('cake')) {
     out.add('Bakery');
-    out.add('Custom Cakes');
-    out.add('Eggless Cakes');
     out.add('Desserts');
   } else if (lower.includes('catering') || lower.includes('counter')) {
     out.add('Indian Catering');
-    out.add('Live Counters');
   } else {
     out.add(vendor.category);
   }
@@ -350,6 +672,142 @@ function buildServesCuisine(vendor: VendorRecord): string[] {
     if (s.trim()) out.add(s.trim());
   }
   return Array.from(out);
+}
+
+function buildVendorCatalogHaystack(v: VendorRecord): string {
+  return [
+    v.name,
+    v.category,
+    ...v.extraCategories,
+    ...v.specialties,
+    v.tagline,
+    v.description,
+    ...v.products.map((p) => `${p.name} ${p.description}`),
+  ]
+    .join(' ')
+    .toLowerCase();
+}
+
+function vendorMatchesLocality(v: VendorRecord, localitySlug: string): boolean {
+  if (!localitySlug) return true;
+  if (STATE_NAME_SLUGS.has(localitySlug)) return false;
+  const locClean = localitySlug.replace(/-/g, ' ');
+  const areaSlug = slugifySegment(v.area);
+  if (areaSlug === localitySlug || v.area.toLowerCase().includes(locClean)) return true;
+  return v.serviceAreas.some((sa) => {
+    const saSlug = slugifySegment(sa);
+    if (STATE_NAME_SLUGS.has(saSlug)) return false;
+    return saSlug === localitySlug || sa.toLowerCase().includes(locClean);
+  });
+}
+
+function vendorMatchesCategorySlug(v: VendorRecord, catSlug: string): boolean {
+  if (!catSlug) return true;
+  const effectiveSlug = CANONICAL_CATEGORY_ALIAS[catSlug] || catSlug;
+  const allCatSlugs = getVendorAllCategoryNames(v).map(slugifySegment);
+
+  // Strict Christmas / plum cake match: bakers & cake vendors ONLY
+  if (effectiveSlug === 'christmas-cakes') {
+    return isVendorBaker(v);
+  }
+
+  // Strict specialty matches: require real matching products/specialties/tags
+  const haystack = buildVendorCatalogHaystack(v);
+  if (effectiveSlug === 'eggless-cakes') {
+    return isVendorBaker(v) && /\b(eggless|egg-free|egg free|without egg)\b/.test(haystack);
+  }
+  if (effectiveSlug === 'bento-cakes') {
+    return isVendorBaker(v) && /\bbento\b/.test(haystack);
+  }
+  if (effectiveSlug === 'brownies') {
+    return v.marketplace === 'food' && /\bbrownie(s)?\b/.test(haystack);
+  }
+  if (effectiveSlug === 'wedding-cakes') {
+    return isVendorBaker(v) && /\bwedding\b/.test(haystack);
+  }
+  if (effectiveSlug === 'cupcakes-and-desserts') {
+    return v.marketplace === 'food' && /\b(cupcake|cheesecake|jar cake|mousse|tart|fudge|dessert)\b/.test(haystack);
+  }
+
+  // General bakery hubs
+  if (
+    effectiveSlug === 'bakers-and-cakes' ||
+    effectiveSlug === 'home-bakers' ||
+    effectiveSlug === 'custom-cakes'
+  ) {
+    return isVendorBaker(v);
+  }
+
+  // Direct category or extra_categories match
+  if (allCatSlugs.includes(effectiveSlug)) return true;
+  const firstToken = effectiveSlug.split('-')[0];
+  if (firstToken && firstToken.length > 3) {
+    return allCatSlugs.some((c) => c.includes(effectiveSlug) || c.startsWith(firstToken));
+  }
+  return false;
+}
+
+function buildActiveFooterHtml(
+  indexableVendors: VendorRecord[],
+  contact: SiteContactAndPayment,
+  isParty = false
+): string {
+  // Only include cities and categories that actually have >= 1 active indexable vendor
+  const cityMap = new Map<string, string>();
+  const hydCatMap = new Map<string, string>();
+  for (const v of indexableVendors) {
+    const cSlug = slugifySegment(v.city);
+    if (cSlug && !STATE_NAME_SLUGS.has(cSlug)) {
+      cityMap.set(cSlug, titleCasePlace(v.city));
+    }
+    if (cSlug === 'hyderabad') {
+      for (const catName of getVendorAllCategoryNames(v)) {
+        const catSlug = slugifySegment(catName);
+        if (catSlug) hydCatMap.set(catSlug, catName);
+      }
+      if (isVendorBaker(v)) {
+        hydCatMap.set('custom-cakes', 'Custom Cakes');
+        hydCatMap.set('home-bakers', 'Home Bakers');
+        hydCatMap.set('christmas-cakes', 'Christmas Cakes');
+      }
+    }
+  }
+
+  const cityLinks = Array.from(cityMap.entries())
+    .map(
+      ([slug, label]) =>
+        `<a href="${SITE_ORIGIN}/city/${encodeURIComponent(slug)}">${escapeHtml(label)}</a>`
+    )
+    .join(' · ');
+
+  const hydCatLinks = Array.from(hydCatMap.entries())
+    .map(
+      ([slug, label]) =>
+        `<a href="${SITE_ORIGIN}/hyderabad/${encodeURIComponent(slug)}">${escapeHtml(label)} in Hyderabad</a>`
+    )
+    .join(' · ');
+
+  const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
+
+  return `<footer style="margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:13px;color:#555;">
+    <nav aria-label="Active Hyderabad Categories and Pages">
+      ${cityLinks ? `<p><strong>Active Cities:</strong> ${cityLinks}</p>` : ''}
+      ${hydCatLinks ? `<p><strong>Hyderabad Categories:</strong> ${hydCatLinks}</p>` : ''}
+      <p><strong>Explore FindMyBites:</strong>
+        <a href="${SITE_ORIGIN}/mystery-boxes">Mystery Gift Boxes</a> ·
+        <a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting</a> ·
+        <a href="${SITE_ORIGIN}/for-bakers">For Bakers &amp; Decorators (Free Store)</a>
+      </p>
+      <p><strong>Legal &amp; Support:</strong>
+        <a href="${SITE_ORIGIN}/contact">Contact Us</a> ·
+        <a href="${SITE_ORIGIN}/terms">Terms &amp; Conditions</a> ·
+        <a href="${SITE_ORIGIN}/privacy">Privacy Policy</a> ·
+        <a href="${SITE_ORIGIN}/refund-policy">Refund &amp; Cancellation Policy</a> ·
+        <a href="${SITE_ORIGIN}/shipping-policy">Shipping &amp; Delivery Policy</a>
+      </p>
+    </nav>
+    <p><strong>${isParty ? 'PimpMyParty by FindMyBites' : 'FindMyBites'}</strong> · Operated by ${escapeHtml(LEGAL_ENTITY_NAME)} (Hyderabad, Telangana, India) · <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a></p>
+  </footer>`;
 }
 
 function renderHtml(params: {
@@ -363,6 +821,7 @@ function renderHtml(params: {
   h1: string;
   introParagraph: string;
   bodyHtml: string;
+  footerHtml: string;
   jsonLdList: unknown[];
   isParty?: boolean;
   noIndex?: boolean;
@@ -378,8 +837,8 @@ function renderHtml(params: {
   const siteName = isParty ? 'PimpMyParty by FindMyBites' : 'FindMyBites';
   const brandColor = isParty ? '#db2777' : '#d95b16';
   const headerText = isParty
-    ? 'PimpMyParty by FindMyBites — 0% Commission Event Planners, Decor & Party Vendors in India'
-    : 'FindMyBites × PimpMyParty — 0% Commission Home Bakers, Caterers & Event Vendors in India';
+    ? 'PimpMyParty by FindMyBites — Hyderabad Event & Party Vendors'
+    : 'FindMyBites Hyderabad — Home Bakers, Catering & Party Vendors';
   const resolvedOgImage = params.ogImage || DEFAULT_OG_IMAGE;
   const resolvedOgImageAlt =
     params.ogImageAlt && resolvedOgImage !== DEFAULT_OG_IMAGE
@@ -422,40 +881,7 @@ function renderHtml(params: {
     <p>${escapeHtml(params.introParagraph)}</p>
     ${params.bodyHtml}
   </main>
-  <footer style="margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:13px;color:#555;">
-    <nav aria-label="Popular Cities and Categories">
-      <p><strong>Popular Cities:</strong>
-        <a href="${SITE_ORIGIN}/hyderabad/${isParty ? 'event-and-wedding-planners' : 'home-bakers'}">Hyderabad</a> ·
-        <a href="${SITE_ORIGIN}/secunderabad/${isParty ? 'event-and-wedding-planners' : 'home-bakers'}">Secunderabad</a> ·
-        <a href="${SITE_ORIGIN}/bengaluru/${isParty ? 'wedding-and-party-decor' : 'eggless-cakes'}">Bengaluru</a> ·
-        <a href="${SITE_ORIGIN}/mumbai/${isParty ? 'event-and-wedding-planners' : 'birthday-cakes'}">Mumbai</a> ·
-        <a href="${SITE_ORIGIN}/delhi-ncr/${isParty ? 'wedding-and-party-decor' : 'custom-cakes'}">Delhi NCR</a> ·
-        <a href="${SITE_ORIGIN}/chennai/${isParty ? 'photographers-and-videographers' : 'eggless-cakes'}">Chennai</a> ·
-        <a href="${SITE_ORIGIN}/pune/${isParty ? 'djs-sound-and-live-bands' : 'home-bakers'}">Pune</a> ·
-        <a href="${SITE_ORIGIN}/kolkata/${isParty ? 'wedding-and-party-decor' : 'custom-birthday-cakes'}">Kolkata</a>
-      </p>
-      <p><strong>Top Event &amp; Party Categories (PimpMyParty):</strong>
-        <a href="${SITE_ORIGIN}/category/event-and-wedding-planners">Event &amp; Wedding Planners</a> ·
-        <a href="${SITE_ORIGIN}/category/wedding-and-party-decor">Wedding &amp; Party Decor</a> ·
-        <a href="${SITE_ORIGIN}/category/balloon-and-theme-birthday-decor">Balloon &amp; Theme Decor</a> ·
-        <a href="${SITE_ORIGIN}/category/photographers-and-videographers">Photographers &amp; Videographers</a> ·
-        <a href="${SITE_ORIGIN}/category/djs-sound-and-live-bands">DJs &amp; Live Bands</a> ·
-        <a href="${SITE_ORIGIN}/category/venues-farmhouses-and-villas">Venues &amp; Farmhouses</a>
-      </p>
-      <p><strong>Top Food &amp; Baker Categories (FindMyBites):</strong>
-        <a href="${SITE_ORIGIN}/category/catering-services">Catering Services</a> ·
-        <a href="${SITE_ORIGIN}/category/eggless-cakes">Eggless Cakes</a> ·
-        <a href="${SITE_ORIGIN}/category/bento-cakes">Bento Cakes</a> ·
-        <a href="${SITE_ORIGIN}/category/custom-birthday-cakes">Custom Birthday Cakes</a> ·
-        <a href="${SITE_ORIGIN}/category/brownies">Brownies</a>
-      </p>
-    </nav>
-    <p>${
-      isParty
-        ? `Book verified event planners, decorators, DJs, photographers &amp; venues directly on WhatsApp with 0% commission on <a href="${SITE_ORIGIN}/">PimpMyParty × FindMyBites</a>.`
-        : `Order direct from local home bakers, caterers &amp; event vendors via WhatsApp with 0% commission on <a href="${SITE_ORIGIN}/">FindMyBites.com</a>.`
-    }</p>
-  </footer>
+  ${params.footerHtml}
 </body>
 </html>`;
 }
@@ -478,6 +904,22 @@ function safeDecodeSegment(raw: string): string {
   }
 }
 
+function renderVendorListItemHtml(v: VendorRecord): string {
+  const curr = COUNTRY_CURRENCY[v.country] || COUNTRY_CURRENCY.India;
+  const priceText =
+    v.startingPriceUsd > 0
+      ? ` · From ${escapeHtml(curr.symbol)}${Math.round(v.startingPriceUsd * curr.rate).toLocaleString('en-IN')}`
+      : '';
+  const verifiedBadge = v.verified ? ' · Verified' : '';
+  const areaLabel =
+    v.area && v.area.toLowerCase() !== v.city.toLowerCase() ? `${v.area}, ${v.city}` : v.city;
+  return `<li style="margin-bottom:12px;">
+    <a href="${SITE_ORIGIN}/v/${encodeURIComponent(v.slug)}" style="font-weight:700;color:#d95b16;text-decoration:none;">${escapeHtml(v.name)}</a>
+    <span> — ${escapeHtml(v.category)} in ${escapeHtml(areaLabel)}${priceText}${verifiedBadge}</span>
+    ${v.tagline ? `<p style="margin:4px 0 0;color:#444;font-size:14px;">${escapeHtml(v.tagline)}</p>` : ''}
+  </li>`;
+}
+
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   const rawPathParam = req.query?.path;
   const rawPath = Array.isArray(rawPathParam) ? rawPathParam[0] || '' : rawPathParam || '';
@@ -487,28 +929,474 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=3600');
 
+  // =========================================================================
+  // Case 0A: Homepage (/)
+  // =========================================================================
+  if (segments.length === 0) {
+    const [allActive, contact] = await Promise.all([
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexable = allActive.filter(isIndexableVendor);
+    const hydVendors = indexable.filter((v) => slugifySegment(v.city) === 'hyderabad');
+
+    const hydCategories = new Map<string, string>();
+    const hydLocalities = new Map<string, { label: string; catSlug: string; catLabel: string }>();
+    for (const v of hydVendors) {
+      for (const catName of getVendorAllCategoryNames(v)) {
+        const catSlug = slugifySegment(catName);
+        if (catSlug) hydCategories.set(catSlug, catName);
+      }
+      if (isVendorBaker(v)) {
+        hydCategories.set('custom-cakes', 'Custom Cakes');
+        hydCategories.set('home-bakers', 'Home Bakers');
+        hydCategories.set('christmas-cakes', 'Christmas Cakes');
+      }
+      const areaSlug = slugifySegment(v.area);
+      const primaryCatSlug = isVendorBaker(v) ? 'custom-cakes' : slugifySegment(v.category);
+      if (areaSlug && areaSlug !== 'hyderabad' && !STATE_NAME_SLUGS.has(areaSlug) && primaryCatSlug) {
+        if (!hydLocalities.has(areaSlug)) {
+          hydLocalities.set(areaSlug, {
+            label: v.area,
+            catSlug: primaryCatSlug,
+            catLabel: isVendorBaker(v) ? 'Custom Cakes' : v.category,
+          });
+        }
+      }
+    }
+
+    const homepageFaqs = [
+      {
+        question: 'How does ordering on FindMyBites Hyderabad work?',
+        answer:
+          'Browse local home bakers, caterers, snack box kitchens, and event vendors in Hyderabad, view their menus and photos, and message them directly on WhatsApp with 0% commission from FindMyBites.',
+      },
+      {
+        question: 'Does FindMyBites charge commission on customer orders?',
+        answer:
+          'No. Customers pay vendors directly with 0% commission from FindMyBites.',
+      },
+      {
+        question: 'Can Hyderabad home bakers and party decorators list their business for free?',
+        answer:
+          'Yes. Any Hyderabad home baker, caterer, or decorator can create a Free Plan storefront with a bio-link, QR poster, direct WhatsApp button, and up to 10 products.',
+      },
+    ];
+
+    const vendorsHtml = hydVendors.length
+      ? `<section><h2>Active Hyderabad Bakers, Caterers &amp; Party Vendors</h2><ul style="padding-left:18px;">${hydVendors
+          .map(renderVendorListItemHtml)
+          .join('')}</ul></section>`
+      : '';
+
+    const categoriesHtml = hydCategories.size
+      ? `<section><h2>Browse Hyderabad Categories</h2><ul style="padding-left:18px;">${Array.from(
+          hydCategories.entries()
+        )
+          .map(
+            ([slug, label]) =>
+              `<li><a href="${SITE_ORIGIN}/hyderabad/${encodeURIComponent(slug)}">${escapeHtml(label)} in Hyderabad</a></li>`
+          )
+          .join('')}</ul></section>`
+      : '';
+
+    const localitiesHtml = hydLocalities.size
+      ? `<section><h2>Hyderabad Neighbourhoods with Active Listings</h2><ul style="padding-left:18px;">${Array.from(
+          hydLocalities.entries()
+        )
+          .map(
+            ([locSlug, info]) =>
+              `<li><a href="${SITE_ORIGIN}/hyderabad/${encodeURIComponent(locSlug)}/${encodeURIComponent(info.catSlug)}">${escapeHtml(info.catLabel)} in ${escapeHtml(info.label)}, Hyderabad</a></li>`
+          )
+          .join('')}<li><a href="${SITE_ORIGIN}/city/hyderabad">All Hyderabad Vendors</a></li></ul></section>`
+      : `<section><h2>Explore Hyderabad</h2><p><a href="${SITE_ORIGIN}/city/hyderabad">Browse all Hyderabad listings</a></p></section>`;
+
+    const coreLinksHtml = `<section><h2>Gifting &amp; For Vendors</h2><ul style="padding-left:18px;">
+      <li><a href="${SITE_ORIGIN}/mystery-boxes">Curated Mystery Gift Boxes in Hyderabad</a></li>
+      <li><a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting &amp; Snack Boxes</a></li>
+      <li><a href="${SITE_ORIGIN}/for-bakers">Free Website &amp; WhatsApp Ordering for Bakers and Decorators</a></li>
+    </ul></section>`;
+
+    const faqHtml = `<section style="margin-top:24px;"><h2>Frequently Asked Questions</h2>${homepageFaqs
+      .map((f) => `<h3 style="margin-bottom:4px;">${escapeHtml(f.question)}</h3><p style="margin-top:0;">${escapeHtml(f.answer)}</p>`)
+      .join('')}</section>`;
+
+    const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
+
+    const html = renderHtml({
+      title: 'FindMyBites Hyderabad | Custom Cakes, Catering & Decor',
+      description: buildSafeDescription(
+        'Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Chat on WhatsApp with 0% commission.'
+      ),
+      keywords:
+        'custom cakes Hyderabad, home bakers Hyderabad, party catering Hyderabad, Christmas cakes Hyderabad, FindMyBites',
+      canonical: `${SITE_ORIGIN}/`,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: '',
+      h1: 'Custom Cakes, Christmas Boxes, Party Catering & Decor in Hyderabad',
+      introParagraph:
+        'Order directly from local home bakers, caterers, snack box kitchens, and celebration vendors in Hyderabad & Secunderabad via WhatsApp with 0% commission.',
+      bodyHtml: `${vendorsHtml}${categoriesHtml}${localitiesHtml}${coreLinksHtml}${faqHtml}`,
+      footerHtml: buildActiveFooterHtml(indexable, contact),
+      jsonLdList: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'Organization',
+          name: 'FindMyBites',
+          legalName: LEGAL_ENTITY_NAME,
+          url: `${SITE_ORIGIN}/`,
+          logo: `${SITE_ORIGIN}/pwa-512x512.png`,
+          email: contact.contactEmail,
+          telephone: phoneDigits,
+          address: {
+            '@type': 'PostalAddress',
+            addressLocality: 'Hyderabad',
+            addressRegion: 'Telangana',
+            addressCountry: 'IN',
+          },
+          areaServed: { '@type': 'City', name: 'Hyderabad' },
+        },
+        {
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: 'FindMyBites',
+          url: `${SITE_ORIGIN}/`,
+          potentialAction: {
+            '@type': 'SearchAction',
+            target: `${SITE_ORIGIN}/?q={search_term_string}`,
+            'query-input': 'required name=search_term_string',
+          },
+        },
+        {
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: homepageFaqs.map((f) => ({
+            '@type': 'Question',
+            name: f.question,
+            acceptedAnswer: { '@type': 'Answer', text: f.answer },
+          })),
+        },
+      ],
+    });
+    res.status(200).send(html);
+    return;
+  }
+
+  // =========================================================================
+  // Case 0B: Dedicated Static / Core Platform Pages
+  // /mystery-boxes, /box-and-bite, /contact, /for-bakers, and Legal Policies
+  // =========================================================================
+  const singlePageSlug = segments.length === 1 ? segments[0] : '';
+
+  if (singlePageSlug === 'mystery-boxes') {
+    const [packages, allActive, contact] = await Promise.all([
+      fetchPublicMysteryBoxPackages(),
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexable = allActive.filter(isIndexableVendor);
+    const minPkg = packages.length > 0 ? packages[0].priceInr : 0;
+    const pkgHtml = packages.length
+      ? `<section><h2>Available Mystery Box Packages</h2><div style="display:grid;gap:12px;">${packages
+          .map(
+            (p) =>
+              `<article style="border:1px solid #e5e7eb;padding:14px;border-radius:10px;"><h3>${escapeHtml(p.name)} — ₹${p.priceInr.toLocaleString('en-IN')}</h3>${
+                p.tagline ? `<p><strong>${escapeHtml(p.tagline)}</strong></p>` : ''
+              }${p.description ? `<p>${escapeHtml(p.description)}</p>` : ''}${
+                p.itemCount > 0 ? `<p>Includes ${p.itemCount} curated bakery &amp; treat surprises from local Hyderabad makers.</p>` : ''
+              }</article>`
+          )
+          .join('')}</div></section>`
+      : `<section><p>Explore curated mystery dessert and gift boxes in Hyderabad on FindMyBites.</p></section>`;
+
+    const canonical = `${SITE_ORIGIN}/mystery-boxes`;
+    const html = renderHtml({
+      title: buildSafeTitle('Mystery Gift Boxes in Hyderabad'),
+      description: buildSafeDescription(
+        minPkg > 0
+          ? `Order curated mystery dessert and gift boxes in Hyderabad starting from ₹${minPkg.toLocaleString('en-IN')}. Fresh treats from local home bakers on FindMyBites.`
+          : 'Order curated mystery dessert and gift boxes in Hyderabad filled with treats from local home bakers on FindMyBites.'
+      ),
+      keywords: 'mystery gift box Hyderabad, dessert mystery box Hyderabad, gifting Hyderabad, FindMyBites',
+      canonical,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Mystery Boxes</span></nav>`,
+      h1: 'Curated Mystery Gift Boxes in Hyderabad',
+      introParagraph:
+        'Unwrap curated mystery dessert and gift boxes in Hyderabad packed with freshly made bakes and festive treats from local kitchens.',
+      bodyHtml: pkgHtml,
+      footerHtml: buildActiveFooterHtml(indexable, contact),
+      jsonLdList: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+            { '@type': 'ListItem', position: 2, name: 'Mystery Boxes', item: canonical },
+          ],
+        },
+      ],
+    });
+    res.status(200).send(html);
+    return;
+  }
+
+  if (singlePageSlug === 'box-and-bite') {
+    const [products, allActive, contact] = await Promise.all([
+      fetchPublicBoxBiteProducts(),
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexable = allActive.filter(isIndexableVendor);
+    const catalogHtml = products.length
+      ? `<section><h2>Curated Corporate Boxes &amp; Hampers</h2><div style="display:grid;gap:12px;">${products
+          .map((p) => {
+            const priceLine =
+              p.bulkStartingPriceInr || p.samplePriceInr
+                ? ` — ₹${(p.bulkStartingPriceInr || p.samplePriceInr)!.toLocaleString('en-IN')}`
+                : '';
+            const moqLine = p.minOrderQty ? ` (Minimum order: ${p.minOrderQty})` : '';
+            return `<article style="border:1px solid #e5e7eb;padding:14px;border-radius:10px;"><h3>${escapeHtml(p.name)}${priceLine}</h3><p>${escapeHtml(p.description)}${escapeHtml(moqLine)}</p></article>`;
+          })
+          .join('')}</div></section>`
+      : `<section><p>Request custom corporate snack boxes, onboarding hampers, and festive office gifting quotes in Hyderabad directly via WhatsApp.</p></section>`;
+
+    const canonical = `${SITE_ORIGIN}/box-and-bite`;
+    const html = renderHtml({
+      title: buildSafeTitle('BOX & BITE Corporate Gifting Hyderabad'),
+      description: buildSafeDescription(
+        'Corporate gifting hampers, festive office boxes, and custom snack boxes in Hyderabad by BOX & BITE on FindMyBites. Request custom quotes on WhatsApp.'
+      ),
+      keywords:
+        'corporate gifting Hyderabad, snack boxes Hyderabad, festive hampers Hyderabad, BOX & BITE, FindMyBites',
+      canonical,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>BOX &amp; BITE Corporate Gifting</span></nav>`,
+      h1: 'BOX & BITE Corporate Gifting & Snack Boxes in Hyderabad',
+      introParagraph:
+        'Curated corporate gifting hampers, team celebration boxes, and snack boxes for offices and events across Hyderabad.',
+      bodyHtml: `${catalogHtml}<p><a href="${SITE_ORIGIN}/contact">Contact our Hyderabad corporate gifting team</a></p>`,
+      footerHtml: buildActiveFooterHtml(indexable, contact),
+      jsonLdList: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+            { '@type': 'ListItem', position: 2, name: 'BOX & BITE', item: canonical },
+          ],
+        },
+      ],
+    });
+    res.status(200).send(html);
+    return;
+  }
+
+  if (singlePageSlug === 'for-bakers') {
+    const [allActive, contact] = await Promise.all([
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexable = allActive.filter(isIndexableVendor);
+    const phoneDigits = contact.contactPhone.replace(/[^\d]/g, '');
+    const waWaitlistHref = `https://wa.me/${phoneDigits}?text=${encodeURIComponent(
+      'Hi FindMyBites, I want to list my Hyderabad bakery / business and join the Founding Vendor waitlist!'
+    )}`;
+    const pricingNote = contact.razorpayLive
+      ? 'Founding Vendor plan is ₹199/month for the first 50 vendors (regular ₹299/month) with a 30-day free trial and 0% commission from FindMyBites.'
+      : 'Start on the Free Plan today. Online Business Plan upgrades are currently waitlist-only while live Razorpay billing is being enabled — Founding Vendor pricing (₹199/mo for the first 50 vendors, regular ₹299/mo) can be reserved via WhatsApp waitlist.';
+
+    const canonical = `${SITE_ORIGIN}/for-bakers`;
+    const bodyHtml = `<section>
+        <h2>Free Plan — Free Forever (0% Commission)</h2>
+        <ul>
+          <li>Dedicated storefront page (<code>findmybites.com/v/your-store</code>) and shareable Bio-Link</li>
+          <li>Printable QR poster for boxes, packaging, and counter displays</li>
+          <li>Direct WhatsApp order button — customers chat and pay you directly</li>
+          <li>List up to 10 products or packages with photos and prices</li>
+          <li>Listed in Hyderabad local directory and Near Me search with your Google Maps link</li>
+        </ul>
+      </section>
+      <section>
+        <h2>Business Plan Features</h2>
+        <ul>
+          <li>Direct online ordering with pickup or delivery choice, date/time slots, and cake messages</li>
+          <li>Custom menu, box, and plate builder for bakers and caterers</li>
+          <li>UPI QR and payment link checkout (you confirm payment received) with 0% commission from FindMyBites</li>
+          <li>Order board, one-tap WhatsApp order summaries, sold-out toggles, promo codes, daily order limits, and holiday dates</li>
+          <li>Unlimited products, clean QR menu, Featured badge, live store views and WhatsApp click stats, and AI product descriptions</li>
+        </ul>
+        <p>${escapeHtml(pricingNote)}</p>
+      </section>
+      <section>
+        <h2>Get Started</h2>
+        <p><a href="${SITE_ORIGIN}/">Open FindMyBites and tap &ldquo;List Store&rdquo; to publish your free page</a> · <a href="${escapeHtml(waWaitlistHref)}">Join the Founding Vendor Waitlist on WhatsApp</a></p>
+      </section>`;
+
+    const html = renderHtml({
+      title: buildSafeTitle('Free Website for Hyderabad Bakers & Decorators'),
+      description: buildSafeDescription(
+        'Create a free storefront with WhatsApp ordering, bio-link, QR poster and up to 10 products for Hyderabad home bakers, caterers and decorators.'
+      ),
+      keywords:
+        'free website for bakers, list your bakery online free Hyderabad, sell cakes online from home Hyderabad, home baker website with WhatsApp ordering',
+      canonical,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>For Bakers &amp; Decorators</span></nav>`,
+      h1: 'Free website and WhatsApp orders for Hyderabad bakers and decorators',
+      introParagraph:
+        'Publish your home bakery, catering kitchen, or party decor storefront in minutes with a shareable link, QR poster, and direct WhatsApp ordering — 0% commission from FindMyBites.',
+      bodyHtml,
+      footerHtml: buildActiveFooterHtml(indexable, contact),
+      jsonLdList: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+            { '@type': 'ListItem', position: 2, name: 'For Bakers & Decorators', item: canonical },
+          ],
+        },
+      ],
+    });
+    res.status(200).send(html);
+    return;
+  }
+
+  if (singlePageSlug === 'contact') {
+    const [allActive, contact] = await Promise.all([
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexable = allActive.filter(isIndexableVendor);
+    const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
+    const canonical = `${SITE_ORIGIN}/contact`;
+    const html = renderHtml({
+      title: buildSafeTitle('Contact FindMyBites Hyderabad'),
+      description: buildSafeDescription(
+        `Contact FindMyBites in Hyderabad for custom bakery orders, corporate gifting, vendor listings, or support. Email ${contact.contactEmail} or call ${contact.contactPhone}.`
+      ),
+      keywords: 'contact FindMyBites, FindMyBites Hyderabad phone, FindMyBites support email',
+      canonical,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Contact Us</span></nav>`,
+      h1: 'Contact FindMyBites Hyderabad',
+      introParagraph:
+        'Reach our Hyderabad team for help with custom cake orders, Mystery Boxes, BOX & BITE corporate gifting, or listing your business on FindMyBites.',
+      bodyHtml: `<section>
+        <h2>Business Details</h2>
+        <p><strong>Brand:</strong> FindMyBites</p>
+        <p><strong>Registered Merchant / Operator:</strong> ${escapeHtml(LEGAL_ENTITY_NAME)}</p>
+        <p><strong>Location:</strong> Hyderabad, Telangana, India</p>
+        <p><strong>Email:</strong> <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a></p>
+        <p><strong>Phone / WhatsApp:</strong> <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a></p>
+      </section>`,
+      footerHtml: buildActiveFooterHtml(indexable, contact),
+      jsonLdList: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'ContactPage',
+          name: 'Contact FindMyBites Hyderabad',
+          url: canonical,
+        },
+      ],
+    });
+    res.status(200).send(html);
+    return;
+  }
+
+  const LEGAL_PAGES: Record<string, { title: string; h1: string; desc: string; body: string }> = {
+    terms: {
+      title: 'Terms & Conditions',
+      h1: 'Terms & Conditions — FindMyBites',
+      desc: 'Terms and conditions for customers and independent food and event vendors using FindMyBites in Hyderabad.',
+      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers directly with independent local home bakers, caterers, and event vendors. Vendors are solely responsible for food preparation, FSSAI compliance, pricing, and delivery for orders placed directly with them.</p>`,
+    },
+    privacy: {
+      title: 'Privacy Policy',
+      h1: 'Privacy Policy — FindMyBites',
+      desc: 'How FindMyBites collects, uses, and protects customer and vendor account information.',
+      body: `<p>FindMyBites collects only the details needed to operate vendor storefronts, process platform orders (such as Mystery Boxes), and provide customer support. We do not sell personal data to third parties.</p>`,
+    },
+    'refund-policy': {
+      title: 'Refund & Cancellation Policy',
+      h1: 'Refund & Cancellation Policy — FindMyBites',
+      desc: 'Cancellation and refund policy for direct vendor orders, Mystery Boxes, and vendor plans on FindMyBites.',
+      body: `<p>For perishable made-to-order bakery and catering orders placed directly with a vendor, cancellation and refund timelines are governed by that vendor&apos;s store policy. For platform-fulfilled orders or billing questions, contact FindMyBites support.</p>`,
+    },
+    'shipping-policy': {
+      title: 'Shipping & Delivery Policy',
+      h1: 'Shipping & Delivery Policy — FindMyBites',
+      desc: 'Delivery slots, local courier handoff, and kitchen pickup policy for FindMyBites Hyderabad orders.',
+      body: `<p>Delivery coverage, fees, and pickup options across Hyderabad &amp; Secunderabad are set per vendor or per Mystery Box checkout slot. Always confirm delivery timing and address directly before dispatch.</p>`,
+    },
+  };
+
+  if (singlePageSlug && LEGAL_PAGES[singlePageSlug]) {
+    const page = LEGAL_PAGES[singlePageSlug];
+    const [allActive, contact] = await Promise.all([
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexable = allActive.filter(isIndexableVendor);
+    const canonical = `${SITE_ORIGIN}/${singlePageSlug}`;
+    const html = renderHtml({
+      title: buildSafeTitle(page.title),
+      description: buildSafeDescription(page.desc),
+      keywords: `${page.title}, FindMyBites Hyderabad`,
+      canonical,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>${escapeHtml(page.title)}</span></nav>`,
+      h1: page.h1,
+      introParagraph: page.desc,
+      bodyHtml: `<section>${page.body}<p>Support: <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="${SITE_ORIGIN}/contact">Contact Us</a></p></section>`,
+      footerHtml: buildActiveFooterHtml(indexable, contact),
+      jsonLdList: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+            { '@type': 'ListItem', position: 2, name: page.title, item: canonical },
+          ],
+        },
+      ],
+    });
+    res.status(200).send(html);
+    return;
+  }
+
+  // =========================================================================
   // Case 1: Vendor Storefront (/v/:slug), Bio-Link (/fmb/:handle), or Short Handle (/@:handle)
+  // =========================================================================
   const isAtHandle = segments.length === 1 && segments[0].startsWith('@') && segments[0].length > 1;
   if (isAtHandle || (segments.length === 2 && (segments[0] === 'v' || segments[0] === 'fmb'))) {
     const rawKey = isAtHandle ? segments[0].slice(1) : segments[1];
     const key = rawKey.replace(/[^a-z0-9-]/g, '');
     const isBioMode = isAtHandle || segments[0] === 'fmb';
 
-    // Immediately return noindex for any hardcoded demo vendor slug/handle
+    const [allActive, contact] = await Promise.all([
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexableAll = allActive.filter(isIndexableVendor);
+
     if (isDemoVendorKey(key)) {
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       const demoHtml = renderHtml({
-        title: 'Storefront Unavailable | FindMyBites',
-        description:
-          'This sample storefront preview is not publicly indexed. Browse verified local home bakers, caterers, and event vendors on FindMyBites.',
-        keywords: 'FindMyBites, home bakers, local caterers',
+        title: buildSafeTitle('Storefront Unavailable'),
+        description: buildSafeDescription(
+          'This sample storefront preview is not publicly indexed. Browse active local home bakers, caterers, and event vendors in Hyderabad on FindMyBites.'
+        ),
+        keywords: 'FindMyBites, Hyderabad home bakers',
         canonical: `${SITE_ORIGIN}/`,
         ogImage: DEFAULT_OG_IMAGE,
         breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a></nav>`,
         h1: 'Sample Storefront Preview',
         introParagraph:
-          'This page is an internal demo preview and is not listed for public customers. Explore verified local home bakers, caterers, and party vendors on FindMyBites.',
-        bodyHtml: `<p><a href="${SITE_ORIGIN}/">Browse verified local vendors on FindMyBites</a></p>`,
+          'This page is an internal demo preview and is not listed for public customers.',
+        bodyHtml: `<p><a href="${SITE_ORIGIN}/">Browse active Hyderabad vendors on FindMyBites</a></p>`,
+        footerHtml: buildActiveFooterHtml(indexableAll, contact),
         jsonLdList: [],
         noIndex: true,
       });
@@ -517,61 +1405,59 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     }
 
     const fieldPath = isBioMode ? 'bioHandle' : 'slug';
-    let matches = await queryActiveVendors({ fieldPath, value: key }, 2);
-    if (matches.length === 0 && isBioMode) {
-      matches = await queryActiveVendors({ fieldPath: 'slug', value: key }, 2);
-    }
-    if (matches.length === 0 && key) {
-      const allActive = await queryActiveVendors(undefined, 150);
-      const aliasMatch = allActive.find(
+    let vendor =
+      allActive.find((v) => (fieldPath === 'bioHandle' ? v.bioHandle.toLowerCase() === key : v.slug.toLowerCase() === key)) ||
+      (isBioMode ? allActive.find((v) => v.slug.toLowerCase() === key) : undefined) ||
+      allActive.find(
         (v) =>
           v.bioHandle.toLowerCase() === key ||
           v.slug.toLowerCase() === key ||
           v.slug.toLowerCase().startsWith(`${key}-`) ||
-          v.name
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/^-+|-+$/g, '') === key
+          slugifySegment(v.name) === key
       );
-      if (aliasMatch) matches = [aliasMatch];
+
+    if (!vendor && key) {
+      const direct = await queryActiveVendors({ fieldPath, value: key });
+      vendor = direct[0];
     }
 
-    const vendor = matches[0];
     if (vendor) {
+      const isThinStorefront = !isIndexableVendor(vendor);
       if (vendor.isDemo) {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      } else if (isThinStorefront) {
+        res.setHeader('X-Robots-Tag', 'noindex, follow');
       }
-      const rawItemParam = req.query?.item;
-      const itemId = (Array.isArray(rawItemParam) ? rawItemParam[0] : rawItemParam || '').trim();
-      const matchedProduct = itemId ? vendor.products.find((p) => p.id === itemId) : undefined;
 
-      const canonical = matchedProduct
-        ? `${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}?item=${encodeURIComponent(matchedProduct.id)}`
-        : `${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}`;
-      const ogImage = safePublicImage(matchedProduct?.image || vendor.image);
+      // Always canonicalise /v/:slug?item=... back to clean /v/:slug
+      const canonical = `${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}`;
+      const ogImage = safePublicImage(vendor.image);
       const curr = COUNTRY_CURRENCY[vendor.country] || COUNTRY_CURRENCY.India;
       const isoCountry = COUNTRY_ISO[vendor.country] || 'IN';
       const citySlug = slugifySegment(vendor.city);
+      const areaSlug = slugifySegment(vendor.area);
       const catSlug = slugifySegment(vendor.category);
+      const hasDistinctLocality =
+        Boolean(areaSlug) && areaSlug !== citySlug && !STATE_NAME_SLUGS.has(areaSlug);
+      const localityCatSlug = isVendorBaker(vendor) ? 'custom-cakes' : catSlug;
+      const localityHref = `${SITE_ORIGIN}/${encodeURIComponent(citySlug)}/${encodeURIComponent(areaSlug)}/${encodeURIComponent(localityCatSlug)}`;
       const isParty = vendor.marketplace === 'party' || isPartyCategorySlug(catSlug);
       const isBaker = !isParty && isBakeryCategoryName(vendor.category);
-      const brandSuffix = isParty ? 'PimpMyParty by FindMyBites' : 'FindMyBites';
+      const brandLabel = isParty ? 'PimpMyParty' : 'FindMyBites';
 
-      const title = matchedProduct
-        ? `${matchedProduct.name} by ${vendor.name} (${vendor.area}, ${vendor.city}) | ${brandSuffix}`
-        : vendor.seoTitle ||
-          `${vendor.name} – ${vendor.category} in ${vendor.area}, ${vendor.city} | ${brandSuffix}`;
-      const description = matchedProduct
-        ? `${matchedProduct.description || matchedProduct.name} — ${isParty ? 'Book' : 'Order'} directly from ${vendor.name} in ${vendor.area}, ${vendor.city} on ${brandSuffix} (0% commission).`
-        : vendor.seoDescription ||
-          `${vendor.tagline || vendor.description} ${isParty ? 'Book' : 'Order from'} ${vendor.name} in ${vendor.area}, ${vendor.city}, ${vendor.state} directly on WhatsApp via ${brandSuffix} with 0% commission.`;
+      const placeLabel = hasDistinctLocality ? `${vendor.area}, ${vendor.city}` : vendor.city;
+      const title = vendor.seoTitle
+        ? trimAtWordBoundary(vendor.seoTitle, 60)
+        : buildSafeTitle(`${vendor.name} – ${vendor.category} in ${placeLabel}`, brandLabel);
+      const description = buildSafeDescription(
+        vendor.seoDescription ||
+          `${vendor.tagline || vendor.description || `${vendor.name} in ${placeLabel}.`} ${
+            isParty ? 'Book' : 'Order'
+          } directly on WhatsApp with 0% commission on ${brandLabel}.`
+      );
       const keywords =
         vendor.seoKeywords ||
-        (isParty
-          ? `${matchedProduct ? `${matchedProduct.name}, ` : ''}${vendor.name}, ${vendor.category} in ${vendor.city}, ${vendor.area} ${vendor.category.toLowerCase()}, event vendors in ${vendor.city}, party planners in ${vendor.city}, PimpMyParty`
-          : isBaker
-            ? `${matchedProduct ? `${matchedProduct.name}, ` : ''}${vendor.name}, ${vendor.category} in ${vendor.city}, ${vendor.area} ${vendor.category.toLowerCase()}, home bakers in ${vendor.city}, FindMyBites`
-            : `${matchedProduct ? `${matchedProduct.name}, ` : ''}${vendor.name}, ${vendor.category} in ${vendor.city}, ${vendor.area} ${vendor.category.toLowerCase()}, party catering in ${vendor.city}, FindMyBites`);
+        `${vendor.name}, ${vendor.category} in ${vendor.city}, ${vendor.area} ${vendor.category.toLowerCase()}, ${brandLabel}`;
 
       const schemaType = isBaker
         ? 'Bakery'
@@ -582,9 +1468,36 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       const breadcrumbsHtml = `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;">
         <a href="${SITE_ORIGIN}/">Home</a> ›
         <a href="${SITE_ORIGIN}/city/${encodeURIComponent(citySlug)}">${escapeHtml(vendor.city)}</a> ›
-        <a href="${SITE_ORIGIN}/${encodeURIComponent(citySlug)}/${encodeURIComponent(catSlug)}">${escapeHtml(vendor.category)}</a> ›
+        ${
+          hasDistinctLocality
+            ? `<a href="${localityHref}">${escapeHtml(vendor.area)}</a> › `
+            : ''
+        }<a href="${SITE_ORIGIN}/${encodeURIComponent(citySlug)}/${encodeURIComponent(catSlug)}">${escapeHtml(vendor.category)}</a> ›
         <span>${escapeHtml(vendor.name)}</span>
       </nav>`;
+
+      const breadcrumbListItems: Array<Record<string, unknown>> = [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+        { '@type': 'ListItem', position: 2, name: vendor.city, item: `${SITE_ORIGIN}/city/${citySlug}` },
+      ];
+      let nextPos = 3;
+      if (hasDistinctLocality) {
+        breadcrumbListItems.push({
+          '@type': 'ListItem',
+          position: nextPos++,
+          name: vendor.area,
+          item: localityHref,
+        });
+      }
+      breadcrumbListItems.push(
+        {
+          '@type': 'ListItem',
+          position: nextPos++,
+          name: vendor.category,
+          item: `${SITE_ORIGIN}/${citySlug}/${catSlug}`,
+        },
+        { '@type': 'ListItem', position: nextPos, name: vendor.name, item: canonical }
+      );
 
       const catalogHeading = isParty
         ? 'Event Packages &amp; Services'
@@ -596,56 +1509,85 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         ? `<section><h2>${catalogHeading}</h2><div style="display:grid;gap:14px;">${vendor.products
             .slice(0, 20)
             .map((p) => {
-              const localPrice = Math.round(Math.max(0, p.priceUsd) * curr.rate);
-              const altText = `${p.name} by ${vendor.name} - ${vendor.category} in ${vendor.area}, ${vendor.city}`;
+              const localPrice = p.priceUsd > 0 ? Math.round(p.priceUsd * curr.rate) : 0;
+              const priceSuffix =
+                localPrice > 0 ? ` — ${escapeHtml(curr.symbol)}${localPrice.toLocaleString('en-IN')}` : '';
+              const altText = `${p.name} by ${vendor.name} - ${vendor.category} in ${placeLabel}`;
               const imgHtml = p.image
                 ? `<img src="${escapeHtml(safePublicImage(p.image))}" alt="${escapeHtml(altText)}" width="400" height="300" loading="lazy" style="max-width:200px;height:auto;border-radius:8px;" />`
                 : '';
-              return `<article style="border:1px solid #e5e7eb;padding:12px;border-radius:10px;">${imgHtml}<h3>${escapeHtml(p.name)} — ${escapeHtml(curr.symbol)}${localPrice.toLocaleString('en-IN')}</h3><p>${escapeHtml(p.description)}</p></article>`;
+              return `<article style="border:1px solid #e5e7eb;padding:12px;border-radius:10px;">${imgHtml}<h3>${escapeHtml(p.name)}${priceSuffix}</h3>${
+                p.description ? `<p>${escapeHtml(p.description)}</p>` : ''
+              }</article>`;
             })
             .join('')}</div></section>`
         : '';
 
-      const signatureOffers = vendor.products.slice(0, 12).map((p) => {
-        const localPrice = Math.round(Math.max(0, p.priceUsd) * curr.rate);
-        return {
-          '@type': 'Offer',
-          price: localPrice,
-          priceCurrency: curr.code,
-          availability:
-            p.inStock === false
-              ? 'https://schema.org/OutOfStock'
-              : 'https://schema.org/InStock',
-          itemOffered: {
-            '@type': isParty ? 'Service' : 'Product',
-            name: p.name,
-            description:
-              p.description || `${p.name} by ${vendor.name} in ${vendor.area}, ${vendor.city}`,
-            image: safePublicImage(p.image || vendor.image),
-            ...(isParty ? { provider: { '@type': 'LocalBusiness', name: vendor.name } } : { brand: { '@type': 'Brand', name: vendor.name } }),
-            offers: {
-              '@type': 'Offer',
-              price: localPrice,
-              priceCurrency: curr.code,
-              availability:
-                p.inStock === false
-                  ? 'https://schema.org/OutOfStock'
-                  : 'https://schema.org/InStock',
+      // Related vendors in the same locality or same city + category
+      const relatedVendors = indexableAll
+        .filter((other) => {
+          if (other.slug === vendor.slug) return false;
+          if (slugifySegment(other.city) !== citySlug) return false;
+          const sameLocality = hasDistinctLocality && vendorMatchesLocality(other, areaSlug);
+          const sameCategory =
+            slugifySegment(other.category) === catSlug ||
+            (isBaker && isVendorBaker(other));
+          return sameLocality || sameCategory;
+        })
+        .slice(0, 6);
+
+      const localityLinkHtml = hasDistinctLocality
+        ? `<p>Explore more <a href="${localityHref}">${escapeHtml(
+            isBaker ? 'Custom Cakes' : vendor.category
+          )} in ${escapeHtml(vendor.area)}, ${escapeHtml(vendor.city)}</a> or browse all <a href="${SITE_ORIGIN}/${encodeURIComponent(citySlug)}/${encodeURIComponent(catSlug)}">${escapeHtml(vendor.category)} in ${escapeHtml(vendor.city)}</a>.</p>`
+        : `<p>Browse more <a href="${SITE_ORIGIN}/${encodeURIComponent(citySlug)}/${encodeURIComponent(catSlug)}">${escapeHtml(vendor.category)} in ${escapeHtml(vendor.city)}</a>.</p>`;
+
+      const relatedHtml = relatedVendors.length
+        ? `<section style="margin-top:24px;"><h2>More Local Vendors in ${escapeHtml(vendor.city)}</h2><ul style="padding-left:18px;">${relatedVendors
+            .map(renderVendorListItemHtml)
+            .join('')}</ul></section>`
+        : '';
+
+      // Single clean Offer per priced item (NO price: 0, NO nested duplicate Offer, NO ?item= URL)
+      const offerCatalogEntries = vendor.products
+        .slice(0, 12)
+        .filter((p) => p.priceUsd > 0)
+        .map((p) => {
+          const localPrice = Math.round(p.priceUsd * curr.rate);
+          return {
+            '@type': 'Offer',
+            url: canonical,
+            price: localPrice,
+            priceCurrency: curr.code,
+            availability:
+              p.inStock === false
+                ? 'https://schema.org/OutOfStock'
+                : 'https://schema.org/InStock',
+            itemOffered: {
+              '@type': isParty ? 'Service' : 'Product',
+              name: p.name,
+              description: p.description || `${p.name} by ${vendor.name} in ${placeLabel}`,
+              image: safePublicImage(p.image || vendor.image),
+              ...(isParty
+                ? { provider: { '@type': 'LocalBusiness', name: vendor.name } }
+                : { brand: { '@type': 'Brand', name: vendor.name } }),
             },
-          },
-        };
-      });
+          };
+        });
 
       const businessJsonLd: Record<string, unknown> = {
         '@context': 'https://schema.org',
         '@type': schemaType,
+        '@id': `${canonical}#business`,
         name: vendor.name,
-        description: vendor.description,
+        description: vendor.description || vendor.tagline || `${vendor.name} in ${placeLabel}`,
         url: canonical,
         image: ogImage,
-        telephone: vendor.whatsappNumber ? `+${vendor.whatsappNumber}` : undefined,
+        ...(vendor.whatsappNumber ? { telephone: `+${vendor.whatsappNumber}` } : {}),
         priceRange: formatPriceRangeForCountry(vendor.priceTier, vendor.country),
-        sameAs: [vendor.googleMapsUrl, vendor.instagramUrl].filter(Boolean),
+        ...(vendor.googleMapsUrl || vendor.instagramUrl
+          ? { sameAs: [vendor.googleMapsUrl, vendor.instagramUrl].filter(Boolean) }
+          : {}),
         geo: {
           '@type': 'GeoCoordinates',
           latitude: vendor.lat,
@@ -667,15 +1609,19 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
               },
             }
           : {}),
-        hasOfferCatalog: {
-          '@type': 'OfferCatalog',
-          name: isParty
-            ? `${vendor.name} Event Packages & Services`
-            : isBaker
-              ? `${vendor.name} Signature Cakes & Menu`
-              : `${vendor.name} Menu & Catering Packages`,
-          itemListElement: signatureOffers,
-        },
+        ...(offerCatalogEntries.length > 0
+          ? {
+              hasOfferCatalog: {
+                '@type': 'OfferCatalog',
+                name: isParty
+                  ? `${vendor.name} Event Packages & Services`
+                  : isBaker
+                    ? `${vendor.name} Signature Cakes & Menu`
+                    : `${vendor.name} Menu & Catering Packages`,
+                itemListElement: offerCatalogEntries,
+              },
+            }
+          : {}),
       };
 
       if (!isParty) {
@@ -688,322 +1634,265 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         keywords,
         canonical,
         ogImage,
-        ogImageAlt: `${vendor.name} – ${vendor.category} in ${vendor.area}, ${vendor.city}`,
+        ogImageAlt: `${vendor.name} – ${vendor.category} in ${placeLabel}`,
         breadcrumbsHtml,
-        h1: matchedProduct
-          ? `${matchedProduct.name} by ${vendor.name} (${vendor.area}, ${vendor.city})`
-          : `${vendor.name} · ${vendor.category} in ${vendor.area}, ${vendor.city}`,
-        introParagraph: matchedProduct?.description || vendor.description || description,
-        bodyHtml: `${productListHtml}<p><a href="${escapeHtml(canonical)}">${
+        h1: `${vendor.name} · ${vendor.category} in ${placeLabel}`,
+        introParagraph: vendor.description || vendor.tagline || description,
+        bodyHtml: `${productListHtml}${localityLinkHtml}<p><a href="${escapeHtml(canonical)}">${
           isParty
             ? 'Book directly on WhatsApp with 0% commission'
             : 'Order directly on WhatsApp with 0% commission'
-        }</a></p>`,
+        }</a></p>${relatedHtml}`,
+        footerHtml: buildActiveFooterHtml(indexableAll, contact, isParty),
         isParty,
         noIndex: Boolean(vendor.isDemo),
-        jsonLdList: vendor.isDemo
-          ? []
-          : [
-          businessJsonLd,
-          {
-            '@context': 'https://schema.org',
-            '@type': 'BreadcrumbList',
-            itemListElement: [
-              { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
-              {
-                '@type': 'ListItem',
-                position: 2,
-                name: vendor.city,
-                item: `${SITE_ORIGIN}/city/${citySlug}`,
-              },
-              {
-                '@type': 'ListItem',
-                position: 3,
-                name: vendor.category,
-                item: `${SITE_ORIGIN}/${citySlug}/${catSlug}`,
-              },
-              { '@type': 'ListItem', position: 4, name: vendor.name, item: canonical },
-            ],
-          },
-        ],
+        robotsContent: vendor.isDemo
+          ? 'noindex, nofollow'
+          : isThinStorefront
+            ? 'noindex, follow'
+            : undefined,
+        jsonLdList:
+          vendor.isDemo || isThinStorefront
+            ? []
+            : [
+                businessJsonLd,
+                {
+                  '@context': 'https://schema.org',
+                  '@type': 'BreadcrumbList',
+                  itemListElement: breadcrumbListItems,
+                },
+              ],
       });
       res.status(200).send(html);
       return;
     }
   }
 
+  // =========================================================================
   // Case 2: Programmatic Hyper-Local Directory
   // Pattern 1: /[city]/[category], /city/[city], /category/[category]
   // Pattern 2: /[city]/[locality]/[category]
+  // =========================================================================
   let citySlug = '';
   let localitySlug = '';
-  let catSlug = '';
+  let rawCatSlug = '';
   if (segments.length === 3) {
     citySlug = segments[0];
     localitySlug = segments[1];
-    catSlug = segments[2];
+    rawCatSlug = segments[2];
   } else if (segments.length === 2 && segments[0] === 'city') {
     citySlug = segments[1];
   } else if (segments.length === 2 && segments[0] === 'category') {
-    catSlug = segments[1];
+    rawCatSlug = segments[1];
   } else if (segments.length === 2) {
     citySlug = segments[0];
-    catSlug = segments[1];
+    rawCatSlug = segments[1];
   }
 
-  const cityLabel = citySlug ? humanizeSlug(citySlug) : '';
-  const localityLabel = localitySlug ? humanizeSlug(localitySlug) : '';
-  const isChristmas = catSlug.includes('christmas');
-  const isPartyCategory = isPartyCategorySlug(catSlug);
-  const isNonBakerFood = !isPartyCategory && NON_BAKER_FOOD_SLUGS.has(catSlug);
+  const canonicalCatSlug = rawCatSlug ? CANONICAL_CATEGORY_ALIAS[rawCatSlug] || rawCatSlug : '';
+  const isDuplicateCategoryAlias = Boolean(rawCatSlug && canonicalCatSlug !== rawCatSlug);
+  const isStateAsLocality = Boolean(localitySlug && STATE_NAME_SLUGS.has(localitySlug));
+
+  const isPartyCategory = isPartyCategorySlug(canonicalCatSlug);
+  const isNonBakerFood = !isPartyCategory && NON_BAKER_FOOD_SLUGS.has(canonicalCatSlug);
+  const isChristmas = canonicalCatSlug === 'christmas-cakes';
+
+  const cityName = citySlug ? humanizeSlug(citySlug) : '';
+  const localityName = localitySlug ? humanizeSlug(localitySlug) : '';
   const catLabel = isChristmas
-    ? 'Christmas Plum Cakes & Festive Bakers'
-    : catSlug
-      ? humanizeSlug(catSlug)
-      : 'Home Bakers, Caterers & Event Vendors';
+    ? 'Christmas Cakes & Plum Cakes'
+    : canonicalCatSlug
+      ? humanizeSlug(canonicalCatSlug)
+      : 'Home Bakers, Caterers & Party Vendors';
 
   const placeHeading =
-    localityLabel && cityLabel
-      ? `${localityLabel}, ${cityLabel}`
-      : cityLabel || 'India';
+    localityName && cityName ? `${localityName}, ${cityName}` : cityName || 'Hyderabad & India';
 
-  const canonicalPath =
-    citySlug && localitySlug && catSlug
-      ? `/${citySlug}/${localitySlug}/${catSlug}`
-      : citySlug && catSlug
-        ? `/${citySlug}/${catSlug}`
-        : citySlug
-          ? `/city/${citySlug}`
-          : catSlug
-            ? `/category/${catSlug}`
-            : '/';
-  const canonical = `${SITE_ORIGIN}${canonicalPath}`;
+  const [allActive, contact] = await Promise.all([
+    queryActiveVendors(),
+    fetchSiteContactAndPayment(),
+  ]);
+  const indexableAll = allActive.filter(isIndexableVendor);
 
-  const h1 = cityLabel ? `Top ${catLabel} in ${placeHeading}` : `Top ${catLabel} Across India`;
-  const title = isPartyCategory
-    ? cityLabel
-      ? `Best ${catLabel} in ${placeHeading} | Book Direct – PimpMyParty`
-      : `Best ${catLabel} in India | Book Direct – PimpMyParty`
-    : isNonBakerFood
-      ? cityLabel
-        ? `Best ${catLabel} in ${placeHeading} | Order Direct – FindMyBites`
-        : `Best ${catLabel} Near You in India | Order Direct – FindMyBites`
-      : cityLabel
-        ? `Best ${catLabel} in ${placeHeading} | Order Direct from Home Bakers – FindMyBites`
-        : `Best ${catLabel} Near You in India | Order Direct from Home Bakers – FindMyBites`;
-
-  const isBakerySpecialty =
-    /^(cakes-near-me|birthday-cakes|custom-birthday-cakes|eggless-cakes|bento-cakes|brownies|brownies-near-me|custom-cakes|wedding-cakes|home-bakers|cupcakes-and-desserts)$/.test(
-      catSlug
-    );
-  const activeVendors = (await queryActiveVendors(undefined, 100)).filter((v) => !v.isDemo);
-  const cityMatching = activeVendors.filter((v) => {
+  const cityAndCatMatching = indexableAll.filter((v) => {
+    const vCitySlug = slugifySegment(v.city);
     const cityOk =
-      !cityLabel ||
-      v.city.toLowerCase().includes(cityLabel.toLowerCase()) ||
-      v.state.toLowerCase().includes(cityLabel.toLowerCase()) ||
-      (citySlug === 'secunderabad' && v.city.toLowerCase().includes('hyderabad'));
-    const vCatSlug = slugifySegment(v.category);
-    const catOk =
-      !catSlug ||
-      isChristmas ||
-      (isBakerySpecialty && isBakeryCategoryName(v.category)) ||
-      vCatSlug.includes(catSlug) ||
-      catSlug.includes(vCatSlug);
-    return cityOk && catOk;
+      !citySlug ||
+      vCitySlug === citySlug ||
+      (citySlug === 'secunderabad' && vCitySlug === 'hyderabad') ||
+      v.city.toLowerCase().includes(cityName.toLowerCase());
+    if (!cityOk) return false;
+    return vendorMatchesCategorySlug(v, canonicalCatSlug);
   });
 
-  // Prioritize vendors serving the exact requested locality
-  const sortedMatching = [...cityMatching].sort((a, b) => {
-    if (!localityLabel) return 0;
-    const locLower = localityLabel.toLowerCase();
-    const aHit =
-      a.area.toLowerCase().includes(locLower) ||
-      a.serviceAreas.some((sa) => sa.toLowerCase().includes(locLower))
-        ? 1
-        : 0;
-    const bHit =
-      b.area.toLowerCase().includes(locLower) ||
-      b.serviceAreas.some((sa) => sa.toLowerCase().includes(locLower))
-        ? 1
-        : 0;
-    return bHit - aHit;
-  });
+  const strictMatching = localitySlug
+    ? isStateAsLocality
+      ? []
+      : cityAndCatMatching.filter((v) => vendorMatchesLocality(v, localitySlug))
+    : cityAndCatMatching;
 
-  const localityMatching = localityLabel
-    ? sortedMatching.filter((v) => {
-        const locLower = localityLabel.toLowerCase();
-        return (
-          v.area.toLowerCase().includes(locLower) ||
-          v.serviceAreas.some((sa) => sa.toLowerCase().includes(locLower))
-        );
-      })
-    : sortedMatching;
-
-  const isEmptyCityOrLocality = Boolean(
-    (citySlug || localitySlug) && localityMatching.length === 0
-  );
-
-  if (isEmptyCityOrLocality) {
+  // Empty city, empty locality, empty /category/:cat, or state-as-locality => noindex, follow
+  const isNoIndexDirectory = strictMatching.length === 0 || isStateAsLocality;
+  if (isNoIndexDirectory) {
     res.setHeader('X-Robots-Tag', 'noindex, follow');
   }
 
-  const listToRender =
-    localityMatching.length > 0
-      ? localityMatching.slice(0, 20)
-      : sortedMatching.length > 0
-        ? sortedMatching.slice(0, 20)
-        : [];
+  const canonicalPath =
+    citySlug && localitySlug && canonicalCatSlug
+      ? `/${citySlug}/${localitySlug}/${canonicalCatSlug}`
+      : citySlug && canonicalCatSlug
+        ? `/${citySlug}/${canonicalCatSlug}`
+        : citySlug
+          ? `/city/${citySlug}`
+          : canonicalCatSlug
+            ? `/category/${canonicalCatSlug}`
+            : '/';
+  const canonical = `${SITE_ORIGIN}${canonicalPath}`;
 
-  const defaultMinPrice = isPartyCategory ? 2500 : isNonBakerFood ? 450 : 550;
-  const minPriceInr =
-    listToRender.length > 0
-      ? Math.max(
-          isPartyCategory ? 1000 : 250,
-          Math.round(
-            Math.min(...listToRender.map((v) => Math.max(4, v.startingPriceUsd || 7))) * 84
-          )
+  // Real starting price ONLY if matched vendors have startingPriceUsd > 0; otherwise omit completely
+  const pricedVendors = strictMatching
+    .map((v) => v.startingPriceUsd)
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const minPriceInr = pricedVendors.length > 0 ? Math.round(Math.min(...pricedVendors) * 84) : null;
+  const pricePhrase = minPriceInr
+    ? ` Menus start from ₹${minPriceInr.toLocaleString('en-IN')}.`
+    : '';
+
+  const h1 = cityName ? `${catLabel} in ${placeHeading}` : `${catLabel} on FindMyBites`;
+  const brandSuffix = isPartyCategory ? 'PimpMyParty' : 'FindMyBites';
+  const title = buildSafeTitle(
+    cityName ? `${catLabel} in ${placeHeading}` : `${catLabel}`,
+    brandSuffix
+  );
+
+  const introParagraph = isNoIndexDirectory
+    ? `No active ${catLabel.toLowerCase()} are listed in ${placeHeading} yet. Be the first local vendor here and launch a free storefront with direct WhatsApp ordering on FindMyBites.`
+    : isPartyCategory
+      ? `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} View packages and book directly on WhatsApp with 0% commission.`
+      : isNonBakerFood
+        ? `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} Compare menus and book directly on WhatsApp with 0% commission.`
+        : `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} View menus and order directly on WhatsApp with 0% commission.`;
+
+  const description = buildSafeDescription(introParagraph);
+  const keywords = `${catLabel.toLowerCase()} ${placeHeading.toLowerCase()}, ${brandSuffix}`;
+
+  const breadcrumbsHtml = `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;">
+    <a href="${SITE_ORIGIN}/">Home</a>
+    ${cityName ? ` › <a href="${SITE_ORIGIN}/city/${encodeURIComponent(citySlug)}">${escapeHtml(cityName)}</a>` : ''}
+    ${localityName && cityName ? ` › <span>${escapeHtml(localityName)}</span>` : ''}
+    ${canonicalCatSlug ? ` › <span>${escapeHtml(catLabel)}</span>` : ''}
+  </nav>`;
+
+  const listHtml = isNoIndexDirectory
+    ? `<section>
+        <h2>Be the first, list free</h2>
+        <p>Are you a local baker, caterer, or decorator serving ${escapeHtml(placeHeading)}? <a href="${SITE_ORIGIN}/for-bakers">List your store free on FindMyBites</a> and accept direct WhatsApp orders with 0% commission.</p>
+        ${
+          cityName && citySlug
+            ? `<p><a href="${SITE_ORIGIN}/city/${encodeURIComponent(citySlug)}">Browse all active listings in ${escapeHtml(cityName)}</a></p>`
+            : ''
+        }
+      </section>`
+    : `<section><h2>${escapeHtml(catLabel)} in ${escapeHtml(placeHeading)}</h2><ul style="padding-left:18px;">${strictMatching
+        .slice(0, 30)
+        .map(renderVendorListItemHtml)
+        .join('')}</ul></section>`;
+
+  // Only render visible FAQs & FAQPage JSON-LD on indexable pages (never on noindex pages)
+  const faqs = isNoIndexDirectory
+    ? []
+    : [
+        {
+          question: `How do I order ${catLabel.toLowerCase()} in ${placeHeading}?`,
+          answer: `Open any listed storefront in ${placeHeading} on FindMyBites, review their real menu and photos, and message the vendor directly on WhatsApp with 0% commission.`,
+        },
+        ...(minPriceInr
+          ? [
+              {
+                question: `What is the starting price for ${catLabel.toLowerCase()} in ${placeHeading}?`,
+                answer: `Currently listed ${catLabel.toLowerCase()} in ${placeHeading} start from ₹${minPriceInr.toLocaleString('en-IN')}. Confirm custom designs and delivery directly with the vendor on WhatsApp.`,
+              },
+            ]
+          : []),
+        {
+          question: `Can I list my business under ${catLabel} in ${placeHeading}?`,
+          answer: `Yes. Local vendors in ${placeHeading} can create a free storefront with up to 10 products, a QR poster, and direct WhatsApp ordering on FindMyBites.`,
+        },
+      ];
+
+  const faqHtml = faqs.length
+    ? `<section style="margin-top:24px;"><h2>Frequently Asked Questions</h2>${faqs
+        .map(
+          (f) =>
+            `<h3 style="margin-bottom:4px;">${escapeHtml(f.question)}</h3><p style="margin-top:0;">${escapeHtml(f.answer)}</p>`
         )
-      : defaultMinPrice;
-
-  const introParagraph = isPartyCategory
-    ? cityLabel
-      ? `Looking for verified ${catLabel.toLowerCase()} in ${placeHeading}? Discover top-rated local event planners, decorators, DJs, photographers, and celebration specialists serving ${localityLabel ? `${localityLabel} and nearby ${cityLabel} areas` : cityLabel}. Compare transparent INR packages starting from ₹${minPriceInr.toLocaleString('en-IN')}, check event portfolios, and book directly on WhatsApp with 0% commission on PimpMyParty.`
-      : `Discover verified ${catLabel.toLowerCase()} across Hyderabad, Secunderabad, Bengaluru, Mumbai, Delhi NCR, Chennai, Pune, Kolkata & across India. Compare transparent INR event packages starting from ₹${minPriceInr.toLocaleString('en-IN')} and book directly via WhatsApp with 0% commission on PimpMyParty.`
-    : isNonBakerFood
-      ? cityLabel
-        ? `Looking for reliable ${catLabel.toLowerCase()} in ${placeHeading}? Compare verified local caterers, live food counters, mocktail bars, and party platter makers serving ${localityLabel ? `${localityLabel} and nearby ${cityLabel} areas` : cityLabel}. View transparent INR per-plate & package pricing starting from ₹${minPriceInr.toLocaleString('en-IN')} and book directly on WhatsApp with 0% commission.`
-        : `Discover verified ${catLabel.toLowerCase()} across Hyderabad, Secunderabad, Bengaluru, Mumbai, Delhi NCR, Chennai, Pune, Kolkata & across India. Compare per-plate menus starting from ₹${minPriceInr.toLocaleString('en-IN')} and book directly via WhatsApp with 0% commission.`
-      : cityLabel
-        ? `Looking for fresh ${catLabel.toLowerCase()} in ${placeHeading}? Discover top-rated local home bakers, eggless cake makers, and party food vendors delivering across ${localityLabel ? `${localityLabel} and nearby ${cityLabel} areas` : cityLabel}. Compare transparent INR menus starting from ₹${minPriceInr.toLocaleString('en-IN')}, check doorstep delivery or kitchen pickup availability, and order directly on WhatsApp with 0% commission.`
-        : `Discover top-rated ${catLabel.toLowerCase()} across Hyderabad, Secunderabad, Bengaluru, Mumbai, Delhi NCR, Chennai, Pune, Kolkata & across India. Compare menus starting from ₹${minPriceInr.toLocaleString('en-IN')} and order directly via WhatsApp with 0% commission.`;
-
-  const description = introParagraph.slice(0, 210);
-  const keywords = isPartyCategory
-    ? cityLabel
-      ? `${catLabel.toLowerCase()} in ${placeHeading.toLowerCase()}, best ${catLabel.toLowerCase()} ${cityLabel.toLowerCase()}, event planners in ${cityLabel.toLowerCase()}, wedding vendors ${placeHeading.toLowerCase()}, PimpMyParty, FindMyBites`
-      : `${catLabel.toLowerCase()} near me, event planners india, wedding and party decor india, PimpMyParty, FindMyBites`
-    : isNonBakerFood
-      ? cityLabel
-        ? `${catLabel.toLowerCase()} in ${placeHeading.toLowerCase()}, best ${catLabel.toLowerCase()} ${cityLabel.toLowerCase()}, party catering ${cityLabel.toLowerCase()}, per plate catering ${placeHeading.toLowerCase()}, FindMyBites`
-        : `${catLabel.toLowerCase()} near me, party catering india, live food counters india, FindMyBites`
-      : cityLabel
-        ? `${catLabel.toLowerCase()} in ${placeHeading.toLowerCase()}, eggless cakes ${placeHeading.toLowerCase()}, home bakers in ${cityLabel.toLowerCase()}, custom cakes ${cityLabel.toLowerCase()}, FindMyBites`
-        : `${catLabel.toLowerCase()} near me, eggless cakes india, home bakers india, FindMyBites`;
-
-  const faqs = isPartyCategory
-    ? [
-        {
-          question: `Who are the best ${catLabel.toLowerCase()} in ${placeHeading}?`,
-          answer: `PimpMyParty by FindMyBites features verified local ${catLabel.toLowerCase()} in ${placeHeading} for weddings, birthdays, corporate events, and private celebrations—with transparent INR packages and direct WhatsApp booking.`,
-        },
-        {
-          question: `How do I book ${catLabel.toLowerCase()} in ${cityLabel || 'India'} without broker commissions?`,
-          answer: `Browse ${catLabel.toLowerCase()} in ${placeHeading} on PimpMyParty, compare packages and portfolios, and message the vendor directly on WhatsApp with 0% middleman commission.`,
-        },
-        {
-          question: `What is the starting price for ${catLabel.toLowerCase()} in ${placeHeading}?`,
-          answer: `Verified ${catLabel.toLowerCase()} in ${placeHeading} start from approximately ₹${minPriceInr.toLocaleString('en-IN')}, with custom wedding, birthday, and corporate quotes shared directly on WhatsApp.`,
-        },
-        {
-          question: `How early should I book ${catLabel.toLowerCase()} in ${placeHeading}?`,
-          answer: `For birthdays and house parties in ${placeHeading}, booking 1–2 weeks ahead is ideal; for weddings and peak-season dates in ${cityLabel || 'your city'}, booking 4–8 weeks in advance secures your preferred vendor.`,
-        },
-      ]
-    : isNonBakerFood
-      ? [
-          {
-            question: `Who are the best ${catLabel.toLowerCase()} in ${placeHeading}?`,
-            answer: `FindMyBites lists verified ${catLabel.toLowerCase()} in ${placeHeading} for weddings, house parties, and corporate events, complete with transparent per-plate menus and direct WhatsApp booking.`,
-          },
-          {
-            question: `How do I book ${catLabel.toLowerCase()} in ${cityLabel || 'India'} with 0% commission?`,
-            answer: `Browse ${catLabel.toLowerCase()} in ${placeHeading} on FindMyBites, pick ready-made packages or custom menus, and confirm directly with the vendor on WhatsApp with zero aggregator markup.`,
-          },
-          {
-            question: `What is the starting price for ${catLabel.toLowerCase()} in ${placeHeading}?`,
-            answer: `Local ${catLabel.toLowerCase()} in ${placeHeading} start from approximately ₹${minPriceInr.toLocaleString('en-IN')}, with custom guest-count and Veg/Non-Veg menu quotes available directly on WhatsApp.`,
-          },
-          {
-            question: `Do ${catLabel.toLowerCase()} in ${placeHeading} serve small house parties and large weddings?`,
-            answer: `Yes! Listed vendors in ${placeHeading} handle everything from 15-guest home gatherings and corporate snack boxes to large wedding functions across ${cityLabel || 'your city'}.`,
-          },
-        ]
-      : [
-          {
-            question: `Who are the best eggless home bakers in ${placeHeading}?`,
-            answer: `FindMyBites features verified local home bakers in ${placeHeading} specializing in 100% eggless birthday cakes, bento cakes, fudgy brownies, and custom theme cakes with transparent INR pricing and direct WhatsApp ordering.`,
-          },
-          {
-            question: `How do I order a custom cake in ${cityLabel || 'India'} without delivery app markups?`,
-            answer: `Browse ${catLabel.toLowerCase()} in ${placeHeading} on FindMyBites and chat directly with the home baker on WhatsApp or use direct store checkout with 0% middleman commission.`,
-          },
-          {
-            question: `What is the starting price for ${catLabel.toLowerCase()} in ${placeHeading}?`,
-            answer: `Freshly made ${catLabel.toLowerCase()} from local home bakers in ${placeHeading} start from approximately ₹${minPriceInr.toLocaleString('en-IN')}, with custom designs quoted directly on WhatsApp.`,
-          },
-          {
-            question: `Do bakers in ${placeHeading} offer doorstep delivery and kitchen pickup?`,
-            answer: `Yes! Listed home bakers and caterers in ${placeHeading} offer scheduled doorstep delivery across ${cityLabel || 'your city'} as well as direct pickup.`,
-          },
-        ];
+        .join('')}</section>`
+    : '';
 
   const breadcrumbItems: Array<Record<string, unknown>> = [
     { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
   ];
   let pos = 2;
-  if (citySlug) {
+  if (cityName) {
     breadcrumbItems.push({
       '@type': 'ListItem',
       position: pos++,
-      name: cityLabel,
+      name: cityName,
       item: `${SITE_ORIGIN}/city/${citySlug}`,
     });
   }
-  if (citySlug && localitySlug) {
+  if (localityName && cityName) {
     breadcrumbItems.push({
       '@type': 'ListItem',
       position: pos++,
-      name: localityLabel,
-      item: `${SITE_ORIGIN}/${citySlug}/${localitySlug}/${catSlug || (isPartyCategory ? 'event-and-wedding-planners' : 'home-bakers')}`,
+      name: localityName,
+      item: canonical,
     });
   }
-  if (catSlug) {
+  if (canonicalCatSlug) {
     breadcrumbItems.push({
       '@type': 'ListItem',
-      position: pos++,
+      position: pos,
       name: catLabel,
       item: canonical,
     });
   }
 
-  const breadcrumbsHtml = `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;">
-    <a href="${SITE_ORIGIN}/">Home</a>${
-      citySlug
-        ? ` › <a href="${SITE_ORIGIN}/city/${encodeURIComponent(citySlug)}">${escapeHtml(cityLabel)}</a>`
-        : ''
-    }${
-      citySlug && localitySlug
-        ? ` › <a href="${SITE_ORIGIN}/${encodeURIComponent(citySlug)}/${encodeURIComponent(localitySlug)}/${encodeURIComponent(catSlug || (isPartyCategory ? 'event-and-wedding-planners' : 'home-bakers'))}">${escapeHtml(localityLabel)}</a>`
-        : ''
-    }${catSlug ? ` › <span>${escapeHtml(catLabel)}</span>` : ''}
-  </nav>`;
-
-  const listHtml = listToRender.length
-    ? `<section><h2>Verified ${escapeHtml(catLabel)} in ${escapeHtml(placeHeading)}</h2><ul>${listToRender
-        .map(
-          (v) =>
-            `<li><article><a href="${SITE_ORIGIN}/v/${encodeURIComponent(v.slug)}"><strong>${escapeHtml(v.name)}</strong></a> — ${escapeHtml(v.category)} in ${escapeHtml(v.area)}, ${escapeHtml(v.city)} (Starting ₹${Math.round(Math.max(4, v.startingPriceUsd || 7) * 84).toLocaleString('en-IN')})</article></li>`
-        )
-        .join('')}</ul></section>`
-    : '';
-
-  const faqHtml = `<section style="margin-top:28px;"><h2>Frequently Asked Questions about ${escapeHtml(catLabel)} in ${escapeHtml(placeHeading)}</h2>${faqs
-    .map(
-      (f) =>
-        `<article style="margin-bottom:14px;"><h3>${escapeHtml(f.question)}</h3><p>${escapeHtml(f.answer)}</p></article>`
-    )
-    .join('')}</section>`;
+  // Never output ItemList or FAQPage JSON-LD on noindex pages (or duplicate alias pages)
+  const jsonLdList: unknown[] = isNoIndexDirectory
+    ? []
+    : [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'ItemList',
+          name: h1,
+          numberOfItems: strictMatching.length,
+          itemListElement: strictMatching.slice(0, 30).map((v, idx) => ({
+            '@type': 'ListItem',
+            position: idx + 1,
+            url: `${SITE_ORIGIN}/v/${v.slug}`,
+            name: v.name,
+          })),
+        },
+        ...(faqs.length > 0 && !isDuplicateCategoryAlias
+          ? [
+              {
+                '@context': 'https://schema.org',
+                '@type': 'FAQPage',
+                mainEntity: faqs.map((f) => ({
+                  '@type': 'Question',
+                  name: f.question,
+                  acceptedAnswer: { '@type': 'Answer', text: f.answer },
+                })),
+              },
+            ]
+          : []),
+        {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: breadcrumbItems,
+        },
+      ];
 
   const html = renderHtml({
     title,
@@ -1015,39 +1904,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     h1,
     introParagraph,
     bodyHtml: `${listHtml}${faqHtml}`,
+    footerHtml: buildActiveFooterHtml(indexableAll, contact, isPartyCategory),
     isParty: isPartyCategory,
-    robotsContent: isEmptyCityOrLocality ? 'noindex, follow' : undefined,
-    jsonLdList: [
-      {
-        '@context': 'https://schema.org',
-        '@type': 'ItemList',
-        name: h1,
-        numberOfItems: listToRender.length,
-        itemListElement: listToRender.map((v, idx) => ({
-          '@type': 'ListItem',
-          position: idx + 1,
-          url: `${SITE_ORIGIN}/v/${v.slug}`,
-          name: v.name,
-        })),
-      },
-      {
-        '@context': 'https://schema.org',
-        '@type': 'FAQPage',
-        mainEntity: faqs.map((f) => ({
-          '@type': 'Question',
-          name: f.question,
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: f.answer,
-          },
-        })),
-      },
-      {
-        '@context': 'https://schema.org',
-        '@type': 'BreadcrumbList',
-        itemListElement: breadcrumbItems,
-      },
-    ],
+    robotsContent: isNoIndexDirectory ? 'noindex, follow' : undefined,
+    jsonLdList,
   });
 
   res.status(200).send(html);

@@ -52,19 +52,50 @@ export function slugifySeoSegment(raw: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+const UPPERCASE_SEO_WORDS = new Set(['ncr', 'hsr', 'jp', 'btm', 'dlf', 'kphb', 'omr', 'hitec', 'upi', 'qr', 'dj', 'djs', 'av']);
+
 export function humanizeSeoSegment(slug: string): string {
   return slug
-    .replace(/-and-/g, ' & ')
     .split('-')
     .filter(Boolean)
     .map((w) => {
-      if (w === 'ncr' || w === 'hsr' || w === 'jp' || w === 'btm' || w === 'dlf' || w === 'kphb') {
-        return w.toUpperCase();
-      }
-      return w.charAt(0).toUpperCase() + w.slice(1);
+      const lower = w.toLowerCase();
+      if (lower === 'and') return '&';
+      if (UPPERCASE_SEO_WORDS.has(lower)) return lower.toUpperCase();
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
     })
-    .join(' ');
+    .join(' ')
+    .replace(/\s+&\s+/g, ' & ');
 }
+
+export function trimSeoTextAtWordBoundary(raw: string, maxLen: number): string {
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLen) return normalized;
+  const slice = normalized.slice(0, maxLen + 1);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace > Math.floor(maxLen * 0.55) ? slice.slice(0, lastSpace) : normalized.slice(0, maxLen);
+  return cut.replace(/[\s,|–\-·:;]+$/, '').trim();
+}
+
+export function buildShortSeoTitle(primary: string, brand = 'FindMyBites'): string {
+  const suffix = ` | ${brand}`;
+  const full = `${primary.trim()}${suffix}`;
+  if (full.length <= 60) return full;
+  const maxPrimary = 60 - suffix.length;
+  if (maxPrimary >= 18) {
+    return `${trimSeoTextAtWordBoundary(primary, maxPrimary)}${suffix}`;
+  }
+  return trimSeoTextAtWordBoundary(primary, 60);
+}
+
+export const CANONICAL_CATEGORY_ALIAS: Record<string, string> = {
+  'birthday-cakes': 'custom-cakes',
+  'custom-birthday-cakes': 'custom-cakes',
+  'cakes-near-me': 'custom-cakes',
+  'christmas-plum-cakes': 'christmas-cakes',
+  'plum-cakes': 'christmas-cakes',
+  'brownies-near-me': 'brownies',
+};
 
 const RESERVED_TOP_LEVEL_SLUGS = new Set([
   'v',
@@ -77,7 +108,15 @@ const RESERVED_TOP_LEVEL_SLUGS = new Set([
   'sitemap.xml',
   'robots.txt',
   'box-and-bite',
+  'mystery-boxes',
+  'for-bakers',
   'pricing-kit',
+  'growth-tips',
+  'contact',
+  'terms',
+  'privacy',
+  'refund-policy',
+  'shipping-policy',
 ]);
 
 // Curated popular hyper-local Indian neighborhoods for internal linking & programmatic sitemap
@@ -220,11 +259,6 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
       slug: slugifySeoSegment(category),
       category,
       marketplace: (isFood ? 'food' : 'party') as 'food' | 'party',
-      startingPriceInr: !isFood
-        ? '₹2,500'
-        : category.toLowerCase().includes('baker')
-          ? '₹450'
-          : '₹999',
     };
   }),
   {
@@ -233,25 +267,22 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     marketplace: 'food',
     displayLabel: 'Custom Cakes & Home Bakers',
     shortLabel: 'Custom Cakes',
-    startingPriceInr: '₹550',
   },
   {
     slug: 'birthday-cakes',
     category: 'Bakers & Cakes',
     marketplace: 'food',
-    displayLabel: 'Birthday Cakes & Theme Cakes',
-    shortLabel: 'Birthday Cakes',
+    displayLabel: 'Custom Cakes',
+    shortLabel: 'Custom Cakes',
     searchKeyword: 'birthday',
-    startingPriceInr: '₹650',
   },
   {
     slug: 'custom-birthday-cakes',
     category: 'Bakers & Cakes',
     marketplace: 'food',
-    displayLabel: 'Custom Birthday Cakes',
-    shortLabel: 'Custom Birthday Cakes',
+    displayLabel: 'Custom Cakes',
+    shortLabel: 'Custom Cakes',
     searchKeyword: 'birthday',
-    startingPriceInr: '₹750',
   },
   {
     slug: 'eggless-cakes',
@@ -260,7 +291,6 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     displayLabel: 'Eggless Cakes',
     shortLabel: 'Eggless Cakes',
     quickTag: 'Eggless',
-    startingPriceInr: '₹550',
   },
   {
     slug: 'bento-cakes',
@@ -269,25 +299,22 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     displayLabel: 'Bento Cakes',
     shortLabel: 'Bento Cakes',
     searchKeyword: 'bento',
-    startingPriceInr: '₹350',
   },
   {
     slug: 'brownies',
     category: 'Bakers & Cakes',
     marketplace: 'food',
-    displayLabel: 'Fudgy Brownies & Dessert Boxes',
+    displayLabel: 'Brownies & Dessert Boxes',
     shortLabel: 'Brownies',
     searchKeyword: 'brownie',
-    startingPriceInr: '₹400',
   },
   {
     slug: 'brownies-near-me',
     category: 'Bakers & Cakes',
     marketplace: 'food',
-    displayLabel: 'Fudgy Brownies & Dessert Boxes',
+    displayLabel: 'Brownies & Dessert Boxes',
     shortLabel: 'Brownies',
     searchKeyword: 'brownie',
-    startingPriceInr: '₹400',
   },
   {
     slug: 'custom-cakes',
@@ -296,7 +323,6 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     displayLabel: 'Custom Cakes',
     shortLabel: 'Custom Cakes',
     searchKeyword: 'custom',
-    startingPriceInr: '₹750',
   },
   {
     slug: 'wedding-cakes',
@@ -306,7 +332,6 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     shortLabel: 'Wedding Cakes',
     quickTag: 'Wedding Ready',
     searchKeyword: 'wedding',
-    startingPriceInr: '₹2,500',
   },
   {
     slug: 'home-bakers',
@@ -314,16 +339,14 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     marketplace: 'food',
     displayLabel: 'Home Bakers',
     shortLabel: 'Home Bakers',
-    startingPriceInr: '₹450',
   },
   {
     slug: 'cupcakes-and-desserts',
     category: 'Bakers & Cakes',
     marketplace: 'food',
-    displayLabel: 'Cupcakes, Cheesecakes & Dessert Jars',
+    displayLabel: 'Cupcakes & Desserts',
     shortLabel: 'Cupcakes & Desserts',
     searchKeyword: 'cupcake',
-    startingPriceInr: '₹450',
   },
   {
     slug: 'christmas-cakes',
@@ -332,7 +355,6 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     displayLabel: 'Christmas Plum Cakes',
     shortLabel: 'Christmas Cakes',
     isChristmasHub: true,
-    startingPriceInr: '₹650',
   },
   {
     slug: 'christmas-plum-cakes',
@@ -341,7 +363,6 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     displayLabel: 'Christmas Plum Cakes',
     shortLabel: 'Christmas Plum Cakes',
     isChristmasHub: true,
-    startingPriceInr: '₹650',
   },
 ];
 
@@ -402,33 +423,29 @@ export function buildLocalFaqs(
   cityName: string | null,
   localityName: string | null,
   categoryLabel: string,
-  startingPriceInr = '₹550',
+  _startingPriceInr?: string,
   isChristmasHub?: boolean,
   marketplace: 'food' | 'party' = 'food',
   categorySlug = ''
 ): Array<{ question: string; answer: string }> {
   const areaLabel = localityName
     ? `${localityName}${cityName ? `, ${cityName}` : ''}`
-    : cityName || 'your area';
-  const cityLabel = cityName || 'your city';
+    : cityName || 'Hyderabad';
+  const cityLabel = cityName || 'Hyderabad';
 
   if (marketplace === 'party') {
     return [
       {
-        question: `Who are the best ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-        answer: `PimpMyParty by FindMyBites lists verified local ${categoryLabel.toLowerCase()} in ${areaLabel} for weddings, birthdays, corporate events, and private celebrations—with transparent INR packages and direct WhatsApp booking.`,
+        question: `How do I book ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
+        answer: `Browse local ${categoryLabel.toLowerCase()} listed in ${areaLabel} on PimpMyParty by FindMyBites, compare their packages and photos, and message the vendor directly on WhatsApp with 0% commission.`,
       },
       {
-        question: `How do I book ${categoryLabel.toLowerCase()} in ${cityLabel} without broker commissions?`,
-        answer: `Compare portfolios, packages, and reviews for ${categoryLabel.toLowerCase()} in ${areaLabel} on PimpMyParty, then message the vendor directly on WhatsApp with 0% middleman commission.`,
+        question: `Does FindMyBites charge broker commissions on ${categoryLabel.toLowerCase()}?`,
+        answer: `No. You chat and confirm bookings directly with the vendor in ${cityLabel} with 0% commission from FindMyBites.`,
       },
       {
-        question: `What is the starting price for ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-        answer: `Verified ${categoryLabel.toLowerCase()} in ${areaLabel} typically start around ${startingPriceInr}, with tailored wedding, birthday, and corporate quotes shared directly on WhatsApp.`,
-      },
-      {
-        question: `How far in advance should I book ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-        answer: `For birthdays and home celebrations in ${areaLabel}, booking 1–2 weeks in advance works best; for weddings and peak weekends in ${cityLabel}, booking 4–8 weeks ahead is recommended.`,
+        question: `How can a party vendor in ${areaLabel} get listed?`,
+        answer: `Local decorators, planners, and event vendors in ${areaLabel} can create a free storefront with up to 10 packages and direct WhatsApp booking on FindMyBites.`,
       },
     ];
   }
@@ -436,16 +453,16 @@ export function buildLocalFaqs(
   if (isChristmasHub) {
     return [
       {
-        question: `Who are the best eggless Christmas plum cake home bakers in ${areaLabel}?`,
-        answer: `FindMyBites lists verified home bakers in ${areaLabel} offering both traditional rum-soaked plum cakes and 100% eggless, alcohol-free Christmas hampers. Compare real 1 kg prices starting around ${startingPriceInr} and order directly on WhatsApp with 0% commission.`,
+        question: `How do I order Christmas cakes in ${areaLabel}?`,
+        answer: `Browse local bakers in ${areaLabel} on FindMyBites, review their real cake menus and prices, and message the baker directly on WhatsApp with 0% commission.`,
       },
       {
-        question: `How do I order a custom Christmas cake in ${cityLabel} without delivery app markups?`,
-        answer: `Browse local bakers in ${areaLabel} on FindMyBites, pick your cake weight or hamper box, and click WhatsApp to confirm directly with the baker at true bakery prices — zero middleman commission.`,
+        question: `Do bakers in ${cityLabel} charge extra delivery app markups on FindMyBites?`,
+        answer: `No. FindMyBites charges 0% commission so you order directly from the baker at their listed menu prices.`,
       },
       {
-        question: `Do bakers in ${areaLabel} offer doorstep delivery and bulk corporate Christmas hampers?`,
-        answer: `Yes! Most local home bakers in ${areaLabel} provide scheduled doorstep delivery and custom-ribbon corporate gifting boxes across ${cityLabel}.`,
+        question: `Can home bakers list their Christmas plum cakes in ${areaLabel} for free?`,
+        answer: `Yes. Home bakers in ${areaLabel} can publish a free storefront with up to 10 products, a QR poster, and direct WhatsApp ordering.`,
       },
     ];
   }
@@ -453,40 +470,32 @@ export function buildLocalFaqs(
   if (NON_BAKER_FOOD_SLUGS.has(categorySlug)) {
     return [
       {
-        question: `Who are the best ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-        answer: `FindMyBites features verified local ${categoryLabel.toLowerCase()} in ${areaLabel} for house parties, weddings, and corporate gatherings—with transparent INR per-plate menus and direct WhatsApp ordering.`,
+        question: `How do I book ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
+        answer: `Browse local ${categoryLabel.toLowerCase()} in ${areaLabel} on FindMyBites, compare listed menus, and message the vendor directly on WhatsApp with 0% commission.`,
       },
       {
-        question: `How do I book ${categoryLabel.toLowerCase()} in ${cityLabel} with 0% commission?`,
-        answer: `Browse ready-made packages or build a custom menu from ${categoryLabel.toLowerCase()} in ${areaLabel}, then confirm directly on WhatsApp with zero platform markup.`,
+        question: `Does FindMyBites add commission on catering or food box orders?`,
+        answer: `No. Customers confirm orders and pricing directly with the caterer or kitchen in ${cityLabel} with 0% commission from FindMyBites.`,
       },
       {
-        question: `What is the starting price for ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-        answer: `Local ${categoryLabel.toLowerCase()} in ${areaLabel} typically start around ${startingPriceInr}, with custom guest counts and Veg/Non-Veg packages quoted directly on WhatsApp.`,
-      },
-      {
-        question: `Do ${categoryLabel.toLowerCase()} in ${areaLabel} serve small parties as well as large weddings?`,
-        answer: `Yes! Listed vendors in ${areaLabel} cater both intimate 15-guest gatherings and large wedding or corporate events across ${cityLabel}.`,
+        question: `Can caterers and snack box kitchens in ${areaLabel} list for free?`,
+        answer: `Yes. Any caterer or kitchen in ${areaLabel} can create a free storefront page with direct WhatsApp ordering.`,
       },
     ];
   }
 
   return [
     {
-      question: `Who are the best eggless home bakers in ${areaLabel}?`,
-      answer: `On FindMyBites, you can explore top-rated verified home bakers and cake artists in ${areaLabel} who specialize in 100% eggless custom birthday cakes, bento cakes, fudgy brownies, and theme tiers — with transparent INR menus and direct WhatsApp chat.`,
+      question: `How do I order ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
+      answer: `Browse local home bakers and kitchens in ${areaLabel} on FindMyBites, view their real product menus and photos, and message them directly on WhatsApp with 0% commission.`,
     },
     {
-      question: `How do I order a custom cake in ${cityLabel} without delivery app markups?`,
-      answer: `Unlike aggregator apps that add 25–35% platform markups, FindMyBites connects you directly to ${categoryLabel.toLowerCase()} in ${areaLabel} via WhatsApp or direct store checkout with 0% commission.`,
+      question: `Does FindMyBites charge commission on cake orders in ${cityLabel}?`,
+      answer: `No. You order directly from the baker in ${cityLabel} via WhatsApp with 0% commission from FindMyBites.`,
     },
     {
-      question: `What is the starting price for ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-      answer: `Freshly made ${categoryLabel.toLowerCase()} from local home bakers and vendors in ${areaLabel} typically start around ${startingPriceInr} for half-kg cakes, bento cakes, or brownie boxes, with custom fondant, photo, and tiered designs quoted directly on WhatsApp.`,
-    },
-    {
-      question: `Is doorstep delivery or pickup available for ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-      answer: `Yes! Most listed bakers and caterers in ${areaLabel} offer both scheduled doorstep delivery across ${cityLabel} and direct kitchen pickup. Pre-ordering 24–48 hours in advance is recommended for custom designs.`,
+      question: `Can home bakers in ${areaLabel} list their bakery for free?`,
+      answer: `Yes. Home bakers in ${areaLabel} can launch a free storefront page with a bio-link, QR poster, direct WhatsApp button, and up to 10 products.`,
     },
   ];
 }
@@ -551,101 +560,59 @@ export function resolveSeoDirectoryRoute(pathname: string): ResolvedSeoDirectory
   if (!cityEntry && !categoryEntry) return null;
 
   const subject = categoryEntry?.isChristmasHub
-    ? 'Christmas Plum Cakes & Festive Bakers'
+    ? 'Christmas Cakes & Plum Cakes'
     : categoryEntry?.shortLabel ||
       categoryEntry?.displayLabel ||
       categoryEntry?.category ||
-      'Home Bakers, Custom Cakes & Party Vendors';
+      'Home Bakers, Caterers & Party Vendors';
 
-  const startingPriceInr = categoryEntry?.startingPriceInr || '₹550';
+  const canonicalCategorySlug = categoryEntry
+    ? CANONICAL_CATEGORY_ALIAS[categoryEntry.slug] || categoryEntry.slug
+    : null;
 
   const canonicalPath =
-    cityEntry && localitySlug && categoryEntry
-      ? `/${cityEntry.slug}/${localitySlug}/${categoryEntry.slug}`
-      : cityEntry && categoryEntry
-        ? `/${cityEntry.slug}/${categoryEntry.slug}`
+    cityEntry && localitySlug && canonicalCategorySlug
+      ? `/${cityEntry.slug}/${localitySlug}/${canonicalCategorySlug}`
+      : cityEntry && canonicalCategorySlug
+        ? `/${cityEntry.slug}/${canonicalCategorySlug}`
         : cityEntry
           ? `/city/${cityEntry.slug}`
-          : `/category/${categoryEntry!.slug}`;
+          : `/category/${canonicalCategorySlug!}`;
 
   const placeHeading =
     localityName && cityEntry
       ? `${localityName}, ${cityEntry.city}`
       : cityEntry
         ? cityEntry.city
-        : 'India';
+        : 'Hyderabad & India';
 
   const h1 = cityEntry
-    ? `Top ${subject} in ${placeHeading}`
-    : `Top ${subject} Across India`;
+    ? `${subject} in ${placeHeading}`
+    : `${subject} on FindMyBites`;
 
   const isParty = categoryEntry?.marketplace === 'party';
   const isNonBakerFood = !isParty && Boolean(categoryEntry && NON_BAKER_FOOD_SLUGS.has(categoryEntry.slug));
 
-  const title = isParty
-    ? cityEntry
-      ? `Best ${subject} in ${placeHeading} | Book Direct – PimpMyParty`
-      : `Best ${subject} in India | Book Direct – PimpMyParty`
-    : isNonBakerFood
-      ? cityEntry
-        ? `Best ${subject} in ${placeHeading} | Order Direct – FindMyBites`
-        : `Best ${subject} Near You in India | Order Direct – FindMyBites`
-      : cityEntry
-        ? `Best ${subject} in ${placeHeading} | Order Direct from Home Bakers – FindMyBites`
-        : `Best ${subject} Near You in India | Order Direct from Home Bakers – FindMyBites`;
+  const title = buildShortSeoTitle(
+    cityEntry ? `${subject} in ${placeHeading}` : subject,
+    isParty ? 'PimpMyParty' : 'FindMyBites'
+  );
 
   const introParagraph = isParty
     ? cityEntry
-      ? `Looking for verified ${subject.toLowerCase()} in ${placeHeading}? Browse local wedding planners, party decorators, DJs, photographers, and celebration specialists serving ${localityName ? `${localityName} and nearby ${cityEntry.city} neighbourhoods` : `${cityEntry.city}, ${cityEntry.state}`}. Compare transparent INR packages starting from ${startingPriceInr}, view real portfolios, and book directly on WhatsApp with 0% middleman commission.`
-      : `Discover verified ${subject.toLowerCase()} across Hyderabad, Secunderabad, Bengaluru, Mumbai, Delhi NCR, Chennai, Pune, Kolkata & beyond. Compare transparent INR event packages starting from ${startingPriceInr} and book directly on WhatsApp with 0% commission on PimpMyParty.`
+      ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View packages and book directly on WhatsApp with 0% commission.`
+      : `Browse local ${subject.toLowerCase()} on PimpMyParty by FindMyBites. View packages and book directly on WhatsApp with 0% commission.`
     : isNonBakerFood
       ? cityEntry
-        ? `Looking for reliable ${subject.toLowerCase()} in ${placeHeading}? Compare verified local caterers, live counters, mocktail bars, and party platter makers serving ${localityName ? `${localityName} and nearby ${cityEntry.city} neighbourhoods` : `${cityEntry.city}, ${cityEntry.state}`}. View transparent INR per-plate menus starting from ${startingPriceInr} and book directly on WhatsApp with 0% commission.`
-        : `Discover verified ${subject.toLowerCase()} across Hyderabad, Secunderabad, Bengaluru, Mumbai, Delhi NCR, Chennai, Pune, Kolkata & beyond. View per-plate menus starting from ${startingPriceInr} and book directly on WhatsApp with 0% commission.`
+        ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. Compare listed menus and book directly on WhatsApp with 0% commission.`
+        : `Browse local ${subject.toLowerCase()} on FindMyBites. Compare listed menus and book directly on WhatsApp with 0% commission.`
       : cityEntry
-        ? `Looking for fresh ${subject.toLowerCase()} in ${placeHeading}? Browse verified local home bakers, eggless cake artists, and party food makers delivering across ${localityName ? `${localityName} and nearby ${cityEntry.city} neighbourhoods` : `${cityEntry.city}, ${cityEntry.state}`}. Compare transparent INR menus starting from ${startingPriceInr}, check doorstep delivery or kitchen pickup slots, and order directly on WhatsApp with 0% middleman commission.`
-        : `Discover top-rated ${subject.toLowerCase()} across Hyderabad, Secunderabad, Bengaluru, Mumbai, Delhi NCR, Chennai, Pune, Kolkata & beyond. View freshly baked menus starting from ${startingPriceInr} and order directly from local home bakers on WhatsApp with 0% commission.`;
+        ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View real menus and order directly on WhatsApp with 0% commission.`
+        : `Browse local ${subject.toLowerCase()} on FindMyBites. View real menus and order directly on WhatsApp with 0% commission.`;
 
-  const description = introParagraph.slice(0, 210);
+  const description = trimSeoTextAtWordBoundary(introParagraph, 155);
 
-  const keywords = isParty
-    ? cityEntry
-      ? [
-          `${subject.toLowerCase()} in ${placeHeading.toLowerCase()}`,
-          `best ${subject.toLowerCase()} ${cityEntry.city.toLowerCase()}`,
-          localityName ? `event planners in ${localityName.toLowerCase()}` : '',
-          `event vendors in ${cityEntry.city.toLowerCase()}`,
-          `wedding vendors ${cityEntry.city.toLowerCase()}`,
-          'PimpMyParty',
-          'FindMyBites',
-        ]
-          .filter(Boolean)
-          .join(', ')
-      : `${subject.toLowerCase()} near me, event planners india, wedding and party decor india, PimpMyParty, FindMyBites`
-    : isNonBakerFood
-      ? cityEntry
-        ? [
-            `${subject.toLowerCase()} in ${placeHeading.toLowerCase()}`,
-            `best ${subject.toLowerCase()} ${cityEntry.city.toLowerCase()}`,
-            `party catering in ${cityEntry.city.toLowerCase()}`,
-            'FindMyBites',
-          ]
-            .filter(Boolean)
-            .join(', ')
-        : `${subject.toLowerCase()} near me, party catering india, live food counters india, FindMyBites`
-      : cityEntry
-        ? [
-            `${subject.toLowerCase()} in ${placeHeading.toLowerCase()}`,
-            `best ${subject.toLowerCase()} ${cityEntry.city.toLowerCase()}`,
-            localityName ? `eggless cakes ${localityName.toLowerCase()}` : '',
-            localityName ? `home bakers in ${localityName.toLowerCase()}` : '',
-            `home bakers in ${cityEntry.city.toLowerCase()}`,
-            `cakes near me ${cityEntry.city.toLowerCase()}`,
-            'FindMyBites',
-          ]
-            .filter(Boolean)
-            .join(', ')
-        : `${subject.toLowerCase()} near me, eggless cakes india, home bakers india, custom birthday cakes, FindMyBites`;
+  const keywords = `${subject.toLowerCase()} in ${placeHeading.toLowerCase()}, ${isParty ? 'PimpMyParty' : 'FindMyBites'}`;
 
   return {
     cityEntry,
@@ -654,7 +621,7 @@ export function resolveSeoDirectoryRoute(pathname: string): ResolvedSeoDirectory
     categoryEntry,
     canonicalPath,
     h1,
-    title: title.slice(0, 110),
+    title,
     description,
     introParagraph,
     keywords,
@@ -662,10 +629,10 @@ export function resolveSeoDirectoryRoute(pathname: string): ResolvedSeoDirectory
       cityEntry?.city ?? null,
       localityName,
       subject,
-      startingPriceInr,
+      undefined,
       categoryEntry?.isChristmasHub,
       isParty ? 'party' : 'food',
-      categoryEntry?.slug || ''
+      canonicalCategorySlug || ''
     ),
   };
 }
@@ -758,8 +725,12 @@ export function generateLiveSitemapXml(
   const today = new Date().toISOString().slice(0, 10);
   const urls: Array<{ loc: string; priority: string; changefreq: string }> = [
     { loc: `${origin}/`, priority: '1.0', changefreq: 'daily' },
+    { loc: `${origin}/mystery-boxes`, priority: '0.9', changefreq: 'weekly' },
+    { loc: `${origin}/box-and-bite`, priority: '0.9', changefreq: 'weekly' },
+    { loc: `${origin}/for-bakers`, priority: '0.85', changefreq: 'weekly' },
+    { loc: `${origin}/contact`, priority: '0.6', changefreq: 'monthly' },
   ];
-  const seenLocs = new Set<string>([`${origin}/`]);
+  const seenLocs = new Set<string>(urls.map((u) => u.loc));
 
   const pushUrl = (loc: string, priority: string, changefreq: string) => {
     if (seenLocs.has(loc)) return;
@@ -767,75 +738,25 @@ export function generateLiveSitemapXml(
     urls.push({ loc, priority, changefreq });
   };
 
-  // 1. All Category hubs
-  for (const cat of SEO_CATEGORIES) {
-    pushUrl(`${origin}/category/${cat.slug}`, '0.85', 'weekly');
-  }
-
-  // 2. Priority City hubs + Top City × Category Programmatic SEO URLs
-  const priorityCities = SEO_CITIES.filter((c) => PRIORITY_SEO_CITY_SLUGS.includes(c.slug));
-  const topCategorySlugs = new Set<string>([
-    ...TOP_CAKE_SEO_CATEGORY_SLUGS,
-    ...TOP_PARTY_SEO_CATEGORY_SLUGS,
-    'cakes-near-me',
-    'birthday-cakes',
-    'catering-services',
-    'live-counters-and-food-stalls',
-    'bar-mocktails-and-beverage-carts',
-    'kids-entertainment-and-mascots',
-    'event-rentals-furniture-and-tents',
-    'lighting-av-and-cold-fireworks',
-    'christmas-cakes',
-  ]);
-  const topCategories = SEO_CATEGORIES.filter((c) => topCategorySlugs.has(c.slug));
-
-  for (const city of priorityCities) {
-    pushUrl(`${origin}/city/${city.slug}`, '0.85', 'daily');
-    for (const cat of topCategories) {
-      pushUrl(`${origin}/${city.slug}/${cat.slug}`, '0.85', 'weekly');
-    }
-    // Curated hyper-local /[city]/[locality]/[category] pages
-    const localities = POPULAR_LOCALITIES_BY_CITY[city.slug] || [];
-    for (const loc of localities) {
-      const locSlug = slugifySeoSegment(loc);
-      if (!locSlug) continue;
-      for (const catSlug of [
-        'home-bakers',
-        'custom-cakes',
-        'eggless-cakes',
-        'birthday-cakes',
-        'catering-services',
-        'event-and-wedding-planners',
-        'wedding-and-party-decor',
-        'balloon-and-theme-birthday-decor',
-        'photographers-and-videographers',
-      ]) {
-        pushUrl(`${origin}/${city.slug}/${locSlug}/${catSlug}`, '0.8', 'weekly');
-      }
-    }
-  }
-
-  // 3. Every Active Vendor Storefront (/v/<slug>), Bio-Link (/fmb/<handle>), & Dynamic Vendor Localities
   for (const v of vendors) {
-    if (v.status === 'paused' || v.status === 'pending_review') continue;
+    if (v.isDemo || v.status === 'paused' || v.status === 'pending_review') continue;
+    if (!v.products || v.products.length === 0) continue;
     pushUrl(`${origin}/v/${encodeURIComponent(v.slug)}`, '0.95', 'daily');
-    const handle = getVendorBioHandle(v);
-    if (handle) {
-      pushUrl(`${origin}/fmb/${encodeURIComponent(handle)}`, '0.75', 'weekly');
-    }
     const citySlug = slugifySeoSegment(v.city);
     const areaSlug = slugifySeoSegment(v.area);
+    const stateSlug = slugifySeoSegment(v.state);
+    if (citySlug) {
+      pushUrl(`${origin}/city/${citySlug}`, '0.85', 'daily');
+    }
     for (const catName of getVendorAllCategories(v)) {
-      const catSlug = slugifySeoSegment(catName);
+      const catSlug = CANONICAL_CATEGORY_ALIAS[slugifySeoSegment(catName)] || slugifySeoSegment(catName);
+      if (catSlug) {
+        pushUrl(`${origin}/category/${catSlug}`, '0.85', 'weekly');
+      }
       if (citySlug && catSlug) {
         pushUrl(`${origin}/${citySlug}/${catSlug}`, '0.8', 'weekly');
-        if (areaSlug && areaSlug !== citySlug) {
+        if (areaSlug && areaSlug !== citySlug && areaSlug !== stateSlug) {
           pushUrl(`${origin}/${citySlug}/${areaSlug}/${catSlug}`, '0.78', 'weekly');
-          if (catName.toLowerCase().includes('baker') || catName.toLowerCase().includes('cake')) {
-            pushUrl(`${origin}/${citySlug}/${areaSlug}/home-bakers`, '0.78', 'weekly');
-            pushUrl(`${origin}/${citySlug}/${areaSlug}/custom-cakes`, '0.78', 'weekly');
-            pushUrl(`${origin}/${citySlug}/${areaSlug}/eggless-cakes`, '0.78', 'weekly');
-          }
         }
       }
     }

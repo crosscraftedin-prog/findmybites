@@ -33,7 +33,7 @@ import {
   signInWithEmailPassword,
   signInWithGoogle,
 } from '../firebase';
-import { ensureUserProfile, lookupStoreClaim, redeemStoreClaim } from '../services/firestoreService';
+import { ensureUserProfile, lookupStoreClaimCandidates, redeemStoreClaim } from '../services/firestoreService';
 
 export type ClaimModalInitialTab = 'claim' | 'login' | 'signup';
 type AuthMethod = 'phone' | 'email';
@@ -43,6 +43,7 @@ interface ClaimStoreModalProps {
   onClose: () => void;
   initialTab?: ClaimModalInitialTab;
   hintVendorName?: string;
+  hintVendorSlug?: string;
   currentUser: User | null;
   isAdminUser: boolean;
   onClaimSuccess: (vendorId: string, vendorName: string, claimedVendor?: Vendor) => void;
@@ -63,6 +64,7 @@ export function ClaimStoreModal({
   onClose,
   initialTab = 'claim',
   hintVendorName,
+  hintVendorSlug,
   currentUser,
   isAdminUser,
   onClaimSuccess,
@@ -153,11 +155,11 @@ export function ClaimStoreModal({
     const cleanPass = normalizePasscode(passcodeInput);
 
     if (fullPhone.length < 8) {
-      setError('Please enter your full phone number (select country code + mobile digits).');
+      setError('Please enter your WhatsApp number (select country code + 10-digit mobile number).');
       return;
     }
-    if (cleanPass.length < 6) {
-      setError('Please enter the 6-character secret key sent to you on WhatsApp.');
+    if (cleanPass.replace(/-/g, '').length < 6) {
+      setError('Please enter the secret code sent to you on WhatsApp (6–8 letters & numbers).');
       return;
     }
 
@@ -182,42 +184,45 @@ export function ClaimStoreModal({
         phoneCandidates.push(rawStripped);
       }
 
-      let matchedPhone = fullPhone;
-      let result: { claim: StoreClaim; claimId: string } | null = null;
-      outer: for (const candidatePhone of phoneCandidates) {
+      const candidatePairs: Array<{ phone: string; passcode: string }> = [];
+      for (const candidatePhone of phoneCandidates) {
         for (const candidatePass of passcodeCandidates) {
-          const hit = await lookupStoreClaim(candidatePhone, candidatePass);
-          if (hit) {
-            result = hit;
-            matchedPhone = candidatePhone;
-            break outer;
+          if (candidatePairs.length < 6) {
+            candidatePairs.push({ phone: candidatePhone, passcode: candidatePass });
           }
         }
       }
+
+      const storeKey =
+        hintVendorSlug?.trim().toLowerCase() || `phone:${fullPhone.slice(-10)}`;
+      const result = await lookupStoreClaimCandidates(candidatePairs, storeKey);
+
       if (!result) {
         setError(
-          'No matching store transfer found for this phone number and secret key. Please double-check your country code, mobile number, and the secret key from WhatsApp.'
+          "We couldn't verify that phone number and secret code. Check both details from your FindMyBites WhatsApp message, or reply on WhatsApp for a fresh code. (నంబర్ & కోడ్ మళ్లీ చెక్ చేయండి / नंबर और कोड दोबारा जांचें)"
         );
         return;
       }
       if (result.claim.status === 'claimed') {
         setError(
-          `This storefront (${result.claim.vendorName}) has already been claimed! Switch to the "Sign In" tab to sign in with your phone & password.`
+          `This storefront (${result.claim.vendorName}) is already claimed. Switch to the "Sign In" tab to open your store, or message FindMyBites on WhatsApp if you need help.`
         );
         return;
       }
       if (result.claim.status === 'revoked') {
-        setError('This secret key has expired or was replaced. Ask FindMyBites admin for your latest key.');
+        setError(
+          'This secret code is no longer active. Reply to FindMyBites on WhatsApp and we will send a fresh code.'
+        );
         return;
       }
       setVerifiedTicket({
         claim: result.claim,
         claimId: result.claimId,
-        fullPhone: matchedPhone,
+        fullPhone: result.matchedPhone || fullPhone,
       });
       setOwnerName(result.claim.vendorName);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not verify secret key. Please try again.');
+      setError(err instanceof Error ? err.message : 'Could not verify secret code. Please try again.');
     } finally {
       setVerifying(false);
     }
@@ -583,7 +588,7 @@ export function ClaimStoreModal({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-5">
           {error && (
             <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-semibold leading-relaxed text-rose-700 dark:text-rose-300">
               {error}
@@ -603,12 +608,12 @@ export function ClaimStoreModal({
                 {hintVendorName && (
                   <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
                     <Store className="size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <div className="text-xs">
+                    <div className="min-w-0 text-xs">
                       <p className="font-extrabold text-foreground">
                         Claiming {hintVendorName}
                       </p>
                       <p className="text-muted-foreground">
-                        Enter your phone number &amp; secret key from WhatsApp to unlock ownership.
+                        Enter your WhatsApp number &amp; secret code to take ownership. (మీ వాట్సాప్ నంబర్ &amp; కోడ్ ఎంటర్ చేయండి)
                       </p>
                     </div>
                   </div>
@@ -624,7 +629,7 @@ export function ClaimStoreModal({
                         key={c.code}
                         type="button"
                         onClick={() => setDialCode(c.code)}
-                        className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                        className={`min-h-[30px] cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
                           dialCode === c.code
                             ? 'border-brand bg-brand-soft text-brand'
                             : 'border-border bg-card text-muted-foreground hover:text-foreground'
@@ -635,7 +640,7 @@ export function ClaimStoreModal({
                     ))}
                   </div>
                   <div className="flex gap-1.5">
-                    <div className="relative w-20">
+                    <div className="relative w-20 shrink-0">
                       <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-muted-foreground">
                         +
                       </span>
@@ -644,10 +649,10 @@ export function ClaimStoreModal({
                         value={dialCode}
                         onChange={(e) => setDialCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
                         aria-label="Country code"
-                        className="w-full rounded-xl border border-border bg-card py-2.5 pl-6 pr-2 font-mono text-sm font-bold text-foreground focus:border-brand focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-border bg-card py-2.5 pl-6 pr-2 font-mono text-sm font-bold text-foreground focus:border-brand focus:outline-none"
                       />
                     </div>
-                    <div className="relative flex-1">
+                    <div className="relative min-w-0 flex-1">
                       <Phone className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                       <input
                         type="tel"
@@ -655,7 +660,7 @@ export function ClaimStoreModal({
                         value={phoneInput}
                         onChange={(e) => setPhoneInput(e.target.value)}
                         placeholder="9876543210"
-                        className="w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-3 font-mono text-sm font-semibold text-foreground focus:border-brand focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-3 font-mono text-sm font-semibold text-foreground focus:border-brand focus:outline-none"
                       />
                     </div>
                   </div>
@@ -663,7 +668,7 @@ export function ClaimStoreModal({
 
                 <div>
                   <label className="mb-1.5 block text-xs font-bold text-foreground">
-                    2. Secret Key (from FindMyBites)
+                    2. Secret Code (from FindMyBites WhatsApp)
                   </label>
                   <div className="relative">
                     <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -676,26 +681,26 @@ export function ClaimStoreModal({
                       spellCheck={false}
                       value={passcodeInput}
                       onChange={(e) => setPasscodeInput(e.target.value)}
-                      placeholder="e.g. 7K4M9P"
-                      className="w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-3 font-mono text-sm font-black uppercase tracking-widest text-foreground focus:border-brand focus:outline-none"
+                      placeholder="e.g. 7K4M9P2X"
+                      className="min-h-[44px] w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-3 font-mono text-sm font-black uppercase tracking-widest text-foreground focus:border-brand focus:outline-none"
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-muted-foreground">
-                    Enter the 6-character secret key sent on WhatsApp (letters &amp; numbers, e.g.{' '}
-                    <span className="font-mono font-bold">7K4M9P</span>).
+                    Enter the secret code sent on WhatsApp (e.g.{' '}
+                    <span className="font-mono font-bold">7K4M9P2X</span>). Code not working? Reply on WhatsApp for a fresh one.
                   </p>
                 </div>
 
                 <button
                   type="submit"
                   disabled={verifying}
-                  className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-extrabold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover disabled:opacity-60"
+                  className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-extrabold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover disabled:opacity-60"
                 >
                   {verifying ? (
                     <Loader2 className="size-4 animate-spin" />
                   ) : (
                     <>
-                      Verify Secret Key
+                      Verify Secret Code
                       <ArrowRight className="size-4" />
                     </>
                   )}
@@ -810,22 +815,40 @@ export function ClaimStoreModal({
                   </p>
                 )}
 
+                {isAdminUser && (
+                  <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-semibold leading-relaxed text-amber-900 dark:text-amber-200">
+                    You are currently signed in as Admin. Please sign in with the baker&apos;s Google account below or create their Phone + Password above so ownership transfers to the baker.
+                  </p>
+                )}
+
                 {currentUser && !isAdminUser ? (
-                  <button
-                    type="button"
-                    disabled={claiming}
-                    onClick={() => void handleClaimIntoCurrentUser()}
-                    className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-card py-2.5 text-xs font-bold text-foreground hover:border-brand disabled:opacity-50"
-                  >
-                    <ShieldCheck className="size-4 text-emerald-600" />
-                    Claim into Signed-In Account ({formatUserDisplayLabel(currentUser)})
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={claiming}
+                      onClick={() => void handleClaimIntoCurrentUser()}
+                      className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-xs font-bold text-foreground hover:border-emerald-600 disabled:opacity-50"
+                    >
+                      <ShieldCheck className="size-4 shrink-0 text-emerald-600" />
+                      <span className="truncate">
+                        Claim into Signed-In Account ({formatUserDisplayLabel(currentUser)})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={claiming}
+                      onClick={() => void handleClaimWithGoogle()}
+                      className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-muted-foreground hover:border-brand hover:text-foreground disabled:opacity-50"
+                    >
+                      Wrong Google account? Switch Google Account
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
                     disabled={claiming}
                     onClick={() => void handleClaimWithGoogle()}
-                    className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-card py-2.5 text-xs font-bold text-foreground hover:border-brand disabled:opacity-50"
+                    className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-xs font-bold text-foreground hover:border-brand disabled:opacity-50"
                   >
                     <ShieldCheck className="size-4 text-brand" />
                     Claim Instantly with Google Account
@@ -838,9 +861,9 @@ export function ClaimStoreModal({
                     setVerifiedTicket(null);
                     setError(null);
                   }}
-                  className="w-full cursor-pointer text-center text-xs font-semibold text-muted-foreground hover:text-foreground"
+                  className="min-h-[36px] w-full cursor-pointer text-center text-xs font-semibold text-muted-foreground hover:text-foreground"
                 >
-                  ← Use a different phone or secret key
+                  ← Use a different phone or secret code
                 </button>
               </div>
             ))}

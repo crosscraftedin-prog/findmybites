@@ -2,6 +2,8 @@ import { FormEvent, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   ExternalLink,
   ImagePlus,
@@ -39,6 +41,7 @@ import {
   adminSaveBoxBiteProduct,
 } from '../services/firestoreService';
 import { compressImageFile } from '../utils/imageUpload';
+import { isSafeAdminImageUrl } from '../utils/adminSafety';
 
 interface AdminBoxBiteTabProps {
   cloudProducts: CorporateBoxProduct[];
@@ -213,9 +216,14 @@ export function AdminBoxBiteTab({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showHiddenDrawer, setShowHiddenDrawer] = useState(false);
 
-  // Filters
+  // Filters & Pagination
   const [searchQuery, setSearchQuery] = useState('');
   const [catFilter, setCatFilter] = useState<'all' | CorporateCategoryId>('all');
+  const [productPage, setProductPage] = useState(1);
+  const [builderSearch, setBuilderSearch] = useState('');
+  const [builderPage, setBuilderPage] = useState(1);
+  const [confirmDeleteBuilderId, setConfirmDeleteBuilderId] = useState<string | null>(null);
+  const PAGE_SIZE = 18;
 
   // Builder item form state
   const [builderFormOpen, setBuilderFormOpen] = useState(false);
@@ -238,6 +246,29 @@ export function AdminBoxBiteTab({
       return true;
     });
   }, [activeProducts, catFilter, searchQuery]);
+
+  const productTotalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
+  const safeProductPage = Math.min(productPage, productTotalPages);
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice((safeProductPage - 1) * PAGE_SIZE, safeProductPage * PAGE_SIZE),
+    [filteredProducts, safeProductPage]
+  );
+
+  const filteredBuilderItems = useMemo(() => {
+    const q = builderSearch.trim().toLowerCase();
+    if (!q) return activeBuilderItems;
+    return activeBuilderItems.filter((item) =>
+      `${item.name} ${item.group} ${item.portion} ${item.note || ''}`.toLowerCase().includes(q)
+    );
+  }, [activeBuilderItems, builderSearch]);
+
+  const builderTotalPages = Math.max(1, Math.ceil(filteredBuilderItems.length / PAGE_SIZE));
+  const safeBuilderPage = Math.min(builderPage, builderTotalPages);
+  const paginatedBuilderItems = useMemo(
+    () =>
+      filteredBuilderItems.slice((safeBuilderPage - 1) * PAGE_SIZE, safeBuilderPage * PAGE_SIZE),
+    [filteredBuilderItems, safeBuilderPage]
+  );
 
   const startCreateProduct = () => {
     const nextNum = String(activeProducts.length + 1).padStart(2, '0');
@@ -396,6 +427,10 @@ export function AdminBoxBiteTab({
     const samplePrice = Math.round(Number(form.samplePriceInr));
     if (!Number.isFinite(samplePrice) || samplePrice < 50) {
       setFormError('Enter a valid Sample Price in INR (minimum ₹50).');
+      return;
+    }
+    if (form.image && !isSafeAdminImageUrl(form.image)) {
+      setFormError('Main image must be an uploaded photo or a valid https:// URL.');
       return;
     }
     const bulkPrice = Math.round(Number(form.bulkStartingPriceInr) || samplePrice);
@@ -1200,7 +1235,7 @@ export function AdminBoxBiteTab({
 
           {/* Product Grid / List */}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {filteredProducts.map((prod) => {
+            {paginatedProducts.map((prod) => {
               const isBuiltIn = BUILT_IN_BOXBITE_PRODUCT_IDS.has(prod.id);
               const isBusy = busyId === prod.id;
               return (
@@ -1222,6 +1257,11 @@ export function AdminBoxBiteTab({
                       <span className="font-semibold text-muted-foreground">
                         {prod.categoryName.split('(')[0].trim()}
                       </span>
+                      {prod.isDemoPrice && (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono font-extrabold uppercase text-amber-800 dark:text-amber-300">
+                          DEMO PRICE
+                        </span>
+                      )}
                       {prod.isCloudSaved && (
                         <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
                           <Sparkles className="size-2.5" />
@@ -1240,7 +1280,7 @@ export function AdminBoxBiteTab({
                       <button
                         type="button"
                         onClick={() => startEditProduct(prod)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold hover:border-brand"
+                        className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold hover:border-brand"
                       >
                         <Edit3 className="size-3" />
                         Edit
@@ -1252,14 +1292,14 @@ export function AdminBoxBiteTab({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleDeleteOrHideProduct(prod)}
-                            className="cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                            className="min-h-[34px] cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white"
                           >
                             {isBusy ? 'Removing...' : isBuiltIn ? 'Confirm Hide' : 'Confirm Delete'}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold"
+                            className="min-h-[34px] cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold"
                           >
                             Cancel
                           </button>
@@ -1268,7 +1308,7 @@ export function AdminBoxBiteTab({
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(prod.id)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                          className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
                         >
                           <Trash2 className="size-3" />
                           {isBuiltIn ? 'Hide' : 'Delete'}
@@ -1280,6 +1320,39 @@ export function AdminBoxBiteTab({
               );
             })}
           </div>
+
+          {productTotalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs">
+              <span className="text-muted-foreground">
+                Showing {(safeProductPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(safeProductPage * PAGE_SIZE, filteredProducts.length)} of{' '}
+                {filteredProducts.length} boxes
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safeProductPage <= 1}
+                  onClick={() => setProductPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                >
+                  <ChevronLeft className="size-3.5" />
+                  Prev
+                </button>
+                <span className="px-2 font-mono font-bold">
+                  {safeProductPage} / {productTotalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeProductPage >= productTotalPages}
+                  onClick={() => setProductPage((p) => Math.min(productTotalPages, p + 1))}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                >
+                  Next
+                  <ChevronRight className="size-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Restore Hidden Built-in Sample Boxes */}
           {hiddenBuiltInProducts.length > 0 && (
@@ -1412,8 +1485,22 @@ export function AdminBoxBiteTab({
             </form>
           )}
 
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={builderSearch}
+              onChange={(e) => {
+                setBuilderSearch(e.target.value);
+                setBuilderPage(1);
+              }}
+              placeholder="Search custom box builder items..."
+              className="min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-9 pr-3 text-xs"
+            />
+          </div>
+
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {activeBuilderItems.map((item) => {
+            {paginatedBuilderItems.map((item) => {
               const isBusy = busyId === item.id;
               return (
                 <div
@@ -1441,30 +1528,86 @@ export function AdminBoxBiteTab({
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleQuickToggleBuilderStock(item)}
-                      className="cursor-pointer rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-semibold hover:border-brand"
+                      className="min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-semibold hover:border-brand"
                     >
                       {item.available ? 'Mark Out of Stock' : 'Mark In Stock'}
                     </button>
                     <button
                       type="button"
                       onClick={() => startEditBuilderItem(item)}
-                      className="cursor-pointer rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-semibold hover:border-brand"
+                      className="min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-semibold hover:border-brand"
                     >
                       Edit
                     </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleDeleteBuilderItem(item)}
-                      className="cursor-pointer rounded-lg bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
-                    >
-                      Remove
-                    </button>
+                    {confirmDeleteBuilderId === item.id ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            await handleDeleteBuilderItem(item);
+                            setConfirmDeleteBuilderId(null);
+                          }}
+                          className="min-h-[34px] cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                        >
+                          Confirm Remove
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteBuilderId(null)}
+                          className="min-h-[34px] cursor-pointer px-2 text-[11px] font-semibold"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmDeleteBuilderId(item.id)}
+                        className="min-h-[34px] cursor-pointer rounded-lg bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                      >
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
+
+          {builderTotalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs">
+              <span className="text-muted-foreground">
+                Showing {(safeBuilderPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(safeBuilderPage * PAGE_SIZE, filteredBuilderItems.length)} of{' '}
+                {filteredBuilderItems.length} builder items
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safeBuilderPage <= 1}
+                  onClick={() => setBuilderPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                >
+                  <ChevronLeft className="size-3.5" />
+                  Prev
+                </button>
+                <span className="px-2 font-mono font-bold">
+                  {safeBuilderPage} / {builderTotalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeBuilderPage >= builderTotalPages}
+                  onClick={() => setBuilderPage((p) => Math.min(builderTotalPages, p + 1))}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                >
+                  Next
+                  <ChevronRight className="size-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

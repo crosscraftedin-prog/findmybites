@@ -1,20 +1,25 @@
 import { FormEvent, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   BarChart3,
   BadgeCheck,
   Briefcase,
   Cake,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Copy,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   Gift,
   Globe2,
   KeyRound,
   Loader2,
-  Lock,
+  Clock,
   MessageCircle,
   MessageSquareWarning,
   Navigation,
@@ -22,6 +27,7 @@ import {
   PartyPopper,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Settings2,
   ShieldCheck,
@@ -69,9 +75,17 @@ import {
   AdminReviewRecord,
   adminCreateStoreWithTransfer,
   adminIssueTransferForExistingStore,
+  adminLogHandoverSent,
   adminRevokeTransfer,
 } from '../services/firestoreService';
 import { compressImageFile } from '../utils/imageUpload';
+import { maskPhone, maskSecretCode } from '../utils/adminSafety';
+import {
+  HYDERABAD_LOCALITIES,
+  hasDisallowedText,
+  normalizeWhatsAppNumber,
+  sanitizePlainText,
+} from '../utils/vendorValidation';
 import { StateCoveragePicker } from './StateCoveragePicker';
 import {
   AdminApprovalsTab,
@@ -173,21 +187,50 @@ function buildHandoverWhatsAppMessage(
   const claimUrl = `${origin}/claim/${vendorSlug}`;
   const displayCode = formatDisplayPasscode(passcode);
   return [
-    `Hi ${vendorName}!`,
+    `Hi ${vendorName}! 👋`,
     ``,
-    `Great news — we have already built your FREE online storefront & catalog on FindMyBites × PimpMyParty so local customers can discover your services and order directly on WhatsApp!`,
+    `Your FREE online store on FindMyBites is ready! (మీ FindMyBites ఫ్రీ స్టోర్ సిద్ధంగా ఉంది / आपका फ्री स्टोर तैयार है)`,
     ``,
-    `Your Live Storefront: ${storeUrl}`,
-    `Your Short Bio-Link (for Instagram): ${bioUrl}`,
+    `Store preview: ${storeUrl}`,
+    `Instagram bio link: ${bioUrl}`,
     ``,
-    `Claim full ownership & create your password here (takes 30 seconds):`,
-    `${claimUrl}`,
+    `How to take ownership (takes 30 seconds):`,
+    `1️⃣ Open your claim link: ${claimUrl}`,
+    `2️⃣ Enter WhatsApp: +${targetPhone}`,
+    `3️⃣ Enter Secret Code: ${displayCode}`,
+    `4️⃣ Sign in with Google OR set a 6-letter password to edit photos, menu & prices anytime (0% commission).`,
     ``,
-    `Phone Number: +${targetPhone}`,
-    `Secret Key: ${displayCode}`,
-    ``,
-    `Once you claim it, you can edit prices, add photos, update your menu & offers, and receive direct customer orders with 0% commission!`,
+    `⏳ This code is valid for 14 days.`,
+    `❓ Code not working or need help? Just reply to this WhatsApp message and we will send a fresh code.`,
   ].join('\n');
+}
+
+function getClaimExpiryInfo(
+  expiresAtIso?: string,
+  fallbackLabel?: string
+): {
+  expired: boolean;
+  daysLeft: number;
+  dateLabel: string;
+} {
+  const expiresMs = expiresAtIso ? Date.parse(expiresAtIso) : NaN;
+  if (!Number.isFinite(expiresMs)) {
+    return { expired: false, daysLeft: 0, dateLabel: fallbackLabel || '' };
+  }
+  const dateLabel = new Date(expiresMs).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const remainingMs = expiresMs - Date.now();
+  if (remainingMs <= 0) {
+    return { expired: true, daysLeft: 0, dateLabel };
+  }
+  return {
+    expired: false,
+    daysLeft: Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000))),
+    dateLabel,
+  };
 }
 
 function getPasscodeLockInfo(t: AdminTransferRecord): {
@@ -341,15 +384,15 @@ export function AdminPanelModal({
   const [category, setCategory] = useState<string>(FOOD_CATEGORIES[0]);
   const [extraCategories, setExtraCategories] = useState<string[]>([]);
   const [country, setCountry] = useState<Exclude<LaunchCountry, 'All'>>('India');
-  const [stateName, setStateName] = useState('Maharashtra');
-  const [city, setCity] = useState('Mumbai');
+  const [stateName, setStateName] = useState('Telangana');
+  const [city, setCity] = useState('Hyderabad');
   const [customCityMode, setCustomCityMode] = useState(false);
   const [extraCities, setExtraCities] = useState('');
   const [area, setArea] = useState('');
   const [allStatesCoverage, setAllStatesCoverage] = useState(false);
   const [serviceStates, setServiceStates] = useState<string[]>([]);
-  const [lat, setLat] = useState(19.076);
-  const [lng, setLng] = useState(72.8777);
+  const [lat, setLat] = useState(17.385);
+  const [lng, setLng] = useState(78.4867);
   const [phoneCode, setPhoneCode] = useState('91');
   const [phoneLocal, setPhoneLocal] = useState('');
   const [bioHandle, setBioHandle] = useState('');
@@ -358,9 +401,25 @@ export function AdminPanelModal({
   const [tagline, setTagline] = useState(FOOD_DEFAULT_TAGLINE);
   const [description, setDescription] = useState(FOOD_DEFAULT_DESCRIPTION);
   const [planTier, setPlanTier] = useState<PlanTier>('free');
-  const [verified, setVerified] = useState(true);
+  const [confirmGrantBusiness, setConfirmGrantBusiness] = useState(false);
+  const [duplicatePhoneWarning, setDuplicatePhoneWarning] = useState<{
+    existingName: string;
+    existingSlug?: string;
+  } | null>(null);
+  const [revealCreatedPasscode, setRevealCreatedPasscode] = useState(false);
+
+  // --- Passcodes Tab Search / Filter / Pagination / PII Masking / Confirm ---
+  const [transferSearch, setTransferSearch] = useState('');
+  const [transferStatusFilter, setTransferStatusFilter] = useState<
+    'all' | 'pending' | 'stale7d' | 'expired' | 'claimed' | 'revoked'
+  >('all');
+  const [transferPage, setTransferPage] = useState(1);
+  const TRANSFER_PAGE_SIZE = 15;
+  const [revealedTransferIds, setRevealedTransferIds] = useState<Record<string, boolean>>({});
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [confirmRegenerateId, setConfirmRegenerateId] = useState<string | null>(null);
   const [adminFssaiNumber, setAdminFssaiNumber] = useState('');
-  const [christmasSpecial, setChristmasSpecial] = useState(true);
+  const [christmasSpecial, setChristmasSpecial] = useState(false);
   const [christmasOffer, setChristmasOffer] = useState(
     'Christmas Plum Cakes, Yule Logs & Festive Gift Boxes · Pre-orders Open'
   );
@@ -419,6 +478,7 @@ export function AdminPanelModal({
 
   // Compute live status for every transfer by cross-checking live /storeClaims & /vendors
   const enrichedTransfers = useMemo(() => {
+    const nowMs = Date.now();
     return transfers.map((t) => {
       const liveClaim = claimsById.get(t.claimId);
       const liveVendor = vendorsById.get(t.vendorId);
@@ -428,18 +488,42 @@ export function AdminPanelModal({
           : liveClaim?.status === 'revoked' || t.status === 'revoked'
             ? 'revoked'
             : 'pending';
+      const expiresAtIso = liveClaim?.expiresAtIso || t.expiresAtIso;
+      const expiresAtFallback = liveClaim?.expiresAt || t.expiresAt;
+      const expiryInfo = getClaimExpiryInfo(expiresAtIso, expiresAtFallback);
+      const createdBaseIso = t.createdAtIso || t.issuedAtIso || t.createdAt;
+      const createdMs = createdBaseIso ? Date.parse(createdBaseIso) : NaN;
+      const ageDays = Number.isFinite(createdMs)
+        ? Math.max(0, Math.floor((nowMs - createdMs) / (24 * 60 * 60 * 1000)))
+        : 0;
+      const isExpiredPending = liveStatus === 'pending' && expiryInfo.expired;
+      const isStale7d = liveStatus === 'pending' && !expiryInfo.expired && ageDays >= 7;
       return {
         ...t,
         liveStatus,
         liveVendor,
         claimedByUid: liveClaim?.claimedBy,
+        claimedAt: liveClaim?.status === 'claimed' ? liveClaim.updatedAt : undefined,
+        expiresAtIso,
+        expiryInfo,
+        ageDays,
+        isExpiredPending,
+        isStale7d,
       };
     });
   }, [transfers, claimsById, vendorsById]);
 
-  const pendingCount = enrichedTransfers.filter((t) => t.liveStatus === 'pending').length;
+  const pendingCount = enrichedTransfers.filter(
+    (t) => t.liveStatus === 'pending' && !t.isExpiredPending
+  ).length;
+  const expiredCount = enrichedTransfers.filter((t) => t.isExpiredPending).length;
+  const stale7dCount = enrichedTransfers.filter((t) => t.isStale7d).length;
   const claimedCount = enrichedTransfers.filter((t) => t.liveStatus === 'claimed').length;
+  const revokedCount = enrichedTransfers.filter((t) => t.liveStatus === 'revoked').length;
   const pendingApprovalCount = cloudVendors.filter((v) => v.status === 'pending_review').length;
+  const openStoreReportsCount = eventRequests.filter(
+    (r) => r.occasion === 'Store Report' && r.status === 'open'
+  ).length;
 
   if (!open) return null;
 
@@ -569,7 +653,12 @@ export function AdminPanelModal({
     setGoogleReviewUrl('');
     setTagline(isParty ? PARTY_DEFAULT_TAGLINE : FOOD_DEFAULT_TAGLINE);
     setDescription(isParty ? PARTY_DEFAULT_DESCRIPTION : FOOD_DEFAULT_DESCRIPTION);
-    setChristmasSpecial(!isParty);
+    setChristmasSpecial(false);
+    setAdminFssaiNumber('');
+    setPlanTier('free');
+    setConfirmGrantBusiness(false);
+    setDuplicatePhoneWarning(null);
+    setRevealCreatedPasscode(false);
     setStartingPriceLocal('');
     const defaultUnit = suggestStartingPriceUnitForCategory(category, marketplace);
     setStartingPriceUnit(defaultUnit);
@@ -584,29 +673,51 @@ export function AdminPanelModal({
     setError(null);
   };
 
-  const handleCreateAndGenerateTransfer = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleCreateAndGenerateTransfer = async (
+    e?: FormEvent,
+    overrideConfirmDuplicate = false
+  ) => {
+    if (e) e.preventDefault();
     setError(null);
+    if (!overrideConfirmDuplicate) {
+      setDuplicatePhoneWarning(null);
+    }
 
-    const trimmedName = name.trim();
+    const trimmedName = sanitizePlainText(name, 100);
     if (trimmedName.length < 2) {
       setError('Please enter the business / vendor name.');
       return;
     }
+    const cleanTagline = sanitizePlainText(tagline, 200);
+    const cleanDescription = sanitizePlainText(description, 1500);
+    const cleanChristmasOffer = sanitizePlainText(christmasOffer, 160);
 
-    const fullPhone = normalizePhoneDigits(
-      phoneLocal.startsWith(phoneCode) && phoneLocal.replace(/\D/g, '').length >= 11
-        ? phoneLocal
-        : `${phoneCode}${phoneLocal}`
-    );
-    if (fullPhone.length < 8) {
-      setError('Please enter the business owner’s full mobile / WhatsApp number.');
+    if (
+      hasDisallowedText(trimmedName) ||
+      hasDisallowedText(cleanTagline) ||
+      hasDisallowedText(cleanDescription) ||
+      hasDisallowedText(cleanChristmasOffer)
+    ) {
+      setError('Please remove any HTML tags, scripts, or restricted wording from the store text.');
       return;
     }
 
+    const rawPhoneCandidate =
+      phoneLocal.trim().startsWith('+') ||
+      (phoneLocal.replace(/\D/g, '').startsWith(phoneCode) &&
+        phoneLocal.replace(/\D/g, '').length >= 11)
+        ? phoneLocal
+        : `${phoneCode}${phoneLocal}`;
+    const phoneValidation = normalizeWhatsAppNumber(rawPhoneCandidate, country);
+    if (!phoneValidation.ok) {
+      setError(phoneValidation.error || 'Please enter a valid WhatsApp number.');
+      return;
+    }
+    const fullPhone = phoneValidation.digits;
+
     const cleanPass = normalizePasscode(passcode);
-    if (cleanPass.length < 6) {
-      setError('Secret key must be at least 6 letters/numbers (e.g., 7K4M9P).');
+    if (cleanPass.replace(/-/g, '').length < 6) {
+      setError('Secret key must be at least 6 letters/numbers (e.g., 7K4M9P2X).');
       return;
     }
 
@@ -630,8 +741,12 @@ export function AdminPanelModal({
 
     const cleanedAdminFssai = adminFssaiNumber.replace(/[\s-]+/g, '');
     if (cleanedAdminFssai && !/^\d{14}$/.test(cleanedAdminFssai)) {
-      setError('FSSAI license number must be exactly 14 digits before approving verification.');
-      setSubmitting(false);
+      setError('FSSAI license number must be exactly 14 digits.');
+      return;
+    }
+
+    if (planTier !== 'free' && !confirmGrantBusiness) {
+      setError('Please check the confirmation box before granting a Business Plan store without Razorpay billing.');
       return;
     }
 
@@ -647,12 +762,12 @@ export function AdminPanelModal({
       country,
       state: stateName,
       city,
-      area: area.trim() || city,
+      area: sanitizePlainText(area, 100) || city,
       lat,
       lng,
       whatsappNumber: fullPhone,
       planTier,
-      monthlyAutoPay: planTier !== 'free',
+      monthlyAutoPay: false,
       priceTier:
         resolvedStartingPriceUsd <= 0
           ? '$$'
@@ -669,11 +784,10 @@ export function AdminPanelModal({
         pickupEnabled: true,
         codEnabled: true,
         ...(cleanedAdminFssai ? { fssaiNumber: cleanedAdminFssai } : {}),
-        ...(verified ? { phoneVerified: true } : {}),
         startingPriceUnit:
           startingPriceUnit.trim() || suggestStartingPriceUnitForCategory(category, marketplace),
         ...(startingPriceLabel.trim()
-          ? { startingPriceLabel: startingPriceLabel.trim().slice(0, 40) }
+          ? { startingPriceLabel: sanitizePlainText(startingPriceLabel, 40) }
           : {}),
         ...(hasCustomStartingPrice ? { customStartingPrice: true } : {}),
         ...(secondaryStartingPriceUsd
@@ -684,7 +798,7 @@ export function AdminPanelModal({
                 startingPriceUnit.trim() ||
                 suggestStartingPriceUnitForCategory(category, marketplace),
               ...(secondaryPriceLabel.trim()
-                ? { secondaryStartingPriceLabel: secondaryPriceLabel.trim().slice(0, 40) }
+                ? { secondaryStartingPriceLabel: sanitizePlainText(secondaryPriceLabel, 40) }
                 : {}),
             }
           : {}),
@@ -692,17 +806,17 @@ export function AdminPanelModal({
       rating: 0,
       reviewCount: 0,
       responseTime: 'Replies within 15 mins on WhatsApp',
-      verified,
+      verified: false,
       tagline:
-        tagline.trim() ||
+        cleanTagline ||
         (isParty ? `Premier ${category} in ${city}` : `Artisan ${category} in ${city}`),
       description:
-        description.trim() ||
+        cleanDescription ||
         (isParty
           ? `Professional ${category} serving ${area.trim() || city}, ${city}.`
           : `Handcrafted ${category} serving ${area.trim() || city}, ${city}.`),
       christmasSpecial: isFood && christmasSpecial,
-      christmasOffer: isFood && christmasSpecial ? christmasOffer.trim() : undefined,
+      christmasOffer: isFood && christmasSpecial ? cleanChristmasOffer : undefined,
       customBuilderEnabled: isFood && planTier !== 'free' && customBuilderEnabled,
       customBuilderMode:
         isFood && planTier !== 'free' && customBuilderEnabled ? customBuilderMode : undefined,
@@ -719,11 +833,11 @@ export function AdminPanelModal({
       ...(googleMapsUrl.trim() ? { googleMapsUrl: googleMapsUrl.trim() } : {}),
       ...(googleReviewUrl.trim() ? { googleReviewUrl: googleReviewUrl.trim() } : {}),
       serviceAreas: [
-        area.trim() || city.trim(),
+        sanitizePlainText(area, 100) || city.trim(),
         city.trim(),
         ...extraCities
           .split(',')
-          .map((s) => s.trim())
+          .map((s) => sanitizePlainText(s, 100))
           .filter(Boolean),
       ].filter((v, i, arr) => v && arr.indexOf(v) === i),
       allStatesCoverage,
@@ -744,12 +858,30 @@ export function AdminPanelModal({
         draftVendor,
         adminUser.uid,
         fullPhone,
-        cleanPass
+        cleanPass,
+        {
+          confirmGrantBusiness: planTier !== 'free' ? confirmGrantBusiness : false,
+          confirmDuplicatePhone: overrideConfirmDuplicate,
+        }
       );
+      setDuplicatePhoneWarning(null);
+      setRevealCreatedPasscode(false);
       setCreatedHandover(result);
       onToast(`Store "${result.vendor.name}" created & ready to transfer!`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create store & transfer ticket.');
+      const apiErr = err as Error & {
+        code?: string;
+        existingVendorName?: string;
+        existingVendorSlug?: string;
+      };
+      if (apiErr?.code === 'DUPLICATE_PHONE') {
+        setDuplicatePhoneWarning({
+          existingName: apiErr.existingVendorName || 'an existing store',
+          existingSlug: apiErr.existingVendorSlug,
+        });
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to create store & transfer ticket.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -763,13 +895,19 @@ export function AdminPanelModal({
     setError(null);
     try {
       const prevTransfer = transfers.find((t) => t.vendorId === vendor.id);
-      if (prevTransfer && prevTransfer.status === 'pending') {
+      const prevClaim = prevTransfer ? claimsById.get(prevTransfer.claimId) : undefined;
+      const prevExpired = getClaimExpiryInfo(
+        prevClaim?.expiresAtIso || prevTransfer?.expiresAtIso,
+        prevClaim?.expiresAt || prevTransfer?.expiresAt
+      ).expired;
+      if (prevTransfer && prevTransfer.status === 'pending' && !prevExpired) {
         const lockInfo = getPasscodeLockInfo(prevTransfer);
         if (lockInfo.locked) {
+          setRevealCreatedPasscode(false);
           setCreatedHandover({ vendor, transfer: prevTransfer });
           setActiveTab('create');
           onToast(
-            `Same secret key ${formatDisplayPasscode(prevTransfer.passcode)} stays locked until ${lockInfo.unlockDateLabel} (${lockInfo.daysLeft}d left).`
+            `An active secret key is already valid for ${vendor.name}. Use Regenerate in Passcodes tab to replace it.`
           );
           return;
         }
@@ -781,24 +919,19 @@ export function AdminPanelModal({
         pass,
         prevTransfer?.claimId
       );
+      setRevealCreatedPasscode(false);
       setCreatedHandover({ vendor, transfer: record });
       setActiveTab('create');
-      onToast(`Transfer secret key generated for ${vendor.name}!`);
+      onToast(`Transfer secret key generated for ${vendor.name} (valid for 14 days)!`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not issue transfer secret key.');
     }
   };
 
   const handleRegeneratePasscode = async (t: AdminTransferRecord) => {
-    const vendor = vendorsById.get(t.vendorId);
-    if (!vendor) return;
-    const lockInfo = getPasscodeLockInfo(t);
-    if (lockInfo.locked) {
-      onToast(
-        `Secret key ${formatDisplayPasscode(t.passcode)} is locked until ${lockInfo.unlockDateLabel} (${lockInfo.daysLeft}d left) so the vendor's link stays valid.`
-      );
-      return;
-    }
+    const vendor =
+      vendorsById.get(t.vendorId) ||
+      ({ id: t.vendorId, name: t.vendorName, slug: t.vendorSlug } as Vendor);
     const nextCode = generateTransferPasscode();
     setBusyVendorId(t.vendorId);
     try {
@@ -807,9 +940,10 @@ export function AdminPanelModal({
         adminUser.uid,
         t.targetPhone,
         nextCode,
-        t.claimId
+        t.claimId,
+        { forceRegenerate: true }
       );
-      onToast(`New passcode ${nextCode} issued for ${t.vendorName}!`);
+      onToast(`New secret key issued for ${t.vendorName} — old key revoked, expires in 14 days.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not regenerate passcode.');
     } finally {
@@ -840,21 +974,21 @@ export function AdminPanelModal({
     >
       <div className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-border bg-background shadow-2xl">
         {/* Top Admin Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-gradient-to-r from-neutral-950 via-neutral-900 to-emerald-950 px-5 py-4 text-white">
-          <div className="flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/30">
+        <div className="flex items-center justify-between gap-2.5 border-b border-border bg-gradient-to-r from-neutral-950 via-neutral-900 to-emerald-950 px-3.5 py-3 text-white sm:px-5 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/30 sm:size-10">
               <ShieldCheck className="size-5" aria-hidden="true" />
             </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-extrabold tracking-tight sm:text-lg">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <h2 className="truncate text-sm font-extrabold tracking-tight sm:text-lg">
                   FindMyBites Admin Command Center
                 </h2>
-                <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                <span className="hidden rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300 sm:inline-block">
                   Full Control
                 </span>
               </div>
-              <p className="text-xs text-white/70">
+              <p className="hidden text-xs text-white/70 sm:block">
                 Approve vendors, review stores, manage Google SEO &amp; live sitemap, moderate leads, and transfer baker storefronts.
               </p>
             </div>
@@ -864,15 +998,15 @@ export function AdminPanelModal({
             type="button"
             onClick={onClose}
             aria-label="Close Admin Panel"
-            className="grid size-9 cursor-pointer place-items-center rounded-xl bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
+            className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-xl bg-white/10 text-white/80 transition-colors hover:bg-white/20 hover:text-white"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* 7-Tab Navigation Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2.5 sm:px-5">
-          <div className="flex flex-wrap items-center gap-1">
+        {/* Horizontally Scrollable Navigation Bar (360px Mobile-Friendly) */}
+        <div className="border-b border-border bg-muted/40 px-2.5 py-2 sm:px-5 sm:py-2.5">
+          <div className="flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
             {(
               [
                 { id: 'overview', label: 'Overview', icon: BarChart3, badge: 0 },
@@ -917,7 +1051,8 @@ export function AdminPanelModal({
                   id: 'moderation',
                   label: 'Reviews & Leads',
                   icon: MessageSquareWarning,
-                  badge: 0,
+                  badge: openStoreReportsCount,
+                  badgeTone: 'bg-rose-600 text-white',
                 },
                 { id: 'outreach', label: 'Outreach', icon: Send, badge: 0 },
                 { id: 'campaigns', label: 'Site Controls', icon: Settings2, badge: 0 },
@@ -930,7 +1065,7 @@ export function AdminPanelModal({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors ${
+                  className={`inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-bold transition-colors ${
                     isActive
                       ? 'bg-brand text-brand-foreground shadow-sm'
                       : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -954,7 +1089,7 @@ export function AdminPanelModal({
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-x-hidden overflow-y-auto p-3 sm:p-5">
           {error && (
             <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300">
               {error}
@@ -964,6 +1099,7 @@ export function AdminPanelModal({
           {/* TAB 1: OVERVIEW & LIVE KPIs */}
           {activeTab === 'overview' && (
             <AdminOverviewTab
+              adminUser={adminUser}
               allCloudVendors={cloudVendors}
               allCatalogVendors={allCatalogVendors}
               pendingTransfersCount={pendingCount}
@@ -1029,31 +1165,60 @@ export function AdminPanelModal({
                       Baker Phone Number
                     </p>
                     <p className="mt-1 font-mono text-lg font-extrabold text-foreground">
-                      +{createdHandover.transfer.targetPhone}
+                      {revealCreatedPasscode
+                        ? `+${createdHandover.transfer.targetPhone}`
+                        : maskPhone(createdHandover.transfer.targetPhone)}
+                    </p>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Valid for 14 days
+                      {createdHandover.transfer.expiresAt
+                        ? ` (until ${createdHandover.transfer.expiresAt})`
+                        : ''}
                     </p>
                   </div>
                   <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
                         Secret Claim Passcode
                       </p>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          copyText(
-                            formatDisplayPasscode(createdHandover.transfer.passcode),
-                            'pass',
-                            'Secret key'
-                          )
-                        }
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-500/30 dark:text-amber-200"
-                      >
-                        {copiedKey === 'pass' ? <Check className="size-3" /> : <Copy className="size-3" />}
-                        Copy
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setRevealCreatedPasscode((prev) => !prev)}
+                          className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-background px-2 py-1 text-[11px] font-bold text-amber-900 dark:text-amber-200"
+                        >
+                          {revealCreatedPasscode ? (
+                            <>
+                              <EyeOff className="size-3" />
+                              Hide
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="size-3" />
+                              Show
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(
+                              formatDisplayPasscode(createdHandover.transfer.passcode),
+                              'pass',
+                              'Secret key'
+                            )
+                          }
+                          className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-500/30 dark:text-amber-200"
+                        >
+                          {copiedKey === 'pass' ? <Check className="size-3" /> : <Copy className="size-3" />}
+                          Copy
+                        </button>
+                      </div>
                     </div>
                     <p className="mt-1 font-mono text-xl font-black tracking-widest text-amber-900 dark:text-amber-200">
-                      {formatDisplayPasscode(createdHandover.transfer.passcode)}
+                      {revealCreatedPasscode
+                        ? formatDisplayPasscode(createdHandover.transfer.passcode)
+                        : maskSecretCode(createdHandover.transfer.passcode)}
                     </p>
                   </div>
                 </div>
@@ -1062,7 +1227,7 @@ export function AdminPanelModal({
                 <div className="space-y-2 rounded-2xl border border-border bg-card p-4 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-muted-foreground">Claim Link:</span>
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
                       <code className="truncate font-mono text-foreground">
                         {origin}/claim/{createdHandover.transfer.vendorSlug}
                       </code>
@@ -1075,7 +1240,7 @@ export function AdminPanelModal({
                             'Claim link'
                           )
                         }
-                        className="shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 font-semibold hover:border-brand"
+                        className="min-h-[32px] shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 font-semibold hover:border-brand"
                       >
                         Copy
                       </button>
@@ -1083,7 +1248,7 @@ export function AdminPanelModal({
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-muted-foreground">Live Storefront:</span>
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
                       <code className="truncate font-mono text-foreground">
                         {origin}/v/{createdHandover.transfer.vendorSlug}
                       </code>
@@ -1096,7 +1261,7 @@ export function AdminPanelModal({
                             'Store link'
                           )
                         }
-                        className="shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 font-semibold hover:border-brand"
+                        className="min-h-[32px] shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 font-semibold hover:border-brand"
                       >
                         Copy
                       </button>
@@ -1121,20 +1286,34 @@ export function AdminPanelModal({
                         href={waUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] px-5 py-3.5 text-sm font-extrabold text-white shadow-lg transition-transform hover:scale-[1.01] hover:bg-[#1ebe5d]"
+                        onClick={() =>
+                          void adminLogHandoverSent(
+                            createdHandover.vendor.id,
+                            createdHandover.vendor.name,
+                            'whatsapp'
+                          )
+                        }
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] px-4 py-3.5 text-center text-sm font-extrabold text-white shadow-lg transition-transform hover:scale-[1.01] hover:bg-[#1ebe5d]"
                       >
-                        <MessageCircle className="size-5" aria-hidden="true" />
+                        <MessageCircle className="size-5 shrink-0" aria-hidden="true" />
                         Send Store Link &amp; Passcode to Baker on WhatsApp
                       </a>
 
                       <div className="grid gap-2 sm:grid-cols-3">
                         <button
                           type="button"
-                          onClick={() => copyText(waMessage, 'fullmsg', 'WhatsApp handover message')}
-                          className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2.5 text-xs font-bold text-foreground hover:border-brand"
+                          onClick={() => {
+                            copyText(waMessage, 'fullmsg', 'WhatsApp handover message');
+                            void adminLogHandoverSent(
+                              createdHandover.vendor.id,
+                              createdHandover.vendor.name,
+                              'copy'
+                            );
+                          }}
+                          className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2.5 text-xs font-bold text-foreground hover:border-brand"
                         >
                           <Copy className="size-3.5" aria-hidden="true" />
-                          Copy Full Invite
+                          Copy WhatsApp Message
                         </button>
                         <button
                           type="button"
@@ -1142,7 +1321,7 @@ export function AdminPanelModal({
                             onClose();
                             onPreviewVendor(createdHandover.vendor);
                           }}
-                          className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2.5 text-xs font-bold text-foreground hover:border-brand"
+                          className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2.5 text-xs font-bold text-foreground hover:border-brand"
                         >
                           <ExternalLink className="size-3.5" aria-hidden="true" />
                           Preview Live Store
@@ -1150,7 +1329,7 @@ export function AdminPanelModal({
                         <button
                           type="button"
                           onClick={resetBuilder}
-                          className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+                          className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
                         >
                           <Plus className="size-3.5" aria-hidden="true" />
                           {isParty ? 'Build Next Event Store' : 'Build Next Food Store'}
@@ -1448,9 +1627,28 @@ export function AdminPanelModal({
                         type="text"
                         value={area}
                         onChange={(e) => setArea(e.target.value)}
-                        placeholder="e.g. Bandra West / Indiranagar"
-                        className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+                        placeholder="e.g. Kukatpally / Madhapur / Banjara Hills"
+                        className="min-h-[40px] w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
                       />
+                      {(city.toLowerCase().includes('hyderabad') ||
+                        city.toLowerCase().includes('secunderabad')) && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {HYDERABAD_LOCALITIES.slice(0, 8).map((loc) => (
+                            <button
+                              key={loc}
+                              type="button"
+                              onClick={() => setArea(loc)}
+                              className={`cursor-pointer rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                                area.trim().toLowerCase() === loc.toLowerCase()
+                                  ? 'border-brand bg-brand/10 text-brand'
+                                  : 'border-border bg-background text-muted-foreground hover:border-brand/50 hover:text-foreground'
+                              }`}
+                            >
+                              {loc}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="sm:col-span-2">
@@ -1713,17 +1911,11 @@ export function AdminPanelModal({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-2.5 text-xs">
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold">
-                          <input
-                            type="checkbox"
-                            checked={verified}
-                            onChange={(e) => setVerified(e.target.checked)}
-                            className="size-4 accent-brand"
-                          />
-                          <BadgeCheck className="size-3.5 text-sky-500" />
-                          Verified Badge
-                        </label>
+                      <div className="flex flex-wrap items-center gap-2.5 border-t border-border pt-2.5 text-xs">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                          <BadgeCheck className="size-3.5 shrink-0 text-amber-600" />
+                          Verified &amp; Featured stay hidden publicly until claimed
+                        </span>
                         {!isParty && (
                           <input
                             type="text"
@@ -1734,7 +1926,7 @@ export function AdminPanelModal({
                               setAdminFssaiNumber(e.target.value.replace(/\D/g, '').slice(0, 14))
                             }
                             placeholder="14-digit FSSAI (optional)"
-                            className="w-44 rounded-lg border border-border bg-background px-2.5 py-1 font-mono text-xs text-foreground"
+                            className="min-h-[36px] w-full rounded-lg border border-border bg-background px-2.5 py-1 font-mono text-xs text-foreground sm:w-44"
                           />
                         )}
                         {!isParty && (
@@ -1754,14 +1946,33 @@ export function AdminPanelModal({
                           onChange={(e) => {
                             const nextPlan = e.target.value as PlanTier;
                             setPlanTier(nextPlan);
+                            setConfirmGrantBusiness(false);
                             if (nextPlan === 'free') setCustomBuilderEnabled(false);
                           }}
-                          className="ml-auto rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold"
+                          className="min-h-[36px] w-full rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold sm:ml-auto sm:w-auto sm:max-w-full"
                         >
                           <option value="free">Free Plan (₹0)</option>
                           <option value="business">Business Plan (₹299/mo · Founding ₹199/mo · Direct Ordering)</option>
                         </select>
                       </div>
+
+                      {planTier !== 'free' && (
+                        <label className="mt-2.5 flex cursor-pointer items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-900 dark:text-amber-200">
+                          <input
+                            type="checkbox"
+                            checked={confirmGrantBusiness}
+                            onChange={(e) => setConfirmGrantBusiness(e.target.checked)}
+                            className="mt-0.5 size-4 shrink-0 accent-amber-600"
+                          />
+                          <span>
+                            <strong className="inline-flex items-center gap-1">
+                              <AlertTriangle className="size-3.5" />
+                              Confirm Business Plan grant:
+                            </strong>{' '}
+                            Creating a Business Plan store here bypasses Razorpay billing. Check this box to confirm this is intentional.
+                          </span>
+                        </label>
+                      )}
                     </div>
                   </div>
 
@@ -1900,16 +2111,45 @@ export function AdminPanelModal({
 
                 {/* Section 2: Secret Claim Passcode & Publish */}
                 <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5">
+                  {duplicatePhoneWarning && (
+                    <div className="mb-4 rounded-xl border border-amber-500/50 bg-background p-3 text-xs">
+                      <p className="flex items-center gap-1.5 font-extrabold text-amber-800 dark:text-amber-300">
+                        <AlertTriangle className="size-4 shrink-0" />
+                        WhatsApp number already belongs to &ldquo;{duplicatePhoneWarning.existingName}&rdquo;
+                      </p>
+                      <p className="mt-1 text-muted-foreground">
+                        Double-check whether this baker already has a storefront before creating a second one.
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handleCreateAndGenerateTransfer(undefined, true)}
+                          className="min-h-[38px] cursor-pointer rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                        >
+                          Yes, Create Second Store Anyway
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDuplicatePhoneWarning(null)}
+                          className="min-h-[38px] cursor-pointer rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-foreground"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                    <div className="flex-1">
+                    <div className="min-w-0 flex-1">
                       <label className="mb-1 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-300">
                         <KeyRound className="size-3.5" aria-hidden="true" />
-                        2. Secret Transfer Key (Letters &amp; Numbers, Min 6 chars)
+                        2. Secret Transfer Key (8-char random code · Expires in 14 days)
                       </label>
                       <p className="mb-2 text-xs text-amber-900/80 dark:text-amber-200/80">
-                        Give this secret key to the vendor on WhatsApp. Once they claim the storefront with their phone + key, they can add their own {isParty ? 'event packages, photos & prices' : 'products, menu items & prices'} directly from Edit Storefront.
+                        Share this code on WhatsApp (never put it in a URL). Once the owner claims the storefront, they can add {isParty ? 'event packages, photos & prices' : 'products, menu items & prices'} in Edit Storefront.
                       </p>
-                      <div className="flex max-w-md gap-2">
+                      <div className="flex max-w-md flex-wrap gap-2 sm:flex-nowrap">
                         <input
                           type="text"
                           required
@@ -1919,13 +2159,13 @@ export function AdminPanelModal({
                           spellCheck={false}
                           value={passcode}
                           onChange={(e) => setPasscode(e.target.value)}
-                          placeholder="e.g. 7K4M9P"
-                          className="flex-1 rounded-xl border border-amber-500/40 bg-background px-3.5 py-2.5 font-mono text-base font-black uppercase tracking-widest text-foreground focus:border-amber-600 focus:outline-none"
+                          placeholder="e.g. 7K4M9P2X"
+                          className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-amber-500/40 bg-background px-3.5 py-2.5 font-mono text-base font-black uppercase tracking-widest text-foreground focus:border-amber-600 focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={() => setPasscode(generateTransferPasscode())}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-500/40 bg-background px-3 py-2 text-xs font-bold text-foreground hover:bg-amber-500/10"
+                          className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-amber-500/40 bg-background px-3 py-2 text-xs font-bold text-foreground hover:bg-amber-500/10"
                         >
                           <RefreshCw className="size-3.5" />
                           New Code
@@ -1936,7 +2176,7 @@ export function AdminPanelModal({
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand px-6 py-3.5 text-sm font-extrabold text-brand-foreground shadow-lg transition-transform hover:scale-[1.01] hover:bg-brand-hover disabled:opacity-60"
+                      className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand px-5 py-3 text-sm font-extrabold text-brand-foreground shadow-lg transition-transform hover:scale-[1.01] hover:bg-brand-hover disabled:opacity-60 sm:w-auto"
                     >
                       {submitting ? (
                         <Loader2 className="size-4 animate-spin" />
@@ -1952,171 +2192,416 @@ export function AdminPanelModal({
           )}
 
           {/* TAB 2: PENDING & CLAIMED TRANSFERS */}
-          {activeTab === 'transfers' && (
-            <div className="space-y-3">
-              {enrichedTransfers.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-border p-10 text-center">
-                  <KeyRound className="mx-auto size-8 text-muted-foreground" />
-                  <h3 className="mt-3 text-base font-bold text-foreground">
-                    No store transfers yet
-                  </h3>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Use &quot;Create &amp; Transfer Store&quot; to build a baker&apos;s storefront and generate a WhatsApp claim passcode.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('create')}
-                    className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-brand-foreground"
-                  >
-                    <Plus className="size-3.5" />
-                    Create First Baker Store
-                  </button>
-                </div>
-              ) : (
-                enrichedTransfers.map((t) => {
-                  const vendor = t.liveVendor;
-                  const bioHandle = vendor ? getVendorBioHandle(vendor) : t.vendorSlug;
-                  const waMessage = buildHandoverWhatsAppMessage(
-                    t.vendorName,
-                    t.vendorSlug,
-                    bioHandle,
-                    t.targetPhone,
-                    t.passcode
-                  );
-                  const waUrl = `https://wa.me/${normalizePhoneDigits(t.targetPhone)}?text=${encodeURIComponent(waMessage)}`;
-                  const claimUrl = `${origin}/claim/${t.vendorSlug}`;
-                  const isBusy = busyVendorId === t.vendorId;
-                  const lockInfo = getPasscodeLockInfo(t);
+          {activeTab === 'transfers' && (() => {
+            const q = transferSearch.trim().toLowerCase();
+            const filteredTransfers = enrichedTransfers.filter((t) => {
+              if (transferStatusFilter === 'pending' && !(t.liveStatus === 'pending' && !t.isExpiredPending)) {
+                return false;
+              }
+              if (transferStatusFilter === 'stale7d' && !t.isStale7d) return false;
+              if (transferStatusFilter === 'expired' && !t.isExpiredPending) return false;
+              if (transferStatusFilter === 'claimed' && t.liveStatus !== 'claimed') return false;
+              if (transferStatusFilter === 'revoked' && t.liveStatus !== 'revoked') return false;
+              if (q) {
+                const hay = `${t.vendorName} ${t.vendorSlug} ${t.targetPhone}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+              }
+              return true;
+            });
+            const transferTotalPages = Math.max(1, Math.ceil(filteredTransfers.length / TRANSFER_PAGE_SIZE));
+            const safeTransferPage = Math.min(transferPage, transferTotalPages);
+            const paginatedTransfers = filteredTransfers.slice(
+              (safeTransferPage - 1) * TRANSFER_PAGE_SIZE,
+              safeTransferPage * TRANSFER_PAGE_SIZE
+            );
 
-                  return (
-                    <div
-                      key={t.vendorId}
-                      className="rounded-2xl border border-border bg-card p-4 transition-colors hover:border-brand/40"
+            return (
+              <div className="space-y-3">
+                {enrichedTransfers.length > 0 && (
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
+                      {(
+                        [
+                          { id: 'all', label: `All (${enrichedTransfers.length})` },
+                          { id: 'pending', label: `Unclaimed (${pendingCount})` },
+                          { id: 'stale7d', label: `Unclaimed 7+ days (${stale7dCount})` },
+                          { id: 'expired', label: `Expired (${expiredCount})` },
+                          { id: 'claimed', label: `Claimed (${claimedCount})` },
+                          { id: 'revoked', label: `Revoked (${revokedCount})` },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => {
+                            setTransferStatusFilter(f.id);
+                            setTransferPage(1);
+                          }}
+                          className={`min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold ${
+                            transferStatusFilter === f.id
+                              ? 'bg-brand text-brand-foreground'
+                              : 'border border-border bg-card text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="relative w-full sm:w-64">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                      <input
+                        type="text"
+                        value={transferSearch}
+                        onChange={(e) => {
+                          setTransferSearch(e.target.value);
+                          setTransferPage(1);
+                        }}
+                        placeholder="Search store or phone..."
+                        className="min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {enrichedTransfers.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-border p-10 text-center">
+                    <KeyRound className="mx-auto size-8 text-muted-foreground" />
+                    <h3 className="mt-3 text-base font-bold text-foreground">
+                      No store transfers yet
+                    </h3>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Use &quot;Create &amp; Transfer Store&quot; to build a baker&apos;s storefront and generate a WhatsApp claim passcode.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('create')}
+                      className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-brand-foreground"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h4 className="text-sm font-extrabold text-foreground">
-                              {t.vendorName}
-                            </h4>
-                            {t.liveStatus === 'claimed' ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                                <Check className="size-3" />
-                                Claimed &amp; Owned by Baker
-                              </span>
-                            ) : t.liveStatus === 'revoked' ? (
-                              <span className="rounded-full bg-neutral-500/15 px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground">
-                                Revoked
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
-                                <KeyRound className="size-3" />
-                                Awaiting Baker Claim
-                              </span>
-                            )}
-                            {t.liveStatus === 'pending' && lockInfo.locked && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                                <Lock className="size-2.5" />
-                                Same code locked until {lockInfo.unlockDateLabel} ({lockInfo.daysLeft}d)
-                              </span>
-                            )}
-                          </div>
+                      <Plus className="size-3.5" />
+                      Create First Baker Store
+                    </button>
+                  </div>
+                ) : filteredTransfers.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
+                    No passcode transfers match your search or filter.
+                  </div>
+                ) : (
+                  <>
+                    {paginatedTransfers.map((t) => {
+                      const vendor = t.liveVendor;
+                      const bioHandle = vendor ? getVendorBioHandle(vendor) : t.vendorSlug;
+                      const waMessage = buildHandoverWhatsAppMessage(
+                        t.vendorName,
+                        t.vendorSlug,
+                        bioHandle,
+                        t.targetPhone,
+                        t.passcode
+                      );
+                      const waUrl = `https://wa.me/${normalizePhoneDigits(t.targetPhone)}?text=${encodeURIComponent(waMessage)}`;
+                      const claimUrl = `${origin}/claim/${t.vendorSlug}`;
+                      const isBusy = busyVendorId === t.vendorId;
+                      const expiryInfo = t.expiryInfo;
+                      const isExpiredPending = t.isExpiredPending;
+                      const secretsVisible = Boolean(revealedTransferIds[t.vendorId]);
 
-                          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                            <span>
-                              Phone:{' '}
-                              <strong className="font-mono text-foreground">
-                                +{t.targetPhone}
-                              </strong>
-                            </span>
-                            <span>
-                              Secret Key:{' '}
-                              <strong className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-amber-900 dark:text-amber-200">
-                                {formatDisplayPasscode(t.passcode)}
-                              </strong>
-                            </span>
-                            {vendor && (
-                              <span>
-                                Products: <strong className="text-foreground">{vendor.products.length}</strong>
-                              </span>
-                            )}
+                      return (
+                        <div
+                          key={t.vendorId}
+                          className="rounded-2xl border border-border bg-card p-3.5 transition-colors hover:border-brand/40 sm:p-4"
+                        >
+                          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <h4 className="break-words text-sm font-extrabold text-foreground">
+                                  {t.vendorName}
+                                </h4>
+                                {t.liveStatus === 'claimed' ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                    <Check className="size-3" />
+                                    Claimed &amp; Owned by Baker
+                                  </span>
+                                ) : t.liveStatus === 'revoked' ? (
+                                  <span className="rounded-full bg-neutral-500/15 px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground">
+                                    Revoked
+                                  </span>
+                                ) : isExpiredPending ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                                    <AlertTriangle className="size-3" />
+                                    Expired
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                                    <KeyRound className="size-3" />
+                                    Created by FindMyBites · Not yet claimed
+                                  </span>
+                                )}
+                                {t.isStale7d && (
+                                  <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[10px] font-extrabold text-orange-800 dark:text-orange-300">
+                                    Unclaimed {t.ageDays}d
+                                  </span>
+                                )}
+                                {expiryInfo.dateLabel && t.liveStatus !== 'claimed' && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                      isExpiredPending
+                                        ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                                        : 'bg-muted text-muted-foreground'
+                                    }`}
+                                  >
+                                    <Clock className="size-2.5" />
+                                    {expiryInfo.expired
+                                      ? `Expired ${expiryInfo.dateLabel}`
+                                      : `Expires ${expiryInfo.dateLabel}${
+                                          t.liveStatus === 'pending' && expiryInfo.daysLeft > 0
+                                            ? ` (${expiryInfo.daysLeft}d left)`
+                                            : ''
+                                        }`}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+                                <span>
+                                  Phone:{' '}
+                                  <strong className="font-mono text-foreground">
+                                    {secretsVisible ? `+${t.targetPhone}` : maskPhone(t.targetPhone)}
+                                  </strong>
+                                </span>
+                                <span>
+                                  Secret Key:{' '}
+                                  <strong className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-amber-900 dark:text-amber-200">
+                                    {secretsVisible
+                                      ? formatDisplayPasscode(t.passcode)
+                                      : maskSecretCode(t.passcode)}
+                                  </strong>
+                                </span>
+                                <span>
+                                  Created: <strong className="text-foreground">{t.createdAt}</strong>
+                                </span>
+                                {t.liveStatus === 'claimed' ? (
+                                  <span>
+                                    Claimed:{' '}
+                                    <strong className="text-emerald-700 dark:text-emerald-300">
+                                      {t.claimedAt || t.updatedAt}
+                                    </strong>
+                                    {t.claimedByUid ? (
+                                      <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                                        (UID …{t.claimedByUid.slice(-6)})
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : (
+                                  <span>
+                                    Expiry:{' '}
+                                    <strong
+                                      className={
+                                        isExpiredPending
+                                          ? 'text-rose-700 dark:text-rose-300'
+                                          : 'text-foreground'
+                                      }
+                                    >
+                                      {expiryInfo.dateLabel || 'Not set'}
+                                    </strong>
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedTransferIds((prev) => ({
+                                      ...prev,
+                                      [t.vendorId]: !prev[t.vendorId],
+                                    }))
+                                  }
+                                  className="min-h-[28px] cursor-pointer rounded border border-border bg-background px-2 py-0.5 text-[10px] font-bold text-foreground hover:border-brand"
+                                >
+                                  {secretsVisible ? 'Hide Phone & Key' : 'Show Phone & Key'}
+                                </button>
+                                {vendor && (
+                                  <span>
+                                    Products: <strong className="text-foreground">{vendor.products.length}</strong>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {t.liveStatus === 'pending' && !isExpiredPending && (
+                                <>
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() =>
+                                      void adminLogHandoverSent(t.vendorId, t.vendorName, 'whatsapp')
+                                    }
+                                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1ebe5d]"
+                                  >
+                                    <MessageCircle className="size-3.5" />
+                                    Send WhatsApp
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      copyText(waMessage, `wamsg-${t.vendorId}`, 'WhatsApp handover message');
+                                      void adminLogHandoverSent(t.vendorId, t.vendorName, 'copy');
+                                    }}
+                                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-[#25D366]/40 bg-[#25D366]/10 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-[#25D366]/20 dark:text-emerald-300"
+                                  >
+                                    {copiedKey === `wamsg-${t.vendorId}` ? (
+                                      <Check className="size-3" />
+                                    ) : (
+                                      <Copy className="size-3" />
+                                    )}
+                                    Copy WhatsApp Msg
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyText(claimUrl, `link-${t.vendorId}`, 'Claim link')}
+                                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:border-brand"
+                                  >
+                                    <Copy className="size-3" />
+                                    Claim Link
+                                  </button>
+                                </>
+                              )}
+                              {t.liveStatus !== 'claimed' && (
+                                <>
+                                  {confirmRegenerateId === t.vendorId ? (
+                                    <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs font-bold">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={async () => {
+                                          await handleRegeneratePasscode(t);
+                                          setConfirmRegenerateId(null);
+                                        }}
+                                        className="min-h-[32px] cursor-pointer rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                                      >
+                                        Confirm New Key
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRegenerateId(null)}
+                                        className="min-h-[32px] cursor-pointer px-2 text-[11px] text-foreground"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        setConfirmRevokeId(null);
+                                        setConfirmRegenerateId(t.vendorId);
+                                      }}
+                                      title="Issue a new passcode, revoke the old one, and reset expiry to 14 days"
+                                      className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-55 ${
+                                        isExpiredPending || t.liveStatus === 'revoked'
+                                          ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
+                                          : 'border border-border bg-background text-foreground hover:border-brand'
+                                      }`}
+                                    >
+                                      <RefreshCw className={`size-3 ${isBusy ? 'animate-spin' : ''}`} />
+                                      Regenerate
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              {t.liveStatus === 'pending' && (
+                                <>
+                                  {confirmRevokeId === t.vendorId ? (
+                                    <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-xs font-bold">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={async () => {
+                                          await handleRevoke(t);
+                                          setConfirmRevokeId(null);
+                                        }}
+                                        className="min-h-[32px] cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                                      >
+                                        Confirm Revoke
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRevokeId(null)}
+                                        className="min-h-[32px] cursor-pointer px-2 text-[11px] text-foreground"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        setConfirmRegenerateId(null);
+                                        setConfirmRevokeId(t.vendorId);
+                                      }}
+                                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
+                                    >
+                                      Revoke
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              {vendor && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onClose();
+                                    onEditVendor(vendor);
+                                  }}
+                                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-bold hover:border-brand"
+                                >
+                                  <Edit3 className="size-3" />
+                                  Edit Products
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
+                      );
+                    })}
 
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {t.liveStatus === 'pending' && (
-                            <>
-                              <a
-                                href={waUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1ebe5d]"
-                              >
-                                <MessageCircle className="size-3.5" />
-                                Send WhatsApp
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => copyText(claimUrl, `link-${t.vendorId}`, 'Claim link')}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:border-brand"
-                              >
-                                <Copy className="size-3" />
-                                Claim Link
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy || lockInfo.locked}
-                                onClick={() => void handleRegeneratePasscode(t)}
-                                title={
-                                  lockInfo.locked
-                                    ? `Passcode stays unchanged for 30 days (unlocks ${lockInfo.unlockDateLabel})`
-                                    : 'Generate a new passcode'
-                                }
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:border-brand disabled:cursor-not-allowed disabled:opacity-55"
-                              >
-                                {lockInfo.locked ? (
-                                  <>
-                                    <Lock className="size-3 text-muted-foreground" />
-                                    Locked ({lockInfo.daysLeft}d)
-                                  </>
-                                ) : (
-                                  <>
-                                    <RefreshCw className={`size-3 ${isBusy ? 'animate-spin' : ''}`} />
-                                    New Code
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleRevoke(t)}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
-                              >
-                                Revoke
-                              </button>
-                            </>
-                          )}
-                          {vendor && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClose();
-                                onEditVendor(vendor);
-                              }}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-bold hover:border-brand"
-                            >
-                              <Edit3 className="size-3" />
-                              Edit Products
-                            </button>
-                          )}
+                    {transferTotalPages > 1 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs">
+                        <span className="text-muted-foreground">
+                          Showing {(safeTransferPage - 1) * TRANSFER_PAGE_SIZE + 1}–
+                          {Math.min(safeTransferPage * TRANSFER_PAGE_SIZE, filteredTransfers.length)} of{' '}
+                          {filteredTransfers.length} transfers
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={safeTransferPage <= 1}
+                            onClick={() => setTransferPage((p) => Math.max(1, p - 1))}
+                            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                          >
+                            <ChevronLeft className="size-3.5" />
+                            Prev
+                          </button>
+                          <span className="px-2 font-mono font-bold">
+                            {safeTransferPage} / {transferTotalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safeTransferPage >= transferTotalPages}
+                            onClick={() => setTransferPage((p) => Math.min(transferTotalPages, p + 1))}
+                            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                          >
+                            Next
+                            <ChevronRight className="size-3.5" />
+                          </button>
                         </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          )}
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {/* TAB 5: SEO & GOOGLE RANKING MANAGER */}
           {activeTab === 'seo' && (

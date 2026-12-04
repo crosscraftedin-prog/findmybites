@@ -1,7 +1,9 @@
-import { FormEvent, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   ImagePlus,
   Loader2,
@@ -33,6 +35,7 @@ import {
   adminSaveChristmasDish,
 } from '../services/firestoreService';
 import { compressImageFile } from '../utils/imageUpload';
+import { isSafeAdminImageUrl } from '../utils/adminSafety';
 import { FoodTypeIcon } from './FoodTypeBadge';
 
 interface AdminChristmasMenuTabProps {
@@ -93,6 +96,8 @@ export function AdminChristmasMenuTab({
   const [onlyMissingPhoto, setOnlyMissingPhoto] = useState(false);
   const [showHiddenDrawer, setShowHiddenDrawer] = useState(false);
   const [togglingPresetKey, setTogglingPresetKey] = useState<string | null>(null);
+  const [dishPage, setDishPage] = useState(1);
+  const DISH_PAGE_SIZE = 18;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const formTopRef = useRef<HTMLDivElement | null>(null);
@@ -151,6 +156,18 @@ export function AdminChristmasMenuTab({
     searchQuery,
     categoryLabelMap,
   ]);
+
+  useEffect(() => {
+    setDishPage(1);
+  }, [searchQuery, categoryFilter, foodFilter, presetFilter, onlyMissingPhoto]);
+
+  const dishTotalPages = Math.max(1, Math.ceil(filteredDishes.length / DISH_PAGE_SIZE));
+  const safeDishPage = Math.min(dishPage, dishTotalPages);
+  const paginatedDishes = useMemo(
+    () =>
+      filteredDishes.slice((safeDishPage - 1) * DISH_PAGE_SIZE, safeDishPage * DISH_PAGE_SIZE),
+    [filteredDishes, safeDishPage]
+  );
 
   const startCreateNew = () => {
     setForm(EMPTY_FORM);
@@ -270,6 +287,10 @@ export function AdminChristmasMenuTab({
       setFormError('Please enter a portion size (e.g., 150g, 2 pcs, 200ml).');
       return;
     }
+    if (form.image.trim() && !isSafeAdminImageUrl(form.image)) {
+      setFormError('Dish photo must be an uploaded image or a valid https:// URL.');
+      return;
+    }
 
     setSaving(true);
     try {
@@ -297,7 +318,7 @@ export function AdminChristmasMenuTab({
       setForm(EMPTY_FORM);
       setFormOpen(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save dish to Cloud Firestore.');
+      setFormError(err instanceof Error ? err.message : 'Failed to save dish.');
     } finally {
       setSaving(false);
     }
@@ -822,8 +843,9 @@ export function AdminChristmasMenuTab({
           </button>
         </div>
       ) : (
+        <div className="space-y-3">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredDishes.map((dish) => {
+          {paginatedDishes.map((dish) => {
             const isBuiltIn = BUILT_IN_CHRISTMAS_DISH_IDS.has(dish.id);
             const isBusy = busyId === dish.id;
             const confirmingDelete = confirmDeleteId === dish.id;
@@ -988,6 +1010,40 @@ export function AdminChristmasMenuTab({
               </div>
             );
           })}
+        </div>
+
+        {dishTotalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs">
+            <span className="text-muted-foreground">
+              Showing {(safeDishPage - 1) * DISH_PAGE_SIZE + 1}–
+              {Math.min(safeDishPage * DISH_PAGE_SIZE, filteredDishes.length)} of{' '}
+              {filteredDishes.length} dishes
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeDishPage <= 1}
+                onClick={() => setDishPage((p) => Math.max(1, p - 1))}
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+              >
+                <ChevronLeft className="size-3.5" />
+                Prev
+              </button>
+              <span className="px-2 font-mono font-bold">
+                {safeDishPage} / {dishTotalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safeDishPage >= dishTotalPages}
+                onClick={() => setDishPage((p) => Math.min(dishTotalPages, p + 1))}
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+              >
+                Next
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         </div>
       )}
 

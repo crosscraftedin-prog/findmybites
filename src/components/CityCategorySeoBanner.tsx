@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -25,6 +24,7 @@ interface CityCategorySeoBannerProps {
   route: ResolvedSeoDirectoryRoute;
   matchingCount: number;
   matchingVendors?: Vendor[];
+  allActiveVendors?: Vendor[];
   currency?: CurrencyCode;
   onNavigateSeoPath: (path: string) => void;
   onClearRoute: () => void;
@@ -36,13 +36,13 @@ export function CityCategorySeoBanner({
   route,
   matchingCount,
   matchingVendors = [],
+  allActiveVendors = [],
   currency = 'INR',
   onNavigateSeoPath,
   onClearRoute,
   onOpenEventRequest,
   onOpenListBusiness,
 }: CityCategorySeoBannerProps) {
-  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
 
   const activeCity = route.cityEntry;
   const activeCategory = route.categoryEntry;
@@ -67,8 +67,19 @@ export function CityCategorySeoBanner({
     );
   }).slice(0, 9);
 
+  // Only show other cities that actually have >= 1 active non-demo vendor
+  const poolForCities = allActiveVendors.length > 0 ? allActiveVendors : matchingVendors;
+  const activeCitySlugs = new Set(
+    poolForCities
+      .filter((v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review')
+      .map((v) => slugifySeoSegment(v.city))
+      .filter(Boolean)
+  );
   const relatedCities = SEO_CITIES.filter(
-    (c) => PRIORITY_SEO_CITY_SLUGS.includes(c.slug) && c.slug !== activeCity?.slug
+    (c) =>
+      PRIORITY_SEO_CITY_SLUGS.includes(c.slug) &&
+      c.slug !== activeCity?.slug &&
+      activeCitySlugs.has(c.slug)
   )
     .sort(
       (a, b) => PRIORITY_SEO_CITY_SLUGS.indexOf(a.slug) - PRIORITY_SEO_CITY_SLUGS.indexOf(b.slug)
@@ -79,20 +90,14 @@ export function CityCategorySeoBanner({
   const localitiesCityLabel = activeCity ? activeCity.city : 'Hyderabad';
   const cityLocalities = POPULAR_LOCALITIES_BY_CITY[localitiesCitySlug] || [];
 
-  // Compute live starting price range in INR (or active currency) from matched vendors
-  const liveMinPriceUsd =
-    matchingVendors.length > 0
-      ? Math.min(
-          ...matchingVendors
-            .map((v) => v.startingPriceUsd)
-            .filter((p) => Number.isFinite(p) && p > 0)
-        )
-      : null;
+  // Show starting price ONLY when a matched vendor has a real startingPriceUsd > 0
+  const pricedValues = matchingVendors
+    .map((v) => v.startingPriceUsd)
+    .filter((p) => Number.isFinite(p) && p > 0);
+  const liveMinPriceUsd = pricedValues.length > 0 ? Math.min(...pricedValues) : null;
 
   const formattedStartingPrice =
-    liveMinPriceUsd && Number.isFinite(liveMinPriceUsd)
-      ? formatMoney(liveMinPriceUsd, currency)
-      : activeCategory?.startingPriceInr || '₹550';
+    liveMinPriceUsd !== null ? formatMoney(liveMinPriceUsd, currency) : null;
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
     e.preventDefault();
@@ -173,11 +178,13 @@ export function CityCategorySeoBanner({
                   : 'Across India · 0% Commission'}
               </span>
               <span className="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-[11px] font-bold text-foreground">
-                {matchingCount} {matchingCount === 1 ? 'verified listing' : 'verified listings'}
+                {matchingCount} {matchingCount === 1 ? 'listing' : 'listings'}
               </span>
-              <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                Starting from {formattedStartingPrice} · 0% Commission
-              </span>
+              {formattedStartingPrice && (
+                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  Starting from {formattedStartingPrice} · 0% Commission
+                </span>
+              )}
             </div>
 
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-4xl">
@@ -188,7 +195,7 @@ export function CityCategorySeoBanner({
             </p>
             {matchingCount === 0 && (
               <div className="mt-3 inline-flex flex-wrap items-center gap-2 rounded-xl border border-brand-border bg-brand-soft px-3.5 py-2 text-xs font-bold text-brand">
-                <span>Be the first baker here, list free</span>
+                <span>Be the first, list free</span>
                 <button
                   type="button"
                   onClick={onOpenListBusiness}
@@ -295,75 +302,71 @@ export function CityCategorySeoBanner({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-border bg-card p-4">
-            <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
-              <Globe2 className="size-3.5 text-brand" aria-hidden="true" />
-              {activeCategory
-                ? `${activeCategory.shortLabel || activeCategory.category} in Other Cities`
-                : 'Explore Other Indian Cities'}
-            </p>
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {relatedCities.map((c) => {
-                const path = activeCategory
-                  ? `/${c.slug}/${activeCategory.slug}`
-                  : `/city/${c.slug}`;
-                return (
-                  <a
-                    key={c.slug}
-                    href={path}
-                    onClick={(e) => handleLinkClick(e, path)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand"
-                  >
-                    <MapPin className="size-3 text-muted-foreground" aria-hidden="true" />
-                    {c.city}
-                  </a>
-                );
-              })}
+          {relatedCities.length > 0 && (
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
+                <Globe2 className="size-3.5 text-brand" aria-hidden="true" />
+                {activeCategory
+                  ? `${activeCategory.shortLabel || activeCategory.category} in Active Cities`
+                  : 'Explore Active Cities'}
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {relatedCities.map((c) => {
+                  const path = activeCategory
+                    ? `/${c.slug}/${activeCategory.slug}`
+                    : `/city/${c.slug}`;
+                  return (
+                    <a
+                      key={c.slug}
+                      href={path}
+                      onClick={(e) => handleLinkClick(e, path)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand"
+                    >
+                      <MapPin className="size-3 text-muted-foreground" aria-hidden="true" />
+                      {c.city}
+                    </a>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Dynamic Locality FAQs (matches FAQPage JSON-LD for Google Rich Snippets) */}
-        <div className="mt-5 rounded-2xl border border-border bg-card p-4">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
-            Frequently Asked Questions ·{' '}
-            {activeLocalityName && activeCity
-              ? `${activeLocalityName}, ${activeCity.city}`
-              : activeCity
-                ? activeCity.city
-                : isPartyRoute
-                  ? 'PimpMyParty India'
-                  : 'FindMyBites India'}
-          </h2>
-          <div className="mt-2.5 divide-y divide-border">
-            {route.faqs.map((faq, idx) => {
-              const isOpen = openFaqIdx === idx;
-              return (
-                <div key={faq.question} className="py-2.5 first:pt-1 last:pb-0">
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-bold text-foreground hover:text-brand sm:text-sm"
-                  >
+        {/* Dynamic Locality FAQs — all answers remain in the DOM via native <details>/<summary> so they match FAQPage JSON-LD */}
+        {matchingCount > 0 && route.faqs.length > 0 && (
+          <div className="mt-5 rounded-2xl border border-border bg-card p-4">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
+              Frequently Asked Questions ·{' '}
+              {activeLocalityName && activeCity
+                ? `${activeLocalityName}, ${activeCity.city}`
+                : activeCity
+                  ? activeCity.city
+                  : isPartyRoute
+                    ? 'PimpMyParty'
+                    : 'FindMyBites'}
+            </h2>
+            <div className="mt-2.5 divide-y divide-border">
+              {route.faqs.map((faq, idx) => (
+                <details
+                  key={faq.question}
+                  open={idx === 0}
+                  className="group py-2.5 first:pt-1 last:pb-0"
+                >
+                  <summary className="flex w-full cursor-pointer list-none items-center justify-between gap-2 text-left text-xs font-bold text-foreground hover:text-brand sm:text-sm [&::-webkit-details-marker]:hidden">
                     <span>{faq.question}</span>
                     <ChevronDown
-                      className={`size-4 shrink-0 text-muted-foreground transition-transform ${
-                        isOpen ? 'rotate-180' : ''
-                      }`}
+                      className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
                       aria-hidden="true"
                     />
-                  </button>
-                  {isOpen && (
-                    <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                      {faq.answer}
-                    </p>
-                  )}
-                </div>
-              );
-            })}
+                  </summary>
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                    {faq.answer}
+                  </p>
+                </details>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </section>
   );

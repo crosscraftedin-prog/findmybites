@@ -23,7 +23,7 @@ import {
 } from '../data/vendors';
 import { CustomMenuDish } from '../data/christmasMenu';
 import type { BoxBuilderItem, CorporateBoxProduct } from '../data/boxAndBiteCatalog';
-import { ADMIN_EMAIL, auth } from '../firebase';
+import { auth } from '../firebase';
 
 type TopicName =
   | 'vendors'
@@ -115,7 +115,15 @@ async function apiFetch<T>(
       typeof parsed.error === 'string' && parsed.error.trim()
         ? parsed.error
         : `Request failed (${response.status})`;
-    throw new Error(msg);
+    const apiErr = Object.assign(new Error(msg), {
+      status: response.status,
+      code: typeof parsed.code === 'string' ? parsed.code : undefined,
+      existingVendorName:
+        typeof parsed.existingVendorName === 'string' ? parsed.existingVendorName : undefined,
+      existingVendorSlug:
+        typeof parsed.existingVendorSlug === 'string' ? parsed.existingVendorSlug : undefined,
+    });
+    throw apiErr;
   }
 
   return parsed as T;
@@ -159,34 +167,42 @@ function createPollingSubscription<T>(
   };
 }
 
-let biteBloomAutoMigrationAttempted = false;
-
-async function maybeAutoMigrateBiteBloom(loadedVendors: Vendor[]) {
-  if (biteBloomAutoMigrationAttempted || loadedVendors.length > 0) return;
-  const user = auth.currentUser;
-  if (
-    !user?.emailVerified ||
-    !user.email ||
-    user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()
-  ) {
-    return;
-  }
-  biteBloomAutoMigrationAttempted = true;
-  try {
-    await apiFetch('/admin/migrate-bitebloom', {
-      method: 'POST',
-      requireAuth: true,
-    });
-    emitTopics('vendors');
-  } catch {
-    // Non-blocking: admin can retry on reload once secrets are configured
-    biteBloomAutoMigrationAttempted = false;
-  }
-}
-
 function sanitizeId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
   return cleaned.length >= 2 ? cleaned : `id-${Date.now()}`;
+}
+
+// ============================================================================
+// AUTH CAPABILITY CHECK (/api/db/auth/me)
+// ============================================================================
+
+export interface AuthMeStatus {
+  authenticated: boolean;
+  isAdmin: boolean;
+  uid?: string;
+}
+
+export async function fetchAuthMe(user?: User | null): Promise<AuthMeStatus> {
+  const activeUser = user ?? auth.currentUser;
+  if (!activeUser) {
+    return { authenticated: false, isAdmin: false };
+  }
+  try {
+    const res = await apiFetch<{ authenticated?: boolean; isAdmin?: boolean; uid?: string }>(
+      '/auth/me',
+      {
+        requireAuth: true,
+        authUser: activeUser,
+      }
+    );
+    return {
+      authenticated: Boolean(res.authenticated),
+      isAdmin: Boolean(res.isAdmin),
+      ...(typeof res.uid === 'string' ? { uid: res.uid } : {}),
+    };
+  } catch {
+    return { authenticated: false, isAdmin: false };
+  }
 }
 
 // ============================================================================
@@ -198,11 +214,7 @@ export function subscribeActiveVendors(onData: (vendors: Vendor[]) => void): () 
     'vendors',
     async () => {
       const res = await apiFetch<{ vendors: Vendor[] }>('/vendors');
-      const list = Array.isArray(res.vendors) ? res.vendors : [];
-      if (list.length === 0) {
-        void maybeAutoMigrateBiteBloom(list);
-      }
-      return list;
+      return Array.isArray(res.vendors) ? res.vendors : [];
     },
     onData
   );
@@ -216,11 +228,7 @@ export function subscribeMyVendors(
     'vendors',
     async () => {
       const res = await apiFetch<{ vendors: Vendor[] }>('/vendors/mine', { requireAuth: true });
-      const list = Array.isArray(res.vendors) ? res.vendors : [];
-      if (list.length === 0) {
-        void maybeAutoMigrateBiteBloom(list);
-      }
-      return list;
+      return Array.isArray(res.vendors) ? res.vendors : [];
     },
     onData
   );
@@ -230,15 +238,53 @@ export async function createVendorInCloud(
   vendor: Vendor,
   _ownerId: string,
   _isAdminUser = false,
-  initialStatus: 'active' | 'pending_review' = 'active'
+  initialStatus: 'active' | 'pending_review' = 'active',
+  extra?: { legalConsentAccepted?: boolean; confirmDuplicatePhone?: boolean }
 ): Promise<Vendor> {
   const res = await apiFetch<{ vendor: Vendor }>('/vendors', {
     method: 'POST',
     requireAuth: true,
-    body: { vendor, initialStatus },
+    body: {
+      vendor,
+      initialStatus,
+      legalConsentAccepted: extra?.legalConsentAccepted === true,
+      confirmDuplicatePhone: extra?.confirmDuplicatePhone === true,
+    },
   });
   emitTopics('vendors');
   return res.vendor;
+}
+
+export async function reportStoreInCloud(
+  vendorId: string,
+  payload: { reason: string; details: string; reporterContact?: string }
+): Promise<{ ok: boolean; id: string }> {
+  const authHdr = await getAuthHeader();
+  const res = await fetch(`/api/db/vendors/${encodeURIComponent(sanitizeId(vendorId))}/report`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHdr,
+    },
+    body: JSON.stringify(payload),
+  });
+  const text = await res.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { error: text };
+    }
+  }
+  if (!res.ok) {
+    throw new Error(
+      typeof parsed.error === 'string' && parsed.error.trim()
+        ? parsed.error
+        : 'Could not submit store report right now.'
+    );
+  }
+  return { ok: true, id: String(parsed.id || '') };
 }
 
 export async function updateVendorInCloud(
@@ -680,7 +726,8 @@ export async function adminCreateStoreWithTransfer(
   vendor: Vendor,
   _adminUid: string,
   targetPhoneRaw: string,
-  passcodeRaw: string
+  passcodeRaw: string,
+  options?: { confirmGrantBusiness?: boolean; confirmDuplicatePhone?: boolean }
 ): Promise<AdminCreateStoreTransferResult> {
   const targetPhone = normalizePhoneDigits(targetPhoneRaw);
   if (targetPhone.length < 7) {
@@ -694,7 +741,14 @@ export async function adminCreateStoreWithTransfer(
   const res = await apiFetch<AdminCreateStoreTransferResult>('/concierge/create-store', {
     method: 'POST',
     requireAuth: true,
-    body: { vendor, targetPhone, passcode: cleanPasscode, claimId },
+    body: {
+      vendor,
+      targetPhone,
+      passcode: cleanPasscode,
+      claimId,
+      confirmGrantBusiness: Boolean(options?.confirmGrantBusiness),
+      confirmDuplicatePhone: Boolean(options?.confirmDuplicatePhone),
+    },
   });
   emitTopics('vendors', 'concierge');
   return res;
@@ -705,7 +759,8 @@ export async function adminIssueTransferForExistingStore(
   _adminUid: string,
   targetPhoneRaw: string,
   passcodeRaw: string,
-  previousClaimId?: string
+  previousClaimId?: string,
+  options?: { forceRegenerate?: boolean }
 ): Promise<AdminTransferRecord> {
   const targetPhone = normalizePhoneDigits(targetPhoneRaw);
   if (targetPhone.length < 7) {
@@ -727,6 +782,7 @@ export async function adminIssueTransferForExistingStore(
       passcode: cleanPasscode,
       claimId,
       previousClaimId,
+      forceRegenerate: Boolean(options?.forceRegenerate),
     },
   });
   emitTopics('vendors', 'concierge');
@@ -740,6 +796,18 @@ export async function adminRevokeTransfer(vendorId: string, claimId: string): Pr
     body: { vendorId, claimId },
   });
   emitTopics('vendors', 'concierge');
+}
+
+export async function adminLogHandoverSent(
+  vendorId: string,
+  vendorName: string,
+  channel: 'whatsapp' | 'copy'
+): Promise<void> {
+  await apiFetch('/concierge/log-send', {
+    method: 'POST',
+    requireAuth: true,
+    body: { vendorId, vendorName, channel },
+  });
 }
 
 export function subscribeAdminTransfers(
@@ -772,7 +840,8 @@ export function subscribeAdminStoreClaims(onData: (claims: StoreClaim[]) => void
 
 export async function lookupStoreClaim(
   phoneRaw: string,
-  passcodeRaw: string
+  passcodeRaw: string,
+  storeKey?: string
 ): Promise<{ claim: StoreClaim; claimId: string } | null> {
   const phone = normalizePhoneDigits(phoneRaw);
   const passcode = normalizePasscode(passcodeRaw);
@@ -784,11 +853,44 @@ export async function lookupStoreClaim(
     '/concierge/claim-lookup',
     {
       method: 'POST',
-      body: { claimId },
+      body: { claimId, storeKey: storeKey || undefined },
     }
   );
   if (!res.claim) return null;
-  return { claim: res.claim, claimId };
+  return { claim: res.claim, claimId: res.claimId || claimId };
+}
+
+export async function lookupStoreClaimCandidates(
+  candidates: Array<{ phone: string; passcode: string }>,
+  storeKey?: string
+): Promise<{ claim: StoreClaim; claimId: string; matchedPhone: string } | null> {
+  const pairs: Array<{ claimId: string; phone: string }> = [];
+  const seen = new Set<string>();
+  for (const item of candidates) {
+    const phone = normalizePhoneDigits(item.phone);
+    const passcode = normalizePasscode(item.passcode);
+    if (phone.length < 7 || passcode.length < 6) continue;
+    const claimId = await computeClaimId(phone, passcode);
+    if (!seen.has(claimId)) {
+      seen.add(claimId);
+      pairs.push({ claimId, phone });
+    }
+  }
+  if (pairs.length === 0) return null;
+  const res = await apiFetch<{ claim: StoreClaim | null; claimId?: string }>(
+    '/concierge/claim-lookup',
+    {
+      method: 'POST',
+      body: {
+        claimIds: pairs.map((p) => p.claimId),
+        storeKey: storeKey || undefined,
+      },
+    }
+  );
+  if (!res.claim) return null;
+  const resolvedId = res.claimId || pairs[0].claimId;
+  const matched = pairs.find((p) => p.claimId === resolvedId) || pairs[0];
+  return { claim: res.claim, claimId: resolvedId, matchedPhone: matched.phone };
 }
 
 export async function redeemStoreClaim(
@@ -884,11 +986,7 @@ export function subscribeAllVendorsForAdmin(onData: (vendors: Vendor[]) => void)
     'vendors',
     async () => {
       const res = await apiFetch<{ vendors: Vendor[] }>('/vendors/admin', { requireAuth: true });
-      const list = Array.isArray(res.vendors) ? res.vendors : [];
-      if (list.length === 0) {
-        void maybeAutoMigrateBiteBloom(list);
-      }
-      return list;
+      return Array.isArray(res.vendors) ? res.vendors : [];
     },
     onData
   );
@@ -1151,4 +1249,56 @@ export async function adminDeleteBoxBiteBuilderItem(
     emitTopics('boxBiteCatalog');
   }
 }
+
+// ============================================================================
+// ADMIN ACTIVITY AUDIT LOG (/api/db/admin/audit-log)
+// ============================================================================
+
+export interface AdminAuditLogEntry {
+  id: string;
+  at: string;
+  actorEmail: string;
+  actorUid: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  targetLabel?: string;
+  details?: string;
+}
+
+export interface AdminAuditLogPage {
+  entries: AdminAuditLogEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+}
+
+export async function fetchAdminAuditLog(
+  user?: User | null,
+  options?: { page?: number; pageSize?: number }
+): Promise<AdminAuditLogPage> {
+  const page = Math.max(1, Math.floor(options?.page ?? 1));
+  const pageSize = Math.max(1, Math.min(50, Math.floor(options?.pageSize ?? 20)));
+  const res = await apiFetch<{
+    entries?: AdminAuditLogEntry[];
+    total?: number;
+    page?: number;
+    pageSize?: number;
+    hasMore?: boolean;
+  }>(`/admin/audit-log?page=${page}&pageSize=${pageSize}`, {
+    requireAuth: true,
+    authUser: user,
+  });
+  const entries = Array.isArray(res.entries) ? res.entries : [];
+  const total = typeof res.total === 'number' ? res.total : entries.length;
+  return {
+    entries,
+    total,
+    page: typeof res.page === 'number' ? res.page : page,
+    pageSize: typeof res.pageSize === 'number' ? res.pageSize : pageSize,
+    hasMore: typeof res.hasMore === 'boolean' ? res.hasMore : page * pageSize < total,
+  };
+}
+
 

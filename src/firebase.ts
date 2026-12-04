@@ -213,4 +213,3 @@ export async function signOutUser(): Promise<void> {
   await signOut(auth);
 }
 
-export const ADMIN_EMAIL = 'crosscraftedin@gmail.com';

@@ -309,6 +309,8 @@ export function ChristmasSpotlightSection({
                     <img
                       src={vendor.image}
                       alt={`${vendor.name} — Christmas & New Year special`}
+                      width={480}
+                      height={300}
                       loading="lazy"
                       decoding="async"
                       referrerPolicy="no-referrer"
@@ -405,6 +407,8 @@ export function ChristmasSpotlightSection({
                             <img
                               src={vendor.logo}
                               alt={`${vendor.name} logo`}
+                              width={28}
+                              height={28}
                               loading="lazy"
                               decoding="async"
                               className="size-7 shrink-0 rounded-lg border border-white/30 object-cover"
