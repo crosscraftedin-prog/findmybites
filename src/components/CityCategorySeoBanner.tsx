@@ -175,14 +175,14 @@ export function CityCategorySeoBanner({
                 )}
                 {activeCity
                   ? `${activeLocalityName ? `${activeLocalityName}, ` : ''}${activeCity.city}, ${activeCity.state}`
-                  : 'Across India · 0% Commission'}
+                  : 'Across India · Local Storefronts'}
               </span>
               <span className="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-[11px] font-bold text-foreground">
                 {matchingCount} {matchingCount === 1 ? 'listing' : 'listings'}
               </span>
               {formattedStartingPrice && (
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                  Starting from {formattedStartingPrice} · 0% Commission
+                  Starting from {formattedStartingPrice}
                 </span>
               )}
             </div>

@@ -9,6 +9,13 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import {
+  DEFAULT_LEAD_RETENTION_DAYS,
+  LEAD_POLICY_EFFECTIVE_DATE,
+  LEAD_POLICY_VERSION,
+} from '../data/leads';
+
+export const PRIVACY_LEADS_SECTION_ID = 'privacy-quote-requests';
 
 export type LegalPolicyTab = 'contact' | 'terms' | 'privacy' | 'refund' | 'shipping';
 
@@ -34,6 +41,7 @@ export const LEGAL_POLICY_PATHS: Record<LegalPolicyTab, string> = {
 
 export function resolveLegalTabFromPath(pathname: string): LegalPolicyTab | null {
   const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  if (clean === '/about' || clean === '/about-us') return 'contact';
   if (clean === '/contact' || clean === '/contact-us') return 'contact';
   if (clean === '/terms' || clean === '/terms-and-conditions') return 'terms';
   if (clean === '/privacy' || clean === '/privacy-policy') return 'privacy';
@@ -48,8 +56,10 @@ export function resolveLegalTabFromPath(pathname: string): LegalPolicyTab | null
 
 interface LegalPoliciesModalProps {
   activeTab: LegalPolicyTab | null;
+  sectionAnchor?: string | null;
   contactEmail?: string;
   contactPhone?: string;
+  leadRetentionDays?: number;
   onSelectTab: (tab: LegalPolicyTab) => void;
   onClose: () => void;
 }
@@ -64,8 +74,10 @@ const TABS: Array<{ id: LegalPolicyTab; label: string; icon: typeof FileText }> 
 
 export function LegalPoliciesModal({
   activeTab,
+  sectionAnchor = null,
   contactEmail,
   contactPhone,
+  leadRetentionDays,
   onSelectTab,
   onClose,
 }: LegalPoliciesModalProps) {
@@ -78,7 +90,29 @@ export function LegalPoliciesModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [activeTab, onClose]);
 
+  useEffect(() => {
+    if (!activeTab) return;
+    const hashId =
+      typeof window !== 'undefined' && window.location.hash
+        ? window.location.hash.replace(/^#/, '')
+        : '';
+    const targetId = sectionAnchor || hashId;
+    if (!targetId) return;
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(targetId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, sectionAnchor]);
+
   if (!activeTab) return null;
+
+  const resolvedRetentionDays =
+    typeof leadRetentionDays === 'number' && Number.isFinite(leadRetentionDays) && leadRetentionDays >= 1
+      ? Math.round(leadRetentionDays)
+      : DEFAULT_LEAD_RETENTION_DAYS;
 
   const resolvedEmail = (contactEmail || '').trim() || LEGAL_ENTITY_INFO.email;
   const resolvedPhoneDisplay = (contactPhone || '').trim() || LEGAL_ENTITY_INFO.phoneDisplay;
@@ -263,6 +297,23 @@ export function LegalPoliciesModal({
                 </a>
                 .
               </p>
+              <h3 id="terms-vendor-leads" className="scroll-mt-4 font-bold text-foreground">
+                6. Vendor responsibilities for leads
+              </h3>
+              <p>
+                When a customer sends a quote request (&quot;lead&quot;) on FindMyBites, the vendor
+                must reply within a reasonable time and accept or decline the request promptly.
+                Vendors must keep customer details confidential and use them only to respond to that
+                specific request. Vendors must not misuse leads, share customer contact details with
+                anyone else, add customers to marketing or broadcast lists without permission, or
+                submit false spam reports.
+              </p>
+              <p>
+                For customers: FindMyBites passes your quote request to the vendor you chose (and,
+                if reassigned, up to two additional vendors). Each independent vendor is responsible
+                for the quotes, food, products, delivery, and services they provide, as stated
+                elsewhere in these Terms.
+              </p>
             </div>
           )}
 
@@ -302,6 +353,96 @@ export function LegalPoliciesModal({
                 </a>
                 .
               </p>
+              <section
+                id={PRIVACY_LEADS_SECTION_ID}
+                className="scroll-mt-4 space-y-2.5 rounded-xl border border-border bg-background/70 p-4"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border/70 pb-2">
+                  <h3 className="font-bold text-foreground">5. Quote requests (leads)</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Effective date:{' '}
+                    <strong className="text-foreground">{LEAD_POLICY_EFFECTIVE_DATE}</strong> ·
+                    Policy version:{' '}
+                    <code className="font-mono text-xs font-semibold text-foreground">
+                      {LEAD_POLICY_VERSION}
+                    </code>
+                  </p>
+                </div>
+                <p>
+                  <strong className="text-foreground">Who we are:</strong>{' '}
+                  {LEGAL_ENTITY_INFO.brandName} is operated by{' '}
+                  <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> in{' '}
+                  {LEGAL_ENTITY_INFO.location}.
+                </p>
+                <p>
+                  <strong className="text-foreground">What we collect:</strong> When you tap Get
+                  quote, we collect your name, phone number, what you need, the date you need it,
+                  your locality or city, any optional budget and notes you choose to add, and the
+                  time you agreed to this policy (along with the policy version).
+                </p>
+                <p>
+                  <strong className="text-foreground">Why we collect it:</strong> We use these
+                  details to send your request to the vendor so they can reply to you, to help us
+                  improve FindMyBites, and to prevent spam and abuse.
+                </p>
+                <p>
+                  <strong className="text-foreground">Who sees your details:</strong> Your request
+                  is shared with the vendor you chose. If that vendor is unavailable or does not
+                  respond, we may reassign your request to up to two other vendors (at most three
+                  vendors in total). A vendor sees your phone number only after accepting your
+                  request; until then, your contact details stay masked. FindMyBites admins can view
+                  lead details when needed for support or safety, and each time an admin views full
+                  contact details, that access is logged.
+                </p>
+                <p>
+                  <strong className="text-foreground">Service providers:</strong> We store and
+                  process this information with service providers that host and secure our service
+                  (for example, database and login providers). If a vendor replies through WhatsApp
+                  or a phone call, that service&apos;s own terms apply.
+                </p>
+                <p>
+                  <strong className="text-foreground">How long we keep it:</strong> We keep personal
+                  details in quote requests for{' '}
+                  <strong className="text-foreground">{resolvedRetentionDays} days</strong>, then
+                  remove them. You can ask us to delete your details earlier at any time by
+                  contacting us.
+                </p>
+                <p>
+                  <strong className="text-foreground">What deletion means:</strong> If you ask us to
+                  delete your details, we remove them from FindMyBites, but a vendor who already
+                  accepted your request may still hold your number. Vendors must delete it when you
+                  ask, and you can ask us to pass the request on.
+                </p>
+                <p>
+                  <strong className="text-foreground">Your choices:</strong> You can ask us to
+                  correct your details or withdraw your consent, and we will respond as soon as
+                  reasonably possible.
+                </p>
+                <p>
+                  <strong className="text-foreground">Vendors&apos; own duties:</strong> Vendors
+                  must use your details only to respond to that request. They must not share your
+                  details with others, add you to marketing lists without your consent, or contact
+                  you through other channels for unrelated offers.
+                </p>
+                <p>
+                  <strong className="text-foreground">Spam and safety:</strong> We may use phone
+                  number checks, duplicate-request checks, and rate limits to prevent abuse and keep
+                  the platform safe.
+                </p>
+                <p>
+                  <strong className="text-foreground">Contact us about your data:</strong> For
+                  questions, corrections, withdrawing consent, or asking us to delete your lead
+                  details earlier, email{' '}
+                  <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
+                    {resolvedEmail}
+                  </a>{' '}
+                  or contact us on{' '}
+                  <a href={resolvedTelHref} className="text-brand underline">
+                    {resolvedPhoneDisplay}
+                  </a>
+                  .
+                </p>
+              </section>
             </div>
           )}
 

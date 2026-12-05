@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BadgeCheck,
@@ -60,6 +60,7 @@ import {
   CloudVendorMetric,
   CurrencyCode,
   CustomBuilderMode,
+  DEFAULT_COMMISSION_POLICY_TEXT,
   DEFAULT_ORDERING_TIME_SLOTS,
   EventRequest,
   FESTIVAL_PREORDER_OPTIONS,
@@ -98,6 +99,7 @@ import {
   usdToLocal,
 } from '../data/vendors';
 import {
+  acceptMyVendorLeadTermsInCloud,
   deleteVendorInCloud,
   generateProductCopyWithAi,
   refreshCloudVendors,
@@ -120,6 +122,9 @@ import { QrPosterModal } from './QrPosterModal';
 import { StateCoveragePicker } from './StateCoveragePicker';
 import { VendorGoogleToolkit } from './VendorGoogleToolkit';
 import { VendorMysteryBoxTab } from './mysterybox/VendorMysteryBoxTab';
+import { VendorLeadsInbox } from './VendorLeadsInbox';
+import type { LeadUnlockMode, PlatformLead } from '../data/leads';
+import { fetchVendorPlatformLeads } from '../services/leadsService';
 
 interface VendorDashboardModalProps {
   isOpen: boolean;
@@ -131,8 +136,12 @@ interface VendorDashboardModalProps {
   currency: CurrencyCode;
   razorpayLive?: boolean;
   businessPhone?: string;
+  commissionPolicyText?: string;
   initialEditVendorId?: string | null;
   onClearInitialEdit?: () => void;
+  initialTab?: 'storefronts' | 'growth' | 'board' | 'leads' | 'mystery-boxes' | null;
+  onClearInitialTab?: () => void;
+  onNewLeadCountChange?: (count: number) => void;
   onClose: () => void;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -141,6 +150,7 @@ interface VendorDashboardModalProps {
   onOpenBioLink?: (vendor: Vendor) => void;
   onOpenPricingKit?: () => void;
   onOpenGrowthHub?: () => void;
+  onOpenLegalPolicy?: (tab: 'terms' | 'privacy' | 'refunds', sectionId?: string) => void;
   onTrackShare?: (vendorId: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -190,7 +200,7 @@ function StoreOnboardingChecklist({
       : 'https://findmybites.com';
   const liveUrl = `${origin}/v/${vendor.slug}`;
   const waShareHref = `https://wa.me/?text=${encodeURIComponent(
-    `Hi! Order fresh from ${vendor.name} (${vendor.area || vendor.city}) on FindMyBites — 0% commission!\n${liveUrl}`
+    `Hi! Order fresh from ${vendor.name} (${vendor.area || vendor.city}) on FindMyBites!\n${liveUrl}`
   )}`;
 
   const markShared = () => {
@@ -394,7 +404,7 @@ function StorefrontAnalyticsStrip({
               <Crown className="mr-1 inline size-3.5 text-brand" aria-hidden="true" />
               {razorpayLive ? (
                 <>
-                  Upgrade to <strong>Business Plan</strong> (0% commission from us) —{' '}
+                  Upgrade to <strong>Business Plan</strong> —{' '}
                   <strong>{formatPlanPrice(businessPlan, currency, 'monthly')}/mo</strong> or{' '}
                   <strong>{formatPlanPrice(businessPlan, currency, 'annual')}/yr</strong> (2 mo free).
                 </>
@@ -449,8 +459,12 @@ export function VendorDashboardModal({
   currency,
   razorpayLive = false,
   businessPhone,
+  commissionPolicyText = DEFAULT_COMMISSION_POLICY_TEXT,
   initialEditVendorId,
   onClearInitialEdit,
+  initialTab = null,
+  onClearInitialTab,
+  onNewLeadCountChange,
   onClose,
   onSignIn,
   onSignOut,
@@ -459,6 +473,7 @@ export function VendorDashboardModal({
   onOpenBioLink,
   onOpenPricingKit,
   onOpenGrowthHub,
+  onOpenLegalPolicy,
   onTrackShare,
   onNotify,
 }: VendorDashboardModalProps) {
@@ -467,6 +482,16 @@ export function VendorDashboardModal({
   const [tab, setTab] = useState<'storefronts' | 'growth' | 'board' | 'leads' | 'mystery-boxes'>(
     'storefronts'
   );
+  const [leadsSubTab, setLeadsSubTab] = useState<'quotes' | 'orders'>('quotes');
+  const [platformLeads, setPlatformLeads] = useState<PlatformLead[]>([]);
+  const [platformLeadUnlockMode, setPlatformLeadUnlockMode] =
+    useState<LeadUnlockMode>('free_for_all');
+  const [platformLeadsLoading, setPlatformLeadsLoading] = useState(false);
+  const [serverLeadTermsRequired, setServerLeadTermsRequired] = useState(false);
+  const [acceptingLeadTerms, setAcceptingLeadTerms] = useState(false);
+  const [leadTermsError, setLeadTermsError] = useState<string | null>(null);
+  const [localLeadTermsAccepted, setLocalLeadTermsAccepted] = useState(false);
+  const [didAutoFocusNewLeads, setDidAutoFocusNewLeads] = useState(false);
   const [addingProductForId, setAddingProductForId] = useState<string | null>(null);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [confirmDeleteProdKey, setConfirmDeleteProdKey] = useState<string | null>(null);
@@ -546,6 +571,7 @@ export function VendorDashboardModal({
 
   // Direct Online Ordering & UPI editor state
   const [editOrderAccepting, setEditOrderAccepting] = useState(true);
+  const [editLeadModeEnabled, setEditLeadModeEnabled] = useState(true);
   const [editOrderDelivery, setEditOrderDelivery] = useState(true);
   const [editOrderPickup, setEditOrderPickup] = useState(true);
   const [editOrderCod, setEditOrderCod] = useState(true);
@@ -703,6 +729,7 @@ export function VendorDashboardModal({
       setEditSecondaryPriceUnit(oc?.secondaryStartingPriceUnit || resolvedUnit);
       setEditSecondaryPriceLabel(oc?.secondaryStartingPriceLabel || '');
       setEditOrderAccepting(oc?.acceptingOrders !== false);
+      setEditLeadModeEnabled(oc?.leadModeEnabled !== false);
       setEditOrderDelivery(oc?.deliveryEnabled !== false);
       setEditOrderPickup(oc?.pickupEnabled !== false);
       setEditOrderCod(oc?.codEnabled !== false);
@@ -740,6 +767,110 @@ export function VendorDashboardModal({
     },
     [currency]
   );
+
+  useEffect(() => {
+    setLocalLeadTermsAccepted(false);
+    setLeadTermsError(null);
+  }, [user?.uid]);
+
+  const needsLeadTermsAcceptance =
+    Boolean(user) &&
+    !isRootAdminUser &&
+    !localLeadTermsAccepted &&
+    (myVendors.some((v) => !v.leadTermsAcceptedAt) || serverLeadTermsRequired);
+
+  const loadPlatformLeads = useCallback(async () => {
+    if (!user) {
+      setPlatformLeads([]);
+      setServerLeadTermsRequired(false);
+      onNewLeadCountChange?.(0);
+      return;
+    }
+    setPlatformLeadsLoading(true);
+    try {
+      const res = await fetchVendorPlatformLeads(user);
+      setPlatformLeads(res.leads);
+      setPlatformLeadUnlockMode(res.unlockMode);
+      setServerLeadTermsRequired(Boolean(res.leadTermsRequired));
+      onNewLeadCountChange?.(res.newCount);
+    } catch {
+      // Keep existing state silently if offline
+    } finally {
+      setPlatformLeadsLoading(false);
+    }
+  }, [user, onNewLeadCountChange]);
+
+  const handleAcceptUpdatedLeadTerms = async () => {
+    setAcceptingLeadTerms(true);
+    setLeadTermsError(null);
+    try {
+      await acceptMyVendorLeadTermsInCloud();
+      setLocalLeadTermsAccepted(true);
+      setServerLeadTermsRequired(false);
+      refreshCloudVendors();
+      await loadPlatformLeads();
+      onNotify('Thank you! You accepted the updated Terms for quote requests (leads).');
+    } catch (err) {
+      setLeadTermsError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save your acceptance right now. Please try again.'
+      );
+    } finally {
+      setAcceptingLeadTerms(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || !user) return;
+    void loadPlatformLeads();
+  }, [isOpen, user, loadPlatformLeads]);
+
+  useEffect(() => {
+    if (!user) {
+      setDidAutoFocusNewLeads(false);
+      setPlatformLeads([]);
+    }
+  }, [user]);
+
+  const newPlatformLeadCount = useMemo(
+    () => platformLeads.filter((l) => l.status === 'new').length,
+    [platformLeads]
+  );
+
+  useEffect(() => {
+    onNewLeadCountChange?.(newPlatformLeadCount);
+  }, [newPlatformLeadCount, onNewLeadCountChange]);
+
+  useEffect(() => {
+    if (!isOpen || !initialTab) return;
+    setTab(initialTab);
+    if (initialTab === 'leads') setLeadsSubTab('quotes');
+    onClearInitialTab?.();
+  }, [isOpen, initialTab, onClearInitialTab]);
+
+  // Show new leads first on the vendor's login/dashboard open when new leads are waiting
+  useEffect(() => {
+    if (
+      isOpen &&
+      user &&
+      !initialEditVendorId &&
+      !initialTab &&
+      !didAutoFocusNewLeads &&
+      newPlatformLeadCount > 0
+    ) {
+      setTab('leads');
+      setLeadsSubTab('quotes');
+      setDidAutoFocusNewLeads(true);
+    }
+  }, [
+    isOpen,
+    user,
+    initialEditVendorId,
+    initialTab,
+    didAutoFocusNewLeads,
+    newPlatformLeadCount,
+  ]);
 
   useEffect(() => {
     if (!isOpen || !initialEditVendorId) return;
@@ -924,6 +1055,7 @@ export function VendorDashboardModal({
       const orderingConfig: VendorOrderingConfig = {
         enabled: true,
         acceptingOrders: editOrderAccepting,
+        leadModeEnabled: editLeadModeEnabled,
         deliveryEnabled: editOrderDelivery,
         pickupEnabled: editOrderPickup,
         codEnabled: editOrderCod,
@@ -1766,7 +1898,9 @@ export function VendorDashboardModal({
       role="dialog"
       aria-modal="true"
       aria-label="Vendor Cloud Dashboard"
-      onClick={onClose}
+      onClick={() => {
+        if (!needsLeadTermsAcceptance) onClose();
+      }}
     >
       <div
         className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-border bg-card text-card-foreground shadow-2xl"
@@ -1862,6 +1996,64 @@ export function VendorDashboardModal({
           </div>
         ) : (
           <>
+            {/* Blocking one-time updated Terms card for existing vendors */}
+            {needsLeadTermsAcceptance && (
+              <div
+                role="alert"
+                className="border-b border-amber-500/45 bg-amber-500/12 px-6 py-4"
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-3">
+                    <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                      <ShieldCheck className="size-5" aria-hidden="true" />
+                    </span>
+                    <div className="space-y-1 text-xs">
+                      <h3 className="text-sm font-extrabold text-foreground">
+                        Please accept our updated Terms about quote requests (leads)
+                      </h3>
+                      <p className="leading-relaxed text-muted-foreground">
+                        Before you can tap <strong className="text-foreground">Accept lead</strong>{' '}
+                        and unlock customer contact details, please review and agree to{' '}
+                        <button
+                          type="button"
+                          onClick={() => onOpenLegalPolicy?.('terms', 'terms-vendor-leads')}
+                          className="cursor-pointer font-bold text-brand underline"
+                        >
+                          Terms section 6 (Vendor responsibilities for leads)
+                        </button>{' '}
+                        (version <code className="font-mono font-semibold text-foreground">2026-12-05</code>).
+                        You can still see incoming leads in your inbox with contact details hidden
+                        until you agree.
+                      </p>
+                      {leadTermsError && (
+                        <p className="font-semibold text-red-700 dark:text-red-300">
+                          {leadTermsError}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenLegalPolicy?.('terms', 'terms-vendor-leads')}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-bold text-foreground hover:border-brand hover:text-brand"
+                    >
+                      Read Terms section 6
+                    </button>
+                    <button
+                      type="button"
+                      disabled={acceptingLeadTerms}
+                      onClick={() => void handleAcceptUpdatedLeadTerms()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-extrabold text-brand-foreground shadow-xs hover:bg-brand-hover disabled:opacity-50"
+                    >
+                      <Check className="size-3.5" aria-hidden="true" />
+                      {acceptingLeadTerms ? 'Saving…' : 'I agree'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-6 py-3">
               <div className="inline-flex flex-wrap rounded-lg bg-muted p-1">
                 <button
@@ -1902,14 +2094,19 @@ export function VendorDashboardModal({
                 <button
                   type="button"
                   onClick={() => setTab('leads')}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                     tab === 'leads'
                       ? 'bg-background text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   <ShoppingBag className="size-3.5 text-brand" aria-hidden="true" />
-                  Orders &amp; Leads ({vendorLeads.length})
+                  Leads &amp; Orders ({platformLeads.length + vendorLeads.length})
+                  {newPlatformLeadCount > 0 && (
+                    <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-brand-foreground">
+                      {newPlatformLeadCount}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1938,6 +2135,30 @@ export function VendorDashboardModal({
               </button>
             </div>
 
+            {newPlatformLeadCount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand/30 bg-brand-soft/60 px-6 py-2.5 text-xs">
+                <div className="flex items-center gap-2 font-bold text-foreground">
+                  <span className="inline-flex size-2 rounded-full bg-brand" aria-hidden="true" />
+                  <span>
+                    Leads waiting: You have {newPlatformLeadCount} new customer quote{' '}
+                    {newPlatformLeadCount === 1 ? 'request' : 'requests'} waiting for a reply.
+                  </span>
+                </div>
+                {tab !== 'leads' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('leads');
+                      setLeadsSubTab('quotes');
+                    }}
+                    className="cursor-pointer rounded-lg bg-brand px-3 py-1 text-[11px] font-extrabold text-brand-foreground hover:bg-brand-hover"
+                  >
+                    Open Leads Inbox
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto p-6">
               {tab === 'storefronts' ? (
                 myVendors.length === 0 ? (
@@ -1946,9 +2167,10 @@ export function VendorDashboardModal({
                       You haven&apos;t published a cloud storefront yet
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Start on our Free Plan (₹0 forever) or Business Plan (₹299/mo · Founding Vendor
-                      offer ₹199/mo for the first 50 vendors, or ₹2,990/yr · 2 months free, with a
-                      30-day free trial) with Direct Online Ordering &amp; 0% commission.
+                      Start on our Free Plan (₹0 forever) with your free storefront &amp; free QR
+                      poster, or Business Plan (₹299/mo · Founding Vendor offer ₹199/mo for the
+                      first 50 vendors, or ₹2,990/yr · 2 months free, with a 30-day free trial).{' '}
+                      {commissionPolicyText}
                     </p>
                     <button
                       type="button"
@@ -2816,7 +3038,7 @@ export function VendorDashboardModal({
                                   <div>
                                     <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
                                       <ShoppingBag className="size-3.5" aria-hidden="true" />
-                                      Direct Online Ordering &amp; Direct UPI Checkout (0% Commission)
+                                      Online Ordering &amp; UPI Checkout
                                     </p>
                                     <p className="text-[11px] text-muted-foreground">
                                       Accept Pickup/Delivery orders with date/time slots, cake message, promo codes &amp; direct UPI QR.
@@ -2845,6 +3067,15 @@ export function VendorDashboardModal({
                                       className="size-4 accent-emerald-600"
                                     />
                                     Store Open (Accepting Online Orders)
+                                  </label>
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold text-foreground">
+                                    <input
+                                      type="checkbox"
+                                      checked={editLeadModeEnabled}
+                                      onChange={(e) => setEditLeadModeEnabled(e.target.checked)}
+                                      className="size-4 accent-[#ef6c22]"
+                                    />
+                                    Platform Lead Mode (&ldquo;Get quote&rdquo; button)
                                   </label>
                                   <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-foreground">
                                     <input
@@ -2946,7 +3177,7 @@ export function VendorDashboardModal({
                                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                                   <div>
                                     <label className="block text-[11px] font-semibold text-foreground">
-                                      Direct UPI ID (0% fee QR)
+                                      Storefront UPI ID (QR Payment)
                                     </label>
                                     <input
                                       type="text"
@@ -3135,8 +3366,8 @@ export function VendorDashboardModal({
                                         )}
                                       </div>
                                       <p className="text-[10px] text-muted-foreground">
-                                        Collected via your UPI QR or payment link (0% commission from
-                                        us). Live Order Board shows Advance paid &amp; Balance due.
+                                        Collected via your UPI QR or payment link. Live Order Board
+                                        shows Advance paid &amp; Balance due.
                                       </p>
                                     </div>
 
@@ -4979,7 +5210,54 @@ export function VendorDashboardModal({
                     })}
                   </div>
                 )
-              ) : vendorLeads.length === 0 ? (
+              ) : (
+                <div className="space-y-4">
+                  <div className="inline-flex flex-wrap rounded-xl bg-muted p-1">
+                    <button
+                      type="button"
+                      onClick={() => setLeadsSubTab('quotes')}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                        leadsSubTab === 'quotes'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Quote Leads ({platformLeads.length})
+                      {newPlatformLeadCount > 0 && (
+                        <span className="inline-flex rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-extrabold text-brand-foreground">
+                          {newPlatformLeadCount} new
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLeadsSubTab('orders')}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                        leadsSubTab === 'orders'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Direct Orders &amp; Bookings ({vendorLeads.length})
+                    </button>
+                  </div>
+
+                  {leadsSubTab === 'quotes' ? (
+                    <VendorLeadsInbox
+                      user={user}
+                      leads={platformLeads}
+                      unlockMode={platformLeadUnlockMode}
+                      loading={platformLeadsLoading}
+                      leadTermsBlocked={needsLeadTermsAcceptance}
+                      onRefresh={loadPlatformLeads}
+                      onLeadUpdated={(updated) => {
+                        setPlatformLeads((prev) =>
+                          prev.map((item) => (item.id === updated.id ? updated : item))
+                        );
+                      }}
+                      onNotify={onNotify}
+                    />
+                  ) : vendorLeads.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-border p-10 text-center">
                   <ShoppingBag className="mx-auto size-8 text-muted-foreground" aria-hidden="true" />
                   <p className="mt-3 text-base font-bold text-foreground">
@@ -5183,6 +5461,8 @@ export function VendorDashboardModal({
                         );
                       })}
                   </div>
+                </div>
+                  )}
                 </div>
               )}
             </div>

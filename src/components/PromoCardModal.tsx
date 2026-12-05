@@ -96,9 +96,9 @@ export function PromoCardModal({
   const activePromoRibbon = festivalPreorderBanner || vendor.promoBanner || '';
 
   const shareCaption = [
-    `${activePromoRibbon ? `🎉 ${activePromoRibbon}\n` : ''}Order directly from ${vendor.name} (${vendor.category} in ${vendor.city})!`,
-    `Starting from ${startPrice} · Direct WhatsApp ordering with 0% commission from us.`,
-    `Browse our full menu & book here: ${publicUrl}`,
+    `${activePromoRibbon ? `🎉 ${activePromoRibbon}\n` : ''}Order fresh from ${vendor.name} (${vendor.category} in ${vendor.city})!`,
+    `Starting from ${startPrice} · View our storefront & menu on FindMyBites.`,
+    `Browse our full menu & enquire here: ${publicUrl}`,
   ].join('\n');
 
   const handleCopyCaption = () => {

@@ -4,6 +4,14 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { registerMysteryBoxRoutes } from './mysteryBoxApi.ts';
 import { registerRazorpayRoutes } from './razorpayApi.ts';
+import {
+  DEFAULT_LEAD_DASHBOARD_URL,
+  DEFAULT_LEAD_REMINDER_TEMPLATE,
+  DEFAULT_LEAD_RETENTION_DAYS,
+  isPlatformLeadRow,
+  parseLeadSettingsRow,
+  registerLeadsRoutes,
+} from './leadsApi.ts';
 import { checkServerlessRateLimit, extractClientIp, hashRateLimitKey } from './rateLimit.ts';
 
 const FALLBACK_ADMIN_EMAIL = 'crosscraftedin@gmail.com';
@@ -521,7 +529,8 @@ async function ensureUniqueVendorSlug(
 }
 
 const FREE_PLAN_MAX_PRODUCTS = 10;
-const LEGAL_CONSENT_VERSION = '2026-12-01';
+const LEGACY_LEGAL_CONSENT_VERSION = '2026-12-01';
+const LEGAL_CONSENT_VERSION = '2026-12-05';
 
 const BLOCKED_CONTENT_PATTERNS: RegExp[] = [
   /<\s*script/i,
@@ -896,6 +905,8 @@ interface StoredLegalConsent {
   acceptedByUid: string;
   termsVersion: string;
   privacyVersion: string;
+  leadTermsAcceptedAt?: string;
+  leadTermsVersion?: string;
 }
 
 function sanitizeExtraCategories(raw: unknown, primaryCategory?: string): string[] | undefined {
@@ -952,6 +963,7 @@ interface StoredOrderingConfig {
   secondaryStartingPriceUsd?: number;
   secondaryStartingPriceUnit?: string;
   secondaryStartingPriceLabel?: string;
+  leadModeEnabled?: boolean;
 }
 
 function sanitizeOrderingConfig(
@@ -1120,6 +1132,7 @@ function sanitizeOrderingConfig(
     ...(typeof o.secondaryStartingPriceLabel === 'string' && o.secondaryStartingPriceLabel.trim()
       ? { secondaryStartingPriceLabel: stripHtmlAndControl(o.secondaryStartingPriceLabel).slice(0, 40) }
       : {}),
+    leadModeEnabled: o.leadModeEnabled !== false,
   };
 }
 
@@ -1166,8 +1179,18 @@ function extractGbpAndCustomLinks(raw: unknown): {
           legalConsent = {
             acceptedAt: c.acceptedAt,
             acceptedByUid: c.acceptedByUid,
-            termsVersion: typeof c.termsVersion === 'string' ? c.termsVersion : LEGAL_CONSENT_VERSION,
-            privacyVersion: typeof c.privacyVersion === 'string' ? c.privacyVersion : LEGAL_CONSENT_VERSION,
+            termsVersion:
+              typeof c.termsVersion === 'string' ? c.termsVersion : LEGACY_LEGAL_CONSENT_VERSION,
+            privacyVersion:
+              typeof c.privacyVersion === 'string'
+                ? c.privacyVersion
+                : LEGACY_LEGAL_CONSENT_VERSION,
+            ...(typeof c.leadTermsAcceptedAt === 'string'
+              ? { leadTermsAcceptedAt: c.leadTermsAcceptedAt }
+              : {}),
+            ...(typeof c.leadTermsVersion === 'string'
+              ? { leadTermsVersion: c.leadTermsVersion }
+              : {}),
           };
         }
       }
@@ -1298,8 +1321,11 @@ function buildStoredCustomLinks(
   return regular;
 }
 
-function rowToVendor(row: Record<string, unknown>) {
-  const { customLinks, googleMapsUrl, googleReviewUrl, orderingConfig, extraCategories } =
+function rowToVendor(
+  row: Record<string, unknown>,
+  opts: { includeLegalConsent?: boolean } = {}
+) {
+  const { customLinks, googleMapsUrl, googleReviewUrl, orderingConfig, extraCategories, legalConsent } =
     extractGbpAndCustomLinks(row.custom_links);
   const primaryCategory = typeof row.category === 'string' ? row.category : 'Bakers & Cakes';
   const cleanedExtraCategories = sanitizeExtraCategories(extraCategories, primaryCategory);
@@ -1310,6 +1336,12 @@ function rowToVendor(row: Record<string, unknown>) {
       row.status === 'paused' || row.status === 'pending_review' ? row.status : 'active',
     slug: typeof row.slug === 'string' ? row.slug : sanitizeSlug(row.id),
     name: typeof row.name === 'string' ? row.name : 'Vendor',
+    ...(opts.includeLegalConsent && legalConsent?.leadTermsAcceptedAt
+      ? {
+          leadTermsAcceptedAt: legalConsent.leadTermsAcceptedAt,
+          leadTermsVersion: legalConsent.leadTermsVersion || legalConsent.termsVersion,
+        }
+      : {}),
     marketplace: row.marketplace === 'party' ? 'party' : 'food',
     category: primaryCategory,
     ...(cleanedExtraCategories && cleanedExtraCategories.length > 0
@@ -1886,9 +1918,121 @@ export function createSupabaseApiRouter(): MicroRouter {
         : query.eq('owner_id', req.user!.uid).order('updated_at', { ascending: false });
       const { data, error } = await scoped;
       if (error) throw new Error(error.message);
-      res.json({ vendors: (data || []).map((r) => rowToVendor(r as Record<string, unknown>)) });
+      res.json({
+        vendors: (data || []).map((r) =>
+          rowToVendor(r as Record<string, unknown>, { includeLegalConsent: true })
+        ),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to load your storefronts.');
+    }
+  });
+
+  // One-time updated Terms acceptance for existing vendors (stores timestamp & version in __fmb_legal_consent__)
+  router.post('/vendors/mine/accept-lead-terms', requireAuth, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const user = req.user!;
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rateCheck = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('vendor-accept-lead-terms', `${user.uid}:${clientIp}`),
+        3600,
+        20
+      );
+      if (!rateCheck.allowed) {
+        return res.status(429).json({ error: 'Too many requests. Please try again shortly.' });
+      }
+
+      const { data: rows, error } = await supabase
+        .from('vendors')
+        .select('*')
+        .eq('owner_id', user.uid)
+        .limit(100);
+      if (error) throw new Error(error.message);
+
+      const nowIso = new Date().toISOString();
+      let updatedCount = 0;
+      const updatedVendors: ReturnType<typeof rowToVendor>[] = [];
+
+      for (const rawRow of (rows || []) as Array<Record<string, unknown>>) {
+        const vendorId = String(rawRow.id || '');
+        if (!vendorId) continue;
+        const extracted = extractGbpAndCustomLinks(rawRow.custom_links);
+        const existingConsent = extracted.legalConsent;
+
+        if (
+          existingConsent?.leadTermsAcceptedAt &&
+          existingConsent.leadTermsVersion === LEGAL_CONSENT_VERSION
+        ) {
+          updatedVendors.push(rowToVendor(rawRow, { includeLegalConsent: true }));
+          continue;
+        }
+
+        const nextConsent: StoredLegalConsent = {
+          acceptedAt: existingConsent?.acceptedAt || nowIso,
+          acceptedByUid: existingConsent?.acceptedByUid || user.uid,
+          termsVersion: LEGAL_CONSENT_VERSION,
+          privacyVersion: existingConsent?.privacyVersion || LEGAL_CONSENT_VERSION,
+          leadTermsAcceptedAt: nowIso,
+          leadTermsVersion: LEGAL_CONSENT_VERSION,
+        };
+
+        const primaryCategory =
+          typeof rawRow.category === 'string' ? rawRow.category : 'Bakers & Cakes';
+        const isPaid = rawRow.plan_tier === 'business' || rawRow.plan_tier === 'pro';
+        const nextCustomLinks = buildStoredCustomLinks(
+          rawRow.custom_links,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          primaryCategory,
+          true,
+          isPaid,
+          nextConsent
+        );
+
+        const { data: savedRow, error: updErr } = await supabase
+          .from('vendors')
+          .update({
+            custom_links: nextCustomLinks,
+            updated_at: nowIso,
+          })
+          .eq('id', vendorId)
+          .eq('owner_id', user.uid)
+          .select('*')
+          .maybeSingle();
+
+        if (updErr) throw new Error(updErr.message);
+        updatedCount += 1;
+        updatedVendors.push(
+          rowToVendor((savedRow || { ...rawRow, custom_links: nextCustomLinks }) as Record<string, unknown>, {
+            includeLegalConsent: true,
+          })
+        );
+      }
+
+      if (updatedCount > 0) {
+        await recordAdminAuditLog(supabase, user, {
+          action: 'vendor_lead_terms_accepted',
+          targetType: 'vendor',
+          targetId: updatedVendors[0]?.id || user.uid,
+          targetLabel: updatedVendors.map((v) => v.name).slice(0, 3).join(', '),
+          details: `Accepted updated Terms for quote requests (version ${LEGAL_CONSENT_VERSION}) across ${updatedCount} storefront(s).`,
+        });
+      }
+
+      res.json({
+        ok: true,
+        updatedCount,
+        leadTermsAcceptedAt: nowIso,
+        leadTermsVersion: LEGAL_CONSENT_VERSION,
+        vendors: updatedVendors,
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not record your acceptance of the updated Terms.');
     }
   });
 
@@ -1901,7 +2045,11 @@ export function createSupabaseApiRouter(): MicroRouter {
         .order('updated_at', { ascending: false })
         .limit(500);
       if (error) throw new Error(error.message);
-      res.json({ vendors: (data || []).map((r) => rowToVendor(r as Record<string, unknown>)) });
+      res.json({
+        vendors: (data || []).map((r) =>
+          rowToVendor(r as Record<string, unknown>, { includeLegalConsent: true })
+        ),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to load all storefronts.');
     }
@@ -1952,10 +2100,15 @@ export function createSupabaseApiRouter(): MicroRouter {
         );
       }
 
-      // Require explicit Terms, Privacy & Refund acceptance for self-signup
+      // Require explicit Terms, Privacy, Refund & Lead-Terms acceptance for self-signup
       if (!admin && body.legalConsentAccepted !== true) {
         return res.status(400).json({
           error: 'Please accept the Terms of Service, Privacy Policy & Refund Policy before creating your store.',
+        });
+      }
+      if (!admin && body.leadTermsAccepted !== true) {
+        return res.status(400).json({
+          error: 'Please agree to the Vendor responsibilities for leads in the Terms before creating your store.',
         });
       }
 
@@ -2056,12 +2209,18 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const nowIso = new Date().toISOString();
       const legalConsentRecord: StoredLegalConsent | undefined =
-        body.legalConsentAccepted === true
+        body.legalConsentAccepted === true || body.leadTermsAccepted === true
           ? {
               acceptedAt: nowIso,
               acceptedByUid: user.uid,
               termsVersion: LEGAL_CONSENT_VERSION,
               privacyVersion: LEGAL_CONSENT_VERSION,
+              ...(body.leadTermsAccepted === true
+                ? {
+                    leadTermsAcceptedAt: nowIso,
+                    leadTermsVersion: LEGAL_CONSENT_VERSION,
+                  }
+                : {}),
             }
           : undefined;
       const resolvedCategory = clampStr(vendor.category, 2, 80, 'Bakers & Cakes');
@@ -2106,7 +2265,7 @@ export function createSupabaseApiRouter(): MicroRouter {
           vendor.description || vendor.tagline,
           1,
           1500,
-          `${resolvedCategory} in ${resolvedCity} — direct WhatsApp ordering with 0% commission.`
+          `${resolvedCategory} in ${resolvedCity} — explore menus, free QR menu & ordering on FindMyBites.`
         ),
         promo_banner:
           typeof vendor.promoBanner === 'string' && vendor.promoBanner.trim()
@@ -2163,7 +2322,9 @@ export function createSupabaseApiRouter(): MicroRouter {
           vendor.customLinks,
           vendor.googleMapsUrl,
           vendor.googleReviewUrl,
-          vendor.orderingConfig,
+          vendor.orderingConfig && typeof vendor.orderingConfig === 'object'
+            ? { leadModeEnabled: true, ...(vendor.orderingConfig as Record<string, unknown>) }
+            : { enabled: true, leadModeEnabled: true },
           vendor.extraCategories,
           resolvedCategory,
           admin,
@@ -2186,7 +2347,9 @@ export function createSupabaseApiRouter(): MicroRouter {
         details: `status=${resolvedStatus} · city=${resolvedCity} · category=${resolvedCategory} · products=${products.length}${legalConsentRecord ? ` · terms=${LEGAL_CONSENT_VERSION}` : ''}`,
       });
 
-      res.status(201).json({ vendor: rowToVendor(data as Record<string, unknown>) });
+      res
+        .status(201)
+        .json({ vendor: rowToVendor(data as Record<string, unknown>, { includeLegalConsent: true }) });
     } catch (err) {
       handleApiError(res, err, 'Failed to create storefront.');
     }
@@ -2604,7 +2767,11 @@ export function createSupabaseApiRouter(): MicroRouter {
         .eq('customer_id', req.user!.uid)
         .order('created_at', { ascending: false });
       if (error) throw new Error(error.message);
-      res.json({ bookings: (data || []).map((r) => rowToBooking(r as Record<string, unknown>)) });
+      res.json({
+        bookings: (data || [])
+          .filter((r) => !isPlatformLeadRow(r as Record<string, unknown>))
+          .map((r) => rowToBooking(r as Record<string, unknown>)),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to load your bookings.');
     }
@@ -2619,7 +2786,11 @@ export function createSupabaseApiRouter(): MicroRouter {
         .eq('vendor_owner_id', req.user!.uid)
         .order('created_at', { ascending: false });
       if (error) throw new Error(error.message);
-      res.json({ bookings: (data || []).map((r) => rowToBooking(r as Record<string, unknown>)) });
+      res.json({
+        bookings: (data || [])
+          .filter((r) => !isPlatformLeadRow(r as Record<string, unknown>))
+          .map((r) => rowToBooking(r as Record<string, unknown>)),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to load vendor leads.');
     }
@@ -2634,7 +2805,11 @@ export function createSupabaseApiRouter(): MicroRouter {
         .order('created_at', { ascending: false })
         .limit(300);
       if (error) throw new Error(error.message);
-      res.json({ bookings: (data || []).map((r) => rowToBooking(r as Record<string, unknown>)) });
+      res.json({
+        bookings: (data || [])
+          .filter((r) => !isPlatformLeadRow(r as Record<string, unknown>))
+          .map((r) => rowToBooking(r as Record<string, unknown>)),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to load all bookings.');
     }
@@ -2803,15 +2978,17 @@ export function createSupabaseApiRouter(): MicroRouter {
       const todayIso = new Date().toISOString().split('T')[0];
       const { data, error } = await supabase
         .from('bookings')
-        .select('event_date, status')
+        .select('id, event_date, status')
         .eq('vendor_id', vendorId)
         .gte('event_date', todayIso);
       if (error) throw new Error(error.message);
       const countsByDate: Record<string, number> = {};
       for (const row of data || []) {
-        const st = String((row as Record<string, unknown>).status || '');
+        const rec = row as Record<string, unknown>;
+        if (typeof rec.id === 'string' && rec.id.startsWith('lead-')) continue;
+        const st = String(rec.status || '');
         if (st === 'Cancelled') continue;
-        const dt = String((row as Record<string, unknown>).event_date || '').slice(0, 10);
+        const dt = String(rec.event_date || '').slice(0, 10);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) continue;
         countsByDate[dt] = (countsByDate[dt] || 0) + 1;
       }
@@ -3712,18 +3889,83 @@ export function createSupabaseApiRouter(): MicroRouter {
   });
 
   // --- SITE SETTINGS ---
+  const DEFAULT_COMMISSION_POLICY =
+    'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
+
+  function parseCommissionNumericRow(rawJson: unknown): {
+    freeCommissionPercent: number;
+    businessCommissionPercent: number;
+    payoutDelayDays: number;
+  } {
+    const fallback = {
+      freeCommissionPercent: 0,
+      businessCommissionPercent: 0,
+      payoutDelayDays: 0,
+    };
+    if (typeof rawJson !== 'string' || !rawJson.trim()) return fallback;
+    try {
+      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      const toSafeNum = (val: unknown): number => {
+        const n = Number(val);
+        if (!Number.isFinite(n) || n < 0 || n > 30) return 0;
+        return Math.round(n * 100) / 100;
+      };
+      return {
+        freeCommissionPercent: toSafeNum(parsed.freeCommissionPercent),
+        businessCommissionPercent: toSafeNum(parsed.businessCommissionPercent),
+        payoutDelayDays: toSafeNum(parsed.payoutDelayDays),
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  function validateCommissionNumberField(
+    raw: unknown,
+    fieldLabel: string
+  ): { ok: true; value: number } | { ok: false; error: string } {
+    if (raw === undefined || raw === null || raw === '') {
+      return { ok: true, value: 0 };
+    }
+    const str = String(raw).trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(str)) {
+      return {
+        ok: false,
+        error: `${fieldLabel} must be a number between 0 and 30 with at most 2 decimal places.`,
+      };
+    }
+    const n = Number(str);
+    if (!Number.isFinite(n) || n < 0 || n > 30) {
+      return {
+        ok: false,
+        error: `${fieldLabel} must be between 0 and 30 (at most 2 decimal places).`,
+      };
+    }
+    return { ok: true, value: Math.round(n * 100) / 100 };
+  }
+
   router.get('/site-settings', async (_req, res) => {
     try {
       const supabase = getSupabase();
       const { data: rows } = await supabase
         .from('site_settings')
         .select('*')
-        .in('id', ['global', 'contact_info', 'payment_controls']);
+        .in('id', ['global', 'contact_info', 'payment_controls', 'commission_controls', 'lead_controls']);
       const list = (rows || []) as Array<Record<string, unknown>>;
       const data = list.find((r) => r.id === 'global');
       const contactRow = list.find((r) => r.id === 'contact_info');
       const paymentRow = list.find((r) => r.id === 'payment_controls');
-      if (!data && !contactRow && !paymentRow) return res.json({ settings: null });
+      const commissionRow = list.find((r) => r.id === 'commission_controls');
+      const leadRow = list.find((r) => r.id === 'lead_controls');
+      if (!data && !contactRow && !paymentRow && !commissionRow && !leadRow) return res.json({ settings: null });
+      const commissionNums = parseCommissionNumericRow(commissionRow?.site_keywords);
+      const leadCfg = parseLeadSettingsRow(leadRow);
+      const commissionPolicyText =
+        commissionRow &&
+        typeof commissionRow.site_description === 'string' &&
+        commissionRow.site_description.trim()
+          ? commissionRow.site_description.trim()
+          : DEFAULT_COMMISSION_POLICY;
       res.json({
         settings: {
           requireVendorApproval: Boolean(data?.require_vendor_approval),
@@ -3754,6 +3996,16 @@ export function createSupabaseApiRouter(): MicroRouter {
           contactRow.site_description.trim()
             ? { contactPhone: contactRow.site_description.trim() }
             : {}),
+          commissionPolicyText,
+          freeCommissionPercent: commissionNums.freeCommissionPercent,
+          businessCommissionPercent: commissionNums.businessCommissionPercent,
+          payoutDelayDays: commissionNums.payoutDelayDays,
+          onlineCheckoutCommissionMode: Boolean(commissionRow?.promo_enabled),
+          leadModeMasterEnabled: leadCfg.leadModeMasterEnabled,
+          leadUnlockMode: leadCfg.leadUnlockMode,
+          leadReminderTemplate: leadCfg.leadReminderTemplate,
+          leadDashboardUrl: leadCfg.leadDashboardUrl,
+          leadRetentionDays: leadCfg.leadRetentionDays,
           updatedBy: typeof data?.updated_by === 'string' ? data.updated_by : undefined,
         },
       });
@@ -3788,6 +4040,49 @@ export function createSupabaseApiRouter(): MicroRouter {
             error: 'UPI QR URL must be an HTTPS link or an uploaded image.',
           });
         }
+      }
+
+      // Validate commission settings (0 to 30, at most 2 decimals — prep only, not wired to payments)
+      const hasCommissionPayload =
+        typeof s.commissionPolicyText === 'string' ||
+        s.freeCommissionPercent !== undefined ||
+        s.businessCommissionPercent !== undefined ||
+        s.payoutDelayDays !== undefined ||
+        typeof s.onlineCheckoutCommissionMode === 'boolean';
+
+      let validatedFreeComm = 0;
+      let validatedBizComm = 0;
+      let validatedPayoutDelay = 0;
+      let validatedPolicyText = DEFAULT_COMMISSION_POLICY;
+      let validatedCommissionMode = false;
+
+      if (hasCommissionPayload) {
+        const freeCheck = validateCommissionNumberField(
+          s.freeCommissionPercent,
+          'Free plan commission (%)'
+        );
+        if (!freeCheck.ok) return res.status(400).json({ error: freeCheck.error });
+        const bizCheck = validateCommissionNumberField(
+          s.businessCommissionPercent,
+          'Business plan commission (%)'
+        );
+        if (!bizCheck.ok) return res.status(400).json({ error: bizCheck.error });
+        const delayCheck = validateCommissionNumberField(
+          s.payoutDelayDays,
+          'Payout delay (days)'
+        );
+        if (!delayCheck.ok) return res.status(400).json({ error: delayCheck.error });
+
+        validatedFreeComm = freeCheck.value;
+        validatedBizComm = bizCheck.value;
+        validatedPayoutDelay = delayCheck.value;
+        validatedPolicyText = clampStr(
+          s.commissionPolicyText,
+          10,
+          300,
+          DEFAULT_COMMISSION_POLICY
+        );
+        validatedCommissionMode = Boolean(s.onlineCheckoutCommissionMode);
       }
 
       const row = {
@@ -3867,12 +4162,136 @@ export function createSupabaseApiRouter(): MicroRouter {
         if (paymentErr) throw new Error(paymentErr.message);
       }
 
+      if (hasCommissionPayload) {
+        const { data: prevCommRow } = await supabase
+          .from('site_settings')
+          .select('site_description, site_keywords, promo_enabled')
+          .eq('id', 'commission_controls')
+          .maybeSingle();
+
+        const prevNums = parseCommissionNumericRow(prevCommRow?.site_keywords);
+        const prevPolicy =
+          typeof prevCommRow?.site_description === 'string' && prevCommRow.site_description.trim()
+            ? prevCommRow.site_description.trim()
+            : DEFAULT_COMMISSION_POLICY;
+        const prevMode = Boolean(prevCommRow?.promo_enabled);
+
+        const { error: commErr } = await supabase.from('site_settings').upsert(
+          {
+            id: 'commission_controls',
+            require_vendor_approval: false,
+            snowfall_enabled: false,
+            promo_enabled: validatedCommissionMode,
+            promo_text: '',
+            promo_cta_label: '',
+            site_title: 'commission_controls',
+            site_description: validatedPolicyText,
+            site_keywords: JSON.stringify({
+              freeCommissionPercent: validatedFreeComm,
+              businessCommissionPercent: validatedBizComm,
+              payoutDelayDays: validatedPayoutDelay,
+            }),
+            updated_by: req.user!.uid,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+        if (commErr) throw new Error(commErr.message);
+
+        const diffs: string[] = [];
+        if (prevNums.freeCommissionPercent !== validatedFreeComm) {
+          diffs.push(`free%=${prevNums.freeCommissionPercent}->${validatedFreeComm}`);
+        }
+        if (prevNums.businessCommissionPercent !== validatedBizComm) {
+          diffs.push(`business%=${prevNums.businessCommissionPercent}->${validatedBizComm}`);
+        }
+        if (prevNums.payoutDelayDays !== validatedPayoutDelay) {
+          diffs.push(`payoutDelayDays=${prevNums.payoutDelayDays}->${validatedPayoutDelay}`);
+        }
+        if (prevMode !== validatedCommissionMode) {
+          diffs.push(`commissionMode=${prevMode}->${validatedCommissionMode}`);
+        }
+        if (prevPolicy !== validatedPolicyText) {
+          diffs.push(`policyTextUpdated`);
+        }
+
+        if (diffs.length > 0 || !prevCommRow) {
+          await recordAdminAuditLog(supabase, req.user, {
+            action: 'commission_settings_updated',
+            targetType: 'site_settings',
+            targetId: 'commission_controls',
+            targetLabel: 'Commission Controls',
+            details:
+              diffs.length > 0
+                ? diffs.join(' · ')
+                : `free%=${validatedFreeComm} · business%=${validatedBizComm} · payoutDelayDays=${validatedPayoutDelay} · commissionMode=${validatedCommissionMode}`,
+          });
+        }
+      }
+
+      const hasLeadPayload =
+        typeof s.leadModeMasterEnabled === 'boolean' ||
+        typeof s.leadUnlockMode === 'string' ||
+        typeof s.leadReminderTemplate === 'string' ||
+        typeof s.leadDashboardUrl === 'string' ||
+        s.leadRetentionDays !== undefined;
+
+      if (hasLeadPayload) {
+        const rawUnlock = typeof s.leadUnlockMode === 'string' ? s.leadUnlockMode.trim() : 'free_for_all';
+        const validUnlock =
+          rawUnlock === 'business_only' || rawUnlock === 'paid' ? rawUnlock : 'free_for_all';
+        const retentionRaw = Math.round(Number(s.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS));
+        if (!Number.isFinite(retentionRaw) || retentionRaw < 7 || retentionRaw > 3650) {
+          return res.status(400).json({
+            error: 'Lead data retention days must be a whole number between 7 and 3650.',
+          });
+        }
+        const safeDashUrl = sanitizeSafeHttpUrl(s.leadDashboardUrl) || DEFAULT_LEAD_DASHBOARD_URL;
+        const safeReminder = clampStr(
+          s.leadReminderTemplate,
+          10,
+          600,
+          DEFAULT_LEAD_REMINDER_TEMPLATE
+        );
+        const masterOn = s.leadModeMasterEnabled !== false;
+
+        const { error: leadErr } = await supabase.from('site_settings').upsert(
+          {
+            id: 'lead_controls',
+            require_vendor_approval: false,
+            snowfall_enabled: false,
+            promo_enabled: masterOn,
+            promo_text: safeDashUrl.slice(0, 300),
+            promo_cta_label: '',
+            site_title: validUnlock,
+            site_description: safeReminder,
+            site_keywords: JSON.stringify({ leadRetentionDays: retentionRaw }),
+            updated_by: req.user!.uid,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+        if (leadErr) throw new Error(leadErr.message);
+
+        await recordAdminAuditLog(supabase, req.user, {
+          action: 'lead_settings_updated',
+          targetType: 'site_settings',
+          targetId: 'lead_controls',
+          targetLabel: 'Lead Controls',
+          details: `master=${masterOn} · unlockMode=${validUnlock} · retentionDays=${retentionRaw}`,
+        });
+      }
+
       await recordAdminAuditLog(supabase, req.user, {
         action: 'site_settings_updated',
         targetType: 'site_settings',
         targetId: 'global',
         targetLabel: 'Site Controls',
-        details: `razorpayLive=${Boolean(s.razorpayLive)} · requireApproval=${Boolean(s.requireVendorApproval)} · promo=${Boolean(s.promoEnabled)}`,
+        details: `razorpayLive=${Boolean(s.razorpayLive)} · requireApproval=${Boolean(s.requireVendorApproval)} · promo=${Boolean(s.promoEnabled)}${
+          hasCommissionPayload
+            ? ` · freeComm=${validatedFreeComm}% · bizComm=${validatedBizComm}% · payoutDelay=${validatedPayoutDelay}d · commissionMode=${validatedCommissionMode}`
+            : ''
+        }`,
       });
 
       res.json({ ok: true });
@@ -5232,6 +5651,16 @@ export function createSupabaseApiRouter(): MicroRouter {
     mediaBucket: MEDIA_BUCKET,
     adminEmail: getPrimaryAdminEmail(),
     handleApiError,
+  });
+
+  registerLeadsRoutes(router, {
+    getSupabase,
+    requireAuth,
+    requireAdmin,
+    isRootAdmin,
+    handleApiError,
+    recordAdminAuditLog,
+    verifyFirebaseIdToken,
   });
 
   return router;

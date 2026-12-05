@@ -239,7 +239,11 @@ export async function createVendorInCloud(
   _ownerId: string,
   _isAdminUser = false,
   initialStatus: 'active' | 'pending_review' = 'active',
-  extra?: { legalConsentAccepted?: boolean; confirmDuplicatePhone?: boolean }
+  extra?: {
+    legalConsentAccepted?: boolean;
+    leadTermsAccepted?: boolean;
+    confirmDuplicatePhone?: boolean;
+  }
 ): Promise<Vendor> {
   const res = await apiFetch<{ vendor: Vendor }>('/vendors', {
     method: 'POST',
@@ -248,11 +252,34 @@ export async function createVendorInCloud(
       vendor,
       initialStatus,
       legalConsentAccepted: extra?.legalConsentAccepted === true,
+      leadTermsAccepted: extra?.leadTermsAccepted === true,
       confirmDuplicatePhone: extra?.confirmDuplicatePhone === true,
     },
   });
   emitTopics('vendors');
   return res.vendor;
+}
+
+export async function acceptMyVendorLeadTermsInCloud(): Promise<{
+  ok: boolean;
+  updatedCount: number;
+  leadTermsAcceptedAt: string;
+  leadTermsVersion: string;
+  vendors: Vendor[];
+}> {
+  const res = await apiFetch<{
+    ok: boolean;
+    updatedCount: number;
+    leadTermsAcceptedAt: string;
+    leadTermsVersion: string;
+    vendors: Vendor[];
+  }>('/vendors/mine/accept-lead-terms', {
+    method: 'POST',
+    requireAuth: true,
+    body: {},
+  });
+  emitTopics('vendors');
+  return res;
 }
 
 export async function reportStoreInCloud(

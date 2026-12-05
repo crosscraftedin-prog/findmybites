@@ -38,6 +38,7 @@ import {
   CUSTOM_BUILDER_MODES,
   CurrencyCode,
   CustomBuilderMode,
+  DEFAULT_COMMISSION_POLICY_TEXT,
   FOOD_CATEGORIES,
   IMG_BALLOON,
   IMG_BAR,
@@ -104,9 +105,10 @@ interface ListBusinessModalProps {
   isAdmin?: boolean;
   razorpayLive?: boolean;
   businessPhone?: string;
+  commissionPolicyText?: string;
   onSignIn: () => Promise<void>;
   onClose: () => void;
-  onOpenLegalPolicy?: (tab: 'terms' | 'privacy' | 'refunds') => void;
+  onOpenLegalPolicy?: (tab: 'terms' | 'privacy' | 'refunds', sectionId?: string) => void;
   onOpenStorefront?: (vendor: Vendor) => void;
   onOpenDashboard?: (vendor: Vendor) => void;
   onAddVendor: (
@@ -115,6 +117,7 @@ interface ListBusinessModalProps {
       wantsBusinessCheckout?: boolean;
       billingCycle?: BillingCycle;
       legalConsentAccepted?: boolean;
+      leadTermsAccepted?: boolean;
       confirmDuplicatePhone?: boolean;
     }
   ) => Promise<Vendor | void> | Vendor | void;
@@ -189,6 +192,7 @@ export function ListBusinessModal({
   isAdmin = false,
   razorpayLive = false,
   businessPhone,
+  commissionPolicyText = DEFAULT_COMMISSION_POLICY_TEXT,
   onSignIn,
   onClose,
   onOpenLegalPolicy,
@@ -207,12 +211,15 @@ export function ListBusinessModal({
     existingVendorSlug: string;
   } | null>(null);
   const [legalConsentAccepted, setLegalConsentAccepted] = useState(false);
+  const [leadTermsAccepted, setLeadTermsAccepted] = useState(false);
   const [showOptionalDetails, setShowOptionalDetails] = useState(
     Boolean(initialChristmasSpecial)
   );
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [createdVendor, setCreatedVendor] = useState<Vendor | null>(null);
   const [copiedLiveLink, setCopiedLiveLink] = useState(false);
+  const [sharedOnWhatsApp, setSharedOnWhatsApp] = useState(false);
+  const [downloadedQr, setDownloadedQr] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [marketplace, setMarketplace] = useState<'food' | 'party'>('food');
   const [name, setName] = useState('');
@@ -293,6 +300,8 @@ export function ListBusinessModal({
     if (isOpen) {
       setCreatedVendor(null);
       setCopiedLiveLink(false);
+      setSharedOnWhatsApp(false);
+      setDownloadedQr(false);
       setQrOpen(false);
       setDuplicatePhoneWarning(null);
       setSubmitError(null);
@@ -654,6 +663,13 @@ export function ListBusinessModal({
       return;
     }
 
+    if (!isAdminCreator && !leadTermsAccepted) {
+      setSubmitError(
+        'Please tick the box to agree to the Vendor responsibilities for leads in the Terms.'
+      );
+      return;
+    }
+
     if (isPaidPlan && billingCycle === 'monthly' && !autoPayAccepted) return;
     if (!user) {
       await onSignIn();
@@ -789,6 +805,7 @@ export function ListBusinessModal({
       orderingConfig: {
         enabled: true,
         acceptingOrders: true,
+        leadModeEnabled: true,
         deliveryEnabled: true,
         pickupEnabled: true,
         codEnabled: true,
@@ -865,6 +882,7 @@ export function ListBusinessModal({
         wantsBusinessCheckout: razorpayLive && isPaidPlan,
         billingCycle,
         legalConsentAccepted: legalConsentAccepted || isAdminCreator,
+        leadTermsAccepted: leadTermsAccepted || isAdminCreator,
         confirmDuplicatePhone,
       });
       setName('');
@@ -885,6 +903,7 @@ export function ListBusinessModal({
       setSubmitError(null);
       setDuplicatePhoneWarning(null);
       setLegalConsentAccepted(false);
+      setLeadTermsAccepted(false);
       setProducts([
         {
           id: `draft-${Date.now()}`,
@@ -945,6 +964,35 @@ export function ListBusinessModal({
     country === 'India' &&
     (city.trim().toLowerCase() === 'hyderabad' || city.trim().toLowerCase() === 'secunderabad');
 
+  const liveSlugPreview = (() => {
+    const cleanNamePart = name
+      .trim()
+      .toLowerCase()
+      .replace(/&/g, 'and')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    if (!cleanNamePart) return '';
+    const cleanCityPart = city
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 28);
+    return cleanCityPart && !cleanNamePart.endsWith(`-${cleanCityPart}`)
+      ? `${cleanNamePart}-${cleanCityPart}`
+      : cleanNamePart;
+  })();
+
+  const signupSteps = [
+    { label: 'Store name', done: name.trim().length >= 2 },
+    { label: 'WhatsApp', done: Boolean(livePhonePreview?.ok) },
+    { label: 'Location', done: city.trim().length >= 2 },
+    { label: 'Category', done: Boolean(category) },
+  ];
+  const completedStepCount = signupSteps.filter((s) => s.done).length;
+  const quickProduct = products[0];
+
   if (createdVendor) {
     const origin =
       typeof window !== 'undefined' && window.location.origin.startsWith('http')
@@ -952,7 +1000,7 @@ export function ListBusinessModal({
         : 'https://findmybites.com';
     const liveUrl = `${origin}/v/${createdVendor.slug}`;
     const isPendingApproval = createdVendor.status === 'pending_review';
-    const waShareText = `Hi! Order fresh from ${createdVendor.name} (${createdVendor.area || createdVendor.city}) directly on FindMyBites — 0% commission!\n${liveUrl}`;
+    const waShareText = `Hi! Order fresh from ${createdVendor.name} (${createdVendor.area || createdVendor.city}) on FindMyBites!\n${liveUrl}`;
     const waShareHref = `https://wa.me/?text=${encodeURIComponent(waShareText)}`;
 
     return (
@@ -1032,6 +1080,7 @@ export function ListBusinessModal({
               href={waShareHref}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => setSharedOnWhatsApp(true)}
               className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-2.5 text-sm font-extrabold text-white transition-colors hover:bg-[#1ebe5d]"
             >
               <Share2 className="size-4" aria-hidden="true" />
@@ -1039,7 +1088,10 @@ export function ListBusinessModal({
             </a>
             <button
               type="button"
-              onClick={() => setQrOpen(true)}
+              onClick={() => {
+                setQrOpen(true);
+                setDownloadedQr(true);
+              }}
               className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-bold text-foreground hover:border-brand hover:text-brand"
             >
               <QrCode className="size-4 text-brand" aria-hidden="true" />
@@ -1047,12 +1099,62 @@ export function ListBusinessModal({
             </button>
           </div>
 
+          {/* Interactive Post-Signup Launch Checklist */}
           <div className="mt-4 rounded-xl border border-brand-border/60 bg-brand-soft/30 p-3.5 text-xs">
-            <p className="font-extrabold text-foreground">Next quick steps to get orders faster:</p>
-            <ul className="mt-1.5 space-y-1 text-muted-foreground">
-              <li>1. Upload your own cover photo (food or cake photo works best)</li>
-              <li>2. Add at least 3 menu items with prices</li>
-              <li>3. Put your link in Instagram Bio &amp; WhatsApp Status</li>
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-extrabold text-foreground">Launch Checklist</p>
+              <span className="font-mono text-[11px] font-bold text-brand">
+                {[
+                  true,
+                  copiedLiveLink || sharedOnWhatsApp,
+                  downloadedQr,
+                  (createdVendor.products?.length ?? 0) >= 3,
+                ].filter(Boolean).length}
+                /4 done
+              </span>
+            </div>
+            <ul className="mt-2.5 space-y-2 text-muted-foreground">
+              <li className="flex items-start gap-2 text-foreground">
+                <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                <span>Storefront created &amp; ready for &ldquo;Get quote&rdquo; enquiries in Dashboard → Leads</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check
+                  className={`mt-0.5 size-3.5 shrink-0 ${
+                    copiedLiveLink || sharedOnWhatsApp ? 'text-emerald-600' : 'text-muted-foreground/40'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className={copiedLiveLink || sharedOnWhatsApp ? 'text-foreground line-through' : ''}>
+                  Copy or share your store link on WhatsApp Status &amp; Instagram Bio
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check
+                  className={`mt-0.5 size-3.5 shrink-0 ${
+                    downloadedQr ? 'text-emerald-600' : 'text-muted-foreground/40'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className={downloadedQr ? 'text-foreground line-through' : ''}>
+                  Download your free printable QR menu poster
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <Check
+                  className={`mt-0.5 size-3.5 shrink-0 ${
+                    (createdVendor.products?.length ?? 0) >= 3
+                      ? 'text-emerald-600'
+                      : 'text-muted-foreground/40'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {(createdVendor.products?.length ?? 0) > 0
+                    ? `You added ${createdVendor.products.length} item${createdVendor.products.length === 1 ? '' : 's'} (live in FindMyBites Shop). Add 3+ items with photos for best discovery.`
+                    : 'Add at least 3 menu items with prices so customers find you in FindMyBites Shop.'}
+                </span>
+              </li>
             </ul>
           </div>
 
@@ -1104,30 +1206,78 @@ export function ListBusinessModal({
         className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card/95 px-4 py-3.5 backdrop-blur sm:px-6 sm:py-4">
-          <div className="min-w-0">
-            <h2 className="text-base font-extrabold text-foreground sm:text-lg">
-              {isPaidPlan && razorpayLive
-                ? 'Quick Store Setup · Business Plan'
-                : 'Create Your Free Store Page'}
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              {isPaidPlan && razorpayLive
-                ? 'Just 4 quick details · No products needed yet · Opens Razorpay checkout next'
-                : 'Takes under 1 minute · Just 4 quick details · 0% commission'}
-            </p>
+        <div className="sticky top-0 z-10 border-b border-border bg-card/95 px-4 py-3.5 backdrop-blur sm:px-6 sm:py-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold text-foreground sm:text-lg">
+                {isPaidPlan && razorpayLive
+                  ? 'Quick Store Setup · Business Plan'
+                  : 'Create Your Free Store Page'}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                {isPaidPlan && razorpayLive
+                  ? 'Just 4 quick details · Opens Razorpay checkout next'
+                  : 'Takes under 2 minutes · Free storefront, Shop listing & free QR poster'}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close modal"
+              onClick={onClose}
+              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
           </div>
-          <button
-            type="button"
-            aria-label="Close modal"
-            onClick={onClose}
-            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </button>
+
+          {/* Live 4-Step Progress Indicator */}
+          <div className="mt-3">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {signupSteps.map((step, idx) => (
+                  <span
+                    key={step.label}
+                    className={`inline-flex items-center gap-1 font-semibold ${
+                      step.done ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'
+                    }`}
+                  >
+                    <span className="font-mono text-[10px]">
+                      {step.done ? '✓' : `${idx + 1}.`}
+                    </span>
+                    {step.label}
+                  </span>
+                ))}
+              </div>
+              <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-foreground">
+                {completedStepCount}/4 ready
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-brand transition-all duration-300"
+                style={{ width: `${(completedStepCount / 4) * 100}%` }}
+              />
+            </div>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-4 sm:p-6">
+          {!user && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-brand-border/70 bg-brand-soft/35 px-3.5 py-2.5 text-xs">
+              <p className="text-foreground">
+                <strong>Quick sign-in:</strong> Fill your store details below, then sign in free with Google, Email, or Phone + Password (no SMS OTP needed).
+              </p>
+              <button
+                type="button"
+                onClick={() => void onSignIn()}
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-background px-3 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground whitespace-nowrap"
+              >
+                <LogIn className="size-3.5" aria-hidden="true" />
+                Sign in now
+              </button>
+            </div>
+          )}
+
           {/* ESSENTIALS: ONLY 4 REQUIRED FIELDS */}
           <div className="space-y-4">
             {/* Field 1: Business Name */}
@@ -1145,18 +1295,26 @@ export function ListBusinessModal({
                 placeholder="e.g. Priya's Home Bakery (మీ షాప్ పేరు / दुकान का नाम)"
                 className="mt-1.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
               />
+              {liveSlugPreview && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span>Your storefront link:</span>
+                  <span className="truncate font-mono font-semibold text-foreground">
+                    findmybites.com/v/{liveSlugPreview}
+                  </span>
+                </p>
+              )}
             </div>
 
             {/* Field 2: WhatsApp Number */}
             <div>
               <label
                 htmlFor="biz-wa"
-                className="flex items-center gap-1.5 text-xs font-bold text-foreground"
+                className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-foreground"
               >
                 <MessageCircle className="size-3.5 text-[#25D366]" aria-hidden="true" />
                 2. WhatsApp Number <span className="text-rose-500">*</span>
                 <span className="font-normal text-muted-foreground">
-                  (Customers message you here)
+                  (Used for lead alerts &amp; replying to accepted enquiries)
                 </span>
               </label>
               <input
@@ -1173,7 +1331,7 @@ export function ListBusinessModal({
                 placeholder={country === 'India' ? '10-digit number, e.g. 98480 12345' : `${COUNTRY_DEFAULT_COORDS[country].phonePrefix}9876543210`}
                 className="mt-1.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2.5 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
               />
-              {livePhonePreview && (
+              {livePhonePreview ? (
                 <p
                   className={`mt-1 text-[11px] font-semibold ${
                     livePhonePreview.ok
@@ -1182,8 +1340,12 @@ export function ListBusinessModal({
                   }`}
                 >
                   {livePhonePreview.ok
-                    ? `✓ WhatsApp link ready: ${livePhonePreview.display}`
+                    ? `✓ Number verified: ${livePhonePreview.display} · Customers tap "Get quote" and you accept leads in your dashboard.`
                     : livePhonePreview.error}
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Your number stays protected — customers submit a &ldquo;Get quote&rdquo; request and you unlock &amp; reply on WhatsApp from Dashboard → Leads.
                 </p>
               )}
             </div>
@@ -1445,6 +1607,64 @@ export function ListBusinessModal({
                 {uploadError}
               </p>
             )}
+
+            {/* Quick First Product (Optional — makes store appear in Shop right away) */}
+            {quickProduct && (
+              <div className="rounded-xl border border-border bg-muted/20 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <p className="text-xs font-bold text-foreground">
+                    Add your 1st menu item or package{' '}
+                    <span className="font-normal text-muted-foreground">(Optional — skip to add later)</span>
+                  </p>
+                  <span className="text-[11px] font-semibold text-brand">
+                    Appears in FindMyBites Shop
+                  </span>
+                </div>
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={quickProduct.name}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setProducts((prev) =>
+                        prev.map((item, i) => (i === 0 ? { ...item, name: val } : item))
+                      );
+                    }}
+                    placeholder={
+                      marketplace === 'party'
+                        ? 'e.g. Birthday Balloon Arch Setup'
+                        : 'e.g. 1 kg Belgian Chocolate Truffle Cake'
+                    }
+                    className="min-h-[42px] w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none sm:col-span-2"
+                  />
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-muted-foreground">
+                      {currencyMeta.symbol.trim()}
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      step="1"
+                      value={quickProduct.priceLocal || ''}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setProducts((prev) =>
+                          prev.map((item, i) =>
+                            i === 0
+                              ? { ...item, priceLocal: Number.isFinite(val) ? val : 0 }
+                              : item
+                          )
+                        );
+                      }}
+                      placeholder="Price"
+                      aria-label="First item price"
+                      className="min-h-[42px] w-full rounded-lg border border-border bg-background pl-8 pr-3 py-2 font-mono text-xs font-semibold tabular-nums text-foreground focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* COLLAPSIBLE OPTIONAL DETAILS ACCORDION */}
@@ -1560,8 +1780,11 @@ export function ListBusinessModal({
                     )}
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       {p.id === 'free'
-                        ? 'Storefront + Bio-Link + WhatsApp + QR Poster'
-                        : 'Direct online ordering, UPI QR + advance payments, 0% commission from us & SEO-optimised store page'}
+                        ? 'Free storefront + Bio-Link + WhatsApp + Free QR Poster'
+                        : 'Online ordering, UPI QR + advance payments & SEO-optimised store page'}
+                    </p>
+                    <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+                      {commissionPolicyText}
                     </p>
                     <ul className="mt-2.5 space-y-1 border-t border-border/70 pt-2 text-[11px] text-foreground/90">
                       {p.features.map((feat) => (
@@ -2764,8 +2987,8 @@ export function ListBusinessModal({
                   </div>
                   <p className="mt-1 text-muted-foreground">
                     {billingCycle === 'annual'
-                      ? `Save 2 months free on annual billing. Unlocks Direct Online Ordering, Direct UPI checkout, Live Order Board & priority ranking in ${city} with 0% commission.`
-                      : `First 30 days free (Founding Vendor ₹199/mo for first 50 vendors, ₹299/mo standard). Secured by Razorpay Auto-Pay — cancel anytime with 0% commission.`}
+                      ? `Save 2 months free on annual billing. Unlocks Online Ordering, UPI checkout, Live Order Board & priority ranking in ${city}. ${commissionPolicyText}`
+                      : `First 30 days free (Founding Vendor ₹199/mo for first 50 vendors, ₹299/mo standard). Secured by Razorpay Auto-Pay — cancel anytime. ${commissionPolicyText}`}
                   </p>
                   {billingCycle === 'monthly' && (
                     <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 font-semibold text-foreground">
@@ -2806,9 +3029,9 @@ export function ListBusinessModal({
             </div>
           )}
 
-          {/* Required Legal Consent Checkbox */}
+          {/* Required Legal Consent Checkboxes */}
           {!isAdminCreator && (
-            <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+            <div className="space-y-2.5 rounded-xl border border-border bg-muted/30 p-3.5">
               <label className="flex cursor-pointer items-start gap-2.5 text-xs text-foreground">
                 <input
                   type="checkbox"
@@ -2842,6 +3065,26 @@ export function ListBusinessModal({
                     Refund Policy
                   </button>
                   .
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 border-t border-border/60 pt-2.5 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={leadTermsAccepted}
+                  onChange={(e) => setLeadTermsAccepted(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 accent-[#ef6c22]"
+                />
+                <span className="leading-relaxed">
+                  I also agree to the{' '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenLegalPolicy?.('terms', 'terms-vendor-leads')}
+                    className="cursor-pointer font-bold text-brand underline"
+                  >
+                    Vendor responsibilities for leads
+                  </button>{' '}
+                  in the Terms.
                 </span>
               </label>
             </div>
@@ -2922,7 +3165,7 @@ export function ListBusinessModal({
           <div className="flex flex-col-reverse gap-2.5 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <Check className="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-              Instant store link + QR poster + WhatsApp button
+              Instant store link + QR poster + &ldquo;Get quote&rdquo; leads inbox
             </p>
             <div className="flex items-center gap-2">
               <button

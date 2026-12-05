@@ -52,6 +52,7 @@ interface JoshPlannerDrawerProps {
   onOpenListBusiness?: () => void;
   onJumpToChristmas?: () => void;
   onTrackWhatsAppClick?: (vendorId: string) => void;
+  commissionPolicyText?: string;
   footerVisible?: boolean;
 }
 
@@ -153,6 +154,7 @@ export function JoshPlannerDrawer({
   onOpenListBusiness,
   onJumpToChristmas,
   onTrackWhatsAppClick,
+  commissionPolicyText,
   footerVisible = false,
 }: JoshPlannerDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(() =>
@@ -295,6 +297,7 @@ export function JoshPlannerDrawer({
           vendors: vendorPayload,
           christmasDishes: christmasPayload,
           boxBiteProducts: boxBitePayload,
+          commissionPolicyText,
         }),
       });
 

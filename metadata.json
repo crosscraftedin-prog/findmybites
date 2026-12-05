@@ -1,6 +1,6 @@
 {
   "name": "FindMyBites × PimpMyParty",
-  "description": "Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.",
+  "description": "Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Free storefronts & QR posters. No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.",
   "requestFramePermissions": ["geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

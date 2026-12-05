@@ -103,6 +103,7 @@ import {
   CorporateBoxProduct,
   mergeBoxBiteProducts,
 } from '../data/boxAndBiteCatalog';
+import { AdminLeadsTab } from './AdminLeadsTab';
 
 interface AdminPanelModalProps {
   open: boolean;
@@ -130,6 +131,7 @@ interface AdminPanelModalProps {
 
 type AdminTab =
   | 'overview'
+  | 'leads'
   | 'approvals'
   | 'christmas-menu'
   | 'box-and-bite'
@@ -198,7 +200,7 @@ function buildHandoverWhatsAppMessage(
     `1️⃣ Open your claim link: ${claimUrl}`,
     `2️⃣ Enter WhatsApp: +${targetPhone}`,
     `3️⃣ Enter Secret Code: ${displayCode}`,
-    `4️⃣ Sign in with Google OR set a 6-letter password to edit photos, menu & prices anytime (0% commission).`,
+    `4️⃣ Sign in with Google OR set a 6-letter password to edit photos, menu & prices anytime. Includes your free storefront & free QR poster.`,
     ``,
     `⏳ This code is valid for 14 days.`,
     `❓ Code not working or need help? Just reply to this WhatsApp message and we will send a fresh code.`,
@@ -345,13 +347,17 @@ export function AdminPanelModal({
   const outreachViewsVal = outreachViews.trim() || '{Views}';
   const outreachClicksVal = outreachClicks.trim() || '{Clicks}';
 
+  const commissionPolicy =
+    (siteSettings.commissionPolicyText || '').trim() ||
+    'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
+
   const outreachTemplates = [
     {
       id: 'first-dm',
       badge: 'Template 1',
       title: 'First DM',
       subtitle: 'Cold outreach to invite a home baker or local vendor onto a free FindMyBites storefront.',
-      body: `Hi ${outreachNameVal}! 👋 Loved your ${outreachSpecialtyVal}. I'm Josh from FindMyBites, a Hyderabad site where people find home bakers and order directly on WhatsApp. We take 0% commission. I'd like to set up a free storefront for you: your own page, a QR poster for your packaging and a WhatsApp order button. Takes me 10 minutes and I do it for you. Want me to set it up? www.findmybites.com`,
+      body: `Hi ${outreachNameVal}! 👋 Loved your ${outreachSpecialtyVal}. I'm Josh from FindMyBites, a Hyderabad marketplace where people discover home bakers and local vendors. ${commissionPolicy} I'd like to set up a free storefront for you: your own page, a free QR poster for your packaging, and a menu link you can share anywhere. Takes me 10 minutes and I do it for you. Want me to set it up? www.findmybites.com`,
     },
     {
       id: 'follow-up',
@@ -365,7 +371,7 @@ export function AdminPanelModal({
       badge: 'Template 3',
       title: 'Paid plan pitch',
       subtitle: 'Upgrade existing vendors to the Business Plan (₹199/mo Founding Vendor · 30-day free trial) using live views & WhatsApp clicks.',
-      body: `Hi ${outreachNameVal}! Quick update: in the last 2 weeks your FindMyBites page had ${outreachViewsVal} views and ${outreachClicksVal} WhatsApp clicks. 🎉 We're opening a Business Plan with direct ordering with your own menu, promo codes, priority ranking in your area and 0% commission, always. Founding Vendor price: ₹199/month, locked for life, first 50 vendors only. 30-day free trial: ₹0 charged today, cancel anytime before Day 30 (UPI AutoPay or card authorisation required). Want me to switch it on for you?`,
+      body: `Hi ${outreachNameVal}! Quick update: in the last 2 weeks your FindMyBites page had ${outreachViewsVal} views and ${outreachClicksVal} WhatsApp clicks. 🎉 We're opening a Business Plan with online ordering on your own menu, promo codes, and priority ranking in your area. Founding Vendor price: ₹199/month, locked for life, first 50 vendors only. 30-day free trial: ₹0 charged today, cancel anytime before Day 30 (UPI AutoPay or card authorisation required). ${commissionPolicy} Want me to switch it on for you?`,
     },
   ] as const;
 
@@ -1010,6 +1016,7 @@ export function AdminPanelModal({
             {(
               [
                 { id: 'overview', label: 'Overview', icon: BarChart3, badge: 0 },
+                { id: 'leads', label: 'Leads', icon: MessageCircle, badge: 0 },
                 {
                   id: 'approvals',
                   label: 'Approvals & Stores',
@@ -1113,6 +1120,26 @@ export function AdminPanelModal({
                 onClose();
                 onPreviewVendor(v);
               }}
+            />
+          )}
+
+          {/* TAB 1B: PLATFORM LEADS INBOX & SLA */}
+          {activeTab === 'leads' && (
+            <AdminLeadsTab
+              adminUser={adminUser}
+              allVendors={allCatalogVendors}
+              siteSettings={siteSettings}
+              onToast={onToast}
+            />
+          )}
+
+          {/* TAB 1B: PLATFORM LEADS INBOX & SLA */}
+          {activeTab === 'leads' && (
+            <AdminLeadsTab
+              adminUser={adminUser}
+              allVendors={allCatalogVendors}
+              siteSettings={siteSettings}
+              onToast={onToast}
             />
           )}
 

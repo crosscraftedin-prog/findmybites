@@ -1008,7 +1008,7 @@ export function DirectOrderCheckoutModal({
         <div className="flex items-start justify-between gap-3 border-b border-border bg-background/90 px-5 py-4">
           <div className="min-w-0">
             <p className="text-xs font-semibold text-brand">
-              Direct Online Order · 0% Commission
+              FindMyBites Online Order
             </p>
             <h2
               id="direct-checkout-title"
@@ -1150,8 +1150,7 @@ export function DirectOrderCheckoutModal({
                           : `Pay ${confirmedOrder.payNowFormatted} Directly via UPI`}
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        Scan with GPay, PhonePe, Paytm, or any UPI app. 0% commission from us — paid
-                        directly to{' '}
+                        Scan with GPay, PhonePe, Paytm, or any UPI app to pay{' '}
                         <strong className="text-foreground">{cfg.upiPayeeName || vendor.name}</strong>.
                         {confirmedOrder.advanceFormatted && confirmedOrder.balanceFormatted && (
                           <>
@@ -1719,7 +1718,7 @@ export function DirectOrderCheckoutModal({
             {/* Payment Method */}
             <div>
               <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                4. Payment Method (0% Commission from Us — Direct to {vendor.name})
+                4. Payment Method
               </p>
               {advanceRequired && (
                 <p className="mt-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">

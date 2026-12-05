@@ -1,3 +1,10 @@
+import {
+  DEFAULT_LEAD_DASHBOARD_URL,
+  DEFAULT_LEAD_REMINDER_TEMPLATE,
+  DEFAULT_LEAD_RETENTION_DAYS,
+  type LeadUnlockMode,
+} from './leads';
+
 export type MarketplaceMode = 'all' | 'food' | 'party';
 
 export type LaunchCountry =
@@ -632,6 +639,8 @@ export interface Vendor {
   seoDescription?: string;
   seoKeywords?: string;
   orderingConfig?: VendorOrderingConfig;
+  leadTermsAcceptedAt?: string;
+  leadTermsVersion?: string;
   isCloud?: boolean;
   isDemo?: boolean;
 }
@@ -702,6 +711,7 @@ export interface VendorOrderingConfig {
   secondaryStartingPriceUsd?: number;
   secondaryStartingPriceUnit?: string;
   secondaryStartingPriceLabel?: string;
+  leadModeEnabled?: boolean;
 }
 
 export function isVendorFssaiVerified(
@@ -1040,6 +1050,9 @@ export function vendorMatchesCategory(
   return getVendorAllCategories(vendor).some((c) => c.toLowerCase() === target);
 }
 
+export const DEFAULT_COMMISSION_POLICY_TEXT =
+  'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
+
 export interface SiteSettings {
   siteTitle: string;
   siteDescription: string;
@@ -1055,14 +1068,38 @@ export interface SiteSettings {
   manualUpiQrUrl?: string;
   contactEmail?: string;
   contactPhone?: string;
+  commissionPolicyText?: string;
+  freeCommissionPercent?: number;
+  businessCommissionPercent?: number;
+  payoutDelayDays?: number;
+  onlineCheckoutCommissionMode?: boolean;
+  leadModeMasterEnabled?: boolean;
+  leadUnlockMode?: LeadUnlockMode;
+  leadReminderTemplate?: string;
+  leadDashboardUrl?: string;
+  leadRetentionDays?: number;
   updatedBy?: string;
   updatedAt?: string;
+}
+
+export function getCommissionPolicyText(siteSettings?: Partial<SiteSettings> | null): string {
+  const custom = (siteSettings?.commissionPolicyText || '').trim();
+  return custom || DEFAULT_COMMISSION_POLICY_TEXT;
+}
+
+export function isVendorLeadModeActive(
+  vendor?: Pick<Vendor, 'orderingConfig'> | null,
+  siteSettings?: Partial<SiteSettings> | null
+): boolean {
+  if (!vendor) return false;
+  if (siteSettings && siteSettings.leadModeMasterEnabled === false) return false;
+  return vendor.orderingConfig?.leadModeEnabled !== false;
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTitle: 'FindMyBites Hyderabad | Order Custom Cakes, Christmas Boxes, Party Catering & Decor',
   siteDescription:
-    'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.',
+    'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Free storefronts, QR posters & easy ordering.',
   siteKeywords:
     'custom cakes hyderabad, home bakers hyderabad, christmas boxes hyderabad, party catering hyderabad, party decor hyderabad, eggless cakes kukatpally, cakes kphb, madhapur, gachibowli, kondapur, banjara hills, jubilee hills, miyapur, secunderabad, FindMyBites',
   promoEnabled: true,
@@ -1077,6 +1114,16 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   manualUpiQrUrl: '',
   contactEmail: 'hello@findmybites.com',
   contactPhone: '+91 90526 81374',
+  commissionPolicyText: DEFAULT_COMMISSION_POLICY_TEXT,
+  freeCommissionPercent: 0,
+  businessCommissionPercent: 0,
+  payoutDelayDays: 0,
+  onlineCheckoutCommissionMode: false,
+  leadModeMasterEnabled: true,
+  leadUnlockMode: 'free_for_all',
+  leadReminderTemplate: DEFAULT_LEAD_REMINDER_TEMPLATE,
+  leadDashboardUrl: DEFAULT_LEAD_DASHBOARD_URL,
+  leadRetentionDays: DEFAULT_LEAD_RETENTION_DAYS,
 };
 
 export const FOUNDING_WAITLIST_WHATSAPP_MESSAGE =
@@ -1319,8 +1366,8 @@ export const SAAS_PLANS: SaasPlan[] = [
     yearlyPricesByCurrency: { INR: 0, AED: 0, LKR: 0, PKR: 0, BDT: 0, NPR: 0, USD: 0 },
     tagline:
       'Launch your bakery, kitchen, or event storefront free with a Bio-Link and direct WhatsApp chat.',
-    billingNote: 'Free forever · Zero commission',
-    yearlyBillingNote: 'Free forever · Zero commission',
+    billingNote: 'No monthly fee · Free storefront & QR poster',
+    yearlyBillingNote: 'No monthly fee · Free storefront & QR poster',
     features: [
       'Listed in local search & Near Me directory',
       'Dedicated storefront page (/v/your-store) & Bio-Link',
@@ -1332,7 +1379,7 @@ export const SAAS_PLANS: SaasPlan[] = [
   {
     id: 'business',
     name: 'Business Plan',
-    badge: '0% Commission · 30-Day Free Trial',
+    badge: '30-Day Free Trial · Priority Ranking',
     priceUsdMonthly: 4,
     pricesByCurrency: { INR: 299, AED: 25, LKR: 1690, PKR: 1599, BDT: 699, NPR: 799, USD: 4 },
     yearlyPricesByCurrency: {
@@ -1348,14 +1395,14 @@ export const SAAS_PLANS: SaasPlan[] = [
     foundingVendorLimit: 50,
     freeTrialDays: 30,
     tagline:
-      'Turn your storefront into an SEO-optimised store page with direct online ordering, advance payments, and 0% commission from us.',
+      'Turn your storefront into an SEO-optimised store page with direct online ordering, advance payments, and a live order board.',
     billingNote: 'Founding Vendor ₹199/mo (first 50) · Regular ₹299/mo · 30-day free trial',
-    yearlyBillingNote: 'Pay for 10 months — 2 months FREE · 30-day free trial · 0% commission from us',
+    yearlyBillingNote: 'Pay for 10 months — 2 months FREE · 30-day free trial',
     highlighted: true,
     features: [
       'Menu builder: custom plates, snack boxes, meal boxes, cakes',
       'Direct online ordering: pickup or delivery, date/time slots, cake messages',
-      'UPI QR + payment link checkout (you confirm payment received), advance payments, 0% commission from us',
+      'UPI QR + payment link checkout (you confirm payment received) and advance payments',
       'Order board, one-tap WhatsApp order summaries, sold-out toggle, promo codes',
       'Daily order limits, lead time and holiday dates',
       'Live dashboard: store views and WhatsApp clicks',

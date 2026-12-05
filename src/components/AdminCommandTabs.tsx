@@ -47,6 +47,7 @@ import {
   BookingEnquiry,
   CloudVendorMetric,
   CurrencyCode,
+  DEFAULT_COMMISSION_POLICY_TEXT,
   EventRequest,
   SiteSettings,
   Vendor,
@@ -60,6 +61,12 @@ import {
   normalizePlanTier,
   suggestBuilderModeForCategory,
 } from '../data/vendors';
+import {
+  DEFAULT_LEAD_DASHBOARD_URL,
+  DEFAULT_LEAD_REMINDER_TEMPLATE,
+  DEFAULT_LEAD_RETENTION_DAYS,
+  LeadUnlockMode,
+} from '../data/leads';
 import {
   AdminAuditLogEntry,
   AdminReviewRecord,
@@ -878,6 +885,18 @@ export function AdminApprovalsTab({
                       >
                         {normalizePlanTier(v.planTier)}
                       </span>
+                      {v.leadTermsAcceptedAt ? (
+                        <span
+                          title={`Accepted on ${new Date(v.leadTermsAcceptedAt).toLocaleString('en-IN')}`}
+                          className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
+                        >
+                          Lead Terms: Accepted ({v.leadTermsVersion || '2026-12-05'})
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                          Lead Terms: Pending
+                        </span>
+                      )}
                     </div>
 
                     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -2473,6 +2492,36 @@ export function AdminCampaignsTab({
   const [contactPhone, setContactPhone] = useState(
     siteSettings.contactPhone || '+91 90526 81374'
   );
+  const [commissionPolicyText, setCommissionPolicyText] = useState(
+    siteSettings.commissionPolicyText || DEFAULT_COMMISSION_POLICY_TEXT
+  );
+  const [freeCommissionPercent, setFreeCommissionPercent] = useState(
+    String(siteSettings.freeCommissionPercent ?? 0)
+  );
+  const [businessCommissionPercent, setBusinessCommissionPercent] = useState(
+    String(siteSettings.businessCommissionPercent ?? 0)
+  );
+  const [payoutDelayDays, setPayoutDelayDays] = useState(
+    String(siteSettings.payoutDelayDays ?? 0)
+  );
+  const [onlineCheckoutCommissionMode, setOnlineCheckoutCommissionMode] = useState(
+    Boolean(siteSettings.onlineCheckoutCommissionMode)
+  );
+  const [leadModeMasterEnabled, setLeadModeMasterEnabled] = useState(
+    siteSettings.leadModeMasterEnabled !== false
+  );
+  const [leadUnlockMode, setLeadUnlockMode] = useState<LeadUnlockMode>(
+    siteSettings.leadUnlockMode || 'free_for_all'
+  );
+  const [leadReminderTemplate, setLeadReminderTemplate] = useState(
+    siteSettings.leadReminderTemplate || DEFAULT_LEAD_REMINDER_TEMPLATE
+  );
+  const [leadDashboardUrl, setLeadDashboardUrl] = useState(
+    siteSettings.leadDashboardUrl || DEFAULT_LEAD_DASHBOARD_URL
+  );
+  const [leadRetentionDays, setLeadRetentionDays] = useState(
+    String(siteSettings.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS)
+  );
   const [saving, setSaving] = useState(false);
   const [confirmRazorpayOn, setConfirmRazorpayOn] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -2490,7 +2539,43 @@ export function AdminCampaignsTab({
     setPromoCtaLabel(siteSettings.promoCtaLabel);
     setContactEmail(siteSettings.contactEmail || 'hello@findmybites.com');
     setContactPhone(siteSettings.contactPhone || '+91 90526 81374');
+    setCommissionPolicyText(
+      siteSettings.commissionPolicyText || DEFAULT_COMMISSION_POLICY_TEXT
+    );
+    setFreeCommissionPercent(String(siteSettings.freeCommissionPercent ?? 0));
+    setBusinessCommissionPercent(String(siteSettings.businessCommissionPercent ?? 0));
+    setPayoutDelayDays(String(siteSettings.payoutDelayDays ?? 0));
+    setOnlineCheckoutCommissionMode(Boolean(siteSettings.onlineCheckoutCommissionMode));
+    setLeadModeMasterEnabled(siteSettings.leadModeMasterEnabled !== false);
+    setLeadUnlockMode(siteSettings.leadUnlockMode || 'free_for_all');
+    setLeadReminderTemplate(
+      siteSettings.leadReminderTemplate || DEFAULT_LEAD_REMINDER_TEMPLATE
+    );
+    setLeadDashboardUrl(siteSettings.leadDashboardUrl || DEFAULT_LEAD_DASHBOARD_URL);
+    setLeadRetentionDays(String(siteSettings.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS));
   }, [siteSettings]);
+
+  const validateDecimalRange = (
+    raw: string,
+    label: string
+  ): { ok: true; value: number } | { ok: false; error: string } => {
+    const trimmed = raw.trim();
+    if (!trimmed) return { ok: true, value: 0 };
+    if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
+      return {
+        ok: false,
+        error: `${label} must be a number between 0 and 30 with at most 2 decimal places.`,
+      };
+    }
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num < 0 || num > 30) {
+      return {
+        ok: false,
+        error: `${label} must be between 0 and 30 (at most 2 decimal places).`,
+      };
+    }
+    return { ok: true, value: Math.round(num * 100) / 100 };
+  };
 
   const handleQrUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -2525,6 +2610,51 @@ export function AdminCampaignsTab({
       setValidationError('Please enter a valid UPI ID (for example: yourname@okaxis).');
       return;
     }
+
+    const freeCheck = validateDecimalRange(
+      freeCommissionPercent,
+      'Free plan commission (%)'
+    );
+    if (!freeCheck.ok) {
+      setValidationError(freeCheck.error);
+      return;
+    }
+    const bizCheck = validateDecimalRange(
+      businessCommissionPercent,
+      'Business plan commission (%)'
+    );
+    if (!bizCheck.ok) {
+      setValidationError(bizCheck.error);
+      return;
+    }
+    const delayCheck = validateDecimalRange(payoutDelayDays, 'Payout delay (days)');
+    if (!delayCheck.ok) {
+      setValidationError(delayCheck.error);
+      return;
+    }
+    const trimmedPolicy =
+      commissionPolicyText.trim() || DEFAULT_COMMISSION_POLICY_TEXT;
+    if (trimmedPolicy.length > 300) {
+      setValidationError('Commission policy text must be 300 characters or fewer.');
+      return;
+    }
+    const parsedRetention = Number(leadRetentionDays.trim() || DEFAULT_LEAD_RETENTION_DAYS);
+    if (!Number.isInteger(parsedRetention) || parsedRetention < 7 || parsedRetention > 3650) {
+      setValidationError('Lead personal data retention must be a whole number between 7 and 3650 days.');
+      return;
+    }
+    const trimmedReminderTpl =
+      leadReminderTemplate.trim() || DEFAULT_LEAD_REMINDER_TEMPLATE;
+    if (trimmedReminderTpl.length > 600) {
+      setValidationError('Lead reminder message template must be 600 characters or fewer.');
+      return;
+    }
+    const trimmedDashboardUrl = leadDashboardUrl.trim() || DEFAULT_LEAD_DASHBOARD_URL;
+    if (!/^https?:\/\//i.test(trimmedDashboardUrl)) {
+      setValidationError('Vendor dashboard link must start with https:// or http://.');
+      return;
+    }
+
     setSaving(true);
     try {
       await saveSiteSettingsInCloud(
@@ -2541,14 +2671,24 @@ export function AdminCampaignsTab({
           promoCtaLabel,
           contactEmail: trimmedEmail,
           contactPhone: contactPhone.trim() || '+91 90526 81374',
+          commissionPolicyText: trimmedPolicy,
+          freeCommissionPercent: freeCheck.value,
+          businessCommissionPercent: bizCheck.value,
+          payoutDelayDays: delayCheck.value,
+          onlineCheckoutCommissionMode,
+          leadModeMasterEnabled,
+          leadUnlockMode,
+          leadReminderTemplate: trimmedReminderTpl,
+          leadDashboardUrl: trimmedDashboardUrl,
+          leadRetentionDays: parsedRetention,
         },
         adminUser.uid
       );
       setConfirmRazorpayOn(false);
       onToast(
         razorpayLive
-          ? 'Saved! Razorpay payments are now LIVE across the site.'
-          : 'Saved! Pre-activation mode active (Founding Vendor waitlist + manual UPI for Mystery Boxes).'
+          ? 'Saved! Site controls & commission policy updated (changes logged in Audit Log).'
+          : 'Saved! Site controls & commission policy updated (pre-activation mode active).'
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not save site controls.';
@@ -2716,6 +2856,233 @@ export function AdminCampaignsTab({
               </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Commission & Online Checkout Prep Controls (UI Only — Not Wired to Payments Yet) */}
+      <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+              <TrendingUp className="size-5" aria-hidden="true" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-extrabold text-foreground">
+                  Online checkout (commission mode)
+                </h3>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                    onlineCheckoutCommissionMode
+                      ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {onlineCheckoutCommissionMode ? 'ON · Saved Flag (Inactive)' : 'OFF · Default'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Preparation controls for future commission-based FindMyBites checkout. Numbers
+                saved here are validated (0 to 30, max 2 decimals) and logged in the Admin Audit
+                Log, and are <strong>not connected to any live payment or payout logic yet</strong>.
+              </p>
+            </div>
+          </div>
+          <label className="relative inline-flex shrink-0 cursor-pointer items-center">
+            <input
+              type="checkbox"
+              checked={onlineCheckoutCommissionMode}
+              onChange={(e) => setOnlineCheckoutCommissionMode(e.target.checked)}
+              className="peer sr-only"
+            />
+            <div className="h-6 w-11 rounded-full bg-muted transition-colors peer-checked:bg-brand after:absolute after:left-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5" />
+          </label>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="block text-xs font-bold text-foreground">
+              Commission Policy Text (shown across pricing, FAQs, vendor modals &amp; SEO copy)
+            </label>
+            <button
+              type="button"
+              onClick={() => setCommissionPolicyText(DEFAULT_COMMISSION_POLICY_TEXT)}
+              className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+            >
+              Reset default
+            </button>
+          </div>
+          <textarea
+            rows={2}
+            maxLength={300}
+            value={commissionPolicyText}
+            onChange={(e) => setCommissionPolicyText(e.target.value)}
+            placeholder={DEFAULT_COMMISSION_POLICY_TEXT}
+            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+          />
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {commissionPolicyText.length}/300 characters · Live text used wherever FindMyBites
+            explains storefront &amp; checkout fees.
+          </p>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-foreground">
+              Free Plan Commission (%)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={30}
+              step="0.01"
+              value={freeCommissionPercent}
+              onChange={(e) => setFreeCommissionPercent(e.target.value)}
+              placeholder="0"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">0 to 30 · max 2 decimals</p>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-foreground">
+              Business Plan Commission (%)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={30}
+              step="0.01"
+              value={businessCommissionPercent}
+              onChange={(e) => setBusinessCommissionPercent(e.target.value)}
+              placeholder="0"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">0 to 30 · max 2 decimals</p>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-foreground">
+              Payout Delay (Days)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={30}
+              step="0.01"
+              value={payoutDelayDays}
+              onChange={(e) => setPayoutDelayDays(e.target.value)}
+              placeholder="0"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">0 to 30 · max 2 decimals</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Platform-Held Lead System Controls */}
+      <div className="rounded-2xl border border-brand/35 bg-card p-5 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/15 text-brand">
+              <MessageCircle className="size-5" />
+            </span>
+            <div>
+              <h3 className="text-sm font-extrabold text-foreground">
+                Platform-Held Lead System (&ldquo;Get quote&rdquo; Master Switch)
+              </h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                When ON, storefronts with Lead Mode enabled show <strong>Get quote</strong> and hold
+                customer details inside FindMyBites until the vendor accepts. Turn OFF to fall back
+                to direct WhatsApp buttons globally.
+              </p>
+            </div>
+          </div>
+          <label className="relative inline-flex shrink-0 cursor-pointer items-center">
+            <input
+              type="checkbox"
+              checked={leadModeMasterEnabled}
+              onChange={(e) => setLeadModeMasterEnabled(e.target.checked)}
+              className="peer sr-only"
+            />
+            <div className="h-6 w-11 rounded-full bg-muted transition-colors peer-checked:bg-brand after:absolute after:left-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5" />
+          </label>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-foreground">
+              Vendor Lead Unlock Mode
+            </label>
+            <select
+              value={leadUnlockMode}
+              onChange={(e) => setLeadUnlockMode(e.target.value as LeadUnlockMode)}
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+            >
+              <option value="free_for_all">Free for all vendors (default)</option>
+              <option value="business_only">Business Plan vendors only</option>
+              <option value="paid">Paid per lead (placeholder only — no payments)</option>
+            </select>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Controls who can reveal customer contact details when tapping Accept lead.
+            </p>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-foreground">
+              Delete Lead Personal Data After (Days)
+            </label>
+            <input
+              type="number"
+              min={7}
+              max={3650}
+              step={1}
+              value={leadRetentionDays}
+              onChange={(e) => setLeadRetentionDays(e.target.value)}
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Default: 180 days · Used by Retention Purge in Admin &gt; Leads.
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-bold text-foreground">
+            Vendor Dashboard Link (inserted into WhatsApp reminders)
+          </label>
+          <input
+            type="url"
+            maxLength={240}
+            value={leadDashboardUrl}
+            onChange={(e) => setLeadDashboardUrl(e.target.value)}
+            placeholder={DEFAULT_LEAD_DASHBOARD_URL}
+            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="block text-xs font-bold text-foreground">
+              Vendor Reminder WhatsApp Message Template
+            </label>
+            <button
+              type="button"
+              onClick={() => setLeadReminderTemplate(DEFAULT_LEAD_REMINDER_TEMPLATE)}
+              className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+            >
+              Reset default
+            </button>
+          </div>
+          <textarea
+            rows={3}
+            maxLength={600}
+            value={leadReminderTemplate}
+            onChange={(e) => setLeadReminderTemplate(e.target.value)}
+            placeholder={DEFAULT_LEAD_REMINDER_TEMPLATE}
+            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+          />
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Placeholders: <code>{'{vendor}'}</code>, <code>{'{item}'}</code>,{' '}
+            <code>{'{date}'}</code>, <code>{'{dashboard link}'}</code>.
+          </p>
         </div>
       </div>
 

@@ -314,8 +314,8 @@ export function RazorpaySubscriptionModal({
             Business Plan Subscription
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Storefront: <strong className="text-foreground">{vendor.name}</strong> · 0% commission
-            direct ordering, UPI checkout &amp; priority ranking.
+            Storefront: <strong className="text-foreground">{vendor.name}</strong> · Online
+            ordering, UPI checkout &amp; priority ranking.
           </p>
         </div>
 

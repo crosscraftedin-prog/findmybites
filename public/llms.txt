@@ -1,0 +1,44 @@
+# FindMyBites
+
+> FindMyBites (operating with PimpMyParty and BOX & BITE) is a Hyderabad-first local marketplace connecting customers with independent home bakers, custom cake artists, party caterers, balloon and theme decorators, and corporate gifting kitchens. Bakers and vendors get free storefronts and free QR posters — no monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.
+
+## Core Pages
+
+- [FindMyBites Homepage](https://www.findmybites.com/): Discover Hyderabad home bakers, custom cakes, Christmas boxes, party catering, and decor vendors.
+- [Hyderabad Vendors Directory](https://www.findmybites.com/city/hyderabad): Browse active local bakers, caterers, and event vendors across Hyderabad and Secunderabad.
+- [Mystery Gift Boxes](https://www.findmybites.com/mystery-boxes): Curated surprise gift boxes with scheduled Hyderabad delivery.
+- [BOX & BITE Corporate Gifting](https://www.findmybites.com/box-and-bite): Artisanal corporate hampers, meeting snack boxes, and custom-branded team gifting boxes.
+- [For Bakers & Vendors](https://www.findmybites.com/for-bakers): Free one-page online storefront, QR menu poster, and WhatsApp ordering for home bakers, caterers, and party decorators.
+
+## Hyderabad Cakes & Home Bakers
+
+- [Custom Cakes in Hyderabad](https://www.findmybites.com/hyderabad/custom-cakes): Theme birthday cakes, anniversary cakes, bento cakes, and photo cakes from local bakers.
+- [Eggless Cakes in Hyderabad](https://www.findmybites.com/hyderabad/eggless-cakes): 100% eggless custom cakes and bakes across Hyderabad.
+- [Christmas Cakes & Plum Cakes in Hyderabad](https://www.findmybites.com/hyderabad/christmas-cakes): Festive plum cakes, yule logs, and Christmas dessert boxes in Hyderabad.
+- [Home Bakers in Hyderabad](https://www.findmybites.com/hyderabad/home-bakers): Independent home kitchens and artisan bakers in Hyderabad.
+
+## Hyderabad Catering & Party Decor
+
+- [Party Catering in Hyderabad](https://www.findmybites.com/hyderabad/catering-services): House party catering, live food counters, snack boxes, and corporate lunch catering.
+- [Party Decor & Balloon Decoration in Hyderabad](https://www.findmybites.com/hyderabad/party-decor): Birthday decoration at home, theme decor, and baby shower setups in Hyderabad.
+
+## Popular Hyderabad Localities
+
+- [Kukatpally Custom Cakes](https://www.findmybites.com/hyderabad/kukatpally/custom-cakes)
+- [KPHB Custom Cakes](https://www.findmybites.com/hyderabad/kphb/custom-cakes)
+- [Madhapur Custom Cakes](https://www.findmybites.com/hyderabad/madhapur/custom-cakes)
+- [Gachibowli Custom Cakes](https://www.findmybites.com/hyderabad/gachibowli/custom-cakes)
+- [Kondapur Custom Cakes](https://www.findmybites.com/hyderabad/kondapur/custom-cakes)
+- [Banjara Hills Custom Cakes](https://www.findmybites.com/hyderabad/banjara-hills/custom-cakes)
+- [Jubilee Hills Custom Cakes](https://www.findmybites.com/hyderabad/jubilee-hills/custom-cakes)
+- [Miyapur Custom Cakes](https://www.findmybites.com/hyderabad/miyapur/custom-cakes)
+- [Secunderabad Custom Cakes](https://www.findmybites.com/hyderabad/secunderabad/custom-cakes)
+
+## Company, Contact & Legal
+
+- [About FindMyBites](https://www.findmybites.com/about): Platform overview, mission, and Hyderabad coverage.
+- [Contact Us](https://www.findmybites.com/contact): Reach FindMyBites Hyderabad via hello@findmybites.com or +91 90526 81374.
+- [Terms & Conditions](https://www.findmybites.com/terms): Platform and independent vendor terms.
+- [Privacy Policy](https://www.findmybites.com/privacy): Customer and vendor data privacy policy.
+- [Refund & Cancellation Policy](https://www.findmybites.com/refund-policy): Order cancellation and refund terms.
+- [Shipping & Delivery Policy](https://www.findmybites.com/shipping-policy): Delivery slots and kitchen pickup policy.

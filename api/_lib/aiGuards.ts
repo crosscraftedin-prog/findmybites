@@ -110,6 +110,10 @@ export async function guardEventPlannerRequest(
       boxBiteProducts: Array.isArray(body.boxBiteProducts)
         ? body.boxBiteProducts.slice(0, 25)
         : [],
+      commissionPolicyText:
+        typeof body.commissionPolicyText === 'string'
+          ? body.commissionPolicyText.trim().slice(0, 400)
+          : undefined,
     },
   };
 }

@@ -5,6 +5,7 @@ import {
   LaunchCountry,
   SiteSettings,
   Vendor,
+  getCommissionPolicyText,
   getVendorAllCategories,
   usdToLocal,
   vendorCoversState,
@@ -19,6 +20,7 @@ import {
 
 export type ActiveStandaloneSeoView =
   | 'home'
+  | 'shop'
   | 'for-bakers'
   | 'mystery-boxes'
   | 'box-and-bite'
@@ -42,7 +44,7 @@ interface SeoMetaOptions {
 
 const DEFAULT_HYDERABAD_TITLE = 'FindMyBites Hyderabad | Custom Cakes, Catering & Decor';
 const DEFAULT_HYDERABAD_DESCRIPTION =
-  'Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.';
+  'Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Free storefronts, QR posters & easy ordering.';
 const DEFAULT_HYDERABAD_KEYWORDS =
   'custom cakes hyderabad, home bakers hyderabad, christmas boxes hyderabad, party catering hyderabad, party decor hyderabad, FindMyBites';
 
@@ -163,13 +165,17 @@ function resolveHomepageTitleAndDescription(siteSettings: SiteSettings): {
     !STALE_MULTI_COUNTRY_RE.test(rawDesc) &&
     /hyderabad/i.test(rawDesc);
 
+  const policyText = getCommissionPolicyText(siteSettings);
+  const descHasLegacyZeroComm = /0%\s*commission|zero\s*commission/i.test(rawDesc);
+
   return {
     title: titleIsValidHyderabad
       ? trimSeoTextAtWordBoundary(rawTitle, 60)
       : DEFAULT_HYDERABAD_TITLE,
-    description: descIsValidHyderabad
-      ? trimSeoTextAtWordBoundary(rawDesc, 155)
-      : DEFAULT_HYDERABAD_DESCRIPTION,
+    description:
+      descIsValidHyderabad && !descHasLegacyZeroComm
+        ? trimSeoTextAtWordBoundary(rawDesc, 155)
+        : trimSeoTextAtWordBoundary(`${DEFAULT_HYDERABAD_DESCRIPTION} ${policyText}`, 155),
     keywords:
       rawKw && !STALE_MULTI_COUNTRY_RE.test(rawKw) ? rawKw : DEFAULT_HYDERABAD_KEYWORDS,
   };
@@ -230,7 +236,7 @@ export function useSeoMeta({
           );
       description = trimSeoTextAtWordBoundary(
         activeVendor.seoDescription?.trim() ||
-          `${activeVendor.tagline || activeVendor.category} ${isPartyVendor ? 'Book' : 'Order from'} ${activeVendor.name} in ${activeLocForSeo} directly on WhatsApp with 0% commission via FindMyBites.`,
+          `${activeVendor.tagline || activeVendor.category} ${isPartyVendor ? 'View packages & book' : 'View menu & order from'} ${activeVendor.name} in ${activeLocForSeo} on FindMyBites.`,
         155
       );
       const allCatKeywords = getVendorAllCategories(activeVendor)
@@ -249,10 +255,19 @@ export function useSeoMeta({
       } else if (!isVendorIndexable(activeVendor)) {
         robotsContent = 'noindex, follow';
       }
+    } else if (activeView === 'shop') {
+      title = 'Shop Custom Cakes, Bakes & Party Packages | FindMyBites';
+      description =
+        'Search cakes, brownies, snack boxes, catering menus, and party decor across local bakers and event vendors. Filter by diet, area, and price in INR.';
+      keywords =
+        'shop custom cakes hyderabad, eggless cakes hyderabad, brownies hyderabad, party packages hyderabad, FindMyBites shop';
+      canonical = `${origin}/shop`;
     } else if (activeView === 'for-bakers') {
       title = 'For Bakers & Party Vendors in Hyderabad | FindMyBites';
-      description =
-        'Create a free website, bio-link, QR poster and WhatsApp ordering menu for your Hyderabad bakery, catering or decor business. 0% commission.';
+      description = trimSeoTextAtWordBoundary(
+        `Create a free website, bio-link, and free QR poster for your Hyderabad bakery, catering or decor business. ${getCommissionPolicyText(siteSettings)}`,
+        155
+      );
       keywords =
         'list bakery hyderabad, home baker website hyderabad, free cake shop website, whatsapp ordering bakers, FindMyBites for bakers';
       canonical = `${origin}/for-bakers`;
@@ -330,8 +345,8 @@ export function useSeoMeta({
       title = buildShortSeoTitle(`${subject}${place}`, 'FindMyBites');
       description = trimSeoTextAtWordBoundary(
         isPartyMode
-          ? `Browse ${subject.toLowerCase()}${place} on FindMyBites. View menus and packages in INR and book directly on WhatsApp with 0% commission.`
-          : `Browse ${subject.toLowerCase()}${place} on FindMyBites. View menus in INR and order directly on WhatsApp with 0% commission.`,
+          ? `Browse ${subject.toLowerCase()}${place} on FindMyBites. View menus and packages in INR and enquire on PimpMyParty.`
+          : `Browse ${subject.toLowerCase()}${place} on FindMyBites. View menus in INR and order from local bakers and kitchens.`,
         155
       );
       canonical = `${origin}/`;

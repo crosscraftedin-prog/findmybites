@@ -791,7 +791,7 @@ export function VendorCustomBoxBuilder({
                 <div>
                   <p className="text-xs font-bold text-foreground">Estimated Total</p>
                   <p className="text-[11px] text-muted-foreground">
-                    Direct order with {vendor.name} · 0% commission
+                    Custom order with {vendor.name}
                   </p>
                 </div>
                 <span className="font-mono text-2xl font-extrabold tabular-nums text-foreground">

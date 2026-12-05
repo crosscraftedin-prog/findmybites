@@ -8,23 +8,24 @@ import {
   Sparkles,
   Store,
 } from 'lucide-react';
-import { getBusinessPlan } from '../data/vendors';
+import { DEFAULT_COMMISSION_POLICY_TEXT, getBusinessPlan } from '../data/vendors';
 
 interface ForBakersPageProps {
   razorpayLive?: boolean;
   contactPhone?: string;
   contactEmail?: string;
+  commissionPolicyText?: string;
   onClose: () => void;
   onStartFreeListing: () => void;
   onNavigateSeoPath?: (path: string) => void;
 }
 
 const FREE_PLAN_FEATURES = [
-  'Your own storefront website at findmybites.com/v/your-store',
+  'Your own free storefront website at findmybites.com/v/your-store',
   'Instagram Bio-Link page (/fmb/your-store) to share in your bio and WhatsApp status',
-  'Printable QR Menu Poster for cake boxes, stalls and flyers',
-  'Direct WhatsApp ordering button with 0% commission on every order',
-  'Up to 10 products or packages with prices in INR',
+  'Free printable QR Menu Poster for cake boxes, stalls and flyers',
+  '"Get quote" leads inbox & WhatsApp enquiry workflow for every product',
+  'Up to 10 products or packages searchable in FindMyBites Shop with INR pricing',
   'Searchable listing in Hyderabad locality and category pages',
 ];
 
@@ -32,11 +33,13 @@ export function ForBakersPage({
   razorpayLive = false,
   contactPhone = '+91 90526 81374',
   contactEmail = 'hello@findmybites.com',
+  commissionPolicyText = DEFAULT_COMMISSION_POLICY_TEXT,
   onClose,
   onStartFreeListing,
   onNavigateSeoPath,
 }: ForBakersPageProps) {
   const businessPlan = getBusinessPlan();
+  const policyText = commissionPolicyText.trim() || DEFAULT_COMMISSION_POLICY_TEXT;
   const digits = contactPhone.replace(/\D/g, '') || '919052681374';
   const waPhone = digits.startsWith('91') || digits.length > 10 ? digits : `91${digits}`;
   const waitlistHref = `https://wa.me/${waPhone}?text=${encodeURIComponent(
@@ -82,8 +85,8 @@ export function ForBakersPage({
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
             List your home bakery, catering kitchen, snack box menu, or balloon &amp; birthday decor
-            service on FindMyBites. Share one clean link on Instagram and WhatsApp, receive direct
-            customer inquiries, and keep 100% of every order with 0% commission.
+            service on FindMyBites with a free storefront and free printable QR poster. Share one
+            clean link on Instagram and WhatsApp. {policyText}
           </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -107,6 +110,60 @@ export function ForBakersPage({
           </div>
         </section>
 
+        {/* 4-Step Vendor Sign-Up Flow */}
+        <section className="rounded-2xl border border-border bg-card p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-brand">
+                2-Minute Vendor Onboarding
+              </p>
+              <h2 className="mt-1 text-lg font-extrabold tracking-tight text-foreground sm:text-xl">
+                How vendor sign-up works
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onStartFreeListing}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover"
+            >
+              Start Step 1 Free
+            </button>
+          </div>
+          <ol className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                step: '01',
+                title: 'Enter 4 store details',
+                desc: 'Add your business name, WhatsApp number, area, and category. Sign in free with Google, Email, or Phone + Password.',
+              },
+              {
+                step: '02',
+                title: 'Add your menu items',
+                desc: 'Add your first cake, snack box, catering plate, or decor package with INR prices right during setup or in your dashboard.',
+              },
+              {
+                step: '03',
+                title: 'Go live in Shop & search',
+                desc: 'Get your storefront URL, Instagram Bio-Link, free QR poster, and automatic visibility in FindMyBites Shop.',
+              },
+              {
+                step: '04',
+                title: 'Receive & accept leads',
+                desc: 'Customers tap "Get quote" on your store or items. Open Dashboard → Leads, tap Accept, and reply on WhatsApp.',
+              },
+            ].map((item) => (
+              <li
+                key={item.step}
+                className="rounded-xl border border-border bg-background p-4"
+              >
+                <span className="font-mono text-xs font-extrabold text-brand">{item.step}</span>
+                <h3 className="mt-1.5 text-sm font-bold text-foreground">{item.title}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{item.desc}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
         {/* How It Helps */}
         <section className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-border bg-card p-5">
@@ -117,7 +174,7 @@ export function ForBakersPage({
               One Link for Instagram &amp; WhatsApp
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              Replace scattered menu screenshots with your own storefront URL and Bio-Link page
+              Replace scattered menu screenshots with your own free storefront URL and Bio-Link page
               showing prices, photos, eggless options and your service areas in Hyderabad.
             </p>
           </div>
@@ -126,11 +183,10 @@ export function ForBakersPage({
               <MessageCircle className="size-5" aria-hidden="true" />
             </div>
             <h2 className="mt-3 text-base font-extrabold text-foreground">
-              Direct WhatsApp Orders · 0% Commission
+              Simple, Transparent Pricing
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              Customers pick items from your menu and message you directly on WhatsApp. You confirm
-              the design, delivery time and payment directly with no aggregator cut.
+              {policyText}
             </p>
           </div>
           <div className="rounded-2xl border border-border bg-card p-5">
@@ -138,7 +194,7 @@ export function ForBakersPage({
               <QrCode className="size-5" aria-hidden="true" />
             </div>
             <h2 className="mt-3 text-base font-extrabold text-foreground">
-              Printable QR Menu Poster Included
+              Free Printable QR Menu Poster Included
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
               Download your ready-to-print QR poster from the Vendor Portal to place on cake boxes,
@@ -155,7 +211,7 @@ export function ForBakersPage({
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               Start on the Free Plan with no credit card required, and upgrade only when you want
-              unlimited products and direct UPI checkout tools.
+              unlimited products and online ordering tools. {policyText}
             </p>
           </div>
 
@@ -258,6 +314,7 @@ export function ForBakersPage({
           </h2>
           <div className="mt-3 flex flex-wrap gap-2 text-xs font-semibold">
             {[
+              { href: '/shop', label: 'Shop All Products' },
               { href: '/city/hyderabad', label: 'All Hyderabad Vendors' },
               { href: '/hyderabad/custom-cakes', label: 'Custom Cakes in Hyderabad' },
               { href: '/hyderabad/catering-services', label: 'Party Catering in Hyderabad' },

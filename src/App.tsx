@@ -30,6 +30,7 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Snowflake,
   Sparkles,
@@ -135,6 +136,12 @@ const BoxBitePortal = lazy(() =>
 const ForBakersPage = lazy(() =>
   import('./components/ForBakersPage').then((m) => ({ default: m.ForBakersPage }))
 );
+const LeadQuoteModal = lazy(() =>
+  import('./components/LeadQuoteModal').then((m) => ({ default: m.LeadQuoteModal }))
+);
+const ShopMarketplaceView = lazy(() =>
+  import('./components/ShopMarketplaceView').then((m) => ({ default: m.ShopMarketplaceView }))
+);
 import {
   AdminTransferRecord,
   BookingEnquiry,
@@ -167,16 +174,19 @@ import {
   formatPlanPrice,
   getBusinessPlan,
   getBusinessWhatsAppDigits,
+  getCommissionPolicyText,
   getVendorAllCategories,
   getVendorBioHandle,
   getVendorQuickTags,
   hasActiveBusinessPlan,
   haversineKm,
+  isVendorLeadModeActive,
   planRankWeight,
   vendorCoversLocationQuery,
   vendorCoversState,
   vendorMatchesCategory,
 } from './data/vendors';
+import { fetchVendorPlatformLeads } from './services/leadsService';
 import { auth, formatUserDisplayLabel, signOutUser } from './firebase';
 import { ActiveStandaloneSeoView, useSeoMeta } from './hooks/useSeoMeta';
 import {
@@ -212,6 +222,7 @@ import {
 import {
   LEGAL_ENTITY_INFO,
   LEGAL_POLICY_PATHS,
+  PRIVACY_LEADS_SECTION_ID,
   resolveLegalTabFromPath,
   type LegalPolicyTab,
 } from './components/LegalPoliciesModal';
@@ -392,33 +403,34 @@ const POPULAR_LOCAL_SEARCHES: Array<{
   },
 ];
 
-const SEO_FAQS = [
-  {
-    question: 'How do I find bakers, live counters, catering, or party decor near me?',
-    answer:
-      'Tap Find Vendors Near Me to select your country, state or emirate, and city. All local FindMyBites food artisans and PimpMyParty event professionals appear immediately with their one-page product websites and direct WhatsApp buttons.',
-  },
-  {
-    question: 'Can customers talk directly to bakers and event vendors on WhatsApp?',
-    answer:
-      'Yes. Every vendor card and every product on a vendor’s one-page storefront includes a direct WhatsApp chat button with zero middleman fees or booking commissions.',
-  },
-  {
-    question: 'How much does it cost for bakers and event vendors to list their business?',
-    answer:
-      'Start free forever on our Free Plan (₹0) with your one-page storefront, bio-link, QR poster, and direct WhatsApp chat. Upgrade anytime to the Business Plan at ₹299/month (Founding Vendor offer: ₹199/month for the first 50 vendors) or ₹2,990/year (2 months free) — including a 30-day free trial — for Direct Online Ordering, UPI checkout, Live Order Board, Promo Codes, and top search ranking, always with 0% commission.',
-  },
-  {
-    question: 'Which cities does FindMyBites × PimpMyParty serve?',
-    answer:
-      'We are launching first in Hyderabad & Secunderabad (Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur & nearby areas), with other Indian and international cities also available via the city picker.',
-  },
-  {
-    question: 'How does Plan your Event work?',
-    answer:
-      'Click Plan your Event to share your occasion, city, guest count, and budget — you will receive a structured budget split, menu, live counter and decor ideas, an action checklist, and matched local vendors with direct WhatsApp links.',
-  },
-];
+function buildSeoFaqs(commissionPolicyText: string) {
+  return [
+    {
+      question: 'How do I find bakers, live counters, catering, or party decor near me?',
+      answer:
+        'Tap Find Vendors Near Me to select your country, state or emirate, and city. All local FindMyBites food artisans and PimpMyParty event professionals appear immediately with their one-page product websites and direct WhatsApp buttons.',
+    },
+    {
+      question: 'Can customers talk directly to bakers and event vendors on WhatsApp?',
+      answer:
+        'Yes. Every vendor card and every product on a vendor’s one-page storefront includes a direct WhatsApp chat button so you can confirm flavors, customization, and delivery timings easily.',
+    },
+    {
+      question: 'How much does it cost for bakers and event vendors to list their business?',
+      answer: `Start free forever on our Free Plan (₹0) with your free one-page storefront, bio-link, free printable QR poster, and direct WhatsApp chat. Upgrade anytime to the Business Plan at ₹299/month (Founding Vendor offer: ₹199/month for the first 50 vendors) or ₹2,990/year (2 months free) — including a 30-day free trial — for Online Ordering, UPI checkout, Live Order Board, Promo Codes, and top search ranking. ${commissionPolicyText}`,
+    },
+    {
+      question: 'Which cities does FindMyBites × PimpMyParty serve?',
+      answer:
+        'We are launching first in Hyderabad & Secunderabad (Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur & nearby areas), with other Indian and international cities also available via the city picker.',
+    },
+    {
+      question: 'How does Plan your Event work?',
+      answer:
+        'Click Plan your Event to share your occasion, city, guest count, and budget — you will receive a structured budget split, menu, live counter and decor ideas, an action checklist, and matched local vendors with direct WhatsApp links.',
+    },
+  ];
+}
 
 type SortOption = 'featured' | 'rating' | 'price-asc' | 'nearest';
 type RadiusOption = 5 | 15 | 35 | 100 | 0; // 0 = Any distance
@@ -430,8 +442,8 @@ const STORAGE_ANALYTICS = 'fmb_vendor_analytics_v2';
 
 const TRUST_ITEMS = [
   { icon: Navigation, label: 'Hyderabad First', desc: 'Kukatpally to Jubilee Hills' },
-  { icon: MessageCircle, label: 'Direct WhatsApp', desc: 'Chat with zero middlemen' },
-  { icon: Globe2, label: '0% Commission', desc: 'Pay bakers & vendors direct' },
+  { icon: MessageCircle, label: 'Direct WhatsApp', desc: 'Chat straight with vendors' },
+  { icon: Globe2, label: 'Free Storefronts', desc: 'Free menu page & QR poster' },
   { icon: Crown, label: 'Paid On Top SaaS', desc: 'Monthly auto-pay priority' },
   { icon: Sparkles, label: 'AI Event Planner', desc: 'Chatbot builds your plan' },
   { icon: BadgeCheck, label: 'Vendor Mini-Sites', desc: 'Full catalog on 1 page' },
@@ -445,13 +457,13 @@ const VENDOR_BENEFITS = [
   },
   {
     icon: Globe2,
-    title: 'Your own one-page website',
-    desc: 'Shareable findmybites.com/v/your-brand page listing all cakes, counters, menus & packages.',
+    title: 'Free one-page storefront & QR poster',
+    desc: 'Shareable findmybites.com/v/your-brand page plus a free printable QR menu poster listing all cakes, counters & packages.',
   },
   {
     icon: MessageCircle,
-    title: 'Direct WhatsApp orders',
-    desc: 'Every product card has a direct WhatsApp button so customers message you with zero commission.',
+    title: 'Direct WhatsApp leads',
+    desc: 'Every product card includes a direct WhatsApp button so customers can enquire about custom orders quickly.',
   },
   {
     icon: Sparkles,
@@ -466,7 +478,7 @@ const VENDOR_BENEFITS = [
   {
     icon: BarChart3,
     title: 'Simple monthly SaaS auto-pay',
-    desc: 'Predictable monthly subscription with zero per-booking cuts. Pause or cancel anytime.',
+    desc: 'No monthly fee on the Free plan, or upgrade to a predictable Business subscription you can pause or cancel anytime.',
   },
 ];
 
@@ -482,7 +494,7 @@ const HOW_IT_WORKS_STEPS = [
     icon: MessageSquareHeart,
     title: 'Open Vendor Website & WhatsApp',
     description:
-      'Explore each vendor’s one-page storefront with full product catalogs and click WhatsApp to talk directly with zero middlemen.',
+      'Explore each vendor’s one-page storefront with full product catalogs and click WhatsApp to talk directly on FindMyBites.',
     accent: 'from-rose-400 to-fuchsia-500',
   },
   {
@@ -496,11 +508,11 @@ const HOW_IT_WORKS_STEPS = [
 
 const HERO_META = {
   FINDMYBITES: {
-    eyebrow: 'Christmas & New Year 2026 · Hyderabad · 0% Commission WhatsApp Ordering',
+    eyebrow: 'Christmas & New Year 2026 · Hyderabad · Local Bakers, Catering & Party Food',
     headlineLead: 'Christmas cakes, mystery boxes',
     headlineAccent: '& party catering in Hyderabad',
     subtitle:
-      'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Chat on WhatsApp. 0% commission.',
+      'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad on FindMyBites.',
     searchPlaceholder: 'Search custom cakes, Christmas boxes, brownies, catering in Hyderabad…',
     image: HERO_FOOD_IMAGE,
     overlay: 'from-amber-950/85 via-orange-950/70 to-rose-950/45',
@@ -519,7 +531,7 @@ const HERO_META = {
     headlineLead: 'Every party decor, DJ &',
     headlineAccent: 'event vendor in Hyderabad',
     subtitle:
-      'Find trusted wedding decor, balloon birthday themes, farmhouses, DJs, photographers, 360 photo booths, mehendi artists & event planners in Hyderabad and nearby cities — chat straight on WhatsApp with 0% commission.',
+      'Find trusted wedding decor, balloon birthday themes, farmhouses, DJs, photographers, 360 photo booths, mehendi artists & event planners in Hyderabad and nearby cities on FindMyBites.',
     searchPlaceholder: 'Search party decor, balloon themes, DJs, venues in Hyderabad…',
     image: HERO_PARTY_IMAGE,
     overlay: 'from-fuchsia-950/85 via-purple-950/70 to-pink-950/45',
@@ -649,6 +661,11 @@ export default function App() {
   const [legalPolicyTab, setLegalPolicyTab] = useState<LegalPolicyTab | null>(() =>
     typeof window !== 'undefined' ? resolveLegalTabFromPath(window.location.pathname) : null
   );
+  const [legalPolicySection, setLegalPolicySection] = useState<string | null>(() =>
+    typeof window !== 'undefined' && window.location.hash
+      ? window.location.hash.replace(/^#/, '')
+      : null
+  );
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
   const [claimModalOpen, setClaimModalOpen] = useState(false);
   const [claimModalTab, setClaimModalTab] = useState<ClaimModalInitialTab>('claim');
@@ -657,6 +674,7 @@ export default function App() {
   const [pricingKitOpen, setPricingKitOpen] = useState(false);
   const [growthHubOpen, setGrowthHubOpen] = useState(false);
   const [forBakersOpen, setForBakersOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
   const [boxAndBiteOpen, setBoxAndBiteOpen] = useState(false);
   const [boxAndBiteSection, setBoxAndBiteSection] = useState<'top' | 'builder' | 'quote'>('top');
   const [mysteryBoxOpen, setMysteryBoxOpen] = useState(false);
@@ -693,6 +711,8 @@ export default function App() {
   const [adminAllEventRequests, setAdminAllEventRequests] = useState<EventRequest[]>([]);
   const [adminAllMetrics, setAdminAllMetrics] = useState<CloudVendorMetric[]>([]);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
+  const commissionPolicyText = getCommissionPolicyText(siteSettings);
+  const seoFaqs = useMemo(() => buildSeoFaqs(commissionPolicyText), [commissionPolicyText]);
   const [cloudChristmasDishes, setCloudChristmasDishes] = useState<CustomMenuDish[]>([]);
   const [cloudBoxBiteCatalog, setCloudBoxBiteCatalog] = useState<BoxBiteCloudCatalog>({
     products: [],
@@ -701,6 +721,15 @@ export default function App() {
   const [seoDirectoryRoute, setSeoDirectoryRoute] = useState<ResolvedSeoDirectoryRoute | null>(
     null
   );
+  const [leadQuoteTarget, setLeadQuoteTarget] = useState<{
+    vendor: Vendor;
+    initialItem?: string;
+    initialProductId?: string;
+  } | null>(null);
+  const [dashboardInitialTab, setDashboardInitialTab] = useState<
+    'storefronts' | 'growth' | 'board' | 'leads' | 'mystery-boxes' | null
+  >(null);
+  const [vendorNewLeadCount, setVendorNewLeadCount] = useState(0);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -709,6 +738,25 @@ export default function App() {
     });
     return () => unsub();
   }, []);
+
+  // Keep Header badge updated with real new-lead count for signed-in vendors
+  useEffect(() => {
+    if (!authUser) {
+      setVendorNewLeadCount(0);
+      return;
+    }
+    let active = true;
+    fetchVendorPlatformLeads(authUser)
+      .then((res) => {
+        if (active) setVendorNewLeadCount(res.newCount);
+      })
+      .catch(() => {
+        // Non-fatal if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser]);
 
   useEffect(() => {
     let active = true;
@@ -1138,23 +1186,32 @@ export default function App() {
 
   const handleNavigateSeoPath = (path: string) => {
     const clean = path.replace(/\/+$/, '').toLowerCase();
+    if (clean === '/shop') {
+      setForBakersOpen(false);
+      openShop();
+      return;
+    }
     if (clean === '/mystery-boxes') {
       setForBakersOpen(false);
+      setShopOpen(false);
       openMysteryBoxes('shop');
       return;
     }
     if (clean === '/box-and-bite') {
       setForBakersOpen(false);
+      setShopOpen(false);
       openBoxAndBite('top');
       return;
     }
     if (clean === '/for-bakers') {
+      setShopOpen(false);
       openForBakers();
       return;
     }
-    const resolved = resolveSeoDirectoryRoute(path);
+    const resolved = resolveSeoDirectoryRoute(path, commissionPolicyText);
     if (!resolved) return;
     setForBakersOpen(false);
+    setShopOpen(false);
     applySeoDirectoryRoute(resolved);
     try {
       window.history.pushState({ seoPath: resolved.canonicalPath }, '', resolved.canonicalPath);
@@ -1204,7 +1261,7 @@ export default function App() {
 
     const syncRouteFromUrl = (fromPopState: boolean) => {
       const pathname = window.location.pathname;
-      if (pathname === '/for-bakers' || pathname === '/for-bakers/') {
+      if (pathname === '/shop' || pathname === '/shop/') {
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
@@ -1212,6 +1269,17 @@ export default function App() {
         setGrowthHubOpen(false);
         setBoxAndBiteOpen(false);
         setMysteryBoxOpen(false);
+        setForBakersOpen(false);
+        setShopOpen(true);
+      } else if (pathname === '/for-bakers' || pathname === '/for-bakers/') {
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setMysteryBoxOpen(false);
+        setShopOpen(false);
         setForBakersOpen(true);
       } else if (
         pathname === '/mystery-boxes' ||
@@ -1313,7 +1381,7 @@ export default function App() {
           setActiveVendor((prev) => (prev?.id === matched.id ? prev : matched));
         }
       } else {
-        const seoResolved = resolveSeoDirectoryRoute(pathname);
+        const seoResolved = resolveSeoDirectoryRoute(pathname, commissionPolicyText);
         if (seoResolved) {
           setForBakersOpen(false);
           applySeoDirectoryRoute(seoResolved);
@@ -1324,6 +1392,7 @@ export default function App() {
           setPricingKitOpen(false);
           setGrowthHubOpen(false);
           setForBakersOpen(false);
+          setShopOpen(false);
           setBoxAndBiteOpen(false);
           setMysteryBoxOpen(false);
           setSeoDirectoryRoute(null);
@@ -1390,12 +1459,39 @@ export default function App() {
     }
   }, [resolvedActiveVendor, resolvedBioVendor, allVendors]);
 
+  const openShop = () => {
+    setActiveVendor(null);
+    setBioVendor(null);
+    setSeoDirectoryRoute(null);
+    setBoxAndBiteOpen(false);
+    setMysteryBoxOpen(false);
+    setForBakersOpen(false);
+    setShopOpen(true);
+    try {
+      window.history.pushState({ shop: true }, '', '/shop');
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const closeShop = () => {
+    setShopOpen(false);
+    try {
+      if (window.location.pathname === '/shop' || window.location.pathname === '/shop/') {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
   const openForBakers = () => {
     setActiveVendor(null);
     setBioVendor(null);
     setSeoDirectoryRoute(null);
     setBoxAndBiteOpen(false);
     setMysteryBoxOpen(false);
+    setShopOpen(false);
     setForBakersOpen(true);
     try {
       window.history.pushState({ forBakers: true }, '', '/for-bakers');
@@ -1494,6 +1590,12 @@ export default function App() {
     const qParam = params.get('q');
     const countryParam = params.get('country');
     const categoryParam = params.get('category');
+    const dashboardParam = params.get('dashboard');
+
+    if (dashboardParam === 'leads') {
+      setDashboardInitialTab('leads');
+      setDashboardOpen(true);
+    }
 
     if (qParam) {
       setSearchQuery(qParam);
@@ -1870,13 +1972,15 @@ export default function App() {
     seoDirectoryRoute,
   ]);
 
-  const activeSeoView: ActiveStandaloneSeoView = forBakersOpen
-    ? 'for-bakers'
-    : mysteryBoxOpen
-      ? 'mystery-boxes'
-      : boxAndBiteOpen
-        ? 'box-and-bite'
-        : legalPolicyTab ?? 'home';
+  const activeSeoView: ActiveStandaloneSeoView = shopOpen
+    ? 'shop'
+    : forBakersOpen
+      ? 'for-bakers'
+      : mysteryBoxOpen
+        ? 'mystery-boxes'
+        : boxAndBiteOpen
+          ? 'box-and-bite'
+          : legalPolicyTab ?? 'home';
 
   useSeoMeta({
     activeVendor: resolvedActiveVendor ?? resolvedBioVendor,
@@ -2070,10 +2174,12 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const openLegalPolicy = (tab: LegalPolicyTab) => {
+  const openLegalPolicy = (tab: LegalPolicyTab, sectionId?: string | null) => {
     setLegalPolicyTab(tab);
+    setLegalPolicySection(sectionId ?? null);
     try {
-      window.history.pushState({}, '', LEGAL_POLICY_PATHS[tab]);
+      const nextUrl = `${LEGAL_POLICY_PATHS[tab]}${sectionId ? `#${sectionId}` : ''}`;
+      window.history.pushState({}, '', nextUrl);
     } catch {
       // ignore
     }
@@ -2081,6 +2187,7 @@ export default function App() {
 
   const closeLegalPolicy = () => {
     setLegalPolicyTab(null);
+    setLegalPolicySection(null);
     try {
       if (resolveLegalTabFromPath(window.location.pathname)) {
         window.history.pushState({}, '', '/');
@@ -2102,6 +2209,7 @@ export default function App() {
       wantsBusinessCheckout?: boolean;
       billingCycle?: BillingCycle;
       legalConsentAccepted?: boolean;
+      leadTermsAccepted?: boolean;
       confirmDuplicatePhone?: boolean;
     }
   ): Promise<Vendor> => {
@@ -2115,6 +2223,7 @@ export default function App() {
         requiresApproval ? 'pending_review' : 'active',
         {
           legalConsentAccepted: options?.legalConsentAccepted,
+          leadTermsAccepted: options?.leadTermsAccepted,
           confirmDuplicatePhone: options?.confirmDuplicatePhone,
         }
       );
@@ -2241,6 +2350,7 @@ export default function App() {
         pendingApprovalCount={pendingApprovalCount}
         openStoreReportsCount={openStoreReportsCount}
         myVendorCount={dashboardVendors.length}
+        newLeadCount={vendorNewLeadCount}
         onOpenSaved={() => setDrawerTab('saved')}
         onOpenBookings={() => setDrawerTab('bookings')}
         onOpenListBusiness={() => handleOpenListModal('free')}
@@ -2251,6 +2361,7 @@ export default function App() {
           setClaimModalTab('claim');
           setClaimModalOpen(true);
         }}
+        onOpenShop={openShop}
         onOpenBoxAndBite={() => openBoxAndBite('top')}
         onOpenMysteryBoxes={() => openMysteryBoxes('shop')}
         onSignIn={() => {
@@ -3032,8 +3143,8 @@ export default function App() {
                       : 'Spotlight decor & event partners'}
                   </h2>
                   <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                    Business Plan partners rank above Free listings with Direct Online Ordering,
-                    UPI checkout &amp; 0% commission — open their storefront or chat on WhatsApp.
+                    Business Plan partners rank above Free listings with Online Ordering &amp; UPI
+                    checkout — open their storefront or chat on WhatsApp.
                   </p>
                 </div>
                 {razorpayLive ? (
@@ -3076,6 +3187,8 @@ export default function App() {
                     onSelect={setActiveVendor}
                     onEdit={handleEditStorefront}
                     onShare={setShareVendor}
+                    leadModeActive={isVendorLeadModeActive(vendor, siteSettings)}
+                    onGetQuote={(v) => setLeadQuoteTarget({ vendor: v, initialItem: v.category })}
                   />
                 ))}
               </div>
@@ -3103,6 +3216,14 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
+                <button
+                  type="button"
+                  onClick={openShop}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+                >
+                  <ShoppingBag className="size-3.5" aria-hidden="true" />
+                  Shop All Products
+                </button>
                 <button
                   type="button"
                   onClick={() => setEventRequestModalOpen(true)}
@@ -3579,6 +3700,10 @@ export default function App() {
                         onEdit={handleEditStorefront}
                         onShare={setShareVendor}
                         onTrackWhatsAppClick={trackWhatsAppClick}
+                        leadModeActive={isVendorLeadModeActive(vendor, siteSettings)}
+                        onGetQuote={(v) =>
+                          setLeadQuoteTarget({ vendor: v, initialItem: v.category })
+                        }
                       />
                     ))}
                   </div>
@@ -3639,7 +3764,7 @@ export default function App() {
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
             <div className="mx-auto max-w-2xl text-center">
               <p className="inline-flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-brand">
-                <RefreshCw className="size-4" aria-hidden="true" /> Simple 2-Plan Pricing · 0% Commission
+                <RefreshCw className="size-4" aria-hidden="true" /> Simple 2-Plan Pricing · Free Storefronts &amp; QR Posters
               </p>
               <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
                 {currency === 'INR'
@@ -3647,8 +3772,8 @@ export default function App() {
                   : `Start Free forever. Unlock Direct Online Ordering from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo`}
               </h2>
               <p className="mt-2 text-muted-foreground">
-                No confusing tiers, no order commissions. Pay monthly with simple auto-pay or pay
-                yearly for 10 months and get 2 months free.
+                {commissionPolicyText} Pay monthly with simple auto-pay or pay yearly for 10 months
+                and get 2 months free.
               </p>
 
               {!razorpayLive && (
@@ -3818,9 +3943,8 @@ export default function App() {
                     Your website, online ordering &amp; WhatsApp leads in one place.
                   </h3>
                   <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                    No need to build a separate website or pay aggregator commissions. Publish your
-                    storefront in 2 minutes, accept direct UPI &amp; WhatsApp orders, and manage
-                    every order live.
+                    Launch your free storefront and printable QR poster in 2 minutes, accept online
+                    &amp; WhatsApp orders, and manage every order live. {commissionPolicyText}
                   </p>
                   <div className="mt-6 flex flex-wrap gap-3">
                     <button
@@ -3995,7 +4119,7 @@ export default function App() {
               </div>
 
               <div className="mt-8 grid gap-4 md:grid-cols-2">
-                {SEO_FAQS.map((faq) => (
+                {seoFaqs.map((faq) => (
                   <article
                     key={faq.question}
                     className="rounded-2xl border border-border bg-card p-5 shadow-sm"
@@ -4265,7 +4389,7 @@ export default function App() {
                   Popular Cities &amp; Localities — Order Cakes Direct from Home Bakers
                 </h3>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Explore 0% commission home bakers, eggless birthday cakes, bento cakes &amp; custom cakes in Hyderabad and active cities.
+                  Explore trusted local home bakers, eggless birthday cakes, bento cakes &amp; custom cakes in Hyderabad and active cities.
                 </p>
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
@@ -4484,6 +4608,16 @@ export default function App() {
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold text-muted-foreground">
                 <a
+                  href="/about"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openLegalPolicy('contact');
+                  }}
+                  className="hover:text-brand hover:underline"
+                >
+                  About Us
+                </a>
+                <a
                   href="/contact"
                   onClick={(e) => {
                     e.preventDefault();
@@ -4655,6 +4789,7 @@ export default function App() {
             document.getElementById('christmas-special')?.scrollIntoView({ behavior: 'smooth' })
           }
           onTrackWhatsAppClick={trackWhatsAppClick}
+          commissionPolicyText={commissionPolicyText}
           footerVisible={isFooterInView}
         />
       </Suspense>
@@ -4689,6 +4824,26 @@ export default function App() {
             onTrackWhatsAppClick={trackWhatsAppClick}
             onTrackShare={trackShare}
             razorpayLive={false}
+            leadModeActive={isVendorLeadModeActive(resolvedActiveVendor, siteSettings)}
+            onGetQuote={(v, prefillItem, productId) =>
+              setLeadQuoteTarget({
+                vendor: v,
+                initialItem: prefillItem || v.category,
+                initialProductId: productId,
+              })
+            }
+          />
+        )}
+
+        {leadQuoteTarget && (
+          <LeadQuoteModal
+            vendor={leadQuoteTarget.vendor}
+            initialItem={leadQuoteTarget.initialItem}
+            initialProductId={leadQuoteTarget.initialProductId}
+            defaultLocality={locationQuery.trim() || userCoords?.label || undefined}
+            user={authUser}
+            onClose={() => setLeadQuoteTarget(null)}
+            onOpenPrivacyPolicy={() => openLegalPolicy('privacy', PRIVACY_LEADS_SECTION_ID)}
           />
         )}
 
@@ -4737,9 +4892,12 @@ export default function App() {
             isAdmin={isAdminUser}
             razorpayLive={razorpayLive}
             businessPhone={siteSettings.contactPhone}
+            commissionPolicyText={commissionPolicyText}
             onSignIn={handleSignIn}
             onClose={() => setListModalOpen(false)}
-            onOpenLegalPolicy={(tab) => openLegalPolicy(tab === 'refunds' ? 'refund' : tab)}
+            onOpenLegalPolicy={(tab, sectionId) =>
+              openLegalPolicy(tab === 'refunds' ? 'refund' : tab, sectionId)
+            }
             onOpenStorefront={(v) => {
               setListModalOpen(false);
               setActiveVendor(v);
@@ -4764,8 +4922,12 @@ export default function App() {
             currency={currency}
             razorpayLive={razorpayLive}
             businessPhone={siteSettings.contactPhone}
+            commissionPolicyText={commissionPolicyText}
             initialEditVendorId={editVendorId}
             onClearInitialEdit={() => setEditVendorId(null)}
+            initialTab={dashboardInitialTab}
+            onClearInitialTab={() => setDashboardInitialTab(null)}
+            onNewLeadCountChange={setVendorNewLeadCount}
             onClose={() => setDashboardOpen(false)}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
@@ -4786,6 +4948,9 @@ export default function App() {
                 : undefined
             }
             onOpenGrowthHub={openGrowthHub}
+            onOpenLegalPolicy={(tab, sectionId) =>
+              openLegalPolicy(tab === 'refunds' ? 'refund' : tab, sectionId)
+            }
             onTrackShare={trackShare}
             onNotify={setNotice}
           />
@@ -4812,9 +4977,11 @@ export default function App() {
         {legalPolicyTab && (
           <LegalPoliciesModal
             activeTab={legalPolicyTab}
+            sectionAnchor={legalPolicySection}
             contactEmail={siteSettings.contactEmail}
             contactPhone={siteSettings.contactPhone}
-            onSelectTab={openLegalPolicy}
+            leadRetentionDays={siteSettings.leadRetentionDays}
+            onSelectTab={(tab) => openLegalPolicy(tab)}
             onClose={closeLegalPolicy}
           />
         )}
@@ -4994,11 +5161,40 @@ export default function App() {
             myVendors={dashboardVendors}
             razorpayLive={razorpayLive}
             businessPhone={siteSettings.contactPhone}
+            commissionPolicyText={commissionPolicyText}
             onOpenListModal={(plan) => handleOpenListModal(plan)}
             onOpenDashboard={() => setDashboardOpen(true)}
             onOpenBioLink={handleOpenBioLink}
             onNotify={setNotice}
           />
+        )}
+
+        {shopOpen && (
+          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+            <ShopMarketplaceView
+              vendors={allVendors.filter(
+                (v) => v.status !== 'paused' && v.status !== 'pending_review'
+              )}
+              currency={currency}
+              onChangeCurrency={setCurrency}
+              siteSettings={siteSettings}
+              userCoords={userCoords}
+              initialQuery={searchQuery}
+              onClose={closeShop}
+              onSelectVendor={(vendor) => {
+                closeShop();
+                setActiveVendor(vendor);
+              }}
+              onGetQuote={(vendor, itemName, productId) => {
+                setLeadQuoteTarget({
+                  vendor,
+                  initialItem: itemName,
+                  initialProductId: productId,
+                });
+              }}
+              onOpenListBusiness={() => handleOpenListModal('free')}
+            />
+          </div>
         )}
 
         {forBakersOpen && (
@@ -5007,6 +5203,7 @@ export default function App() {
               razorpayLive={razorpayLive}
               contactPhone={siteSettings.contactPhone}
               contactEmail={siteSettings.contactEmail}
+              commissionPolicyText={commissionPolicyText}
               onClose={closeForBakers}
               onStartFreeListing={() => {
                 closeForBakers();
@@ -5073,6 +5270,7 @@ export default function App() {
             claimModalOpen ||
             pricingKitOpen ||
             growthHubOpen ||
+            shopOpen ||
             forBakersOpen ||
             boxAndBiteOpen ||
             mysteryBoxOpen ||

@@ -169,7 +169,7 @@ export function ChristmasSpotlightSection({
   }, [vendors, activeTab, selectedState, selectedCountry, selectedCity]);
 
   const promoShareText = encodeURIComponent(
-    `Christmas & New Year 2026 Special on FindMyBites × PimpMyParty! Pre-order rich plum cakes, custom Christmas bakes, festive gift hampers & NYE party decor directly on WhatsApp — zero commission:\nhttps://www.findmybites.com/#christmas-special`
+    `Christmas & New Year 2026 Special on FindMyBites × PimpMyParty! Pre-order rich plum cakes, custom Christmas bakes, festive gift hampers & NYE party decor on FindMyBites:\nhttps://www.findmybites.com/#christmas-special`
   );
 
   return (

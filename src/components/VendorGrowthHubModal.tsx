@@ -22,6 +22,7 @@ import {
   PlanTier,
   SAAS_PLANS,
   Vendor,
+  DEFAULT_COMMISSION_POLICY_TEXT,
   buildFoundingWaitlistWhatsAppUrl,
   formatPlanPrice,
   getVendorBioHandle,
@@ -37,6 +38,7 @@ interface VendorGrowthHubModalProps {
   myVendors: Vendor[];
   razorpayLive?: boolean;
   businessPhone?: string;
+  commissionPolicyText?: string;
   onOpenListModal: (plan: PlanTier) => void;
   onOpenDashboard: () => void;
   onOpenBioLink?: (vendor: Vendor) => void;
@@ -92,6 +94,7 @@ export function VendorGrowthHubModal({
   myVendors,
   razorpayLive = false,
   businessPhone,
+  commissionPolicyText = DEFAULT_COMMISSION_POLICY_TEXT,
   onOpenListModal,
   onOpenDashboard,
   onOpenBioLink,
@@ -465,7 +468,7 @@ export function VendorGrowthHubModal({
                   findmybites.com/fmb/{bioHandle}
                 </span>{' '}
                 page displays your logo, promo offer, top dishes with prices, full menu, Google Maps
-                directions, and 1-tap WhatsApp checkout — with 0% commission.
+                directions, and a free QR menu poster for your packaging.
               </p>
             </div>
 
@@ -730,12 +733,13 @@ export function VendorGrowthHubModal({
             <p className="font-mono text-xs font-bold text-brand">06.</p>
             <h2 className="mt-1 flex items-center gap-2 text-2xl font-extrabold tracking-tight text-foreground">
               <Crown className="size-5 text-brand" aria-hidden="true" />
-              Grow Faster with the Business Plan (0% Commission)
+              Grow Faster with the Business Plan
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              0% commission from us on every order. Start Free forever, and upgrade to Business
-              whenever you want direct online ordering, advance payments, daily order limits, an
-              SEO-optimised store page recommended by our AI Planner, and priority ranking.
+              {commissionPolicyText?.trim() || DEFAULT_COMMISSION_POLICY_TEXT} Start with a free
+              storefront and free QR poster, and upgrade to Business whenever you want online
+              ordering tools, advance payments, daily order limits, an SEO-optimised store page
+              recommended by our AI Planner, and priority ranking.
             </p>
           </div>
 

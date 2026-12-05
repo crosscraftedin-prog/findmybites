@@ -100,5 +100,11 @@
       "source": "/((?!api/|assets/|src/assets/|icons/|sw\\.js|registerSW\\.js|workbox-|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|pwa-|og-cover\\.png|.*\\.(?:png|jpg|jpeg|webp|gif|svg|ico|js|mjs|css|json|webmanifest|woff|woff2|ttf|map|txt|xml)$).*)",
       "destination": "/index.html"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/purge-leads",
+      "schedule": "30 20 * * *"
+    }
   ]
 }

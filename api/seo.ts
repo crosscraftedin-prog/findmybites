@@ -187,10 +187,14 @@ interface VendorRecord {
   }>;
 }
 
+const DEFAULT_COMMISSION_POLICY_TEXT =
+  'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
+
 interface SiteContactAndPayment {
   contactEmail: string;
   contactPhone: string;
   razorpayLive: boolean;
+  commissionPolicyText: string;
 }
 
 interface PublicMysteryBoxPackage {
@@ -536,6 +540,7 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     contactEmail: DEFAULT_CONTACT_EMAIL,
     contactPhone: DEFAULT_CONTACT_PHONE,
     razorpayLive: false,
+    commissionPolicyText: DEFAULT_COMMISSION_POLICY_TEXT,
   };
   const env = getSupabaseEnv();
   if (!env) return defaults;
@@ -543,7 +548,7 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3000);
     const resp = await fetch(
-      `${env.supaUrl}/rest/v1/site_settings?select=id,promo_enabled,site_title,site_description&id=in.(contact_info,payment_controls)`,
+      `${env.supaUrl}/rest/v1/site_settings?select=id,promo_enabled,site_title,site_description&id=in.(contact_info,payment_controls,commission_controls)`,
       {
         headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
         signal: controller.signal,
@@ -554,6 +559,7 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     const rows = (await resp.json()) as Array<Record<string, unknown>>;
     const contactRow = rows.find((r) => r.id === 'contact_info');
     const payRow = rows.find((r) => r.id === 'payment_controls');
+    const commRow = rows.find((r) => r.id === 'commission_controls');
     return {
       contactEmail:
         typeof contactRow?.site_title === 'string' && contactRow.site_title.trim()
@@ -564,6 +570,10 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
           ? contactRow.site_description.trim()
           : DEFAULT_CONTACT_PHONE,
       razorpayLive: Boolean(payRow?.promo_enabled),
+      commissionPolicyText:
+        typeof commRow?.site_description === 'string' && commRow.site_description.trim()
+          ? commRow.site_description.trim()
+          : DEFAULT_COMMISSION_POLICY_TEXT,
     };
   } catch {
     return defaults;
@@ -799,6 +809,7 @@ function buildActiveFooterHtml(
         <a href="${SITE_ORIGIN}/for-bakers">For Bakers &amp; Decorators (Free Store)</a>
       </p>
       <p><strong>Legal &amp; Support:</strong>
+        <a href="${SITE_ORIGIN}/about">About Us</a> ·
         <a href="${SITE_ORIGIN}/contact">Contact Us</a> ·
         <a href="${SITE_ORIGIN}/terms">Terms &amp; Conditions</a> ·
         <a href="${SITE_ORIGIN}/privacy">Privacy Policy</a> ·
@@ -968,18 +979,15 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const homepageFaqs = [
       {
         question: 'How does ordering on FindMyBites Hyderabad work?',
-        answer:
-          'Browse local home bakers, caterers, snack box kitchens, and event vendors in Hyderabad, view their menus and photos, and message them directly on WhatsApp with 0% commission from FindMyBites.',
+        answer: `Browse local home bakers, caterers, snack box kitchens, and event vendors in Hyderabad, view their menus and photos, and enquire or order on FindMyBites. ${contact.commissionPolicyText}`,
       },
       {
-        question: 'Does FindMyBites charge commission on customer orders?',
-        answer:
-          'No. Customers pay vendors directly with 0% commission from FindMyBites.',
+        question: 'How do fees and commissions work on FindMyBites?',
+        answer: contact.commissionPolicyText,
       },
       {
         question: 'Can Hyderabad home bakers and party decorators list their business for free?',
-        answer:
-          'Yes. Any Hyderabad home baker, caterer, or decorator can create a Free Plan storefront with a bio-link, QR poster, direct WhatsApp button, and up to 10 products.',
+        answer: `Yes. Any Hyderabad home baker, caterer, or decorator can create a free storefront with a bio-link, free QR poster, and up to 10 products. ${contact.commissionPolicyText}`,
       },
     ];
 
@@ -1026,7 +1034,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const html = renderHtml({
       title: 'FindMyBites Hyderabad | Custom Cakes, Catering & Decor',
       description: buildSafeDescription(
-        'Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Chat on WhatsApp with 0% commission.'
+        `Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. ${contact.commissionPolicyText}`
       ),
       keywords:
         'custom cakes Hyderabad, home bakers Hyderabad, party catering Hyderabad, Christmas cakes Hyderabad, FindMyBites',
@@ -1034,8 +1042,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       ogImage: DEFAULT_OG_IMAGE,
       breadcrumbsHtml: '',
       h1: 'Custom Cakes, Christmas Boxes, Party Catering & Decor in Hyderabad',
-      introParagraph:
-        'Order directly from local home bakers, caterers, snack box kitchens, and celebration vendors in Hyderabad & Secunderabad via WhatsApp with 0% commission.',
+      introParagraph: `Order from local home bakers, caterers, snack box kitchens, and celebration vendors in Hyderabad & Secunderabad. ${contact.commissionPolicyText}`,
       bodyHtml: `${vendorsHtml}${categoriesHtml}${localitiesHtml}${coreLinksHtml}${faqHtml}`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
       jsonLdList: [
@@ -1055,6 +1062,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
             addressCountry: 'IN',
           },
           areaServed: { '@type': 'City', name: 'Hyderabad' },
+          sameAs: [`https://wa.me/${phoneDigits.replace(/[^\d]/g, '')}`],
         },
         {
           '@context': 'https://schema.org',
@@ -1203,16 +1211,17 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       'Hi FindMyBites, I want to list my Hyderabad bakery / business and join the Founding Vendor waitlist!'
     )}`;
     const pricingNote = contact.razorpayLive
-      ? 'Founding Vendor plan is ₹199/month for the first 50 vendors (regular ₹299/month) with a 30-day free trial and 0% commission from FindMyBites.'
-      : 'Start on the Free Plan today. Online Business Plan upgrades are currently waitlist-only while live Razorpay billing is being enabled — Founding Vendor pricing (₹199/mo for the first 50 vendors, regular ₹299/mo) can be reserved via WhatsApp waitlist.';
+      ? `Founding Vendor plan is ₹199/month for the first 50 vendors (regular ₹299/month) with a 30-day free trial. ${contact.commissionPolicyText}`
+      : `Start on the Free Plan today. Online Business Plan upgrades are currently waitlist-only while live Razorpay billing is being enabled — Founding Vendor pricing (₹199/mo for the first 50 vendors, regular ₹299/mo) can be reserved via WhatsApp waitlist. ${contact.commissionPolicyText}`;
 
     const canonical = `${SITE_ORIGIN}/for-bakers`;
     const bodyHtml = `<section>
-        <h2>Free Plan — Free Forever (0% Commission)</h2>
+        <h2>Free Plan — Free Storefront &amp; QR Poster</h2>
+        <p>${escapeHtml(contact.commissionPolicyText)}</p>
         <ul>
           <li>Dedicated storefront page (<code>findmybites.com/v/your-store</code>) and shareable Bio-Link</li>
-          <li>Printable QR poster for boxes, packaging, and counter displays</li>
-          <li>Direct WhatsApp order button — customers chat and pay you directly</li>
+          <li>Free printable QR poster for boxes, packaging, and counter displays</li>
+          <li>WhatsApp enquiry button and shareable menu for your customers</li>
           <li>List up to 10 products or packages with photos and prices</li>
           <li>Listed in Hyderabad local directory and Near Me search with your Google Maps link</li>
         </ul>
@@ -1222,7 +1231,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         <ul>
           <li>Direct online ordering with pickup or delivery choice, date/time slots, and cake messages</li>
           <li>Custom menu, box, and plate builder for bakers and caterers</li>
-          <li>UPI QR and payment link checkout (you confirm payment received) with 0% commission from FindMyBites</li>
+          <li>UPI QR and payment link checkout (you confirm payment received) and advance payment options</li>
           <li>Order board, one-tap WhatsApp order summaries, sold-out toggles, promo codes, daily order limits, and holiday dates</li>
           <li>Unlimited products, clean QR menu, Featured badge, live store views and WhatsApp click stats, and AI product descriptions</li>
         </ul>
@@ -1236,16 +1245,15 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const html = renderHtml({
       title: buildSafeTitle('Free Website for Hyderabad Bakers & Decorators'),
       description: buildSafeDescription(
-        'Create a free storefront with WhatsApp ordering, bio-link, QR poster and up to 10 products for Hyderabad home bakers, caterers and decorators.'
+        `Create a free storefront with QR poster, bio-link and up to 10 products for Hyderabad home bakers, caterers and decorators. ${contact.commissionPolicyText}`
       ),
       keywords:
         'free website for bakers, list your bakery online free Hyderabad, sell cakes online from home Hyderabad, home baker website with WhatsApp ordering',
       canonical,
       ogImage: DEFAULT_OG_IMAGE,
       breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>For Bakers &amp; Decorators</span></nav>`,
-      h1: 'Free website and WhatsApp orders for Hyderabad bakers and decorators',
-      introParagraph:
-        'Publish your home bakery, catering kitchen, or party decor storefront in minutes with a shareable link, QR poster, and direct WhatsApp ordering — 0% commission from FindMyBites.',
+      h1: 'Free website and ordering tools for Hyderabad bakers and decorators',
+      introParagraph: `Publish your home bakery, catering kitchen, or party decor storefront in minutes with a shareable link and free QR poster. ${contact.commissionPolicyText}`,
       bodyHtml,
       footerHtml: buildActiveFooterHtml(indexable, contact),
       jsonLdList: [
@@ -1306,6 +1314,18 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   const LEGAL_PAGES: Record<string, { title: string; h1: string; desc: string; body: string }> = {
+    about: {
+      title: 'About FindMyBites',
+      h1: 'About FindMyBites Hyderabad',
+      desc: 'Learn about FindMyBites × PimpMyParty — Hyderabad’s local marketplace for home bakers, custom cakes, party catering, decor, and corporate gifting.',
+      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers with independent home bakers, custom cake artists, party caterers, balloon decorators, and corporate gifting kitchens across Hyderabad and Secunderabad.</p><p>Bakers and event pros get a free one-page storefront and free printable QR menu poster. __COMMISSION_POLICY__</p>`,
+    },
+    'about-us': {
+      title: 'About FindMyBites',
+      h1: 'About FindMyBites Hyderabad',
+      desc: 'Learn about FindMyBites × PimpMyParty — Hyderabad’s local marketplace for home bakers, custom cakes, party catering, decor, and corporate gifting.',
+      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers with independent home bakers, custom cake artists, party caterers, balloon decorators, and corporate gifting kitchens across Hyderabad and Secunderabad.</p><p>Bakers and event pros get a free one-page storefront and free printable QR menu poster. __COMMISSION_POLICY__</p>`,
+    },
     terms: {
       title: 'Terms & Conditions',
       h1: 'Terms & Conditions — FindMyBites',
@@ -1340,6 +1360,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     ]);
     const indexable = allActive.filter(isIndexableVendor);
     const canonical = `${SITE_ORIGIN}/${singlePageSlug}`;
+    const renderedBody = page.body.replace(
+      '__COMMISSION_POLICY__',
+      escapeHtml(contact.commissionPolicyText)
+    );
     const html = renderHtml({
       title: buildSafeTitle(page.title),
       description: buildSafeDescription(page.desc),
@@ -1349,7 +1373,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>${escapeHtml(page.title)}</span></nav>`,
       h1: page.h1,
       introParagraph: page.desc,
-      bodyHtml: `<section>${page.body}<p>Support: <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="${SITE_ORIGIN}/contact">Contact Us</a></p></section>`,
+      bodyHtml: `<section>${renderedBody}<p>Support: <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="${SITE_ORIGIN}/contact">Contact Us</a></p></section>`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
       jsonLdList: [
         {
@@ -1452,8 +1476,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       const description = buildSafeDescription(
         vendor.seoDescription ||
           `${vendor.tagline || vendor.description || `${vendor.name} in ${placeLabel}.`} ${
-            isParty ? 'Book' : 'Order'
-          } directly on WhatsApp with 0% commission on ${brandLabel}.`
+            isParty ? 'View packages & book' : 'View menu & order'
+          } on ${brandLabel}.`
       );
       const keywords =
         vendor.seoKeywords ||
@@ -1640,8 +1664,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         introParagraph: vendor.description || vendor.tagline || description,
         bodyHtml: `${productListHtml}${localityLinkHtml}<p><a href="${escapeHtml(canonical)}">${
           isParty
-            ? 'Book directly on WhatsApp with 0% commission'
-            : 'Order directly on WhatsApp with 0% commission'
+            ? 'View packages and enquire on PimpMyParty'
+            : 'View menu and order on FindMyBites'
         }</a></p>${relatedHtml}`,
         footerHtml: buildActiveFooterHtml(indexableAll, contact, isParty),
         isParty,
@@ -1673,6 +1697,33 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   // Pattern 1: /[city]/[category], /city/[city], /category/[category]
   // Pattern 2: /[city]/[locality]/[category]
   // =========================================================================
+  if (segments.length === 1 || segments.length > 3) {
+    const [allActive, contact] = await Promise.all([
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexableAll = allActive.filter(isIndexableVendor);
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    const notFoundHtml = renderHtml({
+      title: buildSafeTitle('Page Not Found (404)'),
+      description: buildSafeDescription(
+        'The page you requested could not be found on FindMyBites Hyderabad.'
+      ),
+      keywords: 'FindMyBites Hyderabad',
+      canonical: `${SITE_ORIGIN}/`,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>404 Not Found</span></nav>`,
+      h1: 'Page Not Found',
+      introParagraph: 'The URL you requested does not exist on FindMyBites.',
+      bodyHtml: `<p><a href="${SITE_ORIGIN}/">Return to FindMyBites Hyderabad homepage</a> or explore <a href="${SITE_ORIGIN}/city/hyderabad">Hyderabad vendors</a>.</p>`,
+      footerHtml: buildActiveFooterHtml(indexableAll, contact),
+      jsonLdList: [],
+      noIndex: true,
+    });
+    res.status(404).send(notFoundHtml);
+    return;
+  }
+
   let citySlug = '';
   let localitySlug = '';
   let rawCatSlug = '';
@@ -1766,12 +1817,12 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   );
 
   const introParagraph = isNoIndexDirectory
-    ? `No active ${catLabel.toLowerCase()} are listed in ${placeHeading} yet. Be the first local vendor here and launch a free storefront with direct WhatsApp ordering on FindMyBites.`
+    ? `No active ${catLabel.toLowerCase()} are listed in ${placeHeading} yet. Be the first local vendor here and launch a free storefront and free QR poster on FindMyBites. ${contact.commissionPolicyText}`
     : isPartyCategory
-      ? `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} View packages and book directly on WhatsApp with 0% commission.`
+      ? `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} View packages and enquire on PimpMyParty by FindMyBites.`
       : isNonBakerFood
-        ? `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} Compare menus and book directly on WhatsApp with 0% commission.`
-        : `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} View menus and order directly on WhatsApp with 0% commission.`;
+        ? `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} Compare menus and order on FindMyBites.`
+        : `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} View menus and order on FindMyBites.`;
 
   const description = buildSafeDescription(introParagraph);
   const keywords = `${catLabel.toLowerCase()} ${placeHeading.toLowerCase()}, ${brandSuffix}`;
@@ -1786,7 +1837,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   const listHtml = isNoIndexDirectory
     ? `<section>
         <h2>Be the first, list free</h2>
-        <p>Are you a local baker, caterer, or decorator serving ${escapeHtml(placeHeading)}? <a href="${SITE_ORIGIN}/for-bakers">List your store free on FindMyBites</a> and accept direct WhatsApp orders with 0% commission.</p>
+        <p>Are you a local baker, caterer, or decorator serving ${escapeHtml(placeHeading)}? <a href="${SITE_ORIGIN}/for-bakers">List your store free on FindMyBites</a> with a free storefront and free QR poster. ${escapeHtml(contact.commissionPolicyText)}</p>
         ${
           cityName && citySlug
             ? `<p><a href="${SITE_ORIGIN}/city/${encodeURIComponent(citySlug)}">Browse all active listings in ${escapeHtml(cityName)}</a></p>`
@@ -1804,19 +1855,19 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     : [
         {
           question: `How do I order ${catLabel.toLowerCase()} in ${placeHeading}?`,
-          answer: `Open any listed storefront in ${placeHeading} on FindMyBites, review their real menu and photos, and message the vendor directly on WhatsApp with 0% commission.`,
+          answer: `Open any listed storefront in ${placeHeading} on FindMyBites, review their real menu and photos, and place your enquiry or order. ${contact.commissionPolicyText}`,
         },
         ...(minPriceInr
           ? [
               {
                 question: `What is the starting price for ${catLabel.toLowerCase()} in ${placeHeading}?`,
-                answer: `Currently listed ${catLabel.toLowerCase()} in ${placeHeading} start from ₹${minPriceInr.toLocaleString('en-IN')}. Confirm custom designs and delivery directly with the vendor on WhatsApp.`,
+                answer: `Currently listed ${catLabel.toLowerCase()} in ${placeHeading} start from ₹${minPriceInr.toLocaleString('en-IN')}. Confirm custom designs and delivery timing on the vendor storefront.`,
               },
             ]
           : []),
         {
           question: `Can I list my business under ${catLabel} in ${placeHeading}?`,
-          answer: `Yes. Local vendors in ${placeHeading} can create a free storefront with up to 10 products, a QR poster, and direct WhatsApp ordering on FindMyBites.`,
+          answer: `Yes. Local vendors in ${placeHeading} can create a free storefront with up to 10 products and a free QR poster on FindMyBites. ${contact.commissionPolicyText}`,
         },
       ];
 

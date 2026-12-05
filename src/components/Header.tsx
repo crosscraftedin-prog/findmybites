@@ -5,6 +5,7 @@ import {
   Moon,
   PartyPopper,
   ShieldCheck,
+  ShoppingBag,
   Snowflake,
   Sparkles,
   Store,
@@ -28,12 +29,14 @@ interface HeaderProps {
   pendingApprovalCount?: number;
   openStoreReportsCount?: number;
   myVendorCount: number;
+  newLeadCount?: number;
   onOpenSaved?: () => void;
   onOpenBookings?: () => void;
   onOpenListBusiness: () => void;
   onOpenDashboard: () => void;
   onOpenAdminPanel?: () => void;
   onOpenClaimStore?: () => void;
+  onOpenShop?: () => void;
   onOpenBoxAndBite?: () => void;
   onOpenMysteryBoxes?: () => void;
   onSignIn: () => void;
@@ -51,10 +54,12 @@ export function Header({
   pendingApprovalCount = 0,
   openStoreReportsCount = 0,
   myVendorCount,
+  newLeadCount = 0,
   onOpenListBusiness,
   onOpenDashboard,
   onOpenAdminPanel,
   onOpenClaimStore,
+  onOpenShop,
   onOpenBoxAndBite,
   onOpenMysteryBoxes,
   onSignIn,
@@ -104,6 +109,18 @@ export function Header({
             className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
           >
             Explore
+          </a>
+          <a
+            href="/shop"
+            onClick={(e) => {
+              if (!onOpenShop || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenShop();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand whitespace-nowrap shrink-0"
+          >
+            <ShoppingBag className="size-3.5 text-brand" aria-hidden="true" />
+            Shop
           </a>
           <a
             href="#categories"
@@ -241,6 +258,14 @@ export function Header({
               <span className="hidden md:inline">
                 {myVendorCount > 0 ? `Portal (${myVendorCount})` : 'Portal'}
               </span>
+              {newLeadCount > 0 && (
+                <span
+                  className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-brand-foreground"
+                  title={`${newLeadCount} new lead${newLeadCount === 1 ? '' : 's'} waiting`}
+                >
+                  {newLeadCount}
+                </span>
+              )}
             </button>
           ) : (
             <>
@@ -285,6 +310,18 @@ export function Header({
           className="shrink-0 rounded-full border border-border bg-card px-3 py-1 font-semibold text-foreground hover:border-brand"
         >
           Explore
+        </a>
+        <a
+          href="/shop"
+          onClick={(e) => {
+            if (!onOpenShop || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onOpenShop();
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3 py-1 font-bold text-brand hover:border-brand"
+        >
+          <ShoppingBag className="size-3" aria-hidden="true" />
+          Shop
         </a>
         <a
           href="#categories"

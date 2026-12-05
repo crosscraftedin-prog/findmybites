@@ -809,7 +809,7 @@ export function ChristmasCustomMenuBuilder({
               </button>
             )}
             <p className="mt-2 text-center text-[11px] text-muted-foreground">
-              Sends your full dish list directly to Hyderabad Booking Desk ({CHRISTMAS_BOOKING_PHONE_DISPLAY}) · 0% platform fee
+              Sends your full dish list directly to Hyderabad Booking Desk ({CHRISTMAS_BOOKING_PHONE_DISPLAY})
             </p>
           </div>
         </div>

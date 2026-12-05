@@ -10,6 +10,8 @@ import { generateProductCopy } from './api/_lib/productAiWriter.js';
 import { guardEventPlannerRequest, guardProductCopyRequest } from './api/_lib/aiGuards.js';
 import { buildDynamicSitemapXml } from './api/sitemap.js';
 import seoCrawlerHandler from './api/seo.js';
+import cronPurgeLeadsHandler from './api/cron/purge-leads.js';
+import { resolveSeoDirectoryRoute } from './src/utils/seoDirectory.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,6 +26,9 @@ app.use(
   })
 );
 app.use('/api/db', createSupabaseApiRouter());
+app.all('/api/cron/purge-leads', (req, res) => {
+  void cronPurgeLeadsHandler(req, res);
+});
 
 const CRAWLER_UA_RE =
   /(googlebot|google-inspectiontool|bingbot|yandex|baiduspider|duckduckbot|slurp|facebookexternalhit|facebot|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot)/i;
@@ -37,11 +42,104 @@ function resolveBaseUrl(req: express.Request): string {
   return `${proto}://${host}`;
 }
 
+const DEFAULT_LLMS_TXT = `# FindMyBites
+
+> FindMyBites (operating with PimpMyParty and BOX & BITE) is a Hyderabad-first local marketplace connecting customers with independent home bakers, custom cake artists, party caterers, balloon and theme decorators, and corporate gifting kitchens. Bakers and vendors get free storefronts and free QR posters — no monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.
+
+## Core Pages
+
+- [FindMyBites Homepage](https://www.findmybites.com/): Discover Hyderabad home bakers, custom cakes, Christmas boxes, party catering, and decor vendors.
+- [Hyderabad Vendors Directory](https://www.findmybites.com/city/hyderabad): Browse active local bakers, caterers, and event vendors across Hyderabad and Secunderabad.
+- [Mystery Gift Boxes](https://www.findmybites.com/mystery-boxes): Curated surprise gift boxes with scheduled Hyderabad delivery.
+- [BOX & BITE Corporate Gifting](https://www.findmybites.com/box-and-bite): Artisanal corporate hampers, meeting snack boxes, and custom-branded team gifting boxes.
+- [For Bakers & Vendors](https://www.findmybites.com/for-bakers): Free one-page online storefront, QR menu poster, and WhatsApp ordering for home bakers, caterers, and party decorators.
+
+## Company, Contact & Legal
+
+- [About FindMyBites](https://www.findmybites.com/about): Platform overview and Hyderabad coverage.
+- [Contact Us](https://www.findmybites.com/contact): Reach FindMyBites Hyderabad via hello@findmybites.com or +91 90526 81374.
+- [Terms & Conditions](https://www.findmybites.com/terms): Platform and independent vendor terms.
+- [Privacy Policy](https://www.findmybites.com/privacy): Customer and vendor data privacy policy.
+- [Refund & Cancellation Policy](https://www.findmybites.com/refund-policy): Order cancellation and refund terms.
+- [Shipping & Delivery Policy](https://www.findmybites.com/shipping-policy): Delivery slots and kitchen pickup policy.
+`;
+
+function loadLlmsMarkdown(): string {
+  for (const candidate of [
+    path.resolve(__dirname, 'public', 'llms.txt'),
+    path.resolve(__dirname, 'dist', 'llms.txt'),
+  ]) {
+    if (fs.existsSync(candidate)) {
+      try {
+        return fs.readFileSync(candidate, 'utf8');
+      } catch {
+        // fall through to default
+      }
+    }
+  }
+  return DEFAULT_LLMS_TXT;
+}
+
+const KNOWN_SINGLE_SEGMENT_ROUTES = new Set([
+  'about',
+  'about-us',
+  'contact',
+  'contact-us',
+  'terms',
+  'terms-and-conditions',
+  'privacy',
+  'privacy-policy',
+  'refund',
+  'refund-policy',
+  'cancellation-policy',
+  'shipping',
+  'shipping-policy',
+  'delivery-policy',
+  'box-and-bite',
+  'mystery-boxes',
+  'for-bakers',
+  'claim',
+  'admin',
+  'pricing',
+  'explore',
+  'christmas',
+]);
+
+function isKnownSpaRoute(pathname: string): boolean {
+  const clean = (pathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
+  if (clean === '/') return true;
+  const segments = clean.split('/').filter(Boolean).map((s) => s.toLowerCase());
+  if (segments.length === 0) return true;
+  if (segments.length === 1) {
+    return KNOWN_SINGLE_SEGMENT_ROUTES.has(segments[0]) || segments[0].startsWith('@');
+  }
+  if (segments.length === 2) {
+    if (
+      segments[0] === 'v' ||
+      segments[0] === 'fmb' ||
+      segments[0] === 'city' ||
+      segments[0] === 'category' ||
+      segments[0] === 'box-and-bite'
+    ) {
+      return true;
+    }
+  }
+  if (segments.length === 3 && segments[0] === 'mystery-boxes' && segments[1] === 'order') {
+    return true;
+  }
+  try {
+    return Boolean(resolveSeoDirectoryRoute(clean));
+  } catch {
+    return false;
+  }
+}
+
 app.get('/robots.txt', (req, res) => {
   const baseUrl = resolveBaseUrl(req);
   res.type('text/plain').send(
     [
       'User-agent: *',
+      'Content-Signal: search=yes, ai-input=yes, ai-train=yes',
       'Allow: /',
       'Disallow: /api/',
       'Disallow: /claim',
@@ -50,6 +148,11 @@ app.get('/robots.txt', (req, res) => {
       `Sitemap: ${baseUrl}/sitemap.xml`,
     ].join('\n')
   );
+});
+
+app.get('/llms.txt', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('text/markdown; charset=utf-8').send(loadLlmsMarkdown());
 });
 
 app.get('/sitemap.xml', async (req, res) => {
@@ -62,6 +165,40 @@ app.get('/sitemap.xml', async (req, res) => {
     console.error('Dynamic sitemap error:', err);
     res.status(500).type('text/plain').send('Failed to generate sitemap');
   }
+});
+
+// Advertise AI/agent resources via RFC 8288 Link headers and serve Markdown on Accept: text/markdown
+app.use((req, res, next) => {
+  if (req.method !== 'GET') return next();
+  const p = req.path || '/';
+  if (p === '/' || p === '') {
+    res.setHeader(
+      'Link',
+      '</llms.txt>; rel="describedby"; type="text/markdown", </sitemap.xml>; rel="sitemap"; type="application/xml"'
+    );
+  }
+  const accept = String(req.headers.accept || '').toLowerCase();
+  const wantsMarkdown =
+    accept.includes('text/markdown') &&
+    (!accept.includes('text/html') ||
+      accept.indexOf('text/markdown') < accept.indexOf('text/html'));
+  if (
+    wantsMarkdown &&
+    !p.startsWith('/api/') &&
+    !p.startsWith('/assets/') &&
+    !p.startsWith('/icons/') &&
+    !p.startsWith('/src/')
+  ) {
+    res.setHeader('Vary', 'Accept');
+    if (!isKnownSpaRoute(p)) {
+      return res
+        .status(404)
+        .type('text/markdown; charset=utf-8')
+        .send(`# 404 Not Found\n\nThe requested path \`${p}\` does not exist on FindMyBites.\n`);
+    }
+    return res.type('text/markdown; charset=utf-8').send(loadLlmsMarkdown());
+  }
+  return next();
 });
 
 // Server-side SEO pre-rendering for Search Engine & Social Media Crawlers
@@ -204,8 +341,9 @@ async function startServer() {
       app.use('/src/assets/images', express.static(srcImagesDir, { maxAge: '7d' }));
     }
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.get('*', (req, res) => {
+      const status = isKnownSpaRoute(req.path) ? 200 : 404;
+      res.status(status).sendFile(path.join(distDir, 'index.html'));
     });
   } else {
     const { createServer: createViteServer } = await import('vite');

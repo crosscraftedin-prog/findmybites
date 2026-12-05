@@ -367,7 +367,7 @@ async function generateProductCardBlob(params: {
 
     ctx.fillStyle = '#d6d3d1';
     ctx.font = '500 24px Inter, system-ui, sans-serif';
-    ctx.fillText('0% Commission · Direct WhatsApp Ordering', 322, footerY + 184);
+    ctx.fillText('Local Bakers & Vendors · Order on FindMyBites', 322, footerY + 184);
   } else {
     // ── 1:1 INSTAGRAM FEED POST LAYOUT (1080 × 1080) ──
     // Full-bleed top hero product image (680px)
@@ -503,8 +503,8 @@ export function ProductShareModal({
       ? `${product.name} (${selectedVariant.label})`
       : product.name;
 
-    const shortCaption = `${itemLabel} (${priceText}) by ${vendor.name} in ${vendor.city} — Order directly on FindMyBites!`;
-    const igPostCaption = `${itemLabel} — ${priceText}\nFreshly crafted by ${vendor.name} (${vendor.area}, ${vendor.city}).\n\nOrder directly on FindMyBites (0% commission):\n${productUrl}\n\n#FindMyBites #${vendor.city.replace(/[^a-zA-Z0-9]/g, '')}Food #HomeBakers #CakesNearMe #OrderOnline`;
+    const shortCaption = `${itemLabel} (${priceText}) by ${vendor.name} in ${vendor.city} — Order on FindMyBites!`;
+    const igPostCaption = `${itemLabel} — ${priceText}\nFreshly crafted by ${vendor.name} (${vendor.area}, ${vendor.city}).\n\nOrder on FindMyBites:\n${productUrl}\n\n#FindMyBites #${vendor.city.replace(/[^a-zA-Z0-9]/g, '')}Food #HomeBakers #CakesNearMe #OrderOnline`;
 
     return {
       productUrl,

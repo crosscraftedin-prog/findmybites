@@ -1,5 +1,6 @@
 import {
   ALL_CATEGORIES,
+  DEFAULT_COMMISSION_POLICY_TEXT,
   FOOD_CATEGORIES,
   LaunchCountry,
   QuickFilterTag,
@@ -426,26 +427,28 @@ export function buildLocalFaqs(
   _startingPriceInr?: string,
   isChristmasHub?: boolean,
   marketplace: 'food' | 'party' = 'food',
-  categorySlug = ''
+  categorySlug = '',
+  commissionPolicyText: string = DEFAULT_COMMISSION_POLICY_TEXT
 ): Array<{ question: string; answer: string }> {
   const areaLabel = localityName
     ? `${localityName}${cityName ? `, ${cityName}` : ''}`
     : cityName || 'Hyderabad';
   const cityLabel = cityName || 'Hyderabad';
+  const policy = commissionPolicyText.trim() || DEFAULT_COMMISSION_POLICY_TEXT;
 
   if (marketplace === 'party') {
     return [
       {
         question: `How do I book ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-        answer: `Browse local ${categoryLabel.toLowerCase()} listed in ${areaLabel} on PimpMyParty by FindMyBites, compare their packages and photos, and message the vendor directly on WhatsApp with 0% commission.`,
+        answer: `Browse local ${categoryLabel.toLowerCase()} listed in ${areaLabel} on PimpMyParty by FindMyBites, compare their packages and photos, and enquire on their storefront. ${policy}`,
       },
       {
-        question: `Does FindMyBites charge broker commissions on ${categoryLabel.toLowerCase()}?`,
-        answer: `No. You chat and confirm bookings directly with the vendor in ${cityLabel} with 0% commission from FindMyBites.`,
+        question: `How do fees work for ${categoryLabel.toLowerCase()} on FindMyBites?`,
+        answer: policy,
       },
       {
         question: `How can a party vendor in ${areaLabel} get listed?`,
-        answer: `Local decorators, planners, and event vendors in ${areaLabel} can create a free storefront with up to 10 packages and direct WhatsApp booking on FindMyBites.`,
+        answer: `Local decorators, planners, and event vendors in ${areaLabel} can create a free storefront with up to 10 packages and a free QR poster on FindMyBites. ${policy}`,
       },
     ];
   }
@@ -454,15 +457,15 @@ export function buildLocalFaqs(
     return [
       {
         question: `How do I order Christmas cakes in ${areaLabel}?`,
-        answer: `Browse local bakers in ${areaLabel} on FindMyBites, review their real cake menus and prices, and message the baker directly on WhatsApp with 0% commission.`,
+        answer: `Browse local bakers in ${areaLabel} on FindMyBites, review their real cake menus and prices, and place your enquiry or order. ${policy}`,
       },
       {
-        question: `Do bakers in ${cityLabel} charge extra delivery app markups on FindMyBites?`,
-        answer: `No. FindMyBites charges 0% commission so you order directly from the baker at their listed menu prices.`,
+        question: `How do fees and commissions work on FindMyBites?`,
+        answer: policy,
       },
       {
         question: `Can home bakers list their Christmas plum cakes in ${areaLabel} for free?`,
-        answer: `Yes. Home bakers in ${areaLabel} can publish a free storefront with up to 10 products, a QR poster, and direct WhatsApp ordering.`,
+        answer: `Yes. Home bakers in ${areaLabel} can publish a free storefront with up to 10 products and a free QR poster. ${policy}`,
       },
     ];
   }
@@ -471,15 +474,15 @@ export function buildLocalFaqs(
     return [
       {
         question: `How do I book ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-        answer: `Browse local ${categoryLabel.toLowerCase()} in ${areaLabel} on FindMyBites, compare listed menus, and message the vendor directly on WhatsApp with 0% commission.`,
+        answer: `Browse local ${categoryLabel.toLowerCase()} in ${areaLabel} on FindMyBites, compare listed menus, and enquire or order on their storefront. ${policy}`,
       },
       {
-        question: `Does FindMyBites add commission on catering or food box orders?`,
-        answer: `No. Customers confirm orders and pricing directly with the caterer or kitchen in ${cityLabel} with 0% commission from FindMyBites.`,
+        question: `How do fees work on catering or food box orders?`,
+        answer: policy,
       },
       {
         question: `Can caterers and snack box kitchens in ${areaLabel} list for free?`,
-        answer: `Yes. Any caterer or kitchen in ${areaLabel} can create a free storefront page with direct WhatsApp ordering.`,
+        answer: `Yes. Any caterer or kitchen in ${areaLabel} can create a free storefront page and free QR poster. ${policy}`,
       },
     ];
   }
@@ -487,20 +490,23 @@ export function buildLocalFaqs(
   return [
     {
       question: `How do I order ${categoryLabel.toLowerCase()} in ${areaLabel}?`,
-      answer: `Browse local home bakers and kitchens in ${areaLabel} on FindMyBites, view their real product menus and photos, and message them directly on WhatsApp with 0% commission.`,
+      answer: `Browse local home bakers and kitchens in ${areaLabel} on FindMyBites, view their real product menus and photos, and enquire or order. ${policy}`,
     },
     {
-      question: `Does FindMyBites charge commission on cake orders in ${cityLabel}?`,
-      answer: `No. You order directly from the baker in ${cityLabel} via WhatsApp with 0% commission from FindMyBites.`,
+      question: `How do fees and commissions work on cake orders in ${cityLabel}?`,
+      answer: policy,
     },
     {
       question: `Can home bakers in ${areaLabel} list their bakery for free?`,
-      answer: `Yes. Home bakers in ${areaLabel} can launch a free storefront page with a bio-link, QR poster, direct WhatsApp button, and up to 10 products.`,
+      answer: `Yes. Home bakers in ${areaLabel} can launch a free storefront page with a bio-link, free QR poster, and up to 10 products. ${policy}`,
     },
   ];
 }
 
-export function resolveSeoDirectoryRoute(pathname: string): ResolvedSeoDirectoryRoute | null {
+export function resolveSeoDirectoryRoute(
+  pathname: string,
+  commissionPolicyText: string = DEFAULT_COMMISSION_POLICY_TEXT
+): ResolvedSeoDirectoryRoute | null {
   const trimmed = pathname.replace(/^\/+|\/+$/g, '');
   if (!trimmed) return null;
   const parts = trimmed.split('/').map((p) => {
@@ -600,15 +606,15 @@ export function resolveSeoDirectoryRoute(pathname: string): ResolvedSeoDirectory
 
   const introParagraph = isParty
     ? cityEntry
-      ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View packages and book directly on WhatsApp with 0% commission.`
-      : `Browse local ${subject.toLowerCase()} on PimpMyParty by FindMyBites. View packages and book directly on WhatsApp with 0% commission.`
+      ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View packages and enquire on PimpMyParty by FindMyBites.`
+      : `Browse local ${subject.toLowerCase()} on PimpMyParty by FindMyBites. View packages and enquire easily.`
     : isNonBakerFood
       ? cityEntry
-        ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. Compare listed menus and book directly on WhatsApp with 0% commission.`
-        : `Browse local ${subject.toLowerCase()} on FindMyBites. Compare listed menus and book directly on WhatsApp with 0% commission.`
+        ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. Compare listed menus and order on FindMyBites.`
+        : `Browse local ${subject.toLowerCase()} on FindMyBites. Compare listed menus and order easily.`
       : cityEntry
-        ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View real menus and order directly on WhatsApp with 0% commission.`
-        : `Browse local ${subject.toLowerCase()} on FindMyBites. View real menus and order directly on WhatsApp with 0% commission.`;
+        ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View real menus and order on FindMyBites.`
+        : `Browse local ${subject.toLowerCase()} on FindMyBites. View real menus and order easily.`;
 
   const description = trimSeoTextAtWordBoundary(introParagraph, 155);
 
@@ -632,7 +638,8 @@ export function resolveSeoDirectoryRoute(pathname: string): ResolvedSeoDirectory
       undefined,
       categoryEntry?.isChristmasHub,
       isParty ? 'party' : 'food',
-      canonicalCategorySlug || ''
+      canonicalCategorySlug || '',
+      commissionPolicyText
     ),
   };
 }
@@ -661,7 +668,7 @@ export function generateAutoStoreSeo(vendor: Vendor): {
     const seoDescription =
       `Book ${vendor.name} in ${vendor.area}, ${vendor.city}, ${vendor.state}. ${
         topProds ? `Packages: ${topProds}. ` : ''
-      }View transparent INR event packages, photos & chat directly on WhatsApp with 0% commission on PimpMyParty.`.slice(
+      }View transparent INR event packages, photos & enquire on PimpMyParty.`.slice(
         0,
         215
       );
@@ -689,7 +696,7 @@ export function generateAutoStoreSeo(vendor: Vendor): {
   const seoDescription =
     `Order from ${vendor.name} in ${vendor.area}, ${vendor.city}, ${vendor.state}. ${
       topProds ? `Popular: ${topProds}. ` : ''
-    }View INR menu prices, ${isBaker ? 'cake photos' : 'package menus'} & chat directly on WhatsApp with 0% commission on FindMyBites.`.slice(
+    }View INR menu prices, ${isBaker ? 'cake photos' : 'package menus'} & order on FindMyBites.`.slice(
       0,
       215
     );

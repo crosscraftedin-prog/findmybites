@@ -9,6 +9,7 @@ import {
   Heart,
   MapPin,
   MessageCircle,
+  MessageSquareQuote,
   Package,
   PartyPopper,
   Share2,
@@ -39,8 +40,10 @@ interface VendorCardProps {
   browsingState?: string;
   browsingCity?: string;
   canEdit?: boolean;
+  leadModeActive?: boolean;
   onToggleSave: (vendorId: string) => void;
   onSelect: (vendor: Vendor) => void;
+  onGetQuote?: (vendor: Vendor) => void;
   onShare?: (vendor: Vendor) => void;
   onEdit?: (vendor: Vendor) => void;
   onTrackWhatsAppClick?: (vendorId: string) => void;
@@ -55,8 +58,10 @@ export function VendorCard({
   browsingState,
   browsingCity,
   canEdit = false,
+  leadModeActive = false,
   onToggleSave,
   onSelect,
+  onGetQuote,
   onShare,
   onEdit,
   onTrackWhatsAppClick,
@@ -387,19 +392,33 @@ export function VendorCard({
               )}
             </a>
 
-            <a
-              href={buildWhatsAppUrl(vendor, cardWaText)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => {
-                e.stopPropagation();
-                onTrackWhatsAppClick?.(vendor.id);
-              }}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
-            >
-              <MessageCircle className="size-3.5" aria-hidden="true" />
-              WhatsApp
-            </a>
+            {leadModeActive && onGetQuote ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onGetQuote(vendor);
+                }}
+                className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+              >
+                <MessageSquareQuote className="size-3.5" aria-hidden="true" />
+                Get quote
+              </button>
+            ) : (
+              <a
+                href={buildWhatsAppUrl(vendor, cardWaText)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTrackWhatsAppClick?.(vendor.id);
+                }}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+              >
+                <MessageCircle className="size-3.5" aria-hidden="true" />
+                WhatsApp
+              </a>
+            )}
           </div>
         </div>
       </div>

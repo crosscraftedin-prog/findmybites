@@ -122,6 +122,8 @@ interface VendorWebsiteViewProps {
   onTrackWhatsAppClick?: (vendorId: string) => void;
   onTrackShare?: (vendorId: string) => void;
   razorpayLive?: boolean;
+  leadModeActive?: boolean;
+  onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
 }
 
 export function VendorWebsiteView({
@@ -147,6 +149,8 @@ export function VendorWebsiteView({
   onTrackWhatsAppClick,
   onTrackShare,
   razorpayLive = false,
+  leadModeActive = false,
+  onGetQuote,
 }: VendorWebsiteViewProps) {
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [activeLocationLabel, setActiveLocationLabel] = useState<string>('');
@@ -729,16 +733,27 @@ export function VendorWebsiteView({
               />
               <span className="hidden sm:inline">{isSaved ? 'Saved' : 'Save'}</span>
             </button>
-            <a
-              href={buildWhatsAppUrl(vendor)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#25D366] px-4 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
-            >
-              <MessageCircle className="size-4" aria-hidden="true" />
-              WhatsApp
-            </a>
+            {leadModeActive && onGetQuote ? (
+              <button
+                type="button"
+                onClick={() => onGetQuote(vendor, vendor.category)}
+                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover whitespace-nowrap"
+              >
+                <MessageCircle className="size-4" aria-hidden="true" />
+                Get quote
+              </button>
+            ) : (
+              <a
+                href={buildWhatsAppUrl(vendor)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#25D366] px-4 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+              >
+                <MessageCircle className="size-4" aria-hidden="true" />
+                WhatsApp
+              </a>
+            )}
           </div>
         </div>
       </header>
@@ -806,7 +821,7 @@ export function VendorWebsiteView({
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {vendor.category} · {vendor.city} · Digital QR Menu &amp; Direct Online Ordering (0% commission)
+                  {vendor.category} · {vendor.city} · Digital QR Menu &amp; Online Ordering
                 </p>
               </div>
             </div>
@@ -1041,21 +1056,32 @@ export function VendorWebsiteView({
             </div>
 
             <div className="mt-7 flex flex-wrap gap-3">
-              <a
-                href={buildWhatsAppUrl(
-                  vendor,
-                  effectiveLocationLabel
-                    ? `Hi ${vendor.name}, I found your storefront on FindMyBites (${shareUrl}). Location: ${effectiveLocationLabel}. I'd love to discuss an order!`
-                    : undefined
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#25D366] px-6 py-3 text-sm font-bold text-white shadow-lg transition-transform hover:scale-[1.02] hover:bg-[#1ebe5d]"
-              >
-                <MessageCircle className="size-5" aria-hidden="true" />
-                Talk Directly on WhatsApp
-              </a>
+              {leadModeActive && onGetQuote ? (
+                <button
+                  type="button"
+                  onClick={() => onGetQuote(vendor, vendor.category)}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-3 text-sm font-bold text-brand-foreground shadow-lg transition-transform hover:scale-[1.02] hover:bg-brand-hover"
+                >
+                  <MessageCircle className="size-5" aria-hidden="true" />
+                  Get quote
+                </button>
+              ) : (
+                <a
+                  href={buildWhatsAppUrl(
+                    vendor,
+                    effectiveLocationLabel
+                      ? `Hi ${vendor.name}, I found your storefront on FindMyBites (${shareUrl}). Location: ${effectiveLocationLabel}. I'd love to discuss an order!`
+                      : undefined
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#25D366] px-6 py-3 text-sm font-bold text-white shadow-lg transition-transform hover:scale-[1.02] hover:bg-[#1ebe5d]"
+                >
+                  <MessageCircle className="size-5" aria-hidden="true" />
+                  Talk Directly on WhatsApp
+                </a>
+              )}
               {vendor.products.length > 0 && (
                 <a
                   href="#vendor-products"
@@ -1175,7 +1201,7 @@ export function VendorWebsiteView({
                   <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
                     <h3 className="text-sm font-extrabold text-foreground">Starting Price</h3>
                     <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                      0% Commission
+                      Storefront Menu
                     </span>
                   </div>
                   <div className="divide-y divide-border px-5">
@@ -1209,19 +1235,30 @@ export function VendorWebsiteView({
                       vendor.products.length > 0 ? 'grid-cols-2' : 'grid-cols-1'
                     }`}
                   >
-                    <a
-                      href={buildWhatsAppUrl(
-                        vendor,
-                        `Hi ${vendor.name}, I saw your Starting Price (${formatMoney(vendor.startingPriceUsd, currency)} ${priceUnit}) on FindMyBites (${shareUrl}). Please share availability & package details.`
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#1ebe5d]"
-                    >
-                      <MessageCircle className="size-3.5" aria-hidden="true" />
-                      {vendor.products.length > 0 ? 'Send Message' : 'Send Message on WhatsApp'}
-                    </a>
+                    {leadModeActive && onGetQuote ? (
+                      <button
+                        type="button"
+                        onClick={() => onGetQuote(vendor, vendor.category)}
+                        className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2.5 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover"
+                      >
+                        <MessageCircle className="size-3.5" aria-hidden="true" />
+                        Get quote
+                      </button>
+                    ) : (
+                      <a
+                        href={buildWhatsAppUrl(
+                          vendor,
+                          `Hi ${vendor.name}, I saw your Starting Price (${formatMoney(vendor.startingPriceUsd, currency)} ${priceUnit}) on FindMyBites (${shareUrl}). Please share availability & package details.`
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#1ebe5d]"
+                      >
+                        <MessageCircle className="size-3.5" aria-hidden="true" />
+                        {vendor.products.length > 0 ? 'Send Message' : 'Send Message on WhatsApp'}
+                      </a>
+                    )}
                     {vendor.products.length > 0 && (
                       <a
                         href="#vendor-products"
@@ -1273,8 +1310,19 @@ export function VendorWebsiteView({
                 </div>
               )}
               <div className="mt-4 border-t border-border pt-4 text-xs text-muted-foreground">
-                <p className="font-semibold text-foreground">Direct WhatsApp Hotline</p>
-                <p className="mt-0.5 font-mono">+{vendor.whatsappNumber}</p>
+                {leadModeActive ? (
+                  <>
+                    <p className="font-semibold text-foreground">FindMyBites Quote Request</p>
+                    <p className="mt-0.5 leading-relaxed">
+                      Use <strong>Get quote</strong> to share your date and requirement directly with {vendor.name}.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-semibold text-foreground">Direct WhatsApp Hotline</p>
+                    <p className="mt-0.5 font-mono">+{vendor.whatsappNumber}</p>
+                  </>
+                )}
               </div>
               <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-[11px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
@@ -1586,19 +1634,30 @@ export function VendorWebsiteView({
                           {isPartyStore ? 'Add Event Packages' : 'Add Products & Menu'}
                         </button>
                       )}
-                      <a
-                        href={buildWhatsAppUrl(
-                          vendor,
-                          `Hi ${vendor.name}, I found your storefront on FindMyBites (${shareUrl}). Please share your latest ${isPartyStore ? 'event packages & pricing' : 'menu & pricing'}.`
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1ebe5d]"
-                      >
-                        <MessageCircle className="size-3.5" aria-hidden="true" />
-                        Ask on WhatsApp
-                      </a>
+                      {leadModeActive && onGetQuote ? (
+                        <button
+                          type="button"
+                          onClick={() => onGetQuote(vendor, vendor.category)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
+                        >
+                          <MessageCircle className="size-3.5" aria-hidden="true" />
+                          Get quote
+                        </button>
+                      ) : (
+                        <a
+                          href={buildWhatsAppUrl(
+                            vendor,
+                            `Hi ${vendor.name}, I found your storefront on FindMyBites (${shareUrl}). Please share your latest ${isPartyStore ? 'event packages & pricing' : 'menu & pricing'}.`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1ebe5d]"
+                        >
+                          <MessageCircle className="size-3.5" aria-hidden="true" />
+                          Ask on WhatsApp
+                        </a>
+                      )}
                     </div>
                   </div>
                 ) : hasCustomBuilder && !showIndividualInPackages && readyPackages.length === 0 ? (
@@ -2089,16 +2148,27 @@ export function VendorWebsiteView({
                         <Share2 className="size-3.5" aria-hidden="true" />
                       </button>
 
-                      <a
-                        href={buildWhatsAppUrl(vendor, productWaText)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
-                      >
-                        <MessageCircle className="size-3.5" aria-hidden="true" />
-                        Ask
-                      </a>
+                      {leadModeActive && onGetQuote ? (
+                        <button
+                          type="button"
+                          onClick={() => onGetQuote(vendor, waItemName, product.id)}
+                          className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+                        >
+                          <MessageCircle className="size-3.5" aria-hidden="true" />
+                          Get quote
+                        </button>
+                      ) : (
+                        <a
+                          href={buildWhatsAppUrl(vendor, productWaText)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+                        >
+                          <MessageCircle className="size-3.5" aria-hidden="true" />
+                          Ask
+                        </a>
+                      )}
                     </div>
                         </div>
                       </div>
@@ -2687,7 +2757,7 @@ export function VendorWebsiteView({
                 <span className="font-mono">{formatMoney(basketTotalUsd, currency)}</span>
               </p>
               <p className="truncate text-xs text-brand">
-                {basketExpanded ? 'Hide basket items' : 'Tap to review items · 0% commission'}
+                {basketExpanded ? 'Hide basket items' : 'Tap to review items'}
               </p>
             </button>
           ) : (
@@ -2730,23 +2800,40 @@ export function VendorWebsiteView({
                 Checkout &amp; Order
               </button>
             )}
-            <a
-              href={buildWhatsAppUrl(
-                vendor,
-                basketItems.length > 0
-                  ? buildBasketWhatsAppMessage()
-                  : activeProduct
-                    ? `Hi ${vendor.name}, I'm viewing your page on FindMyBites × PimpMyParty and want to ask about "${activeProductLabel}".`
-                    : `Hi ${vendor.name}, I'm viewing your page on FindMyBites × PimpMyParty and would like to ask about your ${vendor.category} packages & pricing.`
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-bold text-white shadow-md transition-colors hover:bg-[#1ebe5d] sm:text-sm"
-            >
-              <MessageCircle className="size-4" aria-hidden="true" />
-              {basketItems.length > 0 ? 'WhatsApp' : 'Chat on WhatsApp'}
-            </a>
+            {basketItems.length === 0 && leadModeActive && onGetQuote ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onGetQuote(
+                    vendor,
+                    activeProduct ? activeProductLabel : vendor.category,
+                    activeProduct?.id
+                  )
+                }
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:text-sm"
+              >
+                <MessageCircle className="size-4" aria-hidden="true" />
+                Get quote
+              </button>
+            ) : (
+              <a
+                href={buildWhatsAppUrl(
+                  vendor,
+                  basketItems.length > 0
+                    ? buildBasketWhatsAppMessage()
+                    : activeProduct
+                      ? `Hi ${vendor.name}, I'm viewing your page on FindMyBites × PimpMyParty and want to ask about "${activeProductLabel}".`
+                      : `Hi ${vendor.name}, I'm viewing your page on FindMyBites × PimpMyParty and would like to ask about your ${vendor.category} packages & pricing.`
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-bold text-white shadow-md transition-colors hover:bg-[#1ebe5d] sm:text-sm"
+              >
+                <MessageCircle className="size-4" aria-hidden="true" />
+                {basketItems.length > 0 ? 'WhatsApp' : 'Chat on WhatsApp'}
+              </a>
+            )}
           </div>
         </div>
       </div>

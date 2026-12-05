@@ -60,7 +60,11 @@ export interface JoshPlannerRequest {
   userLocation?: string;
   userCountry?: string;
   userState?: string;
+  commissionPolicyText?: string;
 }
+
+const DEFAULT_COMMISSION_POLICY_TEXT =
+  'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
 
 export interface JoshPlannerResult {
   reply: string;
@@ -242,7 +246,8 @@ function buildSmartLocalFallback(
   message: string,
   rankedVendors: JoshVendorContext[],
   targetCountry: string | null,
-  currency: string
+  currency: string,
+  commissionPolicy: string = DEFAULT_COMMISSION_POLICY_TEXT
 ): JoshPlannerResult {
   const lower = message.toLowerCase();
   const isCorporate = /corporate|office|bulk|hamper|box\s*&?\s*bite|client gift|diwali|employee/.test(lower);
@@ -258,7 +263,7 @@ function buildSmartLocalFallback(
 
   if (isCorporate) {
     return {
-      reply: `For corporate gifting & bulk branded food hampers, check out **BOX & BITE by FindMyBites** — customizable dessert & snack boxes with your company logo sleeves, GST invoicing, and dispatch across India (MOQ starting from 15–25 boxes). I've also pulled our top local hamper & bake studios in ${countryLabel} below so you can message them directly on WhatsApp with 0% commission!`,
+      reply: `For corporate gifting & bulk branded food hampers, check out **BOX & BITE by FindMyBites** — customizable dessert & snack boxes with your company logo sleeves, GST invoicing, and dispatch across India (MOQ starting from 15–25 boxes). I've also pulled our top local hamper & bake studios in ${countryLabel} below so you can browse menus and enquire easily!`,
       recommendedVendorIds: recommendedIds,
       estimatedBudget: `Varies by box count (custom bulk quotes in ${currency})`,
       checklist: [
@@ -274,7 +279,7 @@ function buildSmartLocalFallback(
 
   if (isListBusiness) {
     return {
-      reply: `You can list your bakery, kitchen, catering, or event brand on **FindMyBites × PimpMyParty** in under 2 minutes with **0% commission** on orders! Every store gets a shareable storefront link (\`findmybites.com/v/your-store\`), an Instagram Bio-Link (\`findmybites.com/fmb/your-handle\`), direct WhatsApp ordering, and access to our Baker Growth Hub & Cake Pricing Kit. Start with our Free Plan right away, or upgrade to the Business Plan for direct online ordering and top search ranking!`,
+      reply: `You can list your bakery, kitchen, catering, or event brand on **FindMyBites × PimpMyParty** in under 2 minutes with a free storefront and free QR poster! ${commissionPolicy} Every store gets a shareable storefront link (\`findmybites.com/v/your-store\`), an Instagram Bio-Link (\`findmybites.com/fmb/your-handle\`), WhatsApp enquiry buttons, and access to our Baker Growth Hub & Cake Pricing Kit. Start on the Free Plan right away, or upgrade to the Business Plan for online ordering tools and top search ranking!`,
       recommendedVendorIds: [],
       estimatedBudget: `Free Plan to start · Business Plan available in ${currency}`,
       checklist: [
@@ -296,15 +301,15 @@ function buildSmartLocalFallback(
   return {
     reply:
       localMatches.length > 0
-        ? `I found ${localMatches.length} verified ${isChristmas ? 'festive ' : ''}vendors in **${countryLabel}** matching your request: ${vendorNames}. Tap any card below to view their full menu, eggless/dietary tags, and message them directly on WhatsApp with **0% commission**. Want me to narrow down by exact area, guest count, or budget?`
+        ? `I found ${localMatches.length} verified ${isChristmas ? 'festive ' : ''}vendors in **${countryLabel}** matching your request: ${vendorNames}. Tap any card below to view their full menu, eggless/dietary tags, and enquire or order on FindMyBites. Want me to narrow down by exact area, guest count, or budget?`
         : `I'm here to help plan your cakes, desserts, catering, or party in **${countryLabel}**! Tell me your **city/area, guest count, occasion, and budget** (plus any preferences like Eggless, Sugar-Free, or Veg), and I'll match you with the best local vendors and a step-by-step plan.`,
     recommendedVendorIds: recommendedIds,
-    estimatedBudget: `Direct vendor quotes in ${currency} (0% commission)`,
+    estimatedBudget: `Direct vendor menu prices in ${currency}`,
     checklist: [
       'Share your event date, city/neighbourhood, and guest count',
       'Confirm dietary preferences (Eggless, Pure Veg, Sugar-Free, Gluten-Free)',
       'Tap any recommended vendor to browse real menu prices & photos',
-      'Message directly on WhatsApp to confirm availability & delivery slot',
+      'Confirm availability & delivery slot with your chosen vendor',
     ],
     suggestedAction: isChristmas ? 'christmas_menu' : 'none',
     fallback: true,
@@ -322,7 +327,11 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
     userLocation = '',
     userCountry = '',
     userState = '',
+    commissionPolicyText = '',
   } = body;
+
+  const commissionPolicy =
+    String(commissionPolicyText || '').trim() || DEFAULT_COMMISSION_POLICY_TEXT;
 
   const trimmedMessage = String(message).trim();
   if (!trimmedMessage) {
@@ -347,7 +356,13 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return buildSmartLocalFallback(trimmedMessage, rankedVendors, effectiveCountry, currency);
+    return buildSmartLocalFallback(
+      trimmedMessage,
+      rankedVendors,
+      effectiveCountry,
+      currency,
+      commissionPolicy
+    );
   }
 
   const vendorContext = buildCompactVendorDirectory(rankedVendors);
@@ -379,7 +394,7 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
 ## PLATFORM KNOWLEDGE (YOU KNOW EVERYTHING ABOUT FINDMYBITES × PIMPMYPARTY):
 1. **FindMyBites (Food Marketplace)**: Verified Home Bakers, Custom Birthday/Wedding Cakes, Eggless & Sugar-Free Cakes, Brownies, Cupcakes, Cheesecakes, Cloud Kitchens, Catering, Live Food Counters, Mocktail & Bartending Bars, Snack Boxes, Mithai & Gifting Hampers.
 2. **PimpMyParty (Events Marketplace)**: Birthday & Wedding Decor, Balloon Stylists, Photography & Videography, DJs & Live Bands, Anchors/MCs, Magicians, Kids Entertainment, Return Gifts, Party Planners.
-3. **Zero Commission & Direct WhatsApp**: Customers browse real menus & prices and message vendors directly on WhatsApp — 0% platform commission.
+3. **Pricing & Commission Policy**: ${commissionPolicy} Never promise "0% commission" or "zero commission". Every vendor gets a free one-page storefront and a free printable QR menu poster.
 4. **Launch Markets (6 Countries)**: India, Dubai / UAE, Sri Lanka, Pakistan, Bangladesh, Nepal.
 5. **BOX & BITE (Corporate Gifting Sub-Brand)**: Custom branded corporate food & dessert gift boxes with custom logo sleeves, Build-Your-Own-Box builder, GST invoicing, bulk employee & client gifting.
    Live BOX & BITE Catalog: ${boxBiteContext}
@@ -493,7 +508,13 @@ ${vendorContext || 'No vendors loaded for this region yet.'}`;
       reply:
         typeof parsed.reply === 'string' && parsed.reply.trim()
           ? parsed.reply.trim()
-          : buildSmartLocalFallback(trimmedMessage, rankedVendors, effectiveCountry, currency).reply,
+          : buildSmartLocalFallback(
+              trimmedMessage,
+              rankedVendors,
+              effectiveCountry,
+              currency,
+              commissionPolicy
+            ).reply,
       recommendedVendorIds: filteredIds,
       estimatedBudget:
         typeof parsed.estimatedBudget === 'string' && parsed.estimatedBudget.trim()
@@ -513,6 +534,12 @@ ${vendorContext || 'No vendors loaded for this region yet.'}`;
       code: errObj?.code,
       message: errObj?.message || String(err),
     });
-    return buildSmartLocalFallback(trimmedMessage, rankedVendors, effectiveCountry, currency);
+    return buildSmartLocalFallback(
+      trimmedMessage,
+      rankedVendors,
+      effectiveCountry,
+      currency,
+      commissionPolicy
+    );
   }
 }
