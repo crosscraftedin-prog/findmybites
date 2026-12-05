@@ -153,7 +153,7 @@ app.post('/api/ai/product-copy', async (req, res) => {
   }
 });
 
-function resolveServerBind(): { port: number; host: string } {
+function resolveServerBind(): { port: number; host: string; isProd: boolean } {
   const args = process.argv.slice(2);
   let cliPort: number | undefined;
   let cliHost: string | undefined;
@@ -181,21 +181,24 @@ function resolveServerBind(): { port: number; host: string } {
     }
   }
 
-  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(__dirname, 'dist');
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (path.extname(__filename) === '.js' && fs.existsSync(distDir));
   const envPort = Number(process.env.PORT);
   const port =
     cliPort ??
     (isProd && Number.isInteger(envPort) && envPort > 0 && envPort <= 65535 ? envPort : 3000);
   const host = cliHost || '0.0.0.0';
-  return { port, host };
+  return { port, host, isProd };
 }
 
 async function startServer() {
-  const { port, host } = resolveServerBind();
+  const { port, host, isProd } = resolveServerBind();
   const distDir = path.resolve(__dirname, 'dist');
   const httpServer = http.createServer(app);
 
-  if (process.env.NODE_ENV === 'production' && fs.existsSync(distDir)) {
+  if (isProd && fs.existsSync(distDir)) {
     const srcImagesDir = path.resolve(__dirname, 'src/assets/images');
     if (fs.existsSync(srcImagesDir)) {
       app.use('/src/assets/images', express.static(srcImagesDir, { maxAge: '7d' }));
