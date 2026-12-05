@@ -208,7 +208,7 @@ export function ListBusinessModal({
   } | null>(null);
   const [legalConsentAccepted, setLegalConsentAccepted] = useState(false);
   const [showOptionalDetails, setShowOptionalDetails] = useState(
-    Boolean(initialChristmasSpecial || (allowPaidSelection && initialPlanTier === 'business'))
+    Boolean(initialChristmasSpecial)
   );
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [createdVendor, setCreatedVendor] = useState<Vendor | null>(null);
@@ -1107,10 +1107,14 @@ export function ListBusinessModal({
         <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card/95 px-4 py-3.5 backdrop-blur sm:px-6 sm:py-4">
           <div className="min-w-0">
             <h2 className="text-base font-extrabold text-foreground sm:text-lg">
-              Create Your Free Store Page
+              {isPaidPlan && razorpayLive
+                ? 'Quick Store Setup · Business Plan'
+                : 'Create Your Free Store Page'}
             </h2>
             <p className="text-xs text-muted-foreground">
-              Takes under 1 minute · Just 4 quick details · 0% commission
+              {isPaidPlan && razorpayLive
+                ? 'Just 4 quick details · No products needed yet · Opens Razorpay checkout next'
+                : 'Takes under 1 minute · Just 4 quick details · 0% commission'}
             </p>
           </div>
           <button
@@ -2713,61 +2717,77 @@ export function ListBusinessModal({
                   placeholder="e.g. Rich Rum & Eggless Plum Cakes, Yule Logs & Secret Santa Hampers — Pre-book by Dec 22!"
                   className="mt-1 w-full rounded-lg border border-white/25 bg-black/30 px-3 py-2 text-xs text-white placeholder:text-white/50 focus:border-amber-300 focus:outline-none"
                 />
+                </div>
+              )}
+            </div>
               </div>
             )}
           </div>
 
-          {isPaidPlan && (
+          {isPaidPlan && razorpayLive && (
             <div className="rounded-xl border border-brand-border bg-brand-soft/40 p-4">
               <div className="flex items-start gap-2.5">
                 <RefreshCw className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
                 <div className="flex-1 text-xs">
-                  {billingCycle === 'annual' ? (
-                    <>
-                      <p className="font-bold text-foreground">
-                        {selectedPlanMeta.name} —{' '}
-                        {formatPlanPrice(selectedPlanMeta, formCurrency, 'annual')}/year (Pay for 10
-                        months · 2 Months FREE)
-                      </p>
-                      <p className="mt-0.5 text-muted-foreground">
-                        Includes full Direct Online Ordering, Direct UPI checkout, Live Order
-                        Board, Promo Codes &amp; priority ranking in {city} with 0% commission.
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="font-bold text-foreground">
-                        {selectedPlanMeta.name} —{' '}
-                        {formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/month via
-                        Razorpay Auto-Pay
-                      </p>
-                      <p className="mt-0.5 text-muted-foreground">
-                        Unlocks Direct Online Ordering, Direct UPI checkout &amp; priority ranking
-                        in {city}. Secured by Razorpay (UPI AutoPay · Cards · eMandate) —
-                        cancel anytime with 0% commission.
-                      </p>
-                      <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 font-semibold text-foreground">
-                        <input
-                          type="checkbox"
-                          checked={autoPayAccepted}
-                          onChange={(e) => setAutoPayAccepted(e.target.checked)}
-                          className="size-4 accent-[#ef6c22]"
-                        />
-                        <span>
-                          Continue to Razorpay{' '}
-                          {formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo auto-pay
-                          checkout after publishing (or switch to Yearly above for 2 months free)
-                        </span>
-                      </label>
-                    </>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-foreground">
+                      {billingCycle === 'annual'
+                        ? `${selectedPlanMeta.name} — ${formatPlanPrice(selectedPlanMeta, formCurrency, 'annual')}/year (2 Months FREE)`
+                        : formCurrency === 'INR'
+                          ? `${selectedPlanMeta.name} — ₹199/mo Founding Offer (30-Day Free Trial)`
+                          : `${selectedPlanMeta.name} — ${formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/month via Razorpay Auto-Pay`}
+                    </p>
+                    <div className="inline-flex rounded-lg border border-brand-border bg-background p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setBillingCycle('monthly')}
+                        className={`cursor-pointer rounded-md px-2 py-0.5 transition-colors ${
+                          billingCycle === 'monthly'
+                            ? 'bg-brand text-brand-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {formCurrency === 'INR' ? '₹199/mo' : 'Monthly'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBillingCycle('annual')}
+                        className={`cursor-pointer rounded-md px-2 py-0.5 transition-colors ${
+                          billingCycle === 'annual'
+                            ? 'bg-brand text-brand-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {formCurrency === 'INR' ? '₹2,990/yr' : 'Yearly'}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-muted-foreground">
+                    {billingCycle === 'annual'
+                      ? `Save 2 months free on annual billing. Unlocks Direct Online Ordering, Direct UPI checkout, Live Order Board & priority ranking in ${city} with 0% commission.`
+                      : `First 30 days free (Founding Vendor ₹199/mo for first 50 vendors, ₹299/mo standard). Secured by Razorpay Auto-Pay — cancel anytime with 0% commission.`}
+                  </p>
+                  {billingCycle === 'monthly' && (
+                    <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 font-semibold text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={autoPayAccepted}
+                        onChange={(e) => setAutoPayAccepted(e.target.checked)}
+                        className="size-4 accent-[#ef6c22]"
+                      />
+                      <span>
+                        Continue to Razorpay{' '}
+                        {formCurrency === 'INR'
+                          ? '₹199/mo Founding Offer'
+                          : `${formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo`}{' '}
+                        subscription checkout next
+                      </span>
+                    </label>
                   )}
                 </div>
               </div>
             </div>
           )}
-              </div>
-            )}
-          </div>
 
           {!razorpayLive && !showOptionalDetails && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-border/50 bg-brand-soft/25 px-3.5 py-2.5 text-xs">
@@ -2918,11 +2938,13 @@ export function ListBusinessModal({
                 className="min-h-[44px] flex-1 cursor-pointer rounded-xl bg-brand px-5 py-2 text-sm font-extrabold text-brand-foreground hover:bg-brand-hover disabled:opacity-50 sm:flex-none whitespace-nowrap"
               >
                 {submitting
-                  ? 'Publishing…'
+                  ? 'Opening Checkout…'
                   : !user
-                    ? 'Sign In & Create Store'
-                    : isPaidPlan
-                      ? `Activate ${selectedPlanMeta.name} & Publish`
+                    ? isPaidPlan && razorpayLive
+                      ? 'Sign In & Continue to Razorpay'
+                      : 'Sign In & Create Store'
+                    : isPaidPlan && razorpayLive
+                      ? 'Continue to Razorpay Checkout'
                       : 'Create Free Store'}
               </button>
             </div>

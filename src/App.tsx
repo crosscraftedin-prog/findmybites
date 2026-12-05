@@ -2038,6 +2038,23 @@ export default function App() {
   };
 
   const handleOpenListModal = (plan: PlanTier = 'free', christmasDefault = false) => {
+    const wantsPaidUpgrade = plan === 'business' || plan === 'pro';
+    if (
+      wantsPaidUpgrade &&
+      razorpayLive &&
+      authUser &&
+      !isAdminUser &&
+      dashboardVendors.length > 0
+    ) {
+      const targetVendor =
+        dashboardVendors.find((v) => v.planTier !== 'business' && v.planTier !== 'pro') ||
+        dashboardVendors[0];
+      setRazorpayCheckoutState({
+        vendor: targetVendor,
+        billingCycle: pricingBillingCycle,
+      });
+      return;
+    }
     setListModalPlan(plan);
     setListModalChristmas(christmasDefault);
     setListModalOpen(true);
