@@ -11,12 +11,14 @@ import {
   LaunchCountry,
   PlanTier,
   SiteSettings,
+  ShopItemType,
   StoreClaim,
   Vendor,
   VendorBioLink,
   VendorOrderingConfig,
   VendorProduct,
   VendorReview,
+  VendorShopVisibility,
   computeClaimId,
   normalizePasscode,
   normalizePhoneDigits,
@@ -358,6 +360,7 @@ export async function updateVendorInCloud(
     customBuilderMinQty: number;
     customBuilderPackagingUsd: number;
     orderingConfig: VendorOrderingConfig;
+    shopVisibility: VendorShopVisibility;
   }>
 ): Promise<void> {
   await apiFetch(`/vendors/${encodeURIComponent(sanitizeId(vendorId))}`, {
@@ -366,6 +369,47 @@ export async function updateVendorInCloud(
     body: updates,
   });
   emitTopics('vendors');
+}
+
+export async function adminUpdateProductShopStatus(
+  vendorId: string,
+  productId: string,
+  payload: {
+    showInShop?: boolean;
+    itemType?: ShopItemType;
+    adminHiddenFromShop?: boolean;
+    adminHiddenReason?: string;
+    adminFeaturedInShop?: boolean;
+  }
+): Promise<Vendor> {
+  const res = await apiFetch<{ vendor: Vendor }>(
+    `/vendors/admin/${encodeURIComponent(sanitizeId(vendorId))}/products/${encodeURIComponent(sanitizeId(productId))}/shop`,
+    {
+      method: 'PATCH',
+      requireAuth: true,
+      body: payload,
+    }
+  );
+  emitTopics('vendors');
+  return res.vendor;
+}
+
+export async function adminHideAllMenuItemsFromShop(): Promise<{
+  ok: boolean;
+  updatedVendorsCount: number;
+  updatedItemsCount: number;
+}> {
+  const res = await apiFetch<{
+    ok: boolean;
+    updatedVendorsCount: number;
+    updatedItemsCount: number;
+  }>('/vendors/admin/shop/hide-all-menu-items', {
+    method: 'POST',
+    requireAuth: true,
+    body: {},
+  });
+  emitTopics('vendors');
+  return res;
 }
 
 export function refreshCloudVendors(): void {

@@ -103,6 +103,7 @@ const KNOWN_SINGLE_SEGMENT_ROUTES = new Set([
   'pricing',
   'explore',
   'christmas',
+  'shop',
 ]);
 
 function isKnownSpaRoute(pathname: string): boolean {
@@ -125,6 +126,12 @@ function isKnownSpaRoute(pathname: string): boolean {
     }
   }
   if (segments.length === 3 && segments[0] === 'mystery-boxes' && segments[1] === 'order') {
+    return true;
+  }
+  if (segments.length === 3 && segments[0] === 'shop' && segments[1] === 'category') {
+    return true;
+  }
+  if (segments.length === 4 && segments[0] === 'shop' && segments[1] === 'p') {
     return true;
   }
   try {

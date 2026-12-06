@@ -2,6 +2,14 @@
 // Serves semantic HTML, OpenGraph tags, Breadcrumbs, real vendor/product data, and compliant JSON-LD Schema
 // directly from live Supabase while human browsers load the interactive React SPA.
 
+import {
+  buildShopProductSlug,
+  formatPerGuestPriceLabel,
+  getProductShopEligibility,
+  type ShopItemType,
+  type VendorShopVisibility,
+} from '../src/utils/shopVisibility.ts';
+
 const SITE_ORIGIN = 'https://www.findmybites.com';
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-cover.png`;
 const DEFAULT_OG_IMAGE_ALT = 'FindMyBites Hyderabad - Custom Cakes, Catering & Party Vendors';
@@ -177,13 +185,26 @@ interface VendorRecord {
   googleMapsUrl?: string;
   instagramUrl?: string;
   isDemo?: boolean;
+  shopVisibility?: VendorShopVisibility;
   products: Array<{
     id: string;
     name: string;
     description: string;
     priceUsd: number;
+    serves?: string;
+    unitType?: string;
+    variants?: Array<{ priceUsd?: number; label?: string; serves?: string }>;
     inStock?: boolean;
     image?: string;
+    menuSection?: string;
+    builderSection?: string;
+    isPackage?: boolean;
+    minOrderQty?: number;
+    showInShop?: boolean;
+    itemType?: ShopItemType;
+    adminHiddenFromShop?: boolean;
+    adminHiddenReason?: string;
+    adminFeaturedInShop?: boolean;
   }>;
 }
 
@@ -331,42 +352,75 @@ function extractExtraCategories(customLinks: unknown): string[] {
   return [];
 }
 
+function extractShopVisibility(customLinks: unknown): VendorShopVisibility {
+  if (!Array.isArray(customLinks)) return 'selected_items';
+  for (const item of customLinks) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).id === '__fmb_ordering_config__'
+    ) {
+      const cfg = (item as Record<string, unknown>).config as Record<string, unknown> | undefined;
+      if (cfg?.shopVisibility === 'hide_all') return 'hide_all';
+    }
+  }
+  return 'selected_items';
+}
+
 function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null {
   const slug = typeof row.slug === 'string' ? row.slug.trim() : '';
   const name = typeof row.name === 'string' ? row.name.trim() : '';
   if (!slug || !name) return null;
   const marketplace = row.marketplace === 'party' ? 'party' : 'food';
   const rawProducts = Array.isArray(row.products) ? row.products : [];
-  const products = rawProducts
-    .map((item) => {
-      if (!item || typeof item !== 'object') return null;
-      const p = item as Record<string, unknown>;
-      return {
-        id: typeof p.id === 'string' ? p.id.trim() : '',
-        name:
-          typeof p.name === 'string' && p.name.trim()
-            ? p.name.trim()
-            : marketplace === 'party'
-              ? 'Event Package'
-              : 'Signature Item',
-        description: typeof p.description === 'string' ? p.description.trim() : '',
-        priceUsd: typeof p.priceUsd === 'number' && Number.isFinite(p.priceUsd) && p.priceUsd > 0 ? p.priceUsd : 0,
-        inStock: p.inStock === false ? false : true,
-        image: typeof p.image === 'string' && p.image.trim() ? p.image.trim() : undefined,
-      };
-    })
-    .filter(
-      (
-        p
-      ): p is {
-        id: string;
-        name: string;
-        description: string;
-        priceUsd: number;
-        inStock: boolean;
-        image: string | undefined;
-      } => p !== null
-    );
+  const products: VendorRecord['products'] = [];
+  for (const item of rawProducts) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    const rawVariants = Array.isArray(p.variants) ? p.variants : undefined;
+    const variants = rawVariants
+      ?.map((v) => {
+        if (!v || typeof v !== 'object') return null;
+        const vr = v as Record<string, unknown>;
+        return {
+          priceUsd: typeof vr.priceUsd === 'number' && Number.isFinite(vr.priceUsd) ? vr.priceUsd : undefined,
+          label: typeof vr.label === 'string' ? vr.label.trim() : undefined,
+          serves: typeof vr.serves === 'string' ? vr.serves.trim() : undefined,
+        };
+      })
+      .filter((v): v is { priceUsd: number | undefined; label: string | undefined; serves: string | undefined } => v !== null);
+    const rawItemType = p.itemType;
+    const itemType: ShopItemType | undefined =
+      rawItemType === 'product' || rawItemType === 'menu_item' || rawItemType === 'package'
+        ? rawItemType
+        : undefined;
+    products.push({
+      id: typeof p.id === 'string' ? p.id.trim() : '',
+      name: typeof p.name === 'string' ? p.name.trim() : '',
+      description: typeof p.description === 'string' ? p.description.trim() : '',
+      priceUsd: typeof p.priceUsd === 'number' && Number.isFinite(p.priceUsd) && p.priceUsd > 0 ? p.priceUsd : 0,
+      serves: typeof p.serves === 'string' && p.serves.trim() ? p.serves.trim() : undefined,
+      unitType: typeof p.unitType === 'string' && p.unitType.trim() ? p.unitType.trim() : undefined,
+      variants: variants && variants.length > 0 ? variants : undefined,
+      inStock: p.inStock === false ? false : true,
+      image: typeof p.image === 'string' && p.image.trim() ? p.image.trim() : undefined,
+      menuSection: typeof p.menuSection === 'string' && p.menuSection.trim() ? p.menuSection.trim() : undefined,
+      builderSection: typeof p.builderSection === 'string' && p.builderSection.trim() ? p.builderSection.trim() : undefined,
+      isPackage: p.isPackage === true ? true : undefined,
+      minOrderQty:
+        typeof p.minOrderQty === 'number' && Number.isFinite(p.minOrderQty) && p.minOrderQty > 0
+          ? Math.round(p.minOrderQty)
+          : undefined,
+      showInShop: typeof p.showInShop === 'boolean' ? p.showInShop : undefined,
+      itemType,
+      adminHiddenFromShop: p.adminHiddenFromShop === true ? true : undefined,
+      adminHiddenReason:
+        typeof p.adminHiddenReason === 'string' && p.adminHiddenReason.trim()
+          ? p.adminHiddenReason.trim()
+          : undefined,
+      adminFeaturedInShop: p.adminFeaturedInShop === true ? true : undefined,
+    });
+  }
 
   const city = typeof row.city === 'string' && row.city.trim() ? titleCasePlace(row.city) : 'Hyderabad';
   const rawArea = typeof row.area === 'string' && row.area.trim() ? row.area.trim() : city;
@@ -447,6 +501,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       row.isDemo === true ||
       isDemoVendorKey(slug) ||
       (typeof row.bio_handle === 'string' && isDemoVendorKey(row.bio_handle)),
+    shopVisibility: extractShopVisibility(row.custom_links),
     products,
   };
 }
@@ -804,6 +859,7 @@ function buildActiveFooterHtml(
       ${cityLinks ? `<p><strong>Active Cities:</strong> ${cityLinks}</p>` : ''}
       ${hydCatLinks ? `<p><strong>Hyderabad Categories:</strong> ${hydCatLinks}</p>` : ''}
       <p><strong>Explore FindMyBites:</strong>
+        <a href="${SITE_ORIGIN}/shop">Shop Products &amp; Packages</a> ·
         <a href="${SITE_ORIGIN}/mystery-boxes">Mystery Gift Boxes</a> ·
         <a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting</a> ·
         <a href="${SITE_ORIGIN}/for-bakers">For Bakers &amp; Decorators (Free Store)</a>
@@ -1388,6 +1444,341 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     });
     res.status(200).send(html);
     return;
+  }
+
+  // =========================================================================
+  // Case 0C: Shop Marketplace (/shop), Shop Category (/shop/category/:slug),
+  // and Shop Product Detail (/shop/p/:vendorSlug/:productSlug)
+  // =========================================================================
+  if (segments[0] === 'shop') {
+    const [allActive, contact] = await Promise.all([
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexableAll = allActive.filter(isIndexableVendor);
+
+    // /shop/p/:vendorSlug/:productSlug
+    if (segments.length === 4 && segments[1] === 'p') {
+      const vendorSlugParam = segments[2].replace(/[^a-z0-9-]/g, '');
+      const productSlugParam = segments[3];
+      let vendor = allActive.find((v) => v.slug.toLowerCase() === vendorSlugParam);
+      if (!vendor && vendorSlugParam) {
+        const direct = await queryActiveVendors({ fieldPath: 'slug', value: vendorSlugParam });
+        vendor = direct[0];
+      }
+
+      if (!vendor || vendor.isDemo || isDemoVendorKey(vendorSlugParam)) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        const notFoundHtml = renderHtml({
+          title: buildSafeTitle('Product Not Found'),
+          description: buildSafeDescription(
+            'This Shop product could not be found. Browse active products on FindMyBites Shop.'
+          ),
+          keywords: 'FindMyBites Shop',
+          canonical: `${SITE_ORIGIN}/shop`,
+          ogImage: DEFAULT_OG_IMAGE,
+          breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <a href="${SITE_ORIGIN}/shop">Shop</a></nav>`,
+          h1: 'Product Not Found',
+          introParagraph: 'The Shop item you requested is not available.',
+          bodyHtml: `<p><a href="${SITE_ORIGIN}/shop">Browse available items in the FindMyBites Shop</a></p>`,
+          footerHtml: buildActiveFooterHtml(indexableAll, contact),
+          jsonLdList: [],
+          noIndex: true,
+        });
+        res.status(404).send(notFoundHtml);
+        return;
+      }
+
+      const matchedProduct = vendor.products.find(
+        (p) =>
+          buildShopProductSlug(p).toLowerCase() === productSlugParam ||
+          (p.id && p.id.toLowerCase() === productSlugParam)
+      );
+      const eligibility = matchedProduct
+        ? getProductShopEligibility(vendor, matchedProduct)
+        : null;
+
+      // Hidden / ineligible item on a Shop product URL -> noindex + redirect to vendor storefront
+      if (!matchedProduct || !eligibility?.shownInShop) {
+        const vendorUrl = `${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}`;
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        res.setHeader('Cache-Control', 'public, s-maxage=60');
+        res.setHeader('Location', vendorUrl);
+        const redirectHtml = renderHtml({
+          title: buildSafeTitle(vendor.name),
+          description: buildSafeDescription(
+            `This item is available on ${vendor.name}'s store page on FindMyBites.`
+          ),
+          keywords: `${vendor.name}, FindMyBites`,
+          canonical: vendorUrl,
+          ogImage: safePublicImage(vendor.image),
+          breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a></nav>`,
+          h1: `View ${vendor.name} Storefront`,
+          introParagraph: `This item is not listed in the Shop. Visit ${vendor.name}'s store page to view their full menu.`,
+          bodyHtml: `<p><a href="${vendorUrl}">Continue to ${escapeHtml(vendor.name)}</a></p>`,
+          footerHtml: buildActiveFooterHtml(indexableAll, contact),
+          jsonLdList: [],
+          noIndex: true,
+        });
+        res.status(302).send(redirectHtml);
+        return;
+      }
+
+      const curr = COUNTRY_CURRENCY[vendor.country] || COUNTRY_CURRENCY.India;
+      const localPrice = Math.round(eligibility.effectivePriceUsd * curr.rate);
+      const formattedPrice = `${curr.symbol}${localPrice.toLocaleString('en-IN')}`;
+      const displayPrice = eligibility.isPerGuest
+        ? formatPerGuestPriceLabel(formattedPrice, matchedProduct)
+        : formattedPrice;
+      const prodCanonicalSlug = buildShopProductSlug(matchedProduct);
+      const canonical = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(prodCanonicalSlug)}`;
+      const vendorUrl = `${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}`;
+      const catSlug = slugifySegment(vendor.category);
+      const catUrl = `${SITE_ORIGIN}/shop/category/${encodeURIComponent(catSlug)}`;
+      const prodImage = safePublicImage(matchedProduct.image);
+      const placeLabel =
+        vendor.area && vendor.area.toLowerCase() !== vendor.city.toLowerCase()
+          ? `${vendor.area}, ${vendor.city}`
+          : vendor.city;
+
+      const html = renderHtml({
+        title: buildSafeTitle(`${matchedProduct.name} by ${vendor.name}`),
+        description: buildSafeDescription(
+          `${matchedProduct.name} (${displayPrice}) from ${vendor.name} in ${placeLabel}. ${matchedProduct.description || `View details and order on FindMyBites.`}`
+        ),
+        keywords: `${matchedProduct.name}, ${vendor.name}, ${vendor.category} ${vendor.city}, FindMyBites Shop`,
+        canonical,
+        ogImage: prodImage,
+        ogImageAlt: `${matchedProduct.name} by ${vendor.name}`,
+        breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <a href="${SITE_ORIGIN}/shop">Shop</a> › <a href="${catUrl}">${escapeHtml(vendor.category)}</a> › <span>${escapeHtml(matchedProduct.name)}</span></nav>`,
+        h1: `${matchedProduct.name} — ${displayPrice}`,
+        introParagraph:
+          matchedProduct.description ||
+          `${matchedProduct.name} by ${vendor.name} in ${placeLabel}.`,
+        bodyHtml: `<section>
+          <img src="${escapeHtml(prodImage)}" alt="${escapeHtml(matchedProduct.name)}" width="480" height="360" style="max-width:360px;height:auto;border-radius:12px;margin-bottom:16px;" />
+          <p><strong>Price:</strong> ${escapeHtml(displayPrice)}</p>
+          <p><strong>Sold by:</strong> <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.category)} · ${escapeHtml(placeLabel)})</p>
+          ${matchedProduct.serves ? `<p><strong>Details:</strong> ${escapeHtml(matchedProduct.serves)}</p>` : ''}
+          <p><a href="${vendorUrl}">More from ${escapeHtml(vendor.name)}</a> · <a href="${catUrl}">Browse ${escapeHtml(vendor.category)} in Shop</a></p>
+        </section>`,
+        footerHtml: buildActiveFooterHtml(indexableAll, contact, vendor.marketplace === 'party'),
+        isParty: vendor.marketplace === 'party',
+        jsonLdList: [
+          {
+            '@context': 'https://schema.org',
+            '@type': vendor.marketplace === 'party' ? 'Service' : 'Product',
+            name: matchedProduct.name,
+            description:
+              matchedProduct.description ||
+              `${matchedProduct.name} by ${vendor.name} in ${placeLabel}`,
+            image: prodImage,
+            url: canonical,
+            ...(vendor.marketplace === 'party'
+              ? { provider: { '@type': 'LocalBusiness', name: vendor.name, url: vendorUrl } }
+              : { brand: { '@type': 'Brand', name: vendor.name } }),
+            offers: {
+              '@type': 'Offer',
+              url: canonical,
+              price: localPrice,
+              priceCurrency: curr.code,
+              availability: 'https://schema.org/InStock',
+              seller: { '@type': 'LocalBusiness', name: vendor.name, url: vendorUrl },
+            },
+          },
+          {
+            '@context': 'https://schema.org',
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+              { '@type': 'ListItem', position: 2, name: 'Shop', item: `${SITE_ORIGIN}/shop` },
+              { '@type': 'ListItem', position: 3, name: vendor.category, item: catUrl },
+              { '@type': 'ListItem', position: 4, name: matchedProduct.name, item: canonical },
+            ],
+          },
+        ],
+      });
+      res.status(200).send(html);
+      return;
+    }
+
+    // Collect all Shop-eligible items across active non-demo vendors
+    const shownEntries: Array<{
+      vendor: VendorRecord;
+      product: VendorRecord['products'][number];
+      eligibility: ReturnType<typeof getProductShopEligibility>;
+    }> = [];
+    for (const v of allActive) {
+      for (const p of v.products) {
+        const elig = getProductShopEligibility(v, p);
+        if (elig.shownInShop) {
+          shownEntries.push({ vendor: v, product: p, eligibility: elig });
+        }
+      }
+    }
+
+    // /shop/category/:catSlug
+    if (segments.length === 3 && segments[1] === 'category') {
+      const catSlug = segments[2];
+      const catMatches = shownEntries.filter(
+        ({ vendor }) =>
+          slugifySegment(vendor.category) === catSlug ||
+          vendor.extraCategories.some((c) => slugifySegment(c) === catSlug)
+      );
+      const catLabel =
+        catMatches[0]?.vendor.category && slugifySegment(catMatches[0].vendor.category) === catSlug
+          ? catMatches[0].vendor.category
+          : humanizeSlug(catSlug);
+      const canonical = `${SITE_ORIGIN}/shop/category/${encodeURIComponent(catSlug)}`;
+      const isEmptyCat = catMatches.length === 0;
+      if (isEmptyCat) {
+        res.setHeader('X-Robots-Tag', 'noindex, follow');
+      }
+
+      const itemsHtml = isEmptyCat
+        ? `<section><p>No items are currently listed under ${escapeHtml(catLabel)} in the Shop.</p><p><a href="${SITE_ORIGIN}/shop">Browse all Shop items</a></p></section>`
+        : `<section><h2>${escapeHtml(catLabel)} (${catMatches.length} items)</h2><ul style="padding-left:18px;">${catMatches
+            .slice(0, 60)
+            .map(({ vendor, product, eligibility }) => {
+              const curr = COUNTRY_CURRENCY[vendor.country] || COUNTRY_CURRENCY.India;
+              const localPrice = Math.round(eligibility.effectivePriceUsd * curr.rate);
+              const basePrice = `${curr.symbol}${localPrice.toLocaleString('en-IN')}`;
+              const displayPrice = eligibility.isPerGuest
+                ? formatPerGuestPriceLabel(basePrice, product)
+                : basePrice;
+              const prodHref = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product))}`;
+              return `<li style="margin-bottom:10px;"><a href="${prodHref}" style="font-weight:700;color:#d95b16;text-decoration:none;">${escapeHtml(product.name)}</a> — ${escapeHtml(displayPrice)} · by <a href="${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.area || vendor.city)})</li>`;
+            })
+            .join('')}</ul></section>`;
+
+      const html = renderHtml({
+        title: buildSafeTitle(`${catLabel} — Shop Hyderabad`),
+        description: buildSafeDescription(
+          isEmptyCat
+            ? `Browse ${catLabel} on FindMyBites Shop in Hyderabad.`
+            : `Shop ${catMatches.length} ${catLabel.toLowerCase()} items with real photos and prices from local vendors in Hyderabad on FindMyBites.`
+        ),
+        keywords: `${catLabel} Hyderabad, shop ${catLabel.toLowerCase()}, FindMyBites Shop`,
+        canonical,
+        ogImage: DEFAULT_OG_IMAGE,
+        breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <a href="${SITE_ORIGIN}/shop">Shop</a> › <span>${escapeHtml(catLabel)}</span></nav>`,
+        h1: `${catLabel} in FindMyBites Shop`,
+        introParagraph: isEmptyCat
+          ? `Explore custom cakes, bakery treats, and celebration packages on FindMyBites Shop.`
+          : `Browse ${catMatches.length} available ${catLabel.toLowerCase()} items from verified local stores.`,
+        bodyHtml: itemsHtml,
+        footerHtml: buildActiveFooterHtml(indexableAll, contact),
+        robotsContent: isEmptyCat ? 'noindex, follow' : undefined,
+        jsonLdList: isEmptyCat
+          ? []
+          : [
+              {
+                '@context': 'https://schema.org',
+                '@type': 'ItemList',
+                name: `${catLabel} — FindMyBites Shop`,
+                numberOfItems: catMatches.length,
+                itemListElement: catMatches.slice(0, 30).map(({ vendor, product }, idx) => ({
+                  '@type': 'ListItem',
+                  position: idx + 1,
+                  url: `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product))}`,
+                  name: product.name,
+                })),
+              },
+              {
+                '@context': 'https://schema.org',
+                '@type': 'BreadcrumbList',
+                itemListElement: [
+                  { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+                  { '@type': 'ListItem', position: 2, name: 'Shop', item: `${SITE_ORIGIN}/shop` },
+                  { '@type': 'ListItem', position: 3, name: catLabel, item: canonical },
+                ],
+              },
+            ],
+      });
+      res.status(200).send(html);
+      return;
+    }
+
+    // /shop (root Shop marketplace)
+    if (segments.length === 1) {
+      const storeCount = new Set(shownEntries.map((e) => e.vendor.slug)).size;
+      const shopCats = new Map<string, string>();
+      for (const { vendor } of shownEntries) {
+        const s = slugifySegment(vendor.category);
+        if (s) shopCats.set(s, vendor.category);
+      }
+      const isEmptyShop = shownEntries.length === 0;
+      if (isEmptyShop) {
+        res.setHeader('X-Robots-Tag', 'noindex, follow');
+      }
+      const canonical = `${SITE_ORIGIN}/shop`;
+      const catNavHtml = shopCats.size
+        ? `<section><h2>Shop Categories</h2><p>${Array.from(shopCats.entries())
+            .map(
+              ([slug, label]) =>
+                `<a href="${SITE_ORIGIN}/shop/category/${encodeURIComponent(slug)}">${escapeHtml(label)}</a>`
+            )
+            .join(' · ')}</p></section>`
+        : '';
+      const productListHtml = shownEntries.length
+        ? `<section><h2>Available Products &amp; Packages (${shownEntries.length} items from ${storeCount} stores)</h2><ul style="padding-left:18px;">${shownEntries
+            .slice(0, 60)
+            .map(({ vendor, product, eligibility }) => {
+              const curr = COUNTRY_CURRENCY[vendor.country] || COUNTRY_CURRENCY.India;
+              const localPrice = Math.round(eligibility.effectivePriceUsd * curr.rate);
+              const basePrice = `${curr.symbol}${localPrice.toLocaleString('en-IN')}`;
+              const displayPrice = eligibility.isPerGuest
+                ? formatPerGuestPriceLabel(basePrice, product)
+                : basePrice;
+              const prodHref = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product))}`;
+              return `<li style="margin-bottom:10px;"><a href="${prodHref}" style="font-weight:700;color:#d95b16;text-decoration:none;">${escapeHtml(product.name)}</a> — ${escapeHtml(displayPrice)} · by <a href="${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.area || vendor.city)})</li>`;
+            })
+            .join('')}</ul></section>`
+        : `<section><p>Browse local Hyderabad bakers, caterers, and party vendors on FindMyBites.</p></section>`;
+
+      const html = renderHtml({
+        title: buildSafeTitle('Shop Custom Cakes, Bakes & Party Packages'),
+        description: buildSafeDescription(
+          `Browse ${shownEntries.length} products and packages from ${storeCount} local Hyderabad stores with real photos and INR prices on FindMyBites Shop.`
+        ),
+        keywords:
+          'shop custom cakes Hyderabad, brownies Hyderabad, balloon decor packages Hyderabad, FindMyBites Shop',
+        canonical,
+        ogImage: DEFAULT_OG_IMAGE,
+        breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Shop</span></nav>`,
+        h1: 'FindMyBites Shop — Cakes, Bakes & Celebration Packages',
+        introParagraph: `Explore ${shownEntries.length} products and packages from ${storeCount} local stores in Hyderabad with real photos and transparent INR pricing.`,
+        bodyHtml: `${catNavHtml}${productListHtml}`,
+        footerHtml: buildActiveFooterHtml(indexableAll, contact),
+        robotsContent: isEmptyShop ? 'noindex, follow' : undefined,
+        jsonLdList: isEmptyShop
+          ? []
+          : [
+              {
+                '@context': 'https://schema.org',
+                '@type': 'ItemList',
+                name: 'FindMyBites Shop',
+                numberOfItems: shownEntries.length,
+                itemListElement: shownEntries.slice(0, 30).map(({ vendor, product }, idx) => ({
+                  '@type': 'ListItem',
+                  position: idx + 1,
+                  url: `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product))}`,
+                  name: product.name,
+                })),
+              },
+              {
+                '@context': 'https://schema.org',
+                '@type': 'BreadcrumbList',
+                itemListElement: [
+                  { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+                  { '@type': 'ListItem', position: 2, name: 'Shop', item: canonical },
+                ],
+              },
+            ],
+      });
+      res.status(200).send(html);
+      return;
+    }
   }
 
   // =========================================================================

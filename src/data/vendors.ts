@@ -540,6 +540,9 @@ export function getBalloonColorSwatchHex(colorName: string): string {
   return '#E879F9';
 }
 
+export type ShopItemType = 'product' | 'menu_item' | 'package';
+export type VendorShopVisibility = 'selected_items' | 'hide_all';
+
 export interface VendorProduct {
   id: string;
   name: string;
@@ -563,6 +566,11 @@ export interface VendorProduct {
   isPackage?: boolean;
   includedItems?: string[];
   minOrderQty?: number;
+  showInShop?: boolean;
+  itemType?: ShopItemType;
+  adminHiddenFromShop?: boolean;
+  adminHiddenReason?: string;
+  adminFeaturedInShop?: boolean;
 }
 
 export interface VendorReview {
@@ -639,6 +647,7 @@ export interface Vendor {
   seoDescription?: string;
   seoKeywords?: string;
   orderingConfig?: VendorOrderingConfig;
+  shopVisibility?: VendorShopVisibility;
   leadTermsAcceptedAt?: string;
   leadTermsVersion?: string;
   isCloud?: boolean;
@@ -712,6 +721,7 @@ export interface VendorOrderingConfig {
   secondaryStartingPriceUnit?: string;
   secondaryStartingPriceLabel?: string;
   leadModeEnabled?: boolean;
+  shopVisibility?: VendorShopVisibility;
 }
 
 export function isVendorFssaiVerified(

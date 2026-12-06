@@ -13,6 +13,13 @@ import {
   registerLeadsRoutes,
 } from './leadsApi.ts';
 import { checkServerlessRateLimit, extractClientIp, hashRateLimitKey } from './rateLimit.ts';
+import {
+  inferProductItemType,
+  isCateringOrLiveCounterVendor,
+  isPerGuestPriced,
+  isValidShopItemType,
+  isValidVendorShopVisibility,
+} from '../../src/utils/shopVisibility.ts';
 
 const FALLBACK_ADMIN_EMAIL = 'crosscraftedin@gmail.com';
 let warnedMissingAdminEmailsEnv = false;
@@ -758,11 +765,26 @@ async function normalizeProductsForStorage(
   supabase: SupabaseClient,
   vendorId: string,
   rawProducts: unknown,
-  maxProducts = 300
+  maxProducts = 300,
+  opts?: {
+    allowAdminShopFields?: boolean;
+    existingProducts?: unknown;
+  }
 ): Promise<Record<string, unknown>[]> {
   if (!Array.isArray(rawProducts)) return [];
   const validUnits = new Set(['kg', 'g', 'pcs', 'box', 'dozen', 'pax', 'custom']);
   const validPresets = new Set(['veg', 'non-veg', 'party']);
+  const existingById = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(opts?.existingProducts)) {
+    for (const item of opts.existingProducts) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.id === 'string' && rec.id.trim()) {
+          existingById.set(rec.id.trim(), rec);
+        }
+      }
+    }
+  }
 
   const bounded = rawProducts.slice(0, maxProducts);
   return Promise.all(
@@ -889,6 +911,37 @@ async function normalizeProductsForStorage(
       if (p.disableColorSelector === true) {
         out.disableColorSelector = true;
       }
+      if (typeof p.showInShop === 'boolean') {
+        out.showInShop = p.showInShop;
+      }
+      if (isValidShopItemType(p.itemType)) {
+        out.itemType = p.itemType;
+      }
+
+      // Admin-only Shop moderation/feature overrides: non-admin callers cannot clear or forge these
+      const prodId = String(out.id || '');
+      const existingProd = existingById.get(prodId);
+      if (opts?.allowAdminShopFields === true) {
+        if (p.adminHiddenFromShop === true) {
+          out.adminHiddenFromShop = true;
+          if (typeof p.adminHiddenReason === 'string' && p.adminHiddenReason.trim()) {
+            out.adminHiddenReason = stripHtmlAndControl(p.adminHiddenReason).slice(0, 200);
+          }
+        }
+        if (p.adminFeaturedInShop === true) {
+          out.adminFeaturedInShop = true;
+        }
+      } else if (existingProd) {
+        if (existingProd.adminHiddenFromShop === true) {
+          out.adminHiddenFromShop = true;
+          if (typeof existingProd.adminHiddenReason === 'string' && existingProd.adminHiddenReason.trim()) {
+            out.adminHiddenReason = stripHtmlAndControl(existingProd.adminHiddenReason).slice(0, 200);
+          }
+        }
+        if (existingProd.adminFeaturedInShop === true) {
+          out.adminFeaturedInShop = true;
+        }
+      }
       return out;
     })
   );
@@ -964,6 +1017,7 @@ interface StoredOrderingConfig {
   secondaryStartingPriceUnit?: string;
   secondaryStartingPriceLabel?: string;
   leadModeEnabled?: boolean;
+  shopVisibility?: 'selected_items' | 'hide_all';
 }
 
 function sanitizeOrderingConfig(
@@ -1133,6 +1187,11 @@ function sanitizeOrderingConfig(
       ? { secondaryStartingPriceLabel: stripHtmlAndControl(o.secondaryStartingPriceLabel).slice(0, 40) }
       : {}),
     leadModeEnabled: o.leadModeEnabled !== false,
+    ...(isValidVendorShopVisibility(o.shopVisibility)
+      ? { shopVisibility: o.shopVisibility }
+      : opts?.existing?.shopVisibility
+        ? { shopVisibility: opts.existing.shopVisibility }
+        : {}),
   };
 }
 
@@ -1402,6 +1461,8 @@ function rowToVendor(
     googleReviewUrl,
     customLinks,
     ...(orderingConfig ? { orderingConfig } : {}),
+    shopVisibility:
+      orderingConfig?.shopVisibility === 'hide_all' ? 'hide_all' : 'selected_items',
     serviceAreas: Array.isArray(row.service_areas) ? row.service_areas : [],
     allStatesCoverage: Boolean(row.all_states_coverage),
     serviceStates: Array.isArray(row.service_states) ? row.service_states : undefined,
@@ -2055,6 +2116,193 @@ export function createSupabaseApiRouter(): MicroRouter {
     }
   });
 
+  // Admin Shop item moderation & featuring (audited, stored inside existing vendors.products JSON)
+  router.patch(
+    '/vendors/admin/:vendorId/products/:productId/shop',
+    requireAdmin,
+    async (req: AuthedRequest, res) => {
+      try {
+        const supabase = getSupabase();
+        const user = req.user!;
+        const vendorId = sanitizeId(req.params.vendorId);
+        const productId = sanitizeId(req.params.productId);
+        const body = (req.body || {}) as Record<string, unknown>;
+
+        const { data: existing, error: fetchErr } = await supabase
+          .from('vendors')
+          .select('id, name, products')
+          .eq('id', vendorId)
+          .maybeSingle();
+        if (fetchErr) throw new Error(fetchErr.message);
+        if (!existing) {
+          return res.status(404).json({ error: 'Storefront not found.' });
+        }
+
+        const currentProducts = Array.isArray(existing.products)
+          ? (existing.products as Array<Record<string, unknown>>)
+          : [];
+        const targetIdx = currentProducts.findIndex((p) => String(p?.id || '') === productId);
+        if (targetIdx < 0) {
+          return res.status(404).json({ error: 'Product not found on this storefront.' });
+        }
+
+        const target = { ...currentProducts[targetIdx] };
+        const detailParts: string[] = [];
+
+        if (typeof body.showInShop === 'boolean') {
+          target.showInShop = body.showInShop;
+          detailParts.push(`showInShop=${String(body.showInShop)}`);
+        }
+        if (isValidShopItemType(body.itemType)) {
+          target.itemType = body.itemType;
+          detailParts.push(`itemType=${body.itemType}`);
+        }
+        if (typeof body.adminHiddenFromShop === 'boolean') {
+          if (body.adminHiddenFromShop) {
+            const reason =
+              typeof body.adminHiddenReason === 'string'
+                ? stripHtmlAndControl(body.adminHiddenReason).slice(0, 200)
+                : '';
+            if (!reason) {
+              return res
+                .status(400)
+                .json({ error: 'Please enter a short reason before hiding an item from the Shop.' });
+            }
+            target.adminHiddenFromShop = true;
+            target.adminHiddenReason = reason;
+            detailParts.push(`adminHidden=true (reason: ${reason})`);
+          } else {
+            delete target.adminHiddenFromShop;
+            delete target.adminHiddenReason;
+            detailParts.push('adminHidden=false');
+          }
+        }
+        if (typeof body.adminFeaturedInShop === 'boolean') {
+          if (body.adminFeaturedInShop) {
+            target.adminFeaturedInShop = true;
+            detailParts.push('featured=true');
+          } else {
+            delete target.adminFeaturedInShop;
+            detailParts.push('featured=false');
+          }
+        }
+
+        if (detailParts.length === 0) {
+          return res.status(400).json({ error: 'No valid Shop fields provided.' });
+        }
+
+        const nextProducts = currentProducts.map((p, idx) => (idx === targetIdx ? target : p));
+        const nowIso = new Date().toISOString();
+        const { data: savedRow, error: updErr } = await supabase
+          .from('vendors')
+          .update({ products: nextProducts, updated_at: nowIso })
+          .eq('id', vendorId)
+          .select('*')
+          .single();
+        if (updErr) throw new Error(updErr.message);
+
+        const prodName = typeof target.name === 'string' ? target.name : productId;
+        await recordAdminAuditLog(supabase, user, {
+          action: 'admin_shop_item_updated',
+          targetType: 'vendor_product',
+          targetId: `${vendorId}:${productId}`,
+          targetLabel: `${String(existing.name || vendorId)} — ${prodName}`,
+          details: detailParts.join(' · '),
+        });
+
+        res.json({
+          vendor: rowToVendor(savedRow as Record<string, unknown>, { includeLegalConsent: true }),
+        });
+      } catch (err) {
+        handleApiError(res, err, 'Failed to update Shop item settings.');
+      }
+    }
+  );
+
+  // Admin Shop bulk action: hide all menu items from Shop across all stores
+  router.post(
+    '/vendors/admin/shop/hide-all-menu-items',
+    requireAdmin,
+    async (req: AuthedRequest, res) => {
+      try {
+        const supabase = getSupabase();
+        const user = req.user!;
+        const { data: rows, error } = await supabase
+          .from('vendors')
+          .select('id, name, category, custom_links, products')
+          .limit(500);
+        if (error) throw new Error(error.message);
+
+        const nowIso = new Date().toISOString();
+        let updatedVendorsCount = 0;
+        let updatedItemsCount = 0;
+
+        for (const rawRow of (rows || []) as Array<Record<string, unknown>>) {
+          const vendorId = String(rawRow.id || '');
+          if (!vendorId) continue;
+          const products = Array.isArray(rawRow.products)
+            ? (rawRow.products as Array<Record<string, unknown>>)
+            : [];
+          if (products.length === 0) continue;
+
+          const extracted = extractGbpAndCustomLinks(rawRow.custom_links);
+          const vendorMeta = {
+            id: vendorId,
+            category: typeof rawRow.category === 'string' ? rawRow.category : '',
+            extraCategories: extracted.extraCategories,
+          };
+
+          let vendorChanged = false;
+          const nextProducts = products.map((p) => {
+            const inferred = inferProductItemType(vendorMeta, p);
+            const isMenuCandidate =
+              inferred === 'menu_item' ||
+              isCateringOrLiveCounterVendor(vendorMeta) ||
+              isPerGuestPriced(p);
+            if (!isMenuCandidate) return p;
+
+            const needsShowUpdate = p.showInShop !== false;
+            const needsTypeUpdate = !isValidShopItemType(p.itemType) || p.itemType === 'product';
+            if (!needsShowUpdate && !needsTypeUpdate) return p;
+
+            vendorChanged = true;
+            updatedItemsCount += 1;
+            return {
+              ...p,
+              showInShop: false,
+              itemType: p.itemType === 'package' ? 'package' : 'menu_item',
+            };
+          });
+
+          if (vendorChanged) {
+            const { error: updErr } = await supabase
+              .from('vendors')
+              .update({ products: nextProducts, updated_at: nowIso })
+              .eq('id', vendorId);
+            if (updErr) throw new Error(updErr.message);
+            updatedVendorsCount += 1;
+          }
+        }
+
+        await recordAdminAuditLog(supabase, user, {
+          action: 'admin_shop_hide_menu_items',
+          targetType: 'shop',
+          targetId: 'all-menu-items',
+          targetLabel: 'Bulk hide menu items from Shop',
+          details: `Hidden ${updatedItemsCount} menu item(s) across ${updatedVendorsCount} store(s).`,
+        });
+
+        res.json({
+          ok: true,
+          updatedVendorsCount,
+          updatedItemsCount,
+        });
+      } catch (err) {
+        handleApiError(res, err, 'Failed to hide menu items from Shop.');
+      }
+    }
+  );
+
   router.post('/vendors', requireAuth, async (req: AuthedRequest, res) => {
     try {
       const supabase = getSupabase();
@@ -2364,7 +2612,7 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const { data: existing, error: fetchErr } = await supabase
         .from('vendors')
-        .select('id, owner_id, status, plan_tier, category, country, custom_links')
+        .select('id, owner_id, status, plan_tier, category, country, custom_links, products')
         .eq('id', vendorId)
         .maybeSingle();
 
@@ -2449,23 +2697,39 @@ export function createSupabaseApiRouter(): MicroRouter {
         (typeof patch.plan_tier === 'string' ? patch.plan_tier : existing.plan_tier) || 'free';
       const effectiveIsPaid = effectivePlanTier === 'business' || effectivePlanTier === 'pro';
 
+      const hasShopVisibilityUpdate = isValidVendorShopVisibility(updates.shopVisibility);
       if (
         Array.isArray(updates.customLinks) ||
         updates.googleMapsUrl !== undefined ||
         updates.googleReviewUrl !== undefined ||
         updates.orderingConfig !== undefined ||
+        hasShopVisibilityUpdate ||
         updates.extraCategories !== undefined ||
         updates.category !== undefined
       ) {
         const resolvedPrimaryCategory = String(
           patch.category || existing.category || 'Bakers & Cakes'
         );
+        const existingOrderingForMerge =
+          extractGbpAndCustomLinks(existing.custom_links).orderingConfig;
+        const mergedOrderingConfig =
+          updates.orderingConfig !== undefined
+            ? {
+                ...(updates.orderingConfig as Record<string, unknown>),
+                ...(hasShopVisibilityUpdate ? { shopVisibility: updates.shopVisibility } : {}),
+              }
+            : hasShopVisibilityUpdate
+              ? {
+                  ...(existingOrderingForMerge || { enabled: true }),
+                  shopVisibility: updates.shopVisibility,
+                }
+              : undefined;
         patch.custom_links = buildStoredCustomLinks(
           existing.custom_links,
           updates.customLinks,
           updates.googleMapsUrl,
           updates.googleReviewUrl,
-          updates.orderingConfig,
+          mergedOrderingConfig,
           updates.extraCategories,
           resolvedPrimaryCategory,
           admin,
@@ -2528,7 +2792,11 @@ export function createSupabaseApiRouter(): MicroRouter {
           supabase,
           vendorId,
           updates.products,
-          admin || effectiveIsPaid ? 300 : FREE_PLAN_MAX_PRODUCTS
+          admin || effectiveIsPaid ? 300 : FREE_PLAN_MAX_PRODUCTS,
+          {
+            allowAdminShopFields: admin,
+            existingProducts: existing.products,
+          }
         );
       }
       if (updates.customBuilderEnabled !== undefined) {

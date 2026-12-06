@@ -31,6 +31,7 @@ import {
   Send,
   Settings2,
   ShieldCheck,
+  ShoppingBag,
   Snowflake,
   Upload,
   UtensilsCrossed,
@@ -104,6 +105,7 @@ import {
   mergeBoxBiteProducts,
 } from '../data/boxAndBiteCatalog';
 import { AdminLeadsTab } from './AdminLeadsTab';
+import { AdminShopTab } from './AdminShopTab';
 
 interface AdminPanelModalProps {
   open: boolean;
@@ -132,6 +134,7 @@ interface AdminPanelModalProps {
 type AdminTab =
   | 'overview'
   | 'leads'
+  | 'shop'
   | 'approvals'
   | 'christmas-menu'
   | 'box-and-bite'
@@ -1017,6 +1020,7 @@ export function AdminPanelModal({
               [
                 { id: 'overview', label: 'Overview', icon: BarChart3, badge: 0 },
                 { id: 'leads', label: 'Leads', icon: MessageCircle, badge: 0 },
+                { id: 'shop', label: 'Shop', icon: ShoppingBag, badge: 0 },
                 {
                   id: 'approvals',
                   label: 'Approvals & Stores',
@@ -1133,12 +1137,15 @@ export function AdminPanelModal({
             />
           )}
 
-          {/* TAB 1B: PLATFORM LEADS INBOX & SLA */}
-          {activeTab === 'leads' && (
-            <AdminLeadsTab
-              adminUser={adminUser}
-              allVendors={allCatalogVendors}
-              siteSettings={siteSettings}
+          {/* TAB 1C: SHOP VISIBILITY & MODERATION */}
+          {activeTab === 'shop' && (
+            <AdminShopTab
+              vendors={allCatalogVendors}
+              currency={currency}
+              onPreviewVendor={(v) => {
+                onClose();
+                onPreviewVendor(v);
+              }}
               onToast={onToast}
             />
           )}

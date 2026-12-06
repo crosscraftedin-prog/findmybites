@@ -59,6 +59,7 @@ import { VendorCard } from './components/VendorCard';
 import type { VendorMetrics } from './components/VendorWebsiteView';
 import { BOXBITE_IMAGES } from './data/boxAndBiteCatalog';
 import { BOX_AND_BITE_CONFIG } from './data/boxAndBiteConfig';
+import { buildShopProductSlug, isProductShownInShop } from './utils/shopVisibility';
 
 // Lazy-load heavy campaign sections, modals & portals so the initial customer storefront loads fast
 const ChristmasSpotlightSection = lazy(() =>
@@ -675,6 +676,11 @@ export default function App() {
   const [growthHubOpen, setGrowthHubOpen] = useState(false);
   const [forBakersOpen, setForBakersOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
+  const [shopCategorySlug, setShopCategorySlug] = useState<string | null>(null);
+  const [shopProductTarget, setShopProductTarget] = useState<{
+    vendorSlug: string;
+    productSlug: string;
+  } | null>(null);
   const [boxAndBiteOpen, setBoxAndBiteOpen] = useState(false);
   const [boxAndBiteSection, setBoxAndBiteSection] = useState<'top' | 'builder' | 'quote'>('top');
   const [mysteryBoxOpen, setMysteryBoxOpen] = useState(false);
@@ -1261,7 +1267,53 @@ export default function App() {
 
     const syncRouteFromUrl = (fromPopState: boolean) => {
       const pathname = window.location.pathname;
-      if (pathname === '/shop' || pathname === '/shop/') {
+      const cleanPath = pathname.replace(/\/+$/, '') || '/';
+      if (cleanPath === '/shop' || cleanPath.startsWith('/shop/')) {
+        const shopSegs = cleanPath.split('/').filter(Boolean);
+        // /shop/p/:vendorSlug/:productSlug
+        if (shopSegs.length === 4 && shopSegs[1].toLowerCase() === 'p') {
+          const vSlug = decodeURIComponent(shopSegs[2]).toLowerCase();
+          const pSlug = decodeURIComponent(shopSegs[3]).toLowerCase();
+          const matchedVendor = findVendorBySlugOrAlias(vSlug);
+          if (matchedVendor) {
+            const matchedProduct = (matchedVendor.products || []).find(
+              (p) =>
+                buildShopProductSlug(p).toLowerCase() === pSlug ||
+                p.id.toLowerCase() === pSlug
+            );
+            if (!matchedProduct || !isProductShownInShop(matchedVendor, matchedProduct)) {
+              // Hidden or ineligible Shop item -> redirect cleanly to vendor storefront
+              setShopOpen(false);
+              setShopCategorySlug(null);
+              setShopProductTarget(null);
+              setBioVendor(null);
+              setSeoDirectoryRoute(null);
+              setForBakersOpen(false);
+              setActiveVendor(matchedVendor);
+              try {
+                window.history.replaceState(
+                  { vendorSlug: matchedVendor.slug },
+                  '',
+                  `/v/${matchedVendor.slug}`
+                );
+              } catch {
+                // ignore sandbox history restrictions
+              }
+              return;
+            }
+            setShopCategorySlug(null);
+            setShopProductTarget({ vendorSlug: matchedVendor.slug, productSlug: pSlug });
+          } else {
+            setShopCategorySlug(null);
+            setShopProductTarget({ vendorSlug: vSlug, productSlug: pSlug });
+          }
+        } else if (shopSegs.length === 3 && shopSegs[1].toLowerCase() === 'category') {
+          setShopCategorySlug(decodeURIComponent(shopSegs[2]).toLowerCase());
+          setShopProductTarget(null);
+        } else {
+          setShopCategorySlug(null);
+          setShopProductTarget(null);
+        }
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
@@ -1466,6 +1518,8 @@ export default function App() {
     setBoxAndBiteOpen(false);
     setMysteryBoxOpen(false);
     setForBakersOpen(false);
+    setShopCategorySlug(null);
+    setShopProductTarget(null);
     setShopOpen(true);
     try {
       window.history.pushState({ shop: true }, '', '/shop');
@@ -1476,8 +1530,10 @@ export default function App() {
 
   const closeShop = () => {
     setShopOpen(false);
+    setShopCategorySlug(null);
+    setShopProductTarget(null);
     try {
-      if (window.location.pathname === '/shop' || window.location.pathname === '/shop/') {
+      if (window.location.pathname === '/shop' || window.location.pathname.startsWith('/shop/')) {
         window.history.pushState({}, '', '/');
       }
     } catch {
@@ -1992,6 +2048,9 @@ export default function App() {
     selectedCountry,
     selectedState,
     ecosystem,
+    shopCategorySlug,
+    shopProductTarget,
+    allVendors,
   });
 
   const activeSelectedCity = useMemo(() => {
@@ -5173,13 +5232,15 @@ export default function App() {
           <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
             <ShopMarketplaceView
               vendors={allVendors.filter(
-                (v) => v.status !== 'paused' && v.status !== 'pending_review'
+                (v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review'
               )}
               currency={currency}
               onChangeCurrency={setCurrency}
               siteSettings={siteSettings}
               userCoords={userCoords}
               initialQuery={searchQuery}
+              initialCategorySlug={shopCategorySlug}
+              initialProductTarget={shopProductTarget}
               onClose={closeShop}
               onSelectVendor={(vendor) => {
                 closeShop();
@@ -5193,6 +5254,45 @@ export default function App() {
                 });
               }}
               onOpenListBusiness={() => handleOpenListModal('free')}
+              onOpenCateringDirectory={() => {
+                closeShop();
+                handleNavigateSeoPath('/hyderabad/catering-services');
+              }}
+              onSelectCategorySlug={(catSlug) => {
+                setShopCategorySlug(catSlug);
+                setShopProductTarget(null);
+                try {
+                  window.history.pushState(
+                    { shop: true, catSlug },
+                    '',
+                    catSlug ? `/shop/category/${encodeURIComponent(catSlug)}` : '/shop'
+                  );
+                } catch {
+                  // ignore sandbox history restrictions
+                }
+              }}
+              onProductPreviewChange={(target) => {
+                try {
+                  if (target) {
+                    const pSlug = buildShopProductSlug(target.product);
+                    window.history.pushState(
+                      { shopProduct: pSlug },
+                      '',
+                      `/shop/p/${encodeURIComponent(target.vendor.slug)}/${encodeURIComponent(pSlug)}`
+                    );
+                  } else if (window.location.pathname.startsWith('/shop/p/')) {
+                    window.history.pushState(
+                      { shop: true },
+                      '',
+                      shopCategorySlug
+                        ? `/shop/category/${encodeURIComponent(shopCategorySlug)}`
+                        : '/shop'
+                    );
+                  }
+                } catch {
+                  // ignore sandbox history restrictions
+                }
+              }}
             />
           </div>
         )}

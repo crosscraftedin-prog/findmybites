@@ -1,6 +1,7 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   BadgeCheck,
   BarChart3,
   BookOpen,
@@ -15,6 +16,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  EyeOff,
   Gift,
   Globe2,
   ImagePlus,
@@ -98,6 +100,15 @@ import {
   suggestBuilderModeForCategory,
   usdToLocal,
 } from '../data/vendors';
+import {
+  ShopItemType,
+  getProductShopEligibility,
+  getVendorShopVisibility,
+  hasRealProductPhoto,
+  inferProductItemType,
+  isCateringOrLiveCounterVendor,
+  resolveProductShowInShop,
+} from '../utils/shopVisibility';
 import {
   acceptMyVendorLeadTermsInCloud,
   deleteVendorInCloud,
@@ -522,7 +533,14 @@ export function VendorDashboardModal({
   const [prodIncludedItemsText, setProdIncludedItemsText] = useState('');
   const [prodMinOrderQty, setProdMinOrderQty] = useState('');
   const [prodDishPickerSearch, setProdDishPickerSearch] = useState('');
-  const [prodListFilter, setProdListFilter] = useState<'all' | 'packages' | 'items'>('all');
+  const [prodItemType, setProdItemType] = useState<ShopItemType>('product');
+  const [prodShowInShop, setProdShowInShop] = useState(true);
+  const [prodListFilter, setProdListFilter] = useState<
+    'all' | 'in_shop' | 'not_in_shop' | 'missing_photo' | 'packages' | 'items'
+  >('all');
+  const [selectedProductIdsByVendor, setSelectedProductIdsByVendor] = useState<
+    Record<string, string[]>
+  >({});
 
   // Storefront full editor state
   const [editName, setEditName] = useState('');
@@ -1324,6 +1342,120 @@ export function VendorDashboardModal({
     }
   };
 
+  const handleToggleVendorShopVisibility = async (vendor: Vendor) => {
+    setBusyId(vendor.id);
+    try {
+      const current = getVendorShopVisibility(vendor);
+      const next = current === 'hide_all' ? 'selected_items' : 'hide_all';
+      await updateVendorInCloud(vendor.id, { shopVisibility: next });
+      onNotify(
+        next === 'hide_all'
+          ? `${vendor.name} products are now hidden from the Shop. Your store page still shows all items.`
+          : `${vendor.name} selected products are now eligible to appear in the Shop.`
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not update Shop visibility right now.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleProductShowInShop = async (vendor: Vendor, productId: string) => {
+    setBusyId(vendor.id);
+    try {
+      const target = vendor.products.find((p) => p.id === productId);
+      if (!target) return;
+      const currentEffective = resolveProductShowInShop(vendor, target);
+      const nextShow = !currentEffective;
+      const updatedProducts = vendor.products.map((p) =>
+        p.id === productId
+          ? {
+              ...p,
+              showInShop: nextShow,
+              itemType: inferProductItemType(vendor, p),
+            }
+          : p
+      );
+      await updateVendorInCloud(vendor.id, { products: updatedProducts });
+      const eligibility = getProductShopEligibility(vendor, {
+        ...target,
+        showInShop: nextShow,
+        itemType: inferProductItemType(vendor, target),
+      });
+      if (nextShow && !eligibility.shownInShop) {
+        onNotify(
+          `Turned Show in Shop ON for "${target.name}", but it still needs: ${eligibility.reasons.join(', ')}.`
+        );
+      } else {
+        onNotify(
+          nextShow
+            ? `"${target.name}" will now appear in the Shop.`
+            : `"${target.name}" hidden from the Shop (still visible on your store page).`
+        );
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not update Shop visibility for this item.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleProductSelected = (vendorId: string, productId: string) => {
+    setSelectedProductIdsByVendor((prev) => {
+      const existing = prev[vendorId] || [];
+      const next = existing.includes(productId)
+        ? existing.filter((id) => id !== productId)
+        : [...existing, productId];
+      return { ...prev, [vendorId]: next };
+    });
+  };
+
+  const toggleSelectAllProducts = (vendorId: string, visibleIds: string[]) => {
+    setSelectedProductIdsByVendor((prev) => {
+      const existing = prev[vendorId] || [];
+      const allSelected =
+        visibleIds.length > 0 && visibleIds.every((id) => existing.includes(id));
+      return {
+        ...prev,
+        [vendorId]: allSelected ? [] : [...visibleIds],
+      };
+    });
+  };
+
+  const handleBulkShopVisibility = async (vendor: Vendor, showInShop: boolean) => {
+    const selectedIds = new Set(selectedProductIdsByVendor[vendor.id] || []);
+    if (selectedIds.size === 0) return;
+    setBusyId(vendor.id);
+    try {
+      const updatedProducts = vendor.products.map((p) =>
+        selectedIds.has(p.id)
+          ? {
+              ...p,
+              showInShop,
+              itemType: inferProductItemType(vendor, p),
+            }
+          : p
+      );
+      await updateVendorInCloud(vendor.id, { products: updatedProducts });
+      setSelectedProductIdsByVendor((prev) => ({ ...prev, [vendor.id]: [] }));
+      onNotify(
+        showInShop
+          ? `Turned Show in Shop ON for ${selectedIds.size} item(s). Items with a real photo and price will appear in the Shop.`
+          : `Hidden ${selectedIds.size} item(s) from the Shop. They remain on your store page.`
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Could not apply bulk Shop update right now.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const resetProductForm = () => {
     setProdName('');
     setProdUnitQty('1');
@@ -1346,6 +1478,8 @@ export function VendorDashboardModal({
     setProdIncludedItemsText('');
     setProdMinOrderQty('');
     setProdDishPickerSearch('');
+    setProdItemType('product');
+    setProdShowInShop(true);
     setEditingProductId(null);
     setAddingCustomSection(false);
     setNewSectionInput('');
@@ -1403,15 +1537,26 @@ export function VendorDashboardModal({
     resetProductForm();
     const targetVendor = myVendors.find((item) => item.id === vendorId);
     const isPartyVendor = targetVendor?.marketplace === 'party';
+    const isCateringStore = isCateringOrLiveCounterVendor(targetVendor);
     if (isPartyVendor) {
       setProdUnitType('custom');
       setProdServes('Full Event · Custom');
+      setProdItemType('package');
+      setProdShowInShop(true);
     } else if (asPackage) {
       setProdIsPackage(true);
       setProdUnitType('custom');
       setProdServes('Per Plate');
       setProdPriceLocal(usdToLocal(3, currency)); // ~₹250 default in INR
       setProdMinOrderQty('20');
+      setProdItemType('package');
+      setProdShowInShop(!isCateringStore);
+    } else if (isCateringStore) {
+      setProdItemType('menu_item');
+      setProdShowInShop(false);
+    } else {
+      setProdItemType('product');
+      setProdShowInShop(true);
     }
     setAddingProductForId(vendorId);
     setConfirmDeleteProdKey(null);
@@ -1442,7 +1587,7 @@ export function VendorDashboardModal({
     setProdCustomColorInput('');
     setProdPriceLocal(Math.max(1, usdToLocal(product.priceUsd, currency)));
     setProdDesc(product.description || '');
-    setProdImage(product.image || '');
+    setProdImage(hasRealProductPhoto(product.image) ? product.image : '');
     setProdMenuSection(product.menuSection || '');
     setProdAdvanceHours(
       product.advanceHours && product.advanceHours > 0 ? String(product.advanceHours) : ''
@@ -1450,6 +1595,8 @@ export function VendorDashboardModal({
     setProdBuilderSection(product.builderSection || '');
     setProdBuilderPresets(product.builderPresets ? [...product.builderPresets] : []);
     setProdIsPackage(Boolean(product.isPackage));
+    setProdItemType(inferProductItemType(targetVendor, product));
+    setProdShowInShop(resolveProductShowInShop(targetVendor, product));
     setProdIncludedItemsText(
       product.includedItems && product.includedItems.length > 0
         ? product.includedItems.join('\n')
@@ -1619,7 +1766,7 @@ export function VendorDashboardModal({
           ? Math.min(...cleanedVariants.map((v) => v.priceUsd))
           : Math.max(1, localToUsd(prodPriceLocal, currency));
 
-      let resolvedImage = prodImage || vendor.image;
+      let resolvedImage = prodImage.trim();
       if (resolvedImage.startsWith('data:image/') && resolvedImage.length > 24000) {
         try {
           resolvedImage = await compressDataUrlImage(resolvedImage, {
@@ -1686,6 +1833,13 @@ export function VendorDashboardModal({
           ? { includedItems: parsedIncludedItems }
           : {}),
         ...(!isPartyStore && prodIsPackage && parsedMinOrderQty > 0 ? { minOrderQty: parsedMinOrderQty } : {}),
+        showInShop: prodShowInShop,
+        itemType: prodItemType,
+        ...(existingProduct?.adminHiddenFromShop ? { adminHiddenFromShop: true } : {}),
+        ...(existingProduct?.adminHiddenReason
+          ? { adminHiddenReason: existingProduct.adminHiddenReason }
+          : {}),
+        ...(existingProduct?.adminFeaturedInShop ? { adminFeaturedInShop: true } : {}),
         priceUsd: resolvedPriceUsd,
         description:
           prodDesc.trim().slice(0, 400) ||
@@ -3880,66 +4034,226 @@ export function VendorDashboardModal({
                           )}
 
                           {/* Live Product Catalog Editor */}
+                          {(() => {
+                            const vendorShopVis = getVendorShopVisibility(v);
+                            const eligibilityByProdId = new Map(
+                              v.products.map((p) => [p.id, getProductShopEligibility(v, p)])
+                            );
+                            const shownInShopCount = v.products.filter(
+                              (p) => eligibilityByProdId.get(p.id)?.shownInShop
+                            ).length;
+                            const missingPhotoProducts = v.products.filter(
+                              (p) => eligibilityByProdId.get(p.id)?.photoStatus !== 'real'
+                            );
+                            const missingPriceProducts = v.products.filter(
+                              (p) => eligibilityByProdId.get(p.id)?.priceStatus !== 'real'
+                            );
+                            const incompleteForShop = v.products.filter((p) => {
+                              const el = eligibilityByProdId.get(p.id);
+                              return el && (el.photoStatus !== 'real' || el.priceStatus !== 'real');
+                            });
+                            const filteredProducts = v.products.filter((p) => {
+                              const el = eligibilityByProdId.get(p.id);
+                              if (prodListFilter === 'in_shop') return Boolean(el?.shownInShop);
+                              if (prodListFilter === 'not_in_shop') return !el?.shownInShop;
+                              if (prodListFilter === 'missing_photo') {
+                                return el?.photoStatus !== 'real';
+                              }
+                              if (prodListFilter === 'packages') return Boolean(p.isPackage);
+                              if (prodListFilter === 'items') return !p.isPackage;
+                              return true;
+                            });
+                            const selectedIds = selectedProductIdsByVendor[v.id] || [];
+                            const visibleIds = filteredProducts.map((p) => p.id);
+                            const allVisibleSelected =
+                              visibleIds.length > 0 &&
+                              visibleIds.every((id) => selectedIds.includes(id));
+
+                            return (
                           <div className="mt-4 border-t border-border pt-4">
-                            <div className="flex items-center justify-between">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-xs font-bold text-foreground">
-                                  Products &amp; Ready Packages ({v.products.length})
+                            {/* Store-level Shop Visibility Switch */}
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2.5">
+                              <div className="min-w-0">
+                                <p className="text-xs font-extrabold text-foreground">
+                                  Show my products in the Shop
                                 </p>
-                                {v.products.some((p) => p.isPackage) && (
-                                  <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-[11px] font-bold">
-                                    {(
-                                      [
-                                        { id: 'all', label: `All (${v.products.length})` },
-                                        {
-                                          id: 'packages',
-                                          label: `Ready Packages (${v.products.filter((p) => p.isPackage).length})`,
-                                        },
-                                        {
-                                          id: 'items',
-                                          label: `Dishes (${v.products.filter((p) => !p.isPackage).length})`,
-                                        },
-                                      ] as const
-                                    ).map((tabOpt) => (
-                                      <button
-                                        key={tabOpt.id}
-                                        type="button"
-                                        onClick={() => setProdListFilter(tabOpt.id)}
-                                        className={`cursor-pointer rounded-md px-2 py-0.5 transition-colors ${
-                                          prodListFilter === tabOpt.id
-                                            ? 'bg-brand text-brand-foreground'
-                                            : 'text-muted-foreground hover:text-foreground'
-                                        }`}
-                                      >
-                                        {tabOpt.label}
-                                      </button>
-                                    ))}
+                                <p className="text-[11px] text-muted-foreground">
+                                  {vendorShopVis === 'hide_all'
+                                    ? 'Shop listing is OFF for this store. Your store page still shows all items.'
+                                    : `${shownInShopCount} of ${v.products.length} item${v.products.length === 1 ? '' : 's'} currently shown in the Shop. Your store page always shows all items.`}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={vendorShopVis !== 'hide_all'}
+                                disabled={isBusy}
+                                onClick={() => void handleToggleVendorShopVisibility(v)}
+                                className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-colors disabled:opacity-50 ${
+                                  vendorShopVis !== 'hide_all'
+                                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 hover:bg-emerald-500/25 dark:text-emerald-200'
+                                    : 'border-border bg-background text-muted-foreground hover:border-brand hover:text-foreground'
+                                }`}
+                              >
+                                {vendorShopVis !== 'hide_all' ? (
+                                  <>
+                                    <Eye className="size-3.5" aria-hidden="true" />
+                                    Shop: ON
+                                  </>
+                                ) : (
+                                  <>
+                                    <EyeOff className="size-3.5" aria-hidden="true" />
+                                    Shop: Hidden
+                                  </>
+                                )}
+                              </button>
+                            </div>
+
+                            {/* Checklist hint for items missing a real photo or price */}
+                            {incompleteForShop.length > 0 && (
+                              <div className="mb-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-[11px] text-amber-950 dark:text-amber-100">
+                                <div className="flex items-start gap-2">
+                                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                                  <div className="min-w-0 flex-1">
+                                    <p className="font-bold">
+                                      {incompleteForShop.length} item{incompleteForShop.length === 1 ? '' : 's'} cannot appear in the Shop until updated
+                                      {missingPhotoProducts.length > 0 ? ` (${missingPhotoProducts.length} missing real photo` : ''}
+                                      {missingPhotoProducts.length > 0 && missingPriceProducts.length > 0 ? ', ' : missingPriceProducts.length > 0 ? ' (' : ''}
+                                      {missingPriceProducts.length > 0 ? `${missingPriceProducts.length} missing price` : ''}
+                                      {missingPhotoProducts.length > 0 || missingPriceProducts.length > 0 ? ')' : ''}.
+                                    </p>
+                                    <p className="mt-0.5 text-amber-900/80 dark:text-amber-200/80">
+                                      Add a real product photo and price to list them in the Shop:{' '}
+                                      {incompleteForShop
+                                        .slice(0, 5)
+                                        .map((item) => item.name)
+                                        .join(', ')}
+                                      {incompleteForShop.length > 5
+                                        ? ` + ${incompleteForShop.length - 5} more`
+                                        : ''}
+                                      .
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-xs font-bold text-foreground">
+                                Products &amp; Ready Packages ({v.products.length})
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-[11px] font-bold">
+                                {(
+                                  [
+                                    { id: 'all', label: `All (${v.products.length})` },
+                                    { id: 'in_shop', label: `In Shop (${shownInShopCount})` },
+                                    {
+                                      id: 'not_in_shop',
+                                      label: `Not in Shop (${v.products.length - shownInShopCount})`,
+                                    },
+                                    {
+                                      id: 'missing_photo',
+                                      label: `Missing photo (${missingPhotoProducts.length})`,
+                                    },
+                                    ...(v.products.some((p) => p.isPackage)
+                                      ? [
+                                          {
+                                            id: 'packages' as const,
+                                            label: `Packages (${v.products.filter((p) => p.isPackage).length})`,
+                                          },
+                                        ]
+                                      : []),
+                                  ] as const
+                                ).map((tabOpt) => (
+                                  <button
+                                    key={tabOpt.id}
+                                    type="button"
+                                    onClick={() => setProdListFilter(tabOpt.id)}
+                                    className={`cursor-pointer rounded-md px-2 py-0.5 transition-colors ${
+                                      prodListFilter === tabOpt.id
+                                        ? 'bg-brand text-brand-foreground'
+                                        : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                  >
+                                    {tabOpt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Bulk Selection & Actions Bar */}
+                            {filteredProducts.length > 0 && (
+                              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/70 px-2.5 py-1.5 text-[11px]">
+                                <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-foreground">
+                                  <input
+                                    type="checkbox"
+                                    checked={allVisibleSelected}
+                                    onChange={() => toggleSelectAllProducts(v.id, visibleIds)}
+                                    className="size-3.5 rounded border-border accent-brand"
+                                  />
+                                  Select all shown ({filteredProducts.length})
+                                </label>
+                                {selectedIds.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-bold text-brand">
+                                      {selectedIds.length} selected:
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleBulkShopVisibility(v, true)}
+                                      className="cursor-pointer rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-bold text-emerald-800 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-200"
+                                    >
+                                      Show in Shop
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleBulkShopVisibility(v, false)}
+                                      className="cursor-pointer rounded-md border border-border bg-muted px-2 py-0.5 font-bold text-foreground hover:border-brand disabled:opacity-50"
+                                    >
+                                      Hide from Shop
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedProductIdsByVendor((prev) => ({
+                                          ...prev,
+                                          [v.id]: [],
+                                        }))
+                                      }
+                                      className="cursor-pointer px-1 text-muted-foreground hover:text-foreground"
+                                    >
+                                      Clear
+                                    </button>
                                   </div>
                                 )}
                               </div>
-                            </div>
+                            )}
 
                             {v.products.length === 0 ? (
                               <p className="mt-2 rounded-xl border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
                                 No products listed yet. Click <strong>+ Add Product</strong> or{' '}
                                 <strong>+ Add Ready-Made Package</strong> below.
                               </p>
+                            ) : filteredProducts.length === 0 ? (
+                              <p className="mt-2 rounded-xl border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+                                No products match this filter.
+                              </p>
                             ) : (
                               <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-                                {v.products
-                                  .filter((p) => {
-                                    if (prodListFilter === 'packages') return Boolean(p.isPackage);
-                                    if (prodListFilter === 'items') return !p.isPackage;
-                                    return true;
-                                  })
-                                  .map((p) => {
+                                {filteredProducts.map((p) => {
                                   const delKey = `${v.id}:${p.id}`;
                                   const isEditingThis =
                                     addingProductForId === v.id && editingProductId === p.id;
+                                  const eligibility =
+                                    eligibilityByProdId.get(p.id) ||
+                                    getProductShopEligibility(v, p);
+                                  const isChecked = selectedIds.includes(p.id);
                                   return (
                                     <div
                                       key={p.id}
-                                      className={`flex items-start justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-xs transition-colors ${
+                                      className={`flex flex-col gap-2 rounded-xl border px-3 py-2.5 text-xs transition-colors ${
                                         isEditingThis
                                           ? 'border-brand bg-brand-soft/30'
                                           : p.isPackage
@@ -3947,167 +4261,218 @@ export function VendorDashboardModal({
                                             : 'border-border bg-card'
                                       }`}
                                     >
-                                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                                        {p.image && (
-                                          <div className="flex aspect-[4/3] w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-white dark:bg-neutral-900">
-                                            <img
-                                              src={p.image}
-                                              alt={p.name}
-                                              className="h-full w-full object-contain object-center"
-                                            />
-                                          </div>
-                                        )}
-                                        <div className="min-w-0 flex-1">
-                                          <div className="flex flex-wrap items-center gap-1.5">
-                                            <p className="truncate font-semibold text-foreground">
-                                              {p.name}
-                                            </p>
-                                            {p.isPackage && (
-                                              <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800 dark:text-amber-300">
-                                                Ready Package
+                                      <div className="flex items-start justify-between gap-2.5">
+                                        <div className="flex min-w-0 flex-1 items-start gap-2">
+                                          <input
+                                            type="checkbox"
+                                            aria-label={`Select ${p.name}`}
+                                            checked={isChecked}
+                                            onChange={() => toggleProductSelected(v.id, p.id)}
+                                            className="mt-1 size-3.5 shrink-0 cursor-pointer rounded border-border accent-brand"
+                                          />
+                                          {p.image && (
+                                            <div className="flex aspect-[4/3] w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-white dark:bg-neutral-900">
+                                              <img
+                                                src={p.image}
+                                                alt={p.name}
+                                                className="h-full w-full object-contain object-center"
+                                              />
+                                            </div>
+                                          )}
+                                          <div className="min-w-0 flex-1">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <p className="truncate font-semibold text-foreground">
+                                                {p.name}
+                                              </p>
+                                              <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                                                {eligibility.itemType === 'menu_item'
+                                                  ? 'Menu item'
+                                                  : eligibility.itemType === 'package'
+                                                    ? 'Package'
+                                                    : 'Product'}
                                               </span>
-                                            )}
-                                            <FoodTypeBadge foodType={p.foodType} size="xs" />
-                                          </div>
-                                          <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                                            {p.variants && p.variants.length > 1 ? 'From ' : ''}
-                                            {formatMoney(p.priceUsd, currency)} · {p.serves}
-                                            {p.minOrderQty ? ` · Min ${p.minOrderQty}` : ''}
-                                          </p>
-                                          {p.isPackage &&
-                                            p.includedItems &&
-                                            p.includedItems.length > 0 && (
-                                              <p className="mt-1 line-clamp-2 text-[11px] text-foreground/80">
-                                                <strong className="text-brand">
-                                                  {p.includedItems.length} items:
-                                                </strong>{' '}
-                                                {p.includedItems.join(', ')}
+                                              {eligibility.shownInShop ? (
+                                                <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                                  In Shop
+                                                </span>
+                                              ) : eligibility.adminHidden ? (
+                                                <span className="rounded border border-rose-500/35 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                                  Admin hidden
+                                                </span>
+                                              ) : (
+                                                <span className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                                                  Store only
+                                                </span>
+                                              )}
+                                              <FoodTypeBadge foodType={p.foodType} size="xs" />
+                                            </div>
+                                            <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                                              {p.variants && p.variants.length > 1 ? 'From ' : ''}
+                                              {formatMoney(p.priceUsd, currency)} · {p.serves}
+                                              {p.minOrderQty ? ` · Min ${p.minOrderQty}` : ''}
+                                            </p>
+                                            {eligibility.adminHidden && eligibility.adminHiddenReason && (
+                                              <p className="mt-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                                                Hidden from Shop by admin: {eligibility.adminHiddenReason}
                                               </p>
                                             )}
-                                          {p.variants && p.variants.length > 0 && (
-                                            <div className="mt-1 flex flex-wrap gap-1">
-                                              {p.variants.map((variant) => (
-                                                <span
-                                                  key={variant.id}
-                                                  className="rounded border border-brand-border bg-brand-soft/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-foreground"
-                                                >
-                                                  {variant.label} ·{' '}
-                                                  {formatMoney(variant.priceUsd, currency)}
-                                                </span>
-                                              ))}
-                                            </div>
-                                          )}
-                                          {(p.builderSection ||
-                                            (p.builderPresets && p.builderPresets.length > 0)) && (
-                                            <div className="mt-1 flex flex-wrap gap-1">
-                                              {p.builderSection && (
-                                                <span className="rounded border border-brand-border bg-brand-soft/60 px-1.5 py-0.5 text-[10px] font-bold text-brand">
-                                                  {p.builderSection}
-                                                </span>
+                                            {!eligibility.adminHidden &&
+                                              eligibility.effectiveShowInShop &&
+                                              !eligibility.shownInShop && (
+                                                <p className="mt-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                                  Not in Shop yet: {eligibility.reasons.join(' · ')}
+                                                </p>
                                               )}
-                                              {p.builderPresets?.map((pid) => {
-                                                const meta = BUILDER_PRESET_OPTIONS.find(
-                                                  (opt) => opt.id === pid
-                                                );
-                                                return (
+                                            {p.isPackage &&
+                                              p.includedItems &&
+                                              p.includedItems.length > 0 && (
+                                                <p className="mt-1 line-clamp-2 text-[11px] text-foreground/80">
+                                                  <strong className="text-brand">
+                                                    {p.includedItems.length} items:
+                                                  </strong>{' '}
+                                                  {p.includedItems.join(', ')}
+                                                </p>
+                                              )}
+                                            {p.variants && p.variants.length > 0 && (
+                                              <div className="mt-1 flex flex-wrap gap-1">
+                                                {p.variants.map((variant) => (
                                                   <span
-                                                    key={pid}
-                                                    className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                                                    key={variant.id}
+                                                    className="rounded border border-brand-border bg-brand-soft/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-foreground"
                                                   >
-                                                    {meta?.shortLabel ?? pid}
+                                                    {variant.label} ·{' '}
+                                                    {formatMoney(variant.priceUsd, currency)}
                                                   </span>
-                                                );
-                                              })}
-                                            </div>
-                                          )}
-                                          {p.dietaryTags && p.dietaryTags.length > 0 && (
-                                            <div className="mt-1 flex flex-wrap gap-1">
-                                              {p.dietaryTags.map((tag) => (
-                                                <span
-                                                  key={tag}
-                                                  className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
-                                                >
-                                                  {tag}
-                                                </span>
-                                              ))}
-                                            </div>
-                                          )}
-                                          {p.colorOptions && p.colorOptions.length > 0 && (
-                                            <div className="mt-1 flex flex-wrap items-center gap-1">
-                                              {p.colorOptions.slice(0, 6).map((colorName) => (
-                                                <span
-                                                  key={colorName}
-                                                  className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-semibold text-foreground"
-                                                >
+                                                ))}
+                                              </div>
+                                            )}
+                                            {(p.builderSection ||
+                                              (p.builderPresets && p.builderPresets.length > 0)) && (
+                                              <div className="mt-1 flex flex-wrap gap-1">
+                                                {p.builderSection && (
+                                                  <span className="rounded border border-brand-border bg-brand-soft/60 px-1.5 py-0.5 text-[10px] font-bold text-brand">
+                                                    {p.builderSection}
+                                                  </span>
+                                                )}
+                                                {p.builderPresets?.map((pid) => {
+                                                  const meta = BUILDER_PRESET_OPTIONS.find(
+                                                    (opt) => opt.id === pid
+                                                  );
+                                                  return (
+                                                    <span
+                                                      key={pid}
+                                                      className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                                                    >
+                                                      {meta?.shortLabel ?? pid}
+                                                    </span>
+                                                  );
+                                                })}
+                                              </div>
+                                            )}
+                                            {p.dietaryTags && p.dietaryTags.length > 0 && (
+                                              <div className="mt-1 flex flex-wrap gap-1">
+                                                {p.dietaryTags.map((tag) => (
                                                   <span
-                                                    className="size-2.5 shrink-0 rounded-full border border-black/20"
-                                                    style={{ backgroundColor: getBalloonColorSwatchHex(colorName) }}
-                                                    aria-hidden="true"
-                                                  />
-                                                  {colorName}
-                                                </span>
-                                              ))}
-                                              {p.colorOptions.length > 6 && (
-                                                <span className="text-[10px] font-bold text-brand">
-                                                  +{p.colorOptions.length - 6} colors
-                                                </span>
-                                              )}
-                                            </div>
-                                          )}
+                                                    key={tag}
+                                                    className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                                  >
+                                                    {tag}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            )}
+                                            {p.colorOptions && p.colorOptions.length > 0 && (
+                                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                                {p.colorOptions.slice(0, 6).map((colorName) => (
+                                                  <span
+                                                    key={colorName}
+                                                    className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-semibold text-foreground"
+                                                  >
+                                                    <span
+                                                      className="size-2.5 shrink-0 rounded-full border border-black/20"
+                                                      style={{ backgroundColor: getBalloonColorSwatchHex(colorName) }}
+                                                      aria-hidden="true"
+                                                    />
+                                                    {colorName}
+                                                  </span>
+                                                ))}
+                                                {p.colorOptions.length > 6 && (
+                                                  <span className="text-[10px] font-bold text-brand">
+                                                    +{p.colorOptions.length - 6} colors
+                                                  </span>
+                                                )}
+                                              </div>
+                                            )}
+                                          </div>
                                         </div>
                                       </div>
 
-                                      <div className="flex shrink-0 flex-wrap items-center gap-1">
-                                        <button
-                                          type="button"
-                                          disabled={isBusy}
-                                          onClick={() => void handleToggleProductStock(v, p.id)}
-                                          title={
-                                            p.inStock === false
-                                              ? 'Mark back In Stock'
-                                              : 'Mark Sold Out on menu'
-                                          }
-                                          className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] font-bold transition-colors disabled:opacity-50 ${
-                                            p.inStock === false
-                                              ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
-                                              : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
-                                          }`}
-                                        >
-                                          {p.inStock === false ? 'Sold Out' : 'In Stock'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={isBusy}
-                                          onClick={() => openEditProductForm(v.id, p)}
-                                          aria-label={`Edit ${p.name}`}
-                                          title="Edit product"
-                                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-foreground transition-colors hover:border-brand hover:text-brand disabled:opacity-50"
-                                        >
-                                          <Edit3 className="size-3" aria-hidden="true" />
-                                          Edit
-                                        </button>
+                                      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/60 pt-2">
+                                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-foreground">
+                                          <input
+                                            type="checkbox"
+                                            disabled={isBusy}
+                                            checked={eligibility.effectiveShowInShop}
+                                            onChange={() =>
+                                              void handleToggleProductShowInShop(v, p.id)
+                                            }
+                                            className="size-3.5 cursor-pointer rounded border-border accent-brand"
+                                          />
+                                          <span>Show this item in the Shop</span>
+                                        </label>
 
-                                        {confirmDeleteProdKey === delKey ? (
+                                        <div className="flex shrink-0 flex-wrap items-center gap-1">
                                           <button
                                             type="button"
                                             disabled={isBusy}
-                                            onClick={() => void handleRemoveProduct(v, p.id)}
-                                            className="cursor-pointer rounded-md bg-rose-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                                            onClick={() => void handleToggleProductStock(v, p.id)}
+                                            title={
+                                              p.inStock === false
+                                                ? 'Mark back In Stock'
+                                                : 'Mark Sold Out on menu'
+                                            }
+                                            className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                                              p.inStock === false
+                                                ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
+                                                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
+                                            }`}
                                           >
-                                            Confirm
+                                            {p.inStock === false ? 'Sold Out' : 'In Stock'}
                                           </button>
-                                        ) : (
                                           <button
                                             type="button"
                                             disabled={isBusy}
-                                            onClick={() => setConfirmDeleteProdKey(delKey)}
-                                            aria-label={`Delete ${p.name}`}
-                                            title="Delete product"
-                                            className="grid size-7 cursor-pointer place-items-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:border-rose-500/50 hover:text-rose-600 disabled:opacity-50"
+                                            onClick={() => openEditProductForm(v.id, p)}
+                                            aria-label={`Edit ${p.name}`}
+                                            title="Edit product"
+                                            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-foreground transition-colors hover:border-brand hover:text-brand disabled:opacity-50"
                                           >
-                                            <Trash2 className="size-3.5" aria-hidden="true" />
+                                            <Edit3 className="size-3" aria-hidden="true" />
+                                            Edit
                                           </button>
-                                        )}
+
+                                          {confirmDeleteProdKey === delKey ? (
+                                            <button
+                                              type="button"
+                                              disabled={isBusy}
+                                              onClick={() => void handleRemoveProduct(v, p.id)}
+                                              className="cursor-pointer rounded-md bg-rose-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                                            >
+                                              Confirm
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              disabled={isBusy}
+                                              onClick={() => setConfirmDeleteProdKey(delKey)}
+                                              aria-label={`Delete ${p.name}`}
+                                              title="Delete product"
+                                              className="grid size-7 cursor-pointer place-items-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:border-rose-500/50 hover:text-rose-600 disabled:opacity-50"
+                                            >
+                                              <Trash2 className="size-3.5" aria-hidden="true" />
+                                            </button>
+                                          )}
+                                        </div>
                                       </div>
                                     </div>
                                   );
@@ -4944,6 +5309,62 @@ export function VendorDashboardModal({
                                   />
                                 </div>
 
+                                {/* Shop Visibility & Item Type Controls */}
+                                <div className="rounded-xl border border-border bg-background/80 p-3 space-y-2.5">
+                                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:items-center">
+                                    <div>
+                                      <label
+                                        htmlFor={`prod-item-type-${v.id}`}
+                                        className="block text-[11px] font-bold text-foreground mb-1"
+                                      >
+                                        Item type
+                                      </label>
+                                      <select
+                                        id={`prod-item-type-${v.id}`}
+                                        value={prodItemType}
+                                        onChange={(e) => {
+                                          const nextType = e.target.value as ShopItemType;
+                                          setProdItemType(nextType);
+                                          if (nextType === 'menu_item') {
+                                            setProdShowInShop(false);
+                                          }
+                                        }}
+                                        className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                                      >
+                                        <option value="product">Product</option>
+                                        <option value="menu_item">Menu item (catering add-on)</option>
+                                        <option value="package">Package</option>
+                                      </select>
+                                    </div>
+                                    <div className="flex flex-col justify-center">
+                                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-foreground">
+                                        <input
+                                          type="checkbox"
+                                          checked={prodShowInShop}
+                                          onChange={(e) => setProdShowInShop(e.target.checked)}
+                                          className="size-4 cursor-pointer rounded border-border accent-brand"
+                                        />
+                                        <span>Show this item in the Shop</span>
+                                      </label>
+                                      {prodItemType === 'menu_item' ? (
+                                        <p className="mt-1 text-[11px] text-muted-foreground">
+                                          Menu items stay on your store page and are not listed in the Shop
+                                        </p>
+                                      ) : !hasRealProductPhoto(prodImage) && prodShowInShop ? (
+                                        <p className="mt-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                          Upload a real product photo below so this item can appear in the Shop.
+                                        </p>
+                                      ) : (
+                                        <p className="mt-1 text-[11px] text-muted-foreground">
+                                          {prodShowInShop
+                                            ? 'Listed in the Shop when it has a real photo and price.'
+                                            : 'Shown only on your store page, not in the Shop.'}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
                                 <div className="space-y-2">
                                   <div className="flex flex-wrap items-center gap-2">
                                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand">
@@ -5041,6 +5462,8 @@ export function VendorDashboardModal({
                               </form>
                             )}
                           </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}

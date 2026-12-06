@@ -13,10 +13,16 @@ import {
   Phone,
   ShieldCheck,
   User as UserIcon,
+  Users,
   X,
 } from 'lucide-react';
-import type { Vendor } from '../data/vendors';
+import { formatMoney, type Vendor } from '../data/vendors';
 import { normalizeIndianMobile } from '../data/leads';
+import {
+  formatPerGuestPriceLabel,
+  getEffectiveProductPriceUsd,
+  isPerGuestPriced,
+} from '../utils/shopVisibility';
 import {
   fetchVendorResponseHint,
   submitCustomerLead,
@@ -59,6 +65,7 @@ export function LeadQuoteModal({
   const [locality, setLocality] = useState('');
   const [showOptional, setShowOptional] = useState(false);
   const [budgetInr, setBudgetInr] = useState('');
+  const [guestCount, setGuestCount] = useState('');
   const [notes, setNotes] = useState('');
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [honeypot, setHoneypot] = useState('');
@@ -69,11 +76,24 @@ export function LeadQuoteModal({
   const [copiedRef, setCopiedRef] = useState(false);
   const trackedVendorIdRef = useRef<string | null>(null);
 
+  const selectedProduct =
+    vendor && initialProductId
+      ? vendor.products.find((p) => p.id === initialProductId) ?? null
+      : null;
+  const requiresGuestCount = Boolean(selectedProduct && isPerGuestPriced(selectedProduct));
+  const minGuestCount =
+    selectedProduct?.minOrderQty && selectedProduct.minOrderQty > 1
+      ? selectedProduct.minOrderQty
+      : 1;
+
   useEffect(() => {
     if (!vendor) {
       trackedVendorIdRef.current = null;
       return;
     }
+    const matchedProd = initialProductId
+      ? vendor.products.find((p) => p.id === initialProductId) ?? null
+      : null;
     setName(user?.displayName || '');
     setPhone('');
     setItemNeeded(initialItem?.trim() || vendor.category || '');
@@ -81,6 +101,11 @@ export function LeadQuoteModal({
     setLocality(defaultLocality?.trim() || [vendor.area, vendor.city].filter(Boolean).join(', '));
     setShowOptional(false);
     setBudgetInr('');
+    setGuestCount(
+      matchedProd && isPerGuestPriced(matchedProd) && matchedProd.minOrderQty && matchedProd.minOrderQty > 1
+        ? String(matchedProd.minOrderQty)
+        : ''
+    );
     setNotes('');
     setConsentAccepted(false);
     setHoneypot('');
@@ -103,7 +128,7 @@ export function LeadQuoteModal({
     return () => {
       cancelled = true;
     };
-  }, [vendor, initialItem, defaultLocality, user]);
+  }, [vendor, initialItem, initialProductId, defaultLocality, user]);
 
   useEffect(() => {
     if (!vendor) return;
@@ -160,6 +185,22 @@ export function LeadQuoteModal({
       return;
     }
 
+    let guestNotePrefix = '';
+    if (requiresGuestCount) {
+      const parsedGuests = Math.round(Number(guestCount));
+      if (!Number.isFinite(parsedGuests) || parsedGuests < minGuestCount || parsedGuests > 20000) {
+        setErrorMsg(
+          minGuestCount > 1
+            ? `Please enter guest count (minimum ${minGuestCount} guests for this item).`
+            : 'Please enter the estimated guest count.'
+        );
+        return;
+      }
+      guestNotePrefix = `Guest count: ${parsedGuests}`;
+    }
+
+    const combinedNotes = [guestNotePrefix, notes.trim()].filter(Boolean).join(' · ') || undefined;
+
     setSubmitting(true);
     try {
       const submitted = await submitCustomerLead(
@@ -172,7 +213,7 @@ export function LeadQuoteModal({
           dateNeeded,
           locality: trimmedLocality,
           budgetInr: parsedBudget && parsedBudget > 0 ? Math.round(parsedBudget) : undefined,
-          notes: notes.trim() || undefined,
+          notes: combinedNotes,
           consentAccepted: true,
           website: honeypot,
         },
@@ -361,6 +402,38 @@ export function LeadQuoteModal({
                   className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
                 />
               </div>
+
+              {requiresGuestCount && selectedProduct && (
+                <div>
+                  <label htmlFor="lead-guests" className="block text-xs font-bold text-foreground">
+                    Guest count <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative mt-1">
+                    <Users className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      id="lead-guests"
+                      type="number"
+                      required
+                      min={minGuestCount}
+                      max={20000}
+                      value={guestCount}
+                      onChange={(e) => setGuestCount(e.target.value)}
+                      placeholder={minGuestCount > 1 ? `Minimum ${minGuestCount} guests` : 'e.g. 50'}
+                      className="w-full rounded-xl border border-border bg-background py-2.5 pl-9 pr-3 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                  {getEffectiveProductPriceUsd(selectedProduct) > 0 && (
+                    <p className="mt-1 text-[11px] font-medium text-muted-foreground">
+                      Priced at{' '}
+                      {formatPerGuestPriceLabel(
+                        formatMoney(getEffectiveProductPriceUsd(selectedProduct), 'INR'),
+                        selectedProduct
+                      )}
+                      .
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* 4 & 5. Date Needed + Locality / City */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

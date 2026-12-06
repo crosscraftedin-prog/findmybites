@@ -17,6 +17,10 @@ import {
   slugifySeoSegment,
   trimSeoTextAtWordBoundary,
 } from '../utils/seoDirectory';
+import {
+  buildShopProductSlug,
+  getProductShopEligibility,
+} from '../utils/shopVisibility';
 
 export type ActiveStandaloneSeoView =
   | 'home'
@@ -40,6 +44,9 @@ interface SeoMetaOptions {
   selectedCountry: LaunchCountry;
   selectedState: string;
   ecosystem: 'FINDMYBITES' | 'PIMPMYPARTY';
+  shopCategorySlug?: string | null;
+  shopProductTarget?: { vendorSlug: string; productSlug: string } | null;
+  allVendors?: Vendor[];
 }
 
 const DEFAULT_HYDERABAD_TITLE = 'FindMyBites Hyderabad | Custom Cakes, Catering & Decor';
@@ -191,6 +198,9 @@ export function useSeoMeta({
   selectedCountry,
   selectedState,
   ecosystem,
+  shopCategorySlug = null,
+  shopProductTarget = null,
+  allVendors = [],
 }: SeoMetaOptions) {
   useEffect(() => {
     const origin = window.location.origin;
@@ -256,12 +266,63 @@ export function useSeoMeta({
         robotsContent = 'noindex, follow';
       }
     } else if (activeView === 'shop') {
-      title = 'Shop Custom Cakes, Bakes & Party Packages | FindMyBites';
-      description =
-        'Search cakes, brownies, snack boxes, catering menus, and party decor across local bakers and event vendors. Filter by diet, area, and price in INR.';
-      keywords =
-        'shop custom cakes hyderabad, eggless cakes hyderabad, brownies hyderabad, party packages hyderabad, FindMyBites shop';
-      canonical = `${origin}/shop`;
+      if (shopProductTarget) {
+        const targetVendor = allVendors.find(
+          (v) => v.slug.toLowerCase() === shopProductTarget.vendorSlug.toLowerCase()
+        );
+        const targetProd = targetVendor?.products.find(
+          (p) =>
+            buildShopProductSlug(p).toLowerCase() === shopProductTarget.productSlug.toLowerCase() ||
+            p.id.toLowerCase() === shopProductTarget.productSlug.toLowerCase()
+        );
+        const elig =
+          targetVendor && targetProd ? getProductShopEligibility(targetVendor, targetProd) : null;
+        if (targetVendor && targetProd && elig?.shownInShop) {
+          title = buildShortSeoTitle(`${targetProd.name} by ${targetVendor.name}`, 'FindMyBites');
+          description = trimSeoTextAtWordBoundary(
+            targetProd.description ||
+              `${targetProd.name} from ${targetVendor.name} in ${targetVendor.city} on FindMyBites Shop.`,
+            155
+          );
+          keywords = `${targetProd.name}, ${targetVendor.name}, ${targetVendor.category}, FindMyBites Shop`;
+          canonical = `${origin}/shop/p/${encodeURIComponent(targetVendor.slug)}/${encodeURIComponent(buildShopProductSlug(targetProd))}`;
+        } else {
+          title = 'Shop | FindMyBites';
+          description = 'Browse available cakes, bakes, and party packages on FindMyBites Shop.';
+          canonical = targetVendor ? `${origin}/v/${targetVendor.slug}` : `${origin}/shop`;
+          robotsContent = 'noindex, nofollow';
+        }
+      } else if (shopCategorySlug) {
+        const catSlug = shopCategorySlug.toLowerCase();
+        const catShownCount = allVendors.reduce((acc, v) => {
+          const matchesCat =
+            slugifySeoSegment(v.category) === catSlug ||
+            (v.extraCategories || []).some((c) => slugifySeoSegment(c) === catSlug);
+          if (!matchesCat) return acc;
+          return (
+            acc +
+            v.products.filter((p) => getProductShopEligibility(v, p).shownInShop).length
+          );
+        }, 0);
+        const catLabel = humanizeSeoSegment(catSlug);
+        title = buildShortSeoTitle(`${catLabel} – Shop Hyderabad`, 'FindMyBites');
+        description = trimSeoTextAtWordBoundary(
+          `Browse ${catLabel.toLowerCase()} products and packages with real photos and INR prices from local vendors on FindMyBites Shop.`,
+          155
+        );
+        keywords = `${catLabel} hyderabad, shop ${catLabel.toLowerCase()}, FindMyBites shop`;
+        canonical = `${origin}/shop/category/${encodeURIComponent(catSlug)}`;
+        if (catShownCount === 0) {
+          robotsContent = 'noindex, follow';
+        }
+      } else {
+        title = 'Shop Custom Cakes, Bakes & Party Packages | FindMyBites';
+        description =
+          'Search cakes, brownies, snack boxes, and party decor packages across local bakers and event vendors with real photos and INR prices.';
+        keywords =
+          'shop custom cakes hyderabad, eggless cakes hyderabad, brownies hyderabad, party packages hyderabad, FindMyBites shop';
+        canonical = `${origin}/shop`;
+      }
     } else if (activeView === 'for-bakers') {
       title = 'For Bakers & Party Vendors in Hyderabad | FindMyBites';
       description = trimSeoTextAtWordBoundary(
@@ -633,5 +694,8 @@ export function useSeoMeta({
     selectedCountry,
     selectedState,
     ecosystem,
+    shopCategorySlug,
+    shopProductTarget,
+    allVendors,
   ]);
 }

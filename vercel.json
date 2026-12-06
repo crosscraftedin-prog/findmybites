@@ -42,7 +42,7 @@
       "destination": "/api/seo?path=/"
     },
     {
-      "source": "/:page(box-and-bite|mystery-boxes|contact|terms|privacy|refund-policy|shipping-policy|for-bakers)",
+      "source": "/:page(shop|box-and-bite|mystery-boxes|contact|terms|privacy|refund-policy|shipping-policy|for-bakers)",
       "has": [
         {
           "type": "header",
@@ -51,6 +51,28 @@
         }
       ],
       "destination": "/api/seo?path=/:page"
+    },
+    {
+      "source": "/shop/category/:category",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+        }
+      ],
+      "destination": "/api/seo?path=/shop/category/:category"
+    },
+    {
+      "source": "/shop/p/:vendor/:product",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+        }
+      ],
+      "destination": "/api/seo?path=/shop/p/:vendor/:product"
     },
     {
       "source": "/@:handle",
@@ -75,7 +97,7 @@
       "destination": "/api/seo?path=/:prefix/:slug"
     },
     {
-      "source": "/:city((?!api|assets|icons|src)[^/]+)/:category",
+      "source": "/:city((?!api|assets|icons|src|shop)[^/]+)/:category",
       "has": [
         {
           "type": "header",
@@ -86,7 +108,7 @@
       "destination": "/api/seo?path=/:city/:category"
     },
     {
-      "source": "/:city((?!api|assets|icons|src)[^/]+)/:locality/:category",
+      "source": "/:city((?!api|assets|icons|src|shop)[^/]+)/:locality/:category",
       "has": [
         {
           "type": "header",

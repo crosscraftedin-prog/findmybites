@@ -28,6 +28,15 @@ import {
   planRankWeight,
   usdToLocal,
 } from '../data/vendors';
+import {
+  applyShopAntiFlooding,
+  buildShopProductSlug,
+  formatPerGuestPriceLabel,
+  getProductShopEligibility,
+  isCateringOrLiveCounterVendor,
+  isLiveNonDemoVendor,
+} from '../utils/shopVisibility';
+import { slugifySeoSegment } from '../utils/seoDirectory';
 
 interface ShopMarketplaceViewProps {
   vendors: Vendor[];
@@ -36,10 +45,15 @@ interface ShopMarketplaceViewProps {
   siteSettings: SiteSettings;
   userCoords?: { lat: number; lng: number; label: string } | null;
   initialQuery?: string;
+  initialCategorySlug?: string | null;
+  initialProductTarget?: { vendorSlug: string; productSlug: string } | null;
   onClose: () => void;
   onSelectVendor: (vendor: Vendor) => void;
   onGetQuote: (vendor: Vendor, itemName: string, productId: string) => void;
   onOpenListBusiness: () => void;
+  onOpenCateringDirectory?: () => void;
+  onSelectCategorySlug?: (categorySlug: string | null) => void;
+  onProductPreviewChange?: (target: { vendor: Vendor; product: VendorProduct } | null) => void;
 }
 
 interface CatalogProductEntry {
@@ -50,6 +64,7 @@ interface CatalogProductEntry {
   hasVariantRange: boolean;
   distanceKm: number | null;
   isEggless: boolean;
+  isPerGuest: boolean;
   categories: string[];
   searchBlob: string;
 }
@@ -134,10 +149,15 @@ export function ShopMarketplaceView({
   siteSettings,
   userCoords = null,
   initialQuery = '',
+  initialCategorySlug = null,
+  initialProductTarget = null,
   onClose,
   onSelectVendor,
   onGetQuote,
   onOpenListBusiness,
+  onOpenCateringDirectory,
+  onSelectCategorySlug,
+  onProductPreviewChange,
 }: ShopMarketplaceViewProps) {
   const [query, setQuery] = useState(initialQuery);
   const [marketplaceFilter, setMarketplaceFilter] = useState<MarketplaceFilter>('all');
@@ -149,11 +169,16 @@ export function ShopMarketplaceView({
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [previewEntry, setPreviewEntry] = useState<CatalogProductEntry | null>(null);
 
+  const openPreview = (entry: CatalogProductEntry | null) => {
+    setPreviewEntry(entry);
+    onProductPreviewChange?.(entry ? { vendor: entry.vendor, product: entry.product } : null);
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewEntry) {
-          setPreviewEntry(null);
+          openPreview(null);
         } else {
           onClose();
         }
@@ -163,10 +188,11 @@ export function ShopMarketplaceView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewEntry, onClose]);
 
-  // Flatten all real in-stock products across live vendors
+  // Flatten ONLY eligible, shown Shop products across active non-demo vendors
   const allEntries = useMemo<CatalogProductEntry[]>(() => {
     const entries: CatalogProductEntry[] = [];
     for (const vendor of vendors) {
+      if (!isLiveNonDemoVendor(vendor)) continue;
       const products = Array.isArray(vendor.products) ? vendor.products : [];
       const categories = getVendorAllCategories(vendor);
       const distanceKm =
@@ -175,10 +201,13 @@ export function ShopMarketplaceView({
           : null;
 
       for (const product of products) {
-        if (!product || !product.name?.trim()) continue;
-        if (product.inStock === false) continue;
+        if (!product) continue;
+        const eligibility = getProductShopEligibility(vendor, product);
+        if (!eligibility.shownInShop) continue;
 
         const { priceUsd, hasVariantRange } = getEffectiveProductPrice(product);
+        if (priceUsd <= 0) continue;
+
         const isEggless = checkIsEggless(product);
         const searchBlob = [
           product.name,
@@ -207,6 +236,7 @@ export function ShopMarketplaceView({
           hasVariantRange,
           distanceKm,
           isEggless,
+          isPerGuest: eligibility.isPerGuest,
           categories,
           searchBlob,
         });
@@ -215,7 +245,20 @@ export function ShopMarketplaceView({
     return entries;
   }, [vendors, userCoords]);
 
-  // Derive real categories and localities from actual live catalog items
+  // Catering / live-counter stores that have only menu items (not listed in Shop)
+  const cateringOnlyVendors = useMemo(() => {
+    const shownVendorIds = new Set(allEntries.map((e) => e.vendor.id));
+    return vendors.filter(
+      (v) =>
+        isLiveNonDemoVendor(v) &&
+        isCateringOrLiveCounterVendor(v) &&
+        !shownVendorIds.has(v.id) &&
+        Array.isArray(v.products) &&
+        v.products.length > 0
+    );
+  }, [vendors, allEntries]);
+
+  // Derive real categories and localities from actual live shown Shop items
   const availableCategories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const entry of allEntries) {
@@ -228,6 +271,34 @@ export function ShopMarketplaceView({
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([cat]) => cat);
   }, [allEntries, marketplaceFilter]);
+
+  // Sync deep-linked Shop category URL (/shop/category/:slug)
+  useEffect(() => {
+    if (!initialCategorySlug) return;
+    const targetSlug = initialCategorySlug.toLowerCase();
+    const matched = availableCategories.find(
+      (cat) => slugifySeoSegment(cat).toLowerCase() === targetSlug
+    );
+    if (matched) {
+      setSelectedCategory(matched);
+    }
+  }, [initialCategorySlug, availableCategories]);
+
+  // Sync deep-linked Shop product URL (/shop/p/:vendorSlug/:productSlug)
+  useEffect(() => {
+    if (!initialProductTarget) return;
+    const vSlug = initialProductTarget.vendorSlug.toLowerCase();
+    const pSlug = initialProductTarget.productSlug.toLowerCase();
+    const matched = allEntries.find(
+      (e) =>
+        e.vendor.slug.toLowerCase() === vSlug &&
+        (buildShopProductSlug(e.product).toLowerCase() === pSlug ||
+          e.product.id.toLowerCase() === pSlug)
+    );
+    if (matched) {
+      setPreviewEntry(matched);
+    }
+  }, [initialProductTarget, allEntries]);
 
   const availableLocalities = useMemo(() => {
     const set = new Set<string>();
@@ -312,13 +383,18 @@ export function ShopMarketplaceView({
         const db = b.distanceKm ?? Number.MAX_SAFE_INTEGER;
         if (Math.abs(da - db) > 0.5) return da - db;
       }
-      // Featured: Business plan vendors first, then products with real images, then name
+      // Featured: Admin-featured items first, then Business plan vendors, then name
+      const featDiff =
+        (b.product.adminFeaturedInShop ? 1 : 0) - (a.product.adminFeaturedInShop ? 1 : 0);
+      if (featDiff !== 0) return featDiff;
       const planDiff = planRankWeight(b.vendor.planTier) - planRankWeight(a.vendor.planTier);
       if (planDiff !== 0) return planDiff;
-      const imgDiff = (b.product.image ? 1 : 0) - (a.product.image ? 1 : 0);
-      if (imgDiff !== 0) return imgDiff;
       return a.product.name.localeCompare(b.product.name);
     });
+
+    if (sortBy === 'featured') {
+      return applyShopAntiFlooding(list, 6, PAGE_SIZE);
+    }
 
     return list;
   }, [
@@ -355,6 +431,7 @@ export function ShopMarketplaceView({
     setPriceBucket('any');
     setSortBy('featured');
     setVisibleCount(PAGE_SIZE);
+    onSelectCategorySlug?.(null);
   };
 
   const priceLabels = useMemo(() => {
@@ -512,8 +589,10 @@ export function ShopMarketplaceView({
               aria-label="Filter by category"
               value={selectedCategory}
               onChange={(e) => {
-                setSelectedCategory(e.target.value);
+                const nextCat = e.target.value;
+                setSelectedCategory(nextCat);
                 setVisibleCount(PAGE_SIZE);
+                onSelectCategorySlug?.(nextCat === 'All' ? null : slugifySeoSegment(nextCat));
               }}
               className="h-9 cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
             >
@@ -636,6 +715,58 @@ export function ShopMarketplaceView({
           )}
         </div>
 
+        {/* Catering Stores Link Banner (menu-item caterers stay on their store pages) */}
+        {cateringOnlyVendors.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-xs">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <UtensilsCrossed className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-bold text-foreground">
+                  Looking for Catering &amp; Event Menus?
+                </p>
+                <p className="mt-0.5 text-muted-foreground">
+                  Per-guest catering menus live on each caterer&apos;s store page:{' '}
+                  {cateringOnlyVendors.slice(0, 4).map((cv, idx) => (
+                    <span key={cv.id}>
+                      {idx > 0 ? ', ' : ''}
+                      <button
+                        type="button"
+                        onClick={() => onSelectVendor(cv)}
+                        className="cursor-pointer font-semibold text-brand hover:underline"
+                      >
+                        {cv.name}
+                      </button>
+                    </span>
+                  ))}
+                  {cateringOnlyVendors.length > 4
+                    ? ` + ${cateringOnlyVendors.length - 4} more`
+                    : ''}
+                  .
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {cateringOnlyVendors.length === 1 ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectVendor(cateringOnlyVendors[0])}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-brand/40 bg-brand-soft px-3 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground whitespace-nowrap"
+                >
+                  View Catering Store
+                </button>
+              ) : onOpenCateringDirectory ? (
+                <button
+                  type="button"
+                  onClick={onOpenCateringDirectory}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-brand/40 bg-brand-soft px-3 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground whitespace-nowrap"
+                >
+                  Browse Catering
+                </button>
+              ) : null}
+            </div>
+          </div>
+        )}
+
         {/* Product Grid or Honest Empty State */}
         {visibleEntries.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-dashed border-border bg-card px-6 py-14 text-center">
@@ -683,8 +814,15 @@ export function ShopMarketplaceView({
           <>
             <div className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
               {visibleEntries.map((entry) => {
-                const { vendor, product, effectivePriceUsd, hasVariantRange, distanceKm, isEggless } =
-                  entry;
+                const {
+                  vendor,
+                  product,
+                  effectivePriceUsd,
+                  hasVariantRange,
+                  distanceKm,
+                  isEggless,
+                  isPerGuest,
+                } = entry;
                 const leadMode = isVendorLeadModeActive(vendor, siteSettings);
                 const locationText =
                   vendor.area && vendor.area.toLowerCase() !== vendor.city.toLowerCase()
@@ -705,30 +843,29 @@ export function ShopMarketplaceView({
                   `Hi ${vendor.name}, I saw "${product.name}" on FindMyBites Shop and would like to enquire about ordering it.`
                 );
                 const variantCount = product.variants?.length ?? 0;
+                const formattedPrice = formatMoney(effectivePriceUsd, currency);
+                const perGuestPriceText = isPerGuest
+                  ? formatPerGuestPriceLabel(formattedPrice, product)
+                  : null;
 
                 return (
                   <article
                     key={entry.key}
                     className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-brand/50"
                   >
-                    {/* 4:3 Product Image */}
+                    {/* 4:3 Real Product Image (never falls back to store cover) */}
                     <button
                       type="button"
-                      onClick={() => setPreviewEntry(entry)}
+                      onClick={() => openPreview(entry)}
                       className="relative aspect-[4/3] w-full cursor-pointer overflow-hidden bg-muted text-left focus:outline-none"
                     >
                       <ProductImage
-                        src={product.image || vendor.image}
+                        src={product.image}
                         alt={product.name}
                         fallbackCategory={vendor.category}
                         className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                       />
-                      {vendor.isDemo && (
-                        <span className="absolute left-3 top-3 rounded-md bg-neutral-950/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                          Demo
-                        </span>
-                      )}
-                      {!vendor.isDemo && product.isPackage && (
+                      {(product.isPackage || product.itemType === 'package') && (
                         <span className="absolute left-3 top-3 rounded-md bg-neutral-950/80 px-2 py-0.5 text-[10px] font-semibold text-white">
                           Package
                         </span>
@@ -746,7 +883,7 @@ export function ShopMarketplaceView({
                         >
                           {vendor.name}
                         </button>
-                        {hasActiveBusinessPlan(vendor) && (
+                        {(product.adminFeaturedInShop || hasActiveBusinessPlan(vendor)) && (
                           <span className="text-[11px] font-semibold text-brand">· Featured</span>
                         )}
                         <span aria-hidden="true">·</span>
@@ -761,7 +898,7 @@ export function ShopMarketplaceView({
 
                       <button
                         type="button"
-                        onClick={() => setPreviewEntry(entry)}
+                        onClick={() => openPreview(entry)}
                         className="mt-2 cursor-pointer text-left text-base font-bold leading-snug text-foreground transition-colors hover:text-brand line-clamp-2"
                       >
                         {product.name}
@@ -775,10 +912,10 @@ export function ShopMarketplaceView({
 
                       <p className="mt-2 text-xs text-muted-foreground">
                         {[
-                          product.serves,
+                          !isPerGuest ? product.serves : '',
                           variantCount > 1 ? `${variantCount} options` : '',
                           foodLabel,
-                          product.minOrderQty && product.minOrderQty > 1
+                          !isPerGuest && product.minOrderQty && product.minOrderQty > 1
                             ? `Min. ${product.minOrderQty}`
                             : '',
                         ]
@@ -787,52 +924,58 @@ export function ShopMarketplaceView({
                       </p>
 
                       {/* Bottom Aligned Price & Actions */}
-                      <div className="mt-auto flex items-center justify-between gap-3 border-t border-border/60 pt-3.5">
-                        <div className="min-w-0">
-                          {effectivePriceUsd > 0 ? (
-                            <p className="font-mono text-base font-extrabold tabular-nums text-foreground">
-                              {hasVariantRange && (
-                                <span className="mr-1 font-sans text-[11px] font-medium text-muted-foreground">
-                                  From
-                                </span>
-                              )}
-                              {formatMoney(effectivePriceUsd, currency)}
-                            </p>
-                          ) : (
-                            <p className="text-xs font-semibold text-muted-foreground">
-                              Price on request
-                            </p>
-                          )}
+                      <div className="mt-auto space-y-2 border-t border-border/60 pt-3.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            {perGuestPriceText ? (
+                              <p className="text-xs font-extrabold text-foreground">
+                                {perGuestPriceText}
+                              </p>
+                            ) : (
+                              <p className="font-mono text-base font-extrabold tabular-nums text-foreground">
+                                {hasVariantRange && (
+                                  <span className="mr-1 font-sans text-[11px] font-medium text-muted-foreground">
+                                    From
+                                  </span>
+                                )}
+                                {formattedPrice}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {leadMode ? (
+                              <button
+                                type="button"
+                                onClick={() => onGetQuote(vendor, product.name, product.id)}
+                                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+                              >
+                                <Send className="size-3.5" aria-hidden="true" />
+                                Get quote
+                              </button>
+                            ) : (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+                              >
+                                <MessageCircle className="size-3.5" aria-hidden="true" />
+                                WhatsApp
+                              </a>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
                           <button
                             type="button"
                             onClick={() => onSelectVendor(vendor)}
-                            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-brand hover:text-brand whitespace-nowrap"
+                            className="inline-flex cursor-pointer items-center gap-1 font-semibold text-brand hover:underline"
                           >
-                            Store
+                            <Store className="size-3" aria-hidden="true" />
+                            More from this store
                           </button>
-                          {leadMode ? (
-                            <button
-                              type="button"
-                              onClick={() => onGetQuote(vendor, product.name, product.id)}
-                              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
-                            >
-                              <Send className="size-3.5" aria-hidden="true" />
-                              Get quote
-                            </button>
-                          ) : (
-                            <a
-                              href={waUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
-                            >
-                              <MessageCircle className="size-3.5" aria-hidden="true" />
-                              WhatsApp
-                            </a>
-                          )}
                         </div>
                       </div>
                     </div>
@@ -863,7 +1006,7 @@ export function ShopMarketplaceView({
           role="dialog"
           aria-modal="true"
           aria-label={previewEntry.product.name}
-          onClick={() => setPreviewEntry(null)}
+          onClick={() => openPreview(null)}
         >
           <div
             className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
@@ -871,7 +1014,7 @@ export function ShopMarketplaceView({
           >
             <div className="relative aspect-[16/10] w-full overflow-hidden bg-muted">
               <ProductImage
-                src={previewEntry.product.image || previewEntry.vendor.image}
+                src={previewEntry.product.image}
                 alt={previewEntry.product.name}
                 fallbackCategory={previewEntry.vendor.category}
                 className="size-full object-cover"
@@ -879,7 +1022,7 @@ export function ShopMarketplaceView({
               <button
                 type="button"
                 aria-label="Close product preview"
-                onClick={() => setPreviewEntry(null)}
+                onClick={() => openPreview(null)}
                 className="absolute right-3 top-3 grid size-9 cursor-pointer place-items-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/80"
               >
                 <X className="size-4" aria-hidden="true" />
@@ -904,7 +1047,14 @@ export function ShopMarketplaceView({
               </h2>
 
               <p className="mt-1.5 font-mono text-xl font-extrabold tabular-nums text-foreground">
-                {previewEntry.effectivePriceUsd > 0 ? (
+                {previewEntry.isPerGuest ? (
+                  <span className="font-sans text-base font-extrabold text-foreground">
+                    {formatPerGuestPriceLabel(
+                      formatMoney(previewEntry.effectivePriceUsd, currency),
+                      previewEntry.product
+                    )}
+                  </span>
+                ) : (
                   <>
                     {previewEntry.hasVariantRange && (
                       <span className="mr-1.5 font-sans text-xs font-medium text-muted-foreground">
@@ -913,12 +1063,8 @@ export function ShopMarketplaceView({
                     )}
                     {formatMoney(previewEntry.effectivePriceUsd, currency)}
                   </>
-                ) : (
-                  <span className="font-sans text-sm font-semibold text-muted-foreground">
-                    Price on request
-                  </span>
                 )}
-                {previewEntry.product.serves && (
+                {!previewEntry.isPerGuest && previewEntry.product.serves && (
                   <span className="ml-2 font-sans text-xs font-normal text-muted-foreground">
                     · {previewEntry.product.serves}
                   </span>
@@ -976,7 +1122,7 @@ export function ShopMarketplaceView({
                     type="button"
                     onClick={() => {
                       const target = previewEntry;
-                      setPreviewEntry(null);
+                      openPreview(null);
                       onGetQuote(target.vendor, target.product.name, target.product.id);
                     }}
                     className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-extrabold text-brand-foreground transition-colors hover:bg-brand-hover"
@@ -1003,13 +1149,13 @@ export function ShopMarketplaceView({
                   type="button"
                   onClick={() => {
                     const v = previewEntry.vendor;
-                    setPreviewEntry(null);
+                    openPreview(null);
                     onSelectVendor(v);
                   }}
                   className="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-4 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand whitespace-nowrap"
                 >
                   <ExternalLink className="size-4" aria-hidden="true" />
-                  View Storefront
+                  More from this store
                 </button>
               </div>
             </div>

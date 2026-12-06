@@ -1,6 +1,13 @@
 // Live Dynamic Sitemap Generator (used by both Vercel /api/sitemap and Express /sitemap.xml)
 // Emits ONLY indexable canonical URLs backed by live non-demo vendors with real products & photos.
 
+import {
+  buildShopProductSlug,
+  isProductShownInShop,
+  type ShopProductLike,
+  type VendorShopVisibility,
+} from '../src/utils/shopVisibility.ts';
+
 const DEFAULT_SITE_ORIGIN = 'https://www.findmybites.com';
 
 const DEMO_VENDOR_SLUGS = new Set([
@@ -102,8 +109,11 @@ interface ActiveCloudVendor {
   categorySlug?: string;
   extraCategorySlugs: string[];
   isBaker: boolean;
+  isStorefrontIndexable: boolean;
   catalogHaystack: string;
   serviceAreaSlugs: string[];
+  shownShopProductSlugs: string[];
+  shownShopCategorySlugs: string[];
   lastmod?: string;
 }
 
@@ -122,6 +132,38 @@ function extractExtraCategories(customLinks: unknown): string[] {
     }
   }
   return [];
+}
+
+function extractExtraCategoryNames(customLinks: unknown): string[] {
+  if (!Array.isArray(customLinks)) return [];
+  for (const item of customLinks) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).id === '__fmb_extra_categories__' &&
+      Array.isArray((item as Record<string, unknown>).categories)
+    ) {
+      return ((item as Record<string, unknown>).categories as unknown[])
+        .map((c) => String(c || '').trim())
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+
+function extractShopVisibility(customLinks: unknown): VendorShopVisibility {
+  if (!Array.isArray(customLinks)) return 'selected_items';
+  for (const item of customLinks) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).id === '__fmb_ordering_config__'
+    ) {
+      const cfg = (item as Record<string, unknown>).config as Record<string, unknown> | undefined;
+      if (cfg?.shopVisibility === 'hide_all') return 'hide_all';
+    }
+  }
+  return 'selected_items';
 }
 
 function hasCustomPhoto(image?: string | null): boolean {
@@ -168,9 +210,30 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
       const bio = sanitizeSlugSegment(row.bio_handle || '');
       if (bio && DEMO_VENDOR_SLUGS.has(bio)) continue;
 
-      // Require real catalog products + custom non-placeholder photo (matches api/seo.ts isIndexableVendor)
+      // Require real catalog products for either storefront or Shop
       const products = Array.isArray(row.products) ? row.products : [];
-      if (products.length === 0 || !hasCustomPhoto(row.image)) continue;
+      if (products.length === 0) continue;
+
+      const isStorefrontIndexable = hasCustomPhoto(row.image);
+      const extraCategoryNames = extractExtraCategoryNames(row.custom_links);
+      const shopVisibility = extractShopVisibility(row.custom_links);
+      const vendorForShop = {
+        slug,
+        status: 'active',
+        isDemo: false,
+        category: row.category || '',
+        extraCategories: extraCategoryNames,
+        shopVisibility,
+      };
+      const shownShopProductSlugs: string[] = [];
+      for (const rawProd of products) {
+        if (!rawProd || typeof rawProd !== 'object') continue;
+        const p = rawProd as ShopProductLike;
+        if (isProductShownInShop(vendorForShop, p)) {
+          shownShopProductSlugs.push(buildShopProductSlug(p));
+        }
+      }
+      if (!isStorefrontIndexable && shownShopProductSlugs.length === 0) continue;
 
       const citySlug = sanitizeSlugSegment(row.city || '');
       const stateSlug = sanitizeSlugSegment(row.state || '');
@@ -204,6 +267,11 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
             )
         : [];
 
+      const shownShopCategorySlugs: string[] = [];
+      if (shownShopProductSlugs.length > 0 && categorySlug) {
+        shownShopCategorySlugs.push(categorySlug);
+      }
+
       const lastmod = typeof row.updated_at === 'string' ? row.updated_at.slice(0, 10) : undefined;
       out.push({
         slug,
@@ -220,8 +288,11 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
           categorySlug && !DUPLICATE_CATEGORY_SLUGS.has(categorySlug) ? categorySlug : undefined,
         extraCategorySlugs,
         isBaker,
+        isStorefrontIndexable,
         catalogHaystack,
         serviceAreaSlugs,
+        shownShopProductSlugs,
+        shownShopCategorySlugs,
         lastmod,
       });
     }
@@ -278,8 +349,9 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
   pushUrl(`${siteOrigin}/contact`, '0.6', 'monthly');
 
   // 2. Active categories backed by >= 1 indexable non-demo vendor
+  const storefrontVendors = cloudVendors.filter((v) => v.isStorefrontIndexable);
   const activeCategories = new Set<string>();
-  for (const v of cloudVendors) {
+  for (const v of storefrontVendors) {
     for (const catSlug of getCanonicalCategorySlugsForVendor(v)) {
       activeCategories.add(catSlug);
     }
@@ -288,8 +360,33 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
     pushUrl(`${siteOrigin}/category/${encodeURIComponent(cat)}`, '0.82', 'weekly');
   }
 
-  // 3. Indexable vendor storefronts + real City, City×Category & City×Locality×Category pages
+  // 2B. Shop landing, populated Shop category pages, and Shop-eligible product URLs ONLY
+  const activeShopCategories = new Set<string>();
+  let totalShownShopItems = 0;
   for (const v of cloudVendors) {
+    totalShownShopItems += v.shownShopProductSlugs.length;
+    for (const sc of v.shownShopCategorySlugs) activeShopCategories.add(sc);
+  }
+  if (totalShownShopItems > 0) {
+    pushUrl(`${siteOrigin}/shop`, '0.92', 'daily');
+    for (const catSlug of activeShopCategories) {
+      pushUrl(`${siteOrigin}/shop/category/${encodeURIComponent(catSlug)}`, '0.84', 'daily');
+    }
+    for (const v of cloudVendors) {
+      const lm = v.lastmod || today;
+      for (const productSlug of v.shownShopProductSlugs) {
+        pushUrl(
+          `${siteOrigin}/shop/p/${encodeURIComponent(v.slug)}/${encodeURIComponent(productSlug)}`,
+          '0.8',
+          'weekly',
+          lm
+        );
+      }
+    }
+  }
+
+  // 3. Indexable vendor storefronts + real City, City×Category & City×Locality×Category pages
+  for (const v of storefrontVendors) {
     const lm = v.lastmod || today;
     // Canonical storefront URL only (/v/:slug — omit duplicate /fmb/:bioHandle URLs)
     pushUrl(`${siteOrigin}/v/${encodeURIComponent(v.slug)}`, '0.95', 'daily', lm);
