@@ -334,6 +334,10 @@ export function PromoCardModal({
               alt={vendor.name}
               referrerPolicy="no-referrer"
               className="absolute inset-x-0 top-0 h-1/2 w-full object-cover opacity-80"
+              width={640}
+              height={400}
+              loading="lazy"
+              decoding="async"
             />
             <div
               className="absolute inset-0"
@@ -367,6 +371,10 @@ export function PromoCardModal({
                     src={vendor.logo}
                     alt={`${vendor.name} logo`}
                     className="mx-auto mb-2 size-12 rounded-xl border-2 border-white bg-white object-cover shadow-md"
+                    width={48}
+                    height={48}
+                    loading="lazy"
+                    decoding="async"
                   />
                 )}
                 <h4 className="truncate text-base font-extrabold">{vendor.name}</h4>
@@ -387,6 +395,10 @@ export function PromoCardModal({
                       src={qrDataUrl}
                       alt="Storefront QR"
                       className="size-16 shrink-0 rounded-md border border-neutral-200"
+                      width={64}
+                      height={64}
+                      loading="lazy"
+                      decoding="async"
                     />
                   )}
                   <div className="min-w-0">

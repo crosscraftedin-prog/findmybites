@@ -3831,6 +3831,10 @@ export function VendorDashboardModal({
                                           src={imgUrl}
                                           alt={`Gallery ${i + 1}`}
                                           className="h-full w-full object-cover"
+                                          width={640}
+                                          height={400}
+                                          loading="lazy"
+                                          decoding="async"
                                         />
                                         <button
                                           type="button"
@@ -4276,6 +4280,10 @@ export function VendorDashboardModal({
                                                 src={p.image}
                                                 alt={p.name}
                                                 className="h-full w-full object-contain object-center"
+                                                width={640}
+                                                height={400}
+                                                loading="lazy"
+                                                decoding="async"
                                               />
                                             </div>
                                           )}

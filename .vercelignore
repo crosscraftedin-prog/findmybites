@@ -1,0 +1,5 @@
+# Exclude AI Studio chat attachment screenshots from Vercel uploads
+public/assets/aistudio/
+.env
+.env.*
+!.env.example

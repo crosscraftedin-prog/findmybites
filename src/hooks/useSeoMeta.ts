@@ -28,11 +28,13 @@ export type ActiveStandaloneSeoView =
   | 'for-bakers'
   | 'mystery-boxes'
   | 'box-and-bite'
+  | 'about'
   | 'contact'
   | 'terms'
   | 'privacy'
   | 'refund'
-  | 'shipping';
+  | 'shipping'
+  | 'not-found';
 
 interface SeoMetaOptions {
   activeVendor: Vendor | null;
@@ -346,6 +348,11 @@ export function useSeoMeta({
       keywords =
         'corporate gifting hyderabad, return gifts hyderabad, christmas hampers hyderabad, box and bite findmybites';
       canonical = `${origin}/box-and-bite`;
+    } else if (activeView === 'about') {
+      title = 'About FindMyBites Hyderabad | Local Bakers & Party Vendors';
+      description =
+        'Learn who runs FindMyBites and PimpMyParty in Hyderabad, what the platform does for customers and independent local vendors, and how to reach us.';
+      canonical = `${origin}/about`;
     } else if (activeView === 'contact') {
       title = 'Contact FindMyBites Hyderabad | Support & Inquiries';
       description =
@@ -371,6 +378,11 @@ export function useSeoMeta({
       description =
         'Shipping and local delivery timelines for fresh cakes, dessert boxes, and BOX & BITE corporate gifting hampers in Hyderabad.';
       canonical = `${origin}/shipping-policy`;
+    } else if (activeView === 'not-found') {
+      title = 'Page Not Found | FindMyBites';
+      description = 'The page you are looking for could not be found on FindMyBites.';
+      canonical = `${origin}/`;
+      robotsContent = 'noindex, nofollow';
     } else if (seoDirectoryRoute) {
       title = trimSeoTextAtWordBoundary(seoDirectoryRoute.title, 60);
       description = trimSeoTextAtWordBoundary(seoDirectoryRoute.description, 155);

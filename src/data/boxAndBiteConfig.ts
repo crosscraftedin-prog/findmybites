@@ -73,8 +73,8 @@ export interface BoxAndBiteConfig {
 export const BOX_AND_BITE_CONFIG: BoxAndBiteConfig = {
   brandName: 'BOX & BITE',
   tagline: 'Good Food. Beautifully Boxed.',
-  parentBrandName: 'Find My Bites',
-  subBrandDescriptor: 'Corporate Food Gifting by Find My Bites',
+  parentBrandName: 'FindMyBites',
+  subBrandDescriptor: 'Corporate Food Gifting by FindMyBites',
   heroHeadline: 'MAKE EVERY BUSINESS GIFT MEMORABLE.',
   heroSupportingCopy:
     'Curated Indian snack boxes, meeting meal boxes, handmade chocolates, cookies, and festive hampers designed for teams, clients, and corporate events.',

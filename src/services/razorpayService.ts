@@ -297,11 +297,13 @@ export async function verifyRazorpayOrder(payload: {
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
   razorpaySignature?: string;
+  orderRef?: string;
 }): Promise<VerifyRazorpayOrderResponse> {
   return rzpFetch<VerifyRazorpayOrderResponse>('/verify-order', {
     method: 'POST',
     body: payload,
     basePath: '/api/db/payments/razorpay',
+    requireAuth: Boolean(auth.currentUser),
   });
 }
 

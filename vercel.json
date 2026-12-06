@@ -36,18 +36,18 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/"
     },
     {
-      "source": "/:page(shop|box-and-bite|mystery-boxes|contact|terms|privacy|refund-policy|shipping-policy|for-bakers)",
+      "source": "/:page(shop|box-and-bite|mystery-boxes|about|about-us|contact|contact-us|terms|terms-and-conditions|privacy|privacy-policy|refund-policy|shipping-policy|for-bakers|claim)",
       "has": [
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/:page"
@@ -58,7 +58,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/shop/category/:category"
@@ -69,7 +69,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/shop/p/:vendor/:product"
@@ -80,40 +80,40 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/@:handle"
     },
     {
-      "source": "/:prefix(v|fmb|city|category)/:slug",
+      "source": "/:prefix(v|fmb|city|category|claim)/:slug",
       "has": [
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/:prefix/:slug"
     },
     {
-      "source": "/:city((?!api|assets|icons|src|shop)[^/]+)/:category",
+      "source": "/:city((?!api|assets|icons|src|shop|claim)[^/]+)/:category",
       "has": [
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/:city/:category"
     },
     {
-      "source": "/:city((?!api|assets|icons|src|shop)[^/]+)/:locality/:category",
+      "source": "/:city((?!api|assets|icons|src|shop|claim)[^/]+)/:locality/:category",
       "has": [
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/:city/:locality/:category"

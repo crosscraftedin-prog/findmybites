@@ -469,6 +469,10 @@ export function BoxBiteCartDrawer({
                       alt={item.title}
                       referrerPolicy="no-referrer"
                       className="size-16 shrink-0 rounded-lg object-cover"
+                      width={64}
+                      height={64}
+                      loading="lazy"
+                      decoding="async"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
@@ -723,6 +727,10 @@ export function BoxBiteCartDrawer({
                     alt={prod.name}
                     referrerPolicy="no-referrer"
                     className="size-16 shrink-0 rounded-lg object-cover"
+                    width={64}
+                    height={64}
+                    loading="lazy"
+                    decoding="async"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-semibold">{prod.name}</p>

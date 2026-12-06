@@ -164,6 +164,10 @@ export function SavedBookingsDrawer({
                           alt={vendor.name}
                           referrerPolicy="no-referrer"
                           className="h-20 w-24 shrink-0 rounded-lg bg-muted object-cover"
+                          width={96}
+                          height={80}
+                          loading="lazy"
+                          decoding="async"
                         />
                         <div className="min-w-0 flex-1">
                           <p className="text-xs text-muted-foreground">

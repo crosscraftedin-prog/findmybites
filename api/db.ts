@@ -165,7 +165,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           ? (err as { status: number }).status
           : 500;
       apiRes.status(status).json({
-        error: err instanceof Error ? err.message : 'Unexpected server error.',
+        error: status === 413 ? 'Request payload too large.' : 'Unexpected server error.',
       });
     }
   }

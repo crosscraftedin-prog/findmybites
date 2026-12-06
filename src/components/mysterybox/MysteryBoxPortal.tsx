@@ -349,6 +349,8 @@ export function MysteryBoxPortal({
                           : 'Closed and ribbon-sealed FindMyBites Mystery Box'
                       }
                       className="h-full w-full object-cover"
+                      width={640}
+                      height={400}
                     />
                   </div>
                 </div>
@@ -409,6 +411,8 @@ export function MysteryBoxPortal({
                         referrerPolicy="no-referrer"
                         alt={`Sealed closed ${pkg.name} ${theme.isChristmas ? 'Christmas luxury gift box' : 'mystery gift box'}`}
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                        width={640}
+                        height={400}
                       />
                       <span
                         className={`absolute left-3 top-3 rounded-md px-2.5 py-1 text-[11px] font-bold shadow-sm ${theme.cardRibbonBadge}`}
@@ -604,6 +608,8 @@ export function MysteryBoxPortal({
                           referrerPolicy="no-referrer"
                           alt={order.packageName}
                           className="size-16 shrink-0 rounded-xl object-cover"
+                          width={64}
+                          height={64}
                         />
                         <div>
                           <p
@@ -695,6 +701,8 @@ export function MysteryBoxPortal({
                     referrerPolicy="no-referrer"
                     alt={`Sealed ${detailPkg.name} ${theme.isChristmas ? 'Christmas gift box' : 'gift box'}`}
                     className="h-full w-full object-cover"
+                    width={640}
+                    height={400}
                   />
                 </div>
                 <div className={`mt-4 space-y-2 rounded-2xl p-4 text-xs ${theme.cardSurface}`}>

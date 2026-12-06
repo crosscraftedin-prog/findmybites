@@ -36,7 +36,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   } catch (err) {
     console.error('[/api/ai/product-copy] Error:', err);
     return res.status(500).json({
-      error: err instanceof Error ? err.message : 'AI Writer could not generate copy right now.',
+      error: 'AI Writer could not generate copy right now. Please try again.',
     });
   }
 }

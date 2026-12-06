@@ -1328,7 +1328,7 @@ export function ListBusinessModal({
                   setWhatsappNumber(e.target.value);
                   if (duplicatePhoneWarning) setDuplicatePhoneWarning(null);
                 }}
-                placeholder={country === 'India' ? '10-digit number, e.g. 98480 12345' : `${COUNTRY_DEFAULT_COORDS[country].phonePrefix}9876543210`}
+                placeholder="10-digit India mobile (+91), e.g. 98480 12345"
                 className="mt-1.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2.5 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
               />
               {livePhonePreview ? (
@@ -1426,7 +1426,7 @@ export function ListBusinessModal({
                       onChange={(e) => handleCountryChange(e.target.value as Exclude<LaunchCountry, 'All'>)}
                       className="mt-1 min-h-[42px] w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
                     >
-                      {LAUNCH_COUNTRIES.filter((c) => c !== 'All').map((c) => (
+                      {(['India'] as const).map((c) => (
                         <option key={c} value={c}>
                           {c}
                         </option>
@@ -1570,6 +1570,10 @@ export function ListBusinessModal({
                   src={coverDataUrl || defaultCover}
                   alt="Store cover preview"
                   className="h-12 w-16 shrink-0 rounded-lg object-cover ring-1 ring-border"
+                  width={64}
+                  height={48}
+                  loading="lazy"
+                  decoding="async"
                 />
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-foreground">
@@ -2087,7 +2091,7 @@ export function ListBusinessModal({
                   }
                   className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
                 >
-                  {LAUNCH_COUNTRIES.filter((c) => c !== 'All').map((c) => (
+                  {(['India'] as const).map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
@@ -2305,6 +2309,10 @@ export function ListBusinessModal({
                         src={logoDataUrl}
                         alt="Business logo preview"
                         className="h-full w-full object-cover"
+                        width={640}
+                        height={400}
+                        loading="lazy"
+                        decoding="async"
                       />
                     ) : (
                       <Upload className="size-5 text-muted-foreground" aria-hidden="true" />
@@ -2370,6 +2378,10 @@ export function ListBusinessModal({
                     src={coverDataUrl || defaultCover}
                     alt="Storefront cover preview"
                     className="h-full w-full object-cover"
+                    width={640}
+                    height={400}
+                    loading="lazy"
+                    decoding="async"
                   />
                 </div>
               </div>
@@ -2552,6 +2564,10 @@ export function ListBusinessModal({
                             src={prod.image}
                             alt={prod.name || `Product ${index + 1}`}
                             className="h-full w-full object-contain object-center"
+                            width={640}
+                            height={400}
+                            loading="lazy"
+                            decoding="async"
                           />
                         ) : (
                           <div className="flex h-full w-full flex-col items-center justify-center p-1 text-center text-[10px] font-semibold text-muted-foreground group-hover:text-brand">

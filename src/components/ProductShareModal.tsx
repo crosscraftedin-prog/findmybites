@@ -755,6 +755,10 @@ export function ProductShareModal({
                         alt={product.name}
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover"
+                        width={640}
+                        height={400}
+                        loading="lazy"
+                        decoding="async"
                       />
                       <span className="absolute bottom-1.5 right-1.5 rounded-full bg-orange-600 px-2 py-0.5 font-mono text-[10px] font-extrabold text-white">
                         {shareData.priceText}
@@ -792,6 +796,10 @@ export function ProductShareModal({
                       alt={product.name}
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
+                      width={640}
+                      height={400}
+                      loading="lazy"
+                      decoding="async"
                     />
                     <span className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[8px] font-extrabold text-orange-200">
                       FINDMYBITES.COM

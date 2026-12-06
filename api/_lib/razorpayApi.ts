@@ -7,6 +7,11 @@ import {
   BOX_BUILDER_SIZES,
   CORPORATE_BOX_PRODUCTS,
 } from '../../src/data/boxAndBiteCatalog.ts';
+import {
+  checkServerlessRateLimit,
+  extractClientIp,
+  hashRateLimitKey,
+} from './rateLimit.ts';
 
 const USD_TO_INR_RATE = 84;
 
@@ -47,6 +52,7 @@ export interface RazorpayDeps {
   getSupabase: () => SupabaseClient;
   requireAuth: MicroHandler;
   isRootAdmin: (user?: DecodedUser) => boolean;
+  verifyFirebaseIdToken?: (token: string) => Promise<DecodedUser>;
   mediaBucket: string;
   adminEmail: string;
   handleApiError: (res: MicroRes, err: unknown, fallback: string) => unknown;
@@ -1618,6 +1624,21 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   // =========================================================================
   router.post('/payments/razorpay/verify-order', async (req, res) => {
     try {
+      const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('rzp-verify-order-ip', clientIp),
+        15 * 60,
+        20
+      );
+      if (!ipRl.allowed) {
+        return res.status(429).json({
+          error: `Too many payment verification attempts. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+          retryAfterSeconds: ipRl.retryAfterSeconds,
+        });
+      }
+
       const creds = getRazorpayCredentials();
       const body = (req.body || {}) as Record<string, unknown>;
       const orderId = sanitizeId(body.orderId);
@@ -1626,15 +1647,65 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       const razorpaySignature = String(
         body.razorpaySignature || body.razorpay_signature || ''
       ).trim();
+      const suppliedOrderRef = String(
+        body.orderRef || body.orderToken || body.reference || ''
+      ).trim();
 
       if (!orderId && !razorpayOrderId) {
         return res.status(400).json({ error: 'orderId or razorpayOrderId is required.' });
       }
 
-      const supabase = getSupabase();
       const existing = await getPgOrderByIdOrRzpId(supabase, orderId, razorpayOrderId);
       if (!existing) {
         return res.status(404).json({ error: 'Payment order record not found.' });
+      }
+
+      // Require caller to be signed in as the order owner (or admin), OR supply the order's own reference token
+      let isAuthorizedCaller = false;
+      try {
+        const rawAuth = req.headers.authorization;
+        const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+        if (authHeader && authHeader.startsWith('Bearer ') && deps.verifyFirebaseIdToken) {
+          const decoded = await deps.verifyFirebaseIdToken(authHeader.slice('Bearer '.length).trim());
+          if (isRootAdmin(decoded)) {
+            isAuthorizedCaller = true;
+          } else {
+            const callerEmail = String(decoded.email || '').trim().toLowerCase();
+            const orderEmail = String(existing.customerEmail || '').trim().toLowerCase();
+            if (callerEmail && orderEmail && callerEmail === orderEmail) {
+              isAuthorizedCaller = true;
+            } else if (existing.bookingId) {
+              const { data: bkRow } = await supabase
+                .from('bookings')
+                .select('customer_id, vendor_owner_id')
+                .eq('id', existing.bookingId)
+                .maybeSingle();
+              if (
+                bkRow &&
+                (String(bkRow.customer_id || '') === decoded.uid ||
+                  String(bkRow.vendor_owner_id || '') === decoded.uid)
+              ) {
+                isAuthorizedCaller = true;
+              }
+            }
+          }
+        }
+      } catch {
+        // Fall through to order reference token check
+      }
+
+      if (!isAuthorizedCaller && suppliedOrderRef && existing.orderRef) {
+        const expectedBuf = crypto.createHash('sha256').update(existing.orderRef.trim()).digest();
+        const suppliedBuf = crypto.createHash('sha256').update(suppliedOrderRef).digest();
+        if (crypto.timingSafeEqual(expectedBuf, suppliedBuf)) {
+          isAuthorizedCaller = true;
+        }
+      }
+
+      if (!isAuthorizedCaller) {
+        return res.status(403).json({
+          error: 'Sign in as the order owner or provide the matching order reference to verify this order.',
+        });
       }
 
       let signatureValid = false;

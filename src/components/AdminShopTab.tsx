@@ -687,7 +687,10 @@ export function AdminShopTab({
                           <img
                             src={product.image}
                             alt={product.name}
+                            width={48}
+                            height={48}
                             loading="lazy"
+                            decoding="async"
                             className="size-12 shrink-0 rounded-lg border border-border object-cover"
                           />
                         ) : (
@@ -780,7 +783,7 @@ export function AdminShopTab({
                           onChange={(e) =>
                             void handleChangeItemType(row, e.target.value as ShopItemType)
                           }
-                          className="h-7 rounded-md border border-border bg-background px-1.5 text-[11px] font-semibold text-foreground"
+                          className="min-h-[44px] rounded-md border border-border bg-background px-2 text-xs font-semibold text-foreground sm:min-h-[28px] sm:px-1.5 sm:text-[11px]"
                         >
                           <option value="product">Product</option>
                           <option value="menu_item">Menu item</option>
@@ -791,7 +794,7 @@ export function AdminShopTab({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleToggleShowInShop(row)}
-                          className={`h-7 cursor-pointer rounded-md border px-2 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                          className={`min-h-[44px] cursor-pointer rounded-md border px-2.5 text-xs font-bold transition-colors disabled:opacity-50 sm:min-h-[28px] sm:px-2 sm:text-[11px] ${
                             eligibility.effectiveShowInShop
                               ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
                               : 'border-border bg-background text-muted-foreground hover:border-brand hover:text-foreground'
@@ -804,7 +807,7 @@ export function AdminShopTab({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleToggleFeatured(row)}
-                          className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                          className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md border px-2.5 text-xs font-bold transition-colors disabled:opacity-50 sm:min-h-[28px] sm:px-2 sm:text-[11px] ${
                             eligibility.adminFeatured
                               ? 'border-brand bg-brand text-brand-foreground'
                               : 'border-border bg-background text-foreground hover:border-brand hover:text-brand'
@@ -819,7 +822,7 @@ export function AdminShopTab({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleUnhide(row)}
-                            className="h-7 cursor-pointer rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 text-[11px] font-bold text-emerald-800 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-200"
+                            className="min-h-[44px] cursor-pointer rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-200 sm:min-h-[28px] sm:px-2 sm:text-[11px]"
                           >
                             Unhide
                           </button>
@@ -831,7 +834,7 @@ export function AdminShopTab({
                               setHidingKey(isHidingThis ? null : row.key);
                               setHideReason('');
                             }}
-                            className="h-7 cursor-pointer rounded-md border border-rose-500/40 bg-rose-500/10 px-2 text-[11px] font-bold text-rose-700 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300"
+                            className="min-h-[44px] cursor-pointer rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300 sm:min-h-[28px] sm:px-2 sm:text-[11px]"
                           >
                             Hide w/ reason
                           </button>
@@ -842,7 +845,7 @@ export function AdminShopTab({
                           disabled={isBusy}
                           onClick={() => void handleToggleVendorShopVisibility(vendor)}
                           title="Toggle entire store Shop visibility"
-                          className="h-7 cursor-pointer rounded-md border border-border bg-background px-2 text-[10px] font-semibold text-muted-foreground hover:border-brand hover:text-foreground disabled:opacity-50"
+                          className="min-h-[44px] cursor-pointer rounded-md border border-border bg-background px-2.5 text-xs font-semibold text-muted-foreground hover:border-brand hover:text-foreground disabled:opacity-50 sm:min-h-[28px] sm:px-2 sm:text-[10px]"
                         >
                           {vendorVis === 'hide_all' ? 'Show Store' : 'Hide Store'}
                         </button>

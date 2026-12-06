@@ -227,6 +227,10 @@ export function VendorShareModal({
               alt={vendor.name}
               referrerPolicy="no-referrer"
               className="size-16 shrink-0 rounded-xl border border-border object-cover"
+              width={64}
+              height={64}
+              loading="lazy"
+              decoding="async"
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">

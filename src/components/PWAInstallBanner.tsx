@@ -4,6 +4,7 @@ import {
   Download,
   MoreVertical,
   PlusSquare,
+  RefreshCw,
   Share,
   Smartphone,
   Sparkles,
@@ -11,35 +12,40 @@ import {
   X,
 } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  dismissSwUpdate,
+  subscribeSwUpdate,
+  triggerSwUpdate,
+} from '../utils/pwaUpdate';
 
 type GuideMode = 'ios' | 'android' | null;
 
-const POPUP_DISMISS_KEY = 'fmb_pwa_popup_dismissed_at';
-const POPUP_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
-
-function wasPopupRecentlyDismissed(): boolean {
-  try {
-    const raw = localStorage.getItem(POPUP_DISMISS_KEY);
-    if (!raw) return false;
-    const ts = Number(raw);
-    return Number.isFinite(ts) && Date.now() - ts < POPUP_COOLDOWN_MS;
-  } catch {
-    return false;
-  }
-}
-
-function markPopupDismissed(): void {
-  try {
-    localStorage.setItem(POPUP_DISMISS_KEY, String(Date.now()));
-  } catch {
-    // ignore storage restrictions
-  }
-}
-
-function isClaimLinkOpen(): boolean {
+function isAdOrSharedLanding(): boolean {
   if (typeof window === 'undefined') return false;
   const params = new URLSearchParams(window.location.search);
-  return Boolean(params.get('claim') || params.get('claimStore'));
+  const adOrClaimParams = [
+    'claim',
+    'claimStore',
+    'gclid',
+    'fbclid',
+    'wbraid',
+    'gbraid',
+    'msclkid',
+    'utm_source',
+    'utm_medium',
+    'utm_campaign',
+  ];
+  if (adOrClaimParams.some((key) => Boolean(params.get(key)))) {
+    return true;
+  }
+  const path = window.location.pathname.toLowerCase();
+  return (
+    path.startsWith('/v/') ||
+    path.startsWith('/fmb/') ||
+    path.startsWith('/@') ||
+    path.startsWith('/shop/p/') ||
+    path.startsWith('/claim')
+  );
 }
 
 interface InstallGuideModalProps {
@@ -83,6 +89,9 @@ function InstallGuideModal({
             <img
               src="/pwa-192x192.png?v=3"
               alt="FindMyBites App Icon"
+              width={48}
+              height={48}
+              decoding="async"
               className="size-12 rounded-2xl bg-white p-0.5 shadow-sm ring-1 ring-black/10"
             />
             <div>
@@ -105,7 +114,7 @@ function InstallGuideModal({
             type="button"
             onClick={onClose}
             aria-label="Close install instructions"
-            className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:size-9"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
@@ -277,7 +286,7 @@ function InstallGuideModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-full cursor-pointer rounded-xl py-2 text-xs font-bold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="min-h-[44px] w-full cursor-pointer rounded-xl py-2.5 text-xs font-bold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               Not now
             </button>
@@ -285,7 +294,7 @@ function InstallGuideModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-full cursor-pointer rounded-xl bg-brand py-2.5 text-sm font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
+              className="min-h-[44px] w-full cursor-pointer rounded-xl bg-brand py-2.5 text-sm font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
             >
               Got it
             </button>
@@ -301,8 +310,9 @@ interface PWAInstallBannerProps {
 }
 
 /**
- * Top mobile app download banner + automatic install popup for Android & iOS visitors.
- * Automatically hides when already running in standalone installed PWA mode.
+ * Compact, dismissible top app install banner.
+ * Never opens a blocking popup automatically and stays hidden on ad/shared landings
+ * or when already running as an installed PWA.
  */
 export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
   const {
@@ -316,6 +326,7 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
     install,
   } = usePWAInstall();
   const [dismissed, setDismissed] = useState<boolean>(() => {
+    if (isAdOrSharedLanding()) return true;
     try {
       return sessionStorage.getItem('fmb_pwa_banner_dismissed') === '1';
     } catch {
@@ -325,21 +336,7 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
   const [guideMode, setGuideMode] = useState<GuideMode>(null);
   const [installing, setInstalling] = useState(false);
 
-  // Automatically pop up the install prompt/guide for Android & iOS mobile users
-  useEffect(() => {
-    if (isInstalled) return;
-    if (!isIOS && !isAndroid && !isMobile) return;
-    if (isClaimLinkOpen()) return;
-    if (wasPopupRecentlyDismissed()) return;
-
-    const timer = window.setTimeout(() => {
-      setGuideMode((prev) => prev ?? (isIOS ? 'ios' : 'android'));
-    }, 1800);
-
-    return () => window.clearTimeout(timer);
-  }, [isInstalled, isIOS, isAndroid, isMobile]);
-
-  // Close popup automatically if app finishes installing
+  // Close guide automatically if app finishes installing
   useEffect(() => {
     if (isInstalled && guideMode) {
       setGuideMode(null);
@@ -359,7 +356,6 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
         const outcome = await install();
         if (outcome === 'accepted') {
           setGuideMode(null);
-          markPopupDismissed();
           onInstalledToast?.('FindMyBites app installed! Find it on your home screen.');
         } else if (outcome === 'unavailable') {
           setGuideMode('android');
@@ -383,7 +379,6 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
 
   const handleCloseGuide = () => {
     setGuideMode(null);
-    markPopupDismissed();
   };
 
   if (!shouldShowBanner && !guideMode) {
@@ -394,11 +389,14 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
     <>
       {shouldShowBanner && (
         <div className="relative z-30 border-b border-orange-500/25 bg-gradient-to-r from-[#1a1210] via-[#2b1815] to-[#1f1224] text-white">
-          <div className="mx-auto flex max-w-7xl items-center justify-between gap-2.5 px-3 py-2 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-1.5 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-2.5">
               <img
                 src="/pwa-192x192.png?v=3"
                 alt="FindMyBites App"
+                width={36}
+                height={36}
+                decoding="async"
                 className="size-9 shrink-0 rounded-xl bg-white p-0.5 shadow-sm ring-1 ring-white/20"
               />
               <div className="min-w-0">
@@ -413,12 +411,12 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               {isIOS ? (
                 <button
                   type="button"
                   onClick={() => setGuideMode('ios')}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#ef6c22] to-[#e11d74] px-3.5 py-1.5 text-xs font-extrabold text-white shadow-sm transition-transform active:scale-95 hover:brightness-110"
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#ef6c22] to-[#e11d74] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition-transform active:scale-95 hover:brightness-110 sm:min-h-[36px] sm:py-1.5"
                 >
                   <Share className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>How to Install</span>
@@ -428,7 +426,7 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
                   type="button"
                   disabled={installing}
                   onClick={() => void handleAndroidOrNativeInstall()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#ef6c22] to-[#e11d74] px-3.5 py-1.5 text-xs font-extrabold text-white shadow-sm transition-transform active:scale-95 hover:brightness-110 disabled:opacity-65"
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-[#ef6c22] to-[#e11d74] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition-transform active:scale-95 hover:brightness-110 disabled:opacity-65 sm:min-h-[36px] sm:py-1.5"
                 >
                   <Download className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>{installing ? 'Opening…' : 'Install App'}</span>
@@ -439,9 +437,9 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
                 type="button"
                 onClick={handleDismissBanner}
                 aria-label="Dismiss app download banner"
-                className="grid size-7 cursor-pointer place-items-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+                className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white sm:size-9"
               >
-                <X className="size-3.5" aria-hidden="true" />
+                <X className="size-4" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -463,7 +461,7 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
 
 /**
  * Compact header button so users on Android, iPhone, or Desktop Chrome can still install
- * the app even after closing the top banner or popup.
+ * the app even after closing the top banner.
  */
 export function PWAHeaderInstallButton({ onInstalledToast }: PWAInstallBannerProps) {
   const { isInstallable, isInstalled, isIOS, isIOSSafari, isAndroid, isInAppBrowser, install } =
@@ -508,12 +506,12 @@ export function PWAHeaderInstallButton({ onInstalledToast }: PWAInstallBannerPro
         onClick={() => void handleClick()}
         aria-label={isIOS ? 'Install iOS App' : 'Get FindMyBites App'}
         title={isIOS ? 'How to install FindMyBites on iPhone' : 'Install FindMyBites App'}
-        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/70 px-2 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground sm:h-9 sm:px-2.5 whitespace-nowrap shrink-0"
+        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/70 px-2.5 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground sm:min-h-[36px] sm:min-w-0 sm:px-2.5 whitespace-nowrap shrink-0"
       >
         {isIOS ? (
-          <Smartphone className="size-3.5 shrink-0" aria-hidden="true" />
+          <Smartphone className="size-4 shrink-0 sm:size-3.5" aria-hidden="true" />
         ) : (
-          <Download className="size-3.5 shrink-0" aria-hidden="true" />
+          <Download className="size-4 shrink-0 sm:size-3.5" aria-hidden="true" />
         )}
         <span className="hidden 2xl:inline">{isIOS ? 'iOS App' : 'Get App'}</span>
       </button>
@@ -532,7 +530,8 @@ export function PWAHeaderInstallButton({ onInstalledToast }: PWAInstallBannerPro
 }
 
 /**
- * Subtle offline banner shown ONLY when the device loses network connectivity.
+ * Slim offline bar rendered directly under the header when the device loses network connectivity.
+ * Kept in document flow so it never overlaps bottom toasts or mobile navigation on 360px screens.
  */
 export function OfflineIndicator() {
   const isOnline = useOnlineStatus();
@@ -541,10 +540,67 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="fixed bottom-[120px] left-3 right-3 z-50 flex items-center gap-2 rounded-xl border border-amber-600/40 bg-amber-500 px-3 py-2 text-xs font-bold text-neutral-950 shadow-lg sm:right-auto lg:bottom-5 lg:left-4"
+      className="w-full border-b border-amber-600/35 bg-amber-500 px-3 py-1.5 text-xs font-bold text-neutral-950"
     >
-      <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
-      <span>Offline Mode — Showing cached storefronts</span>
+      <div className="mx-auto flex max-w-7xl items-center justify-center gap-2 text-center">
+        <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>Offline mode — showing cached pages</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Compact prompt shown when the service worker detects a newer build.
+ */
+export function PWAUpdatePrompt({
+  onVisibilityChange,
+}: {
+  onVisibilityChange?: (visible: boolean) => void;
+}) {
+  const [visible, setVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    return subscribeSwUpdate((available) => {
+      setVisible(available);
+      onVisibilityChange?.(available);
+    });
+  }, [onVisibilityChange]);
+
+  if (!visible) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-[72px] left-3 right-3 z-50 mx-auto flex max-w-md items-center justify-between gap-2 rounded-xl border border-brand/40 bg-foreground px-3.5 py-2 text-xs font-semibold text-background shadow-2xl sm:left-auto sm:right-6 lg:bottom-6"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <RefreshCw className="size-4 shrink-0 text-brand" aria-hidden="true" />
+        <span className="truncate">A new version is available.</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={() => {
+            setRefreshing(true);
+            void triggerSwUpdate();
+          }}
+          className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg bg-brand px-3.5 text-xs font-extrabold text-brand-foreground transition-colors hover:bg-brand-hover disabled:opacity-65 sm:min-h-[36px]"
+        >
+          {refreshing ? 'Updating…' : 'Refresh'}
+        </button>
+        <button
+          type="button"
+          onClick={() => dismissSwUpdate()}
+          aria-label="Dismiss update notice"
+          className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-background/75 transition-colors hover:bg-background/15 hover:text-background sm:size-9"
+        >
+          <X className="size-4" aria-hidden="true" />
+        </button>
+      </div>
     </div>
   );
 }

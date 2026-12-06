@@ -17,6 +17,7 @@ import {
   Heart,
   Image as ImageIcon,
   Instagram,
+  KeyRound,
   Link2,
   LogIn,
   MapPin,
@@ -124,6 +125,7 @@ interface VendorWebsiteViewProps {
   razorpayLive?: boolean;
   leadModeActive?: boolean;
   onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
+  onClaimStore?: (vendor: Vendor) => void;
 }
 
 export function VendorWebsiteView({
@@ -151,6 +153,7 @@ export function VendorWebsiteView({
   razorpayLive = false,
   leadModeActive = false,
   onGetQuote,
+  onClaimStore,
 }: VendorWebsiteViewProps) {
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [activeLocationLabel, setActiveLocationLabel] = useState<string>('');
@@ -832,6 +835,16 @@ export function VendorWebsiteView({
                   {vendor.orderingConfig.minAdvanceHours}h advance notice
                 </span>
               ) : null}
+              {vendor.claimStatus === 'pending' && onClaimStore && (
+                <button
+                  type="button"
+                  onClick={() => onClaimStore(vendor)}
+                  className="inline-flex min-h-[44px] sm:min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-neutral-950 hover:bg-amber-400"
+                >
+                  <KeyRound className="size-3.5" aria-hidden="true" />
+                  Claim This Store
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setQrMenuMode(false)}
@@ -952,9 +965,21 @@ export function VendorWebsiteView({
                 </span>
               )}
               {vendor.claimStatus === 'pending' && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/90 backdrop-blur-md">
-                  Listing created by FindMyBites · Owner claim pending
-                </span>
+                <div className="inline-flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/90 backdrop-blur-md">
+                    Listing created by FindMyBites · Owner claim pending
+                  </span>
+                  {onClaimStore && (
+                    <button
+                      type="button"
+                      onClick={() => onClaimStore(vendor)}
+                      className="inline-flex min-h-[44px] sm:min-h-[32px] cursor-pointer items-center gap-1.5 rounded-full bg-amber-400 px-3.5 py-1 text-xs font-extrabold text-neutral-950 shadow-md transition-colors hover:bg-amber-300"
+                    >
+                      <KeyRound className="size-3.5" aria-hidden="true" />
+                      Own this business? Claim Store
+                    </button>
+                  )}
+                </div>
               )}
               <span className="font-semibold">{getVendorAllCategories(vendor).join(' · ')}</span>
               <span aria-hidden="true">·</span>
@@ -2890,13 +2915,17 @@ export function VendorWebsiteView({
             type="button"
             onClick={() => setLightboxImg(null)}
             aria-label="Close photo preview"
-            className="absolute right-4 top-4 grid size-10 cursor-pointer place-items-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            className="absolute right-4 top-4 grid size-11 cursor-pointer place-items-center rounded-full bg-white/15 text-white hover:bg-white/25 sm:size-10"
           >
             <X className="size-5" aria-hidden="true" />
           </button>
           <img
             src={lightboxImg}
             alt="Portfolio full view"
+            width={1200}
+            height={800}
+            loading="lazy"
+            decoding="async"
             className="max-h-[86vh] max-w-[92vw] rounded-2xl object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           />

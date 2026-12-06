@@ -232,6 +232,10 @@ export function VendorBioLinkView({
                 alt={vendor.name}
                 referrerPolicy="no-referrer"
                 className="size-24 rounded-full border-4 border-white/80 object-cover shadow-xl"
+                width={96}
+                height={96}
+                loading="lazy"
+                decoding="async"
               />
               <span
                 className={`absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full border-2 border-white shadow-md ${t.accentBadge}`}
@@ -472,6 +476,10 @@ export function VendorBioLinkView({
                         alt={prod.name}
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-contain object-center"
+                        width={640}
+                        height={400}
+                        loading="lazy"
+                        decoding="async"
                       />
                     </div>
                     <div className="min-w-0 flex-1 text-left">
@@ -581,7 +589,7 @@ export function VendorBioLinkView({
           </button>
           <p className={`mt-2 flex items-center justify-center gap-1 text-[11px] opacity-75 ${t.subText}`}>
             <Globe2 className="size-3" aria-hidden="true" />
-            India · Dubai/UAE · Sri Lanka · Pakistan · Bangladesh · Nepal
+            Hyderabad, India · More cities coming soon
           </p>
         </div>
       </main>

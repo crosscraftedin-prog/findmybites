@@ -660,6 +660,10 @@ export function AdminChristmasMenuTab({
                       src={form.image}
                       alt={form.name || 'Dish preview'}
                       className="h-full w-full object-contain object-center"
+                      width={640}
+                      height={400}
+                      loading="lazy"
+                      decoding="async"
                     />
                   ) : (
                     <div className="text-center text-neutral-400">
@@ -862,6 +866,10 @@ export function AdminChristmasMenuTab({
                       src={dish.image}
                       alt={dish.name}
                       className="h-full w-full object-contain object-center"
+                      width={640}
+                      height={400}
+                      loading="lazy"
+                      decoding="async"
                     />
                   </div>
                 ) : (

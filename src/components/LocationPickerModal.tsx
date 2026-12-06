@@ -218,22 +218,20 @@ export function LocationPickerModal({
               1. Country
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
-              {LAUNCH_COUNTRIES.filter((c): c is Exclude<LaunchCountry, 'All'> => c !== 'All').map(
-                (c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => handleCountryChange(c)}
-                    className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                      country === c
-                        ? 'border-brand bg-brand text-brand-foreground shadow-xs'
-                        : 'border-border bg-background text-foreground hover:border-brand'
-                    }`}
-                  >
-                    {c}
-                  </button>
-                )
-              )}
+              {(['India'] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => handleCountryChange(c)}
+                  className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    country === c
+                      ? 'border-brand bg-brand text-brand-foreground shadow-xs'
+                      : 'border-border bg-background text-foreground hover:border-brand'
+                  }`}
+                >
+                  {c}
+                </button>
+              ))}
             </div>
           </div>
 

@@ -534,6 +534,9 @@ export function ChristmasCustomMenuBuilder({
                             loading="lazy"
                             referrerPolicy="no-referrer"
                             className="h-full w-full object-contain object-center"
+                            width={640}
+                            height={400}
+                            decoding="async"
                           />
                         </div>
                       )}

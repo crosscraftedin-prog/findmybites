@@ -10,6 +10,7 @@ import {
   Lock,
   LogIn,
   Mail,
+  MessageCircle,
   Phone,
   ShieldCheck,
   Sparkles,
@@ -20,9 +21,15 @@ import {
 import {
   StoreClaim,
   Vendor,
+  getBusinessWhatsAppDigits,
   normalizePasscode,
   normalizePhoneDigits,
 } from '../data/vendors';
+import { LEAD_POLICY_VERSION } from '../data/leads';
+import {
+  PRIVACY_LEADS_SECTION_ID,
+  type LegalPolicyTab,
+} from './LegalPoliciesModal';
 import {
   formatUserDisplayLabel,
   mapAuthErrorMessage,
@@ -34,6 +41,7 @@ import {
   signInWithGoogle,
 } from '../firebase';
 import { ensureUserProfile, lookupStoreClaimCandidates, redeemStoreClaim } from '../services/firestoreService';
+import { trackEvent } from '../utils/analytics';
 
 export type ClaimModalInitialTab = 'claim' | 'login' | 'signup';
 type AuthMethod = 'phone' | 'email';
@@ -46,18 +54,13 @@ interface ClaimStoreModalProps {
   hintVendorSlug?: string;
   currentUser: User | null;
   isAdminUser: boolean;
+  businessPhone?: string;
+  onOpenLegalPolicy?: (tab: LegalPolicyTab, sectionId?: string | null) => void;
   onClaimSuccess: (vendorId: string, vendorName: string, claimedVendor?: Vendor) => void;
   onLoginSuccess: (user: User) => void;
 }
 
-const QUICK_DIAL_CODES = [
-  { label: 'India +91', code: '91' },
-  { label: 'UAE +971', code: '971' },
-  { label: 'Sri Lanka +94', code: '94' },
-  { label: 'Pakistan +92', code: '92' },
-  { label: 'Bangladesh +880', code: '880' },
-  { label: 'Nepal +977', code: '977' },
-];
+const INDIA_DIAL_CODE = '91';
 
 export function ClaimStoreModal({
   open,
@@ -67,13 +70,15 @@ export function ClaimStoreModal({
   hintVendorSlug,
   currentUser,
   isAdminUser,
+  businessPhone,
+  onOpenLegalPolicy,
   onClaimSuccess,
   onLoginSuccess,
 }: ClaimStoreModalProps) {
   const [tab, setTab] = useState<ClaimModalInitialTab>(initialTab);
 
-  // Claim Step 1: Verify Phone + Secret Key
-  const [dialCode, setDialCode] = useState('91');
+  // Claim Step 1: Verify Phone + Secret Key (India +91 only)
+  const dialCode = INDIA_DIAL_CODE;
   const [phoneInput, setPhoneInput] = useState('');
   const [passcodeInput, setPasscodeInput] = useState('');
   const [verifying, setVerifying] = useState(false);
@@ -88,11 +93,12 @@ export function ClaimStoreModal({
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [claimLegalAccepted, setClaimLegalAccepted] = useState(false);
   const [claiming, setClaiming] = useState(false);
 
   // Sign In Tab (Google, Email + Password, or Phone + Password)
   const [loginMethod, setLoginMethod] = useState<AuthMethod>('phone');
-  const [loginDialCode, setLoginDialCode] = useState('91');
+  const loginDialCode = INDIA_DIAL_CODE;
   const [loginPhone, setLoginPhone] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -100,12 +106,13 @@ export function ClaimStoreModal({
   const [signingIn, setSigningIn] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
   const [resetMessage, setResetMessage] = useState<string | null>(null);
+  const [showPhoneResetHelp, setShowPhoneResetHelp] = useState(false);
 
   // Sign Up Tab (Google, Email + Password, or Phone + Password)
   const [signupMethod, setSignupMethod] = useState<AuthMethod>('email');
   const [signupName, setSignupName] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
-  const [signupDialCode, setSignupDialCode] = useState('91');
+  const signupDialCode = INDIA_DIAL_CODE;
   const [signupPhone, setSignupPhone] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [signupConfirmPassword, setSignupConfirmPassword] = useState('');
@@ -119,6 +126,7 @@ export function ClaimStoreModal({
       setTab(initialTab);
       setError(null);
       setResetMessage(null);
+      setShowPhoneResetHelp(false);
     } else {
       // Clear sensitive password fields whenever modal closes
       setNewPassword('');
@@ -126,7 +134,9 @@ export function ClaimStoreModal({
       setLoginPassword('');
       setSignupPassword('');
       setSignupConfirmPassword('');
+      setClaimLegalAccepted(false);
       setResetMessage(null);
+      setShowPhoneResetHelp(false);
     }
   }, [open, initialTab]);
 
@@ -221,6 +231,8 @@ export function ClaimStoreModal({
         fullPhone: result.matchedPhone || fullPhone,
       });
       setOwnerName(result.claim.vendorName);
+      setClaimLegalAccepted(false);
+      trackEvent('claim_verified', { vendor_slug: result.claim.vendorSlug });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not verify secret code. Please try again.');
     } finally {
@@ -233,6 +245,12 @@ export function ClaimStoreModal({
     if (!verifiedTicket) return;
     setError(null);
 
+    if (!claimLegalAccepted) {
+      setError(
+        'Please tick the box to accept the Terms & Conditions (including lead terms) and Privacy Policy.'
+      );
+      return;
+    }
     if (newPassword.length < 6) {
       setError('Please create a password of at least 6 characters.');
       return;
@@ -268,13 +286,16 @@ export function ClaimStoreModal({
         verifiedTicket.claimId,
         verifiedTicket.claim.vendorId,
         user.uid,
-        user
+        user,
+        { legalConsentAccepted: true, termsVersion: LEAD_POLICY_VERSION }
       );
       void ensureUserProfile(user, []).catch(() => {});
+      trackEvent('claim_completed', { method: 'phone_password', vendor_slug: verifiedTicket.claim.vendorSlug });
       onClaimSuccess(verifiedTicket.claim.vendorId, verifiedTicket.claim.vendorName, claimedVendor);
       setVerifiedTicket(null);
       setNewPassword('');
       setConfirmPassword('');
+      setClaimLegalAccepted(false);
       onClose();
     } catch (err) {
       setError(mapAuthErrorMessage(err));
@@ -286,6 +307,12 @@ export function ClaimStoreModal({
   const handleClaimWithGoogle = async () => {
     if (!verifiedTicket) return;
     setError(null);
+    if (!claimLegalAccepted) {
+      setError(
+        'Please tick the box to accept the Terms & Conditions (including lead terms) and Privacy Policy.'
+      );
+      return;
+    }
     setClaiming(true);
     try {
       const user = await signInWithGoogle();
@@ -293,11 +320,14 @@ export function ClaimStoreModal({
         verifiedTicket.claimId,
         verifiedTicket.claim.vendorId,
         user.uid,
-        user
+        user,
+        { legalConsentAccepted: true, termsVersion: LEAD_POLICY_VERSION }
       );
       void ensureUserProfile(user, []).catch(() => {});
+      trackEvent('claim_completed', { method: 'google', vendor_slug: verifiedTicket.claim.vendorSlug });
       onClaimSuccess(verifiedTicket.claim.vendorId, verifiedTicket.claim.vendorName, claimedVendor);
       setVerifiedTicket(null);
+      setClaimLegalAccepted(false);
       onClose();
     } catch (err) {
       setError(mapAuthErrorMessage(err));
@@ -309,16 +339,25 @@ export function ClaimStoreModal({
   const handleClaimIntoCurrentUser = async () => {
     if (!verifiedTicket || !currentUser) return;
     setError(null);
+    if (!claimLegalAccepted) {
+      setError(
+        'Please tick the box to accept the Terms & Conditions (including lead terms) and Privacy Policy.'
+      );
+      return;
+    }
     setClaiming(true);
     try {
       const claimedVendor = await redeemStoreClaim(
         verifiedTicket.claimId,
         verifiedTicket.claim.vendorId,
         currentUser.uid,
-        currentUser
+        currentUser,
+        { legalConsentAccepted: true, termsVersion: LEAD_POLICY_VERSION }
       );
+      trackEvent('claim_completed', { method: 'existing_session', vendor_slug: verifiedTicket.claim.vendorSlug });
       onClaimSuccess(verifiedTicket.claim.vendorId, verifiedTicket.claim.vendorName, claimedVendor);
       setVerifiedTicket(null);
+      setClaimLegalAccepted(false);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not complete store transfer.');
@@ -621,36 +660,14 @@ export function ClaimStoreModal({
 
                 <div>
                   <label className="mb-1.5 block text-xs font-bold text-foreground">
-                    1. Your Phone / WhatsApp Number
+                    1. Your Phone / WhatsApp Number (India +91)
                   </label>
-                  <div className="mb-2 flex flex-wrap gap-1">
-                    {QUICK_DIAL_CODES.map((c) => (
-                      <button
-                        key={c.code}
-                        type="button"
-                        onClick={() => setDialCode(c.code)}
-                        className={`min-h-[30px] cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                          dialCode === c.code
-                            ? 'border-brand bg-brand-soft text-brand'
-                            : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {c.label}
-                      </button>
-                    ))}
-                  </div>
                   <div className="flex gap-1.5">
-                    <div className="relative w-20 shrink-0">
-                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-muted-foreground">
-                        +
-                      </span>
-                      <input
-                        type="text"
-                        value={dialCode}
-                        onChange={(e) => setDialCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                        aria-label="Country code"
-                        className="min-h-[44px] w-full rounded-xl border border-border bg-card py-2.5 pl-6 pr-2 font-mono text-sm font-bold text-foreground focus:border-brand focus:outline-none"
-                      />
+                    <div
+                      aria-label="Country code +91"
+                      className="flex min-h-[44px] w-20 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 px-2 font-mono text-sm font-bold text-foreground"
+                    >
+                      +91
                     </div>
                     <div className="relative min-w-0 flex-1">
                       <Phone className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -784,9 +801,58 @@ export function ClaimStoreModal({
                     />
                   </div>
 
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-muted/35 p-3 text-xs leading-relaxed text-foreground">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={claimLegalAccepted}
+                      onChange={(e) => {
+                        setClaimLegalAccepted(e.target.checked);
+                        if (error) setError(null);
+                      }}
+                      className="mt-0.5 size-4 shrink-0 accent-brand"
+                    />
+                    <span>
+                      I agree to the FindMyBites{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onOpenLegalPolicy?.('terms');
+                        }}
+                        className="cursor-pointer font-bold text-brand underline"
+                      >
+                        Terms &amp; Conditions
+                      </button>{' '}
+                      (including{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onOpenLegalPolicy?.('terms', 'terms-vendor-leads');
+                        }}
+                        className="cursor-pointer font-bold text-brand underline"
+                      >
+                        Section 6 on quote-request leads
+                      </button>
+                      ) and{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onOpenLegalPolicy?.('privacy', PRIVACY_LEADS_SECTION_ID);
+                        }}
+                        className="cursor-pointer font-bold text-brand underline"
+                      >
+                        Privacy Policy
+                      </button>
+                      .
+                    </span>
+                  </label>
+
                   <button
                     type="submit"
-                    disabled={claiming}
+                    disabled={claiming || !claimLegalAccepted}
                     className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-60"
                   >
                     {claiming ? (
@@ -859,6 +925,7 @@ export function ClaimStoreModal({
                   type="button"
                   onClick={() => {
                     setVerifiedTicket(null);
+                    setClaimLegalAccepted(false);
                     setError(null);
                   }}
                   className="min-h-[36px] w-full cursor-pointer text-center text-xs font-semibold text-muted-foreground hover:text-foreground"
@@ -912,6 +979,7 @@ export function ClaimStoreModal({
                     setLoginMethod('phone');
                     setError(null);
                     setResetMessage(null);
+                    setShowPhoneResetHelp(false);
                   }}
                   className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
                     loginMethod === 'phone'
@@ -928,6 +996,7 @@ export function ClaimStoreModal({
                     setLoginMethod('email');
                     setError(null);
                     setResetMessage(null);
+                    setShowPhoneResetHelp(false);
                   }}
                   className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
                     loginMethod === 'email'
@@ -944,38 +1013,14 @@ export function ClaimStoreModal({
                 {loginMethod === 'phone' ? (
                   <div>
                     <label className="mb-1 block text-xs font-bold text-foreground">
-                      Registered Phone Number
+                      Registered Phone Number (India +91)
                     </label>
-                    <div className="mb-1.5 flex flex-wrap gap-1">
-                      {QUICK_DIAL_CODES.map((c) => (
-                        <button
-                          key={c.code}
-                          type="button"
-                          onClick={() => setLoginDialCode(c.code)}
-                          className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                            loginDialCode === c.code
-                              ? 'border-brand bg-brand-soft text-brand'
-                              : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                          }`}
-                        >
-                          {c.label}
-                        </button>
-                      ))}
-                    </div>
                     <div className="flex gap-1.5">
-                      <div className="relative w-20">
-                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-muted-foreground">
-                          +
-                        </span>
-                        <input
-                          type="text"
-                          value={loginDialCode}
-                          onChange={(e) =>
-                            setLoginDialCode(e.target.value.replace(/\D/g, '').slice(0, 4))
-                          }
-                          aria-label="Country code"
-                          className="w-full rounded-xl border border-border bg-card py-2.5 pl-6 pr-2 font-mono text-sm font-bold text-foreground focus:border-brand focus:outline-none"
-                        />
+                      <div
+                        aria-label="Country code +91"
+                        className="flex w-20 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 px-2 py-2.5 font-mono text-sm font-bold text-foreground"
+                      >
+                        +91
                       </div>
                       <input
                         type="tel"
@@ -1011,7 +1056,7 @@ export function ClaimStoreModal({
                 <div>
                   <div className="mb-1 flex items-center justify-between">
                     <label className="block text-xs font-bold text-foreground">Password</label>
-                    {loginMethod === 'email' && (
+                    {loginMethod === 'email' ? (
                       <button
                         type="button"
                         disabled={sendingReset}
@@ -1019,6 +1064,18 @@ export function ClaimStoreModal({
                         className="cursor-pointer text-[11px] font-bold text-brand hover:underline disabled:opacity-50"
                       >
                         {sendingReset ? 'Sending link…' : 'Forgot password?'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError(null);
+                          setResetMessage(null);
+                          setShowPhoneResetHelp((prev) => !prev);
+                        }}
+                        className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+                      >
+                        Forgot password?
                       </button>
                     )}
                   </div>
@@ -1042,6 +1099,31 @@ export function ClaimStoreModal({
                       {showLoginPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
                   </div>
+
+                  {loginMethod === 'phone' && showPhoneResetHelp && (
+                    <div className="mt-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs leading-relaxed text-foreground">
+                      <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                        Reset your Phone + Password account on WhatsApp
+                      </p>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Phone + Password accounts do not use email reset links. Message FindMyBites
+                        support from your registered WhatsApp number and we will help reset access.
+                      </p>
+                      <a
+                        href={`https://wa.me/${getBusinessWhatsAppDigits(businessPhone)}?text=${encodeURIComponent(
+                          loginPhone.trim()
+                            ? `Hi FindMyBites, I forgot my Phone + Password login password for +91 ${loginPhone.trim()}. Please help me reset it.`
+                            : 'Hi FindMyBites, I forgot my Phone + Password login password. Please help me reset it.'
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#1ebe5d]"
+                      >
+                        <MessageCircle className="size-4" aria-hidden="true" />
+                        Reset Password on WhatsApp
+                      </a>
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -1200,38 +1282,14 @@ export function ClaimStoreModal({
                 ) : (
                   <div>
                     <label className="mb-1 block text-xs font-bold text-foreground">
-                      Phone / WhatsApp Number
+                      Phone / WhatsApp Number (India +91)
                     </label>
-                    <div className="mb-1.5 flex flex-wrap gap-1">
-                      {QUICK_DIAL_CODES.map((c) => (
-                        <button
-                          key={c.code}
-                          type="button"
-                          onClick={() => setSignupDialCode(c.code)}
-                          className={`cursor-pointer rounded-lg border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                            signupDialCode === c.code
-                              ? 'border-brand bg-brand-soft text-brand'
-                              : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                          }`}
-                        >
-                          {c.label}
-                        </button>
-                      ))}
-                    </div>
                     <div className="flex gap-1.5">
-                      <div className="relative w-20">
-                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-muted-foreground">
-                          +
-                        </span>
-                        <input
-                          type="text"
-                          value={signupDialCode}
-                          onChange={(e) =>
-                            setSignupDialCode(e.target.value.replace(/\D/g, '').slice(0, 4))
-                          }
-                          aria-label="Country code"
-                          className="w-full rounded-xl border border-border bg-card py-2.5 pl-6 pr-2 font-mono text-sm font-bold text-foreground focus:border-brand focus:outline-none"
-                        />
+                      <div
+                        aria-label="Country code +91"
+                        className="flex w-20 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 px-2 py-2.5 font-mono text-sm font-bold text-foreground"
+                      >
+                        +91
                       </div>
                       <input
                         type="tel"

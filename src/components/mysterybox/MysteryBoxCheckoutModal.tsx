@@ -357,6 +357,10 @@ export function MysteryBoxCheckoutModal({
               referrerPolicy="no-referrer"
               alt={pkg.name}
               className="size-11 shrink-0 rounded-xl object-cover"
+              width={44}
+              height={44}
+              loading="lazy"
+              decoding="async"
             />
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B21A8] dark:text-purple-300">
@@ -756,6 +760,10 @@ export function MysteryBoxCheckoutModal({
                           src={displayQrImg}
                           alt="Scan UPI QR to pay for your Mystery Box"
                           className="size-44 shrink-0 rounded-xl border border-neutral-200 bg-white object-contain p-2 shadow-xs"
+                          width={176}
+                          height={176}
+                          loading="lazy"
+                          decoding="async"
                         />
                       )}
                       <div className="flex-1 text-center sm:text-left">
@@ -933,6 +941,10 @@ export function MysteryBoxCheckoutModal({
                           src={upiQrDataUrl}
                           alt="Scan UPI QR to pay"
                           className="size-36 shrink-0 rounded-xl border border-neutral-200 bg-white p-1.5"
+                          width={144}
+                          height={144}
+                          loading="lazy"
+                          decoding="async"
                         />
                       )}
                       <div className="flex-1 text-center sm:text-left">

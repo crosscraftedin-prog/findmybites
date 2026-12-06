@@ -176,8 +176,17 @@ export interface AdminVendorLeadTermsRow {
   leadTermsVersion: string | null;
 }
 
+export interface AdminLeadsPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
 export interface AdminLeadsResponse {
   leads: PlatformLead[];
+  pagination?: AdminLeadsPagination;
   funnel: LeadFunnelStats;
   responsiveness: Record<string, VendorResponsiveness>;
   settings: LeadAdminSettingsSnapshot;
@@ -185,8 +194,15 @@ export interface AdminLeadsResponse {
   vendorTerms?: AdminVendorLeadTermsRow[];
 }
 
-export async function fetchAdminPlatformLeads(user: User): Promise<AdminLeadsResponse> {
-  return leadApiFetch<AdminLeadsResponse>('/leads/admin', { user });
+export async function fetchAdminPlatformLeads(
+  user: User,
+  opts?: { page?: number; pageSize?: number }
+): Promise<AdminLeadsResponse> {
+  const params = new URLSearchParams();
+  if (opts?.page && opts.page > 0) params.set('page', String(Math.floor(opts.page)));
+  if (opts?.pageSize && opts.pageSize > 0) params.set('pageSize', String(Math.floor(opts.pageSize)));
+  const qs = params.toString();
+  return leadApiFetch<AdminLeadsResponse>(qs ? `/leads/admin?${qs}` : '/leads/admin', { user });
 }
 
 export async function revealAdminLeadContact(

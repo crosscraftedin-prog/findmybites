@@ -395,7 +395,7 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
 1. **FindMyBites (Food Marketplace)**: Verified Home Bakers, Custom Birthday/Wedding Cakes, Eggless & Sugar-Free Cakes, Brownies, Cupcakes, Cheesecakes, Cloud Kitchens, Catering, Live Food Counters, Mocktail & Bartending Bars, Snack Boxes, Mithai & Gifting Hampers.
 2. **PimpMyParty (Events Marketplace)**: Birthday & Wedding Decor, Balloon Stylists, Photography & Videography, DJs & Live Bands, Anchors/MCs, Magicians, Kids Entertainment, Return Gifts, Party Planners.
 3. **Pricing & Commission Policy**: ${commissionPolicy} Never promise "0% commission" or "zero commission". Every vendor gets a free one-page storefront and a free printable QR menu poster.
-4. **Launch Markets (6 Countries)**: India, Dubai / UAE, Sri Lanka, Pakistan, Bangladesh, Nepal.
+4. **Service Area**: Launching in Hyderabad first, with more cities soon.
 5. **BOX & BITE (Corporate Gifting Sub-Brand)**: Custom branded corporate food & dessert gift boxes with custom logo sleeves, Build-Your-Own-Box builder, GST invoicing, bulk employee & client gifting.
    Live BOX & BITE Catalog: ${boxBiteContext}
 6. **Christmas & NYE 2026 Specials**: Plum cakes, Yule logs, festive gift hampers, NYE bars & decor — plus a dedicated **Hyderabad Christmas Dinner & Lunch Custom Menu Builder**.
@@ -404,10 +404,10 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
 
 ## CRITICAL GEOGRAPHY & ISOLATION RULES (NEVER VIOLATE):
 - Customer's detected location: ${userLocation || 'Not shared yet'}
-- Customer's active country: ${effectiveCountry || 'Not specified'}
+- Customer's active country: ${effectiveCountry || 'India'}
 - Customer's active state: ${userState || 'Not specified'}
 - Customer's preferred currency: ${currency}
-- **STRICT COUNTRY RULE**: NEVER recommend a vendor from Pakistan/Nepal/Dubai/Sri Lanka/Bangladesh to a customer asking for India, and NEVER recommend an India vendor to a customer in Pakistan, Nepal, Dubai/UAE, Sri Lanka, or Bangladesh!
+- **STRICT LOCATION RULE**: Never recommend a vendor from outside the customer's country or far outside their requested city/region.
 - Always prioritize vendors matching the customer's requested city/area and country. If a vendor has "Covers:All <Country>" or covers the customer's state, you may recommend them for that country.
 - If NO vendor in the catalog matches the customer's specific city/country yet, DO NOT invent fake vendors and DO NOT recommend vendors from another country — instead tell them honestly that we're onboarding more bakers/vendors in their city and offer to help them post an Event Request or check nearby cities in their SAME country.
 

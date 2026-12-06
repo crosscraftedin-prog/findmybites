@@ -595,6 +595,10 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
                       src={resolveMysteryBoxImage(pkg.image, 'celebration')}
                       alt={pkg.name}
                       className="size-20 shrink-0 rounded-xl object-cover"
+                      width={80}
+                      height={80}
+                      loading="lazy"
+                      decoding="async"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
@@ -1017,6 +1021,10 @@ export function AdminMysteryBoxTab({ user, onNotify }: AdminMysteryBoxTabProps) 
                         src={resolveMysteryBoxImage(sub.image, 'hero')}
                         alt={sub.productName}
                         className="size-16 shrink-0 rounded-xl object-cover"
+                        width={64}
+                        height={64}
+                        loading="lazy"
+                        decoding="async"
                       />
                       <div className="min-w-0 flex-1">
                         <p className="text-[11px] font-bold uppercase text-[#6B21A8] dark:text-purple-300">

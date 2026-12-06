@@ -258,6 +258,10 @@ export function BoxBiteProductDetailModal({
                   <img
                     src={activeImage}
                     alt={product.name}
+                    width={640}
+                    height={400}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setImgFailed(true)}
                     className="h-full w-full object-cover"
@@ -293,6 +297,10 @@ export function BoxBiteProductDetailModal({
                       alt={`${product.name} view ${idx + 1}`}
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
+                      width={640}
+                      height={400}
+                      loading="lazy"
+                      decoding="async"
                     />
                   </button>
                 ))}

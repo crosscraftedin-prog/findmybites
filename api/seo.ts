@@ -1327,16 +1327,20 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return;
   }
 
-  if (singlePageSlug === 'contact') {
+  if (singlePageSlug === 'contact' || singlePageSlug === 'contact-us') {
     const [allActive, contact] = await Promise.all([
       queryActiveVendors(),
       fetchSiteContactAndPayment(),
     ]);
     const indexable = allActive.filter(isIndexableVendor);
     const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
-    const canonical = `${SITE_ORIGIN}/contact`;
+    const canonical = `${SITE_ORIGIN}/${singlePageSlug}`;
+    const pageTitle =
+      singlePageSlug === 'contact-us'
+        ? 'Contact Us — FindMyBites Hyderabad'
+        : 'Contact FindMyBites Hyderabad';
     const html = renderHtml({
-      title: buildSafeTitle('Contact FindMyBites Hyderabad'),
+      title: buildSafeTitle(pageTitle),
       description: buildSafeDescription(
         `Contact FindMyBites in Hyderabad for custom bakery orders, corporate gifting, vendor listings, or support. Email ${contact.contactEmail} or call ${contact.contactPhone}.`
       ),
@@ -1344,13 +1348,13 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       canonical,
       ogImage: DEFAULT_OG_IMAGE,
       breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Contact Us</span></nav>`,
-      h1: 'Contact FindMyBites Hyderabad',
+      h1: pageTitle,
       introParagraph:
         'Reach our Hyderabad team for help with custom cake orders, Mystery Boxes, BOX & BITE corporate gifting, or listing your business on FindMyBites.',
       bodyHtml: `<section>
         <h2>Business Details</h2>
-        <p><strong>Brand:</strong> FindMyBites</p>
-        <p><strong>Registered Merchant / Operator:</strong> ${escapeHtml(LEGAL_ENTITY_NAME)}</p>
+        <p><strong>Brand:</strong> FindMyBites &amp; PimpMyParty</p>
+        <p><strong>Operator:</strong> ${escapeHtml(LEGAL_ENTITY_NAME)}</p>
         <p><strong>Location:</strong> Hyderabad, Telangana, India</p>
         <p><strong>Email:</strong> <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a></p>
         <p><strong>Phone / WhatsApp:</strong> <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a></p>
@@ -1360,7 +1364,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         {
           '@context': 'https://schema.org',
           '@type': 'ContactPage',
-          name: 'Contact FindMyBites Hyderabad',
+          name: pageTitle,
           url: canonical,
         },
       ],
@@ -1373,26 +1377,38 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     about: {
       title: 'About FindMyBites',
       h1: 'About FindMyBites Hyderabad',
-      desc: 'Learn about FindMyBites × PimpMyParty — Hyderabad’s local marketplace for home bakers, custom cakes, party catering, decor, and corporate gifting.',
+      desc: 'Learn about FindMyBites and PimpMyParty — Hyderabad’s local marketplace for home bakers, custom cakes, party catering, decor, and corporate gifting.',
       body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers with independent home bakers, custom cake artists, party caterers, balloon decorators, and corporate gifting kitchens across Hyderabad and Secunderabad.</p><p>Bakers and event pros get a free one-page storefront and free printable QR menu poster. __COMMISSION_POLICY__</p>`,
     },
     'about-us': {
-      title: 'About FindMyBites',
-      h1: 'About FindMyBites Hyderabad',
-      desc: 'Learn about FindMyBites × PimpMyParty — Hyderabad’s local marketplace for home bakers, custom cakes, party catering, decor, and corporate gifting.',
-      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers with independent home bakers, custom cake artists, party caterers, balloon decorators, and corporate gifting kitchens across Hyderabad and Secunderabad.</p><p>Bakers and event pros get a free one-page storefront and free printable QR menu poster. __COMMISSION_POLICY__</p>`,
+      title: 'About Us — FindMyBites Hyderabad',
+      h1: 'About Us — FindMyBites & PimpMyParty',
+      desc: 'Meet the operator behind FindMyBites and PimpMyParty in Hyderabad, how our local marketplace works for customers and independent vendors, and how to reach us.',
+      body: `<p>FindMyBites and PimpMyParty (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connect customers with independent local bakers, home kitchens, party caterers, and event decorators in Hyderabad.</p><p>Vendors publish menus, shareable links, and printable QR posters directly on the platform. __COMMISSION_POLICY__</p>`,
     },
     terms: {
       title: 'Terms & Conditions',
       h1: 'Terms & Conditions — FindMyBites',
       desc: 'Terms and conditions for customers and independent food and event vendors using FindMyBites in Hyderabad.',
-      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers directly with independent local home bakers, caterers, and event vendors. Vendors are solely responsible for food preparation, FSSAI compliance, pricing, and delivery for orders placed directly with them.</p>`,
+      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers with independent local home bakers, caterers, and event vendors. Vendors are responsible for food preparation, ingredients, licences, pricing, and delivery for orders fulfilled by them.</p>`,
+    },
+    'terms-and-conditions': {
+      title: 'Terms and Conditions — FindMyBites',
+      h1: 'Terms and Conditions — FindMyBites Hyderabad',
+      desc: 'Full terms and conditions for using FindMyBites storefronts, quote requests, Mystery Boxes, and vendor plans in Hyderabad.',
+      body: `<p>These Terms and Conditions govern your use of FindMyBites and PimpMyParty (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India). Independent vendors listed on the platform are solely responsible for preparing, pricing, and fulfilling orders placed with them, and for handling customer contact details shared via quote requests.</p>`,
     },
     privacy: {
       title: 'Privacy Policy',
       h1: 'Privacy Policy — FindMyBites',
       desc: 'How FindMyBites collects, uses, and protects customer and vendor account information.',
-      body: `<p>FindMyBites collects only the details needed to operate vendor storefronts, process platform orders (such as Mystery Boxes), and provide customer support. We do not sell personal data to third parties.</p>`,
+      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) collects only the details needed to operate vendor storefronts, route quote requests, process platform orders (such as Mystery Boxes), and provide customer support. We do not sell personal data to third parties.</p>`,
+    },
+    'privacy-policy': {
+      title: 'Privacy Policy — FindMyBites Hyderabad',
+      h1: 'Privacy Policy — FindMyBites & PimpMyParty',
+      desc: 'How FindMyBites collects, stores, retains, and deletes personal details for customers, quote requests, and independent vendors.',
+      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) stores and processes account, order, and quote-request information using hosting and login service providers so we can operate the platform and connect you with the vendors you choose. You can ask us to correct or delete your personal details at any time.</p>`,
     },
     'refund-policy': {
       title: 'Refund & Cancellation Policy',
@@ -1779,6 +1795,66 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       res.status(200).send(html);
       return;
     }
+  }
+
+  // =========================================================================
+  // Case 0.5: Storefront Claim Handover Links (/claim and /claim/:slug)
+  // Noindex for search engines, clean OpenGraph preview card for WhatsApp/social sharing
+  // =========================================================================
+  if (segments[0] === 'claim') {
+    const rawSlug = (segments[1] || '').replace(/[^a-z0-9-]/g, '');
+    const [allActive, contact] = await Promise.all([
+      queryActiveVendors(),
+      fetchSiteContactAndPayment(),
+    ]);
+    const indexableAll = allActive.filter(isIndexableVendor);
+    const matchedVendor = rawSlug
+      ? allActive.find(
+          (v) =>
+            !v.isDemo &&
+            (v.slug.toLowerCase() === rawSlug || v.bioHandle.toLowerCase() === rawSlug)
+        )
+      : undefined;
+
+    const isParty = matchedVendor?.marketplace === 'party';
+    const brandName = isParty ? 'PimpMyParty' : 'FindMyBites';
+    const claimTitle = matchedVendor
+      ? buildSafeTitle(`Claim ${matchedVendor.name}`, brandName)
+      : buildSafeTitle('Claim Your Storefront', 'FindMyBites');
+    const claimDesc = buildSafeDescription(
+      matchedVendor
+        ? `Enter your WhatsApp number and secret code to claim ownership of ${matchedVendor.name} on ${brandName} and edit your menu, photos, and prices anytime.`
+        : 'Enter your WhatsApp number and secret code to claim ownership of your FindMyBites storefront and manage your menu, photos, and prices.'
+    );
+    const claimOgImage =
+      matchedVendor?.image && /^https?:\/\//i.test(matchedVendor.image)
+        ? matchedVendor.image
+        : DEFAULT_OG_IMAGE;
+
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    const claimHtml = renderHtml({
+      title: claimTitle,
+      description: claimDesc,
+      keywords: `${brandName}, claim storefront`,
+      canonical: `${SITE_ORIGIN}/`,
+      ogImage: claimOgImage,
+      ogImageAlt: matchedVendor
+        ? `Claim ${matchedVendor.name} on ${brandName}`
+        : 'Claim your storefront on FindMyBites',
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Claim Storefront</span></nav>`,
+      h1: matchedVendor ? `Claim ${matchedVendor.name}` : 'Claim Your Storefront',
+      introParagraph: claimDesc,
+      bodyHtml: matchedVendor
+        ? `<p><a href="${SITE_ORIGIN}/v/${encodeURIComponent(matchedVendor.slug)}">Preview ${escapeHtml(matchedVendor.name)} storefront</a></p>`
+        : `<p><a href="${SITE_ORIGIN}/">Visit FindMyBites</a></p>`,
+      footerHtml: buildActiveFooterHtml(indexableAll, contact, isParty),
+      isParty,
+      noIndex: true,
+      robotsContent: 'noindex, nofollow',
+      jsonLdList: [],
+    });
+    res.status(200).send(claimHtml);
+    return;
   }
 
   // =========================================================================

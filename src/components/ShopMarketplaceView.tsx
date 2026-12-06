@@ -105,7 +105,10 @@ function ProductImage({
     <img
       src={src}
       alt={alt}
+      width={640}
+      height={400}
       loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}
@@ -457,7 +460,7 @@ export function ShopMarketplaceView({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground transition-colors hover:bg-accent whitespace-nowrap"
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground transition-colors hover:bg-accent whitespace-nowrap sm:min-h-[36px]"
             >
               <ArrowLeft className="size-3.5" aria-hidden="true" />
               <span>Marketplace</span>
@@ -484,7 +487,7 @@ export function ShopMarketplaceView({
               aria-label="Currency selector"
               value={currency}
               onChange={(e) => onChangeCurrency(e.target.value as CurrencyCode)}
-              className="h-9 cursor-pointer rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+              className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
             >
               {Object.values(CURRENCIES).map((c) => (
                 <option key={c.code} value={c.code}>
@@ -498,7 +501,7 @@ export function ShopMarketplaceView({
                 onClose();
                 onOpenListBusiness();
               }}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap shrink-0 sm:min-h-[36px]"
             >
               <Store className="size-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">List Your Menu</span>
@@ -528,16 +531,16 @@ export function ShopMarketplaceView({
                   setVisibleCount(PAGE_SIZE);
                 }}
                 placeholder="Search cakes, brownies, snack boxes, balloon decor, area, or vendor..."
-                className="h-11 w-full rounded-xl border border-border bg-background pl-10 pr-9 text-sm text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
+                className="h-11 w-full rounded-xl border border-border bg-background pl-10 pr-12 text-sm text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
               />
               {query && (
                 <button
                   type="button"
                   aria-label="Clear search"
                   onClick={() => setQuery('')}
-                  className="absolute right-2.5 top-1/2 grid size-6 -translate-y-1/2 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground sm:right-2 sm:size-8"
                 >
-                  <X className="size-3.5" aria-hidden="true" />
+                  <X className="size-4 sm:size-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -565,7 +568,7 @@ export function ShopMarketplaceView({
                       setSelectedCategory('All');
                       setVisibleCount(PAGE_SIZE);
                     }}
-                    className={`h-9 cursor-pointer rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    className={`min-h-[44px] cursor-pointer rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:min-h-[36px] ${
                       active
                         ? 'bg-background text-foreground shadow-xs'
                         : 'text-muted-foreground hover:text-foreground'
@@ -594,7 +597,7 @@ export function ShopMarketplaceView({
                 setVisibleCount(PAGE_SIZE);
                 onSelectCategorySlug?.(nextCat === 'All' ? null : slugifySeoSegment(nextCat));
               }}
-              className="h-9 cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
+              className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
             >
               <option value="All">All categories</option>
               {availableCategories.map((cat) => (
@@ -611,7 +614,7 @@ export function ShopMarketplaceView({
                 setSelectedLocality(e.target.value);
                 setVisibleCount(PAGE_SIZE);
               }}
-              className="h-9 cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
+              className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
             >
               <option value="All">All areas &amp; cities</option>
               {availableLocalities.map((loc) => (
@@ -628,7 +631,7 @@ export function ShopMarketplaceView({
                 setPriceBucket(e.target.value as PriceBucket);
                 setVisibleCount(PAGE_SIZE);
               }}
-              className="h-9 cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
+              className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
             >
               <option value="any">Any price</option>
               <option value="under-500">{priceLabels.under500}</option>
@@ -639,7 +642,7 @@ export function ShopMarketplaceView({
 
             {/* Dietary interactive buttons */}
             {marketplaceFilter !== 'party' && (
-              <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-background p-0.5">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1 sm:p-0.5">
                 {(
                   [
                     { id: 'all', label: 'Any diet' },
@@ -655,7 +658,7 @@ export function ShopMarketplaceView({
                       setDietaryFilter(opt.id);
                       setVisibleCount(PAGE_SIZE);
                     }}
-                    className={`h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`min-h-[44px] cursor-pointer rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 sm:min-h-[32px] sm:px-2.5 ${
                       dietaryFilter === opt.id
                         ? 'bg-brand text-brand-foreground'
                         : 'text-muted-foreground hover:text-foreground'
@@ -672,7 +675,7 @@ export function ShopMarketplaceView({
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="h-9 cursor-pointer rounded-lg px-2.5 text-xs font-semibold text-brand hover:bg-brand-soft whitespace-nowrap"
+                  className="min-h-[44px] cursor-pointer rounded-lg px-3 text-xs font-semibold text-brand hover:bg-brand-soft whitespace-nowrap sm:min-h-[36px] sm:px-2.5"
                 >
                   Reset filters
                 </button>
@@ -681,7 +684,7 @@ export function ShopMarketplaceView({
                 aria-label="Sort products"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as ShopSortOption)}
-                className="h-9 cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
+                className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
               >
                 <option value="featured">Sort: Featured</option>
                 <option value="price-asc">Price: Low to High</option>
@@ -750,7 +753,7 @@ export function ShopMarketplaceView({
                 <button
                   type="button"
                   onClick={() => onSelectVendor(cateringOnlyVendors[0])}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-brand/40 bg-brand-soft px-3 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground whitespace-nowrap"
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border border-brand/40 bg-brand-soft px-3 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground whitespace-nowrap sm:min-h-[36px]"
                 >
                   View Catering Store
                 </button>
@@ -758,7 +761,7 @@ export function ShopMarketplaceView({
                 <button
                   type="button"
                   onClick={onOpenCateringDirectory}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-brand/40 bg-brand-soft px-3 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground whitespace-nowrap"
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border border-brand/40 bg-brand-soft px-3 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground whitespace-nowrap sm:min-h-[36px]"
                 >
                   Browse Catering
                 </button>
@@ -1023,7 +1026,7 @@ export function ShopMarketplaceView({
                 type="button"
                 aria-label="Close product preview"
                 onClick={() => openPreview(null)}
-                className="absolute right-3 top-3 grid size-9 cursor-pointer place-items-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/80"
+                className="absolute right-3 top-3 grid size-11 cursor-pointer place-items-center rounded-full bg-black/65 text-white transition-colors hover:bg-black/80 sm:size-9"
               >
                 <X className="size-4" aria-hidden="true" />
               </button>

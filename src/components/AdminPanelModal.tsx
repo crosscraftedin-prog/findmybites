@@ -33,6 +33,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Snowflake,
+  Trash2,
   Upload,
   UtensilsCrossed,
   X,
@@ -61,6 +62,7 @@ import {
   SiteSettings,
   StoreClaim,
   Vendor,
+  VendorProduct,
   formatDisplayPasscode,
   generateTransferPasscode,
   getCustomBuilderModeConfig,
@@ -82,6 +84,7 @@ import {
 import { compressImageFile } from '../utils/imageUpload';
 import { maskPhone, maskSecretCode } from '../utils/adminSafety';
 import {
+  FREE_PLAN_MAX_PRODUCTS,
   HYDERABAD_LOCALITIES,
   hasDisallowedText,
   normalizeWhatsAppNumber,
@@ -446,6 +449,20 @@ export function AdminPanelModal({
   const [coverImage, setCoverImage] = useState(IMG_CAKE);
   const [passcode, setPasscode] = useState(() => generateTransferPasscode());
 
+  interface StarterProductDraft {
+    id: string;
+    name: string;
+    priceLocal: string;
+    serves: string;
+    foodType: 'veg' | 'eggless' | 'non-veg';
+    showInShop: boolean;
+    image: string;
+  }
+  const [starterProducts, setStarterProducts] = useState<StarterProductDraft[]>([]);
+  const [bulkMenuOpen, setBulkMenuOpen] = useState(false);
+  const [bulkMenuText, setBulkMenuText] = useState('');
+  const [uploadingProductId, setUploadingProductId] = useState<string | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
   const [locating, setLocating] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
@@ -602,6 +619,113 @@ export function AdminPanelModal({
     }
   };
 
+  const maxQuickProducts = planTier === 'free' ? FREE_PLAN_MAX_PRODUCTS : 20;
+
+  const handleAddStarterProduct = () => {
+    if (starterProducts.length >= maxQuickProducts) {
+      onToast(
+        planTier === 'free'
+          ? `Free Plan allows up to ${FREE_PLAN_MAX_PRODUCTS} starter products.`
+          : 'You can add up to 20 quick items here and more anytime in Edit Products.'
+      );
+      return;
+    }
+    setStarterProducts((prev) => [
+      ...prev,
+      {
+        id: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: '',
+        priceLocal: '',
+        serves: '',
+        foodType: 'veg',
+        showInShop: true,
+        image: '',
+      },
+    ]);
+  };
+
+  const handleStarterProductPhoto = async (draftId: string, file: File | null) => {
+    if (!file) return;
+    setUploadingProductId(draftId);
+    setError(null);
+    try {
+      const dataUrl = await compressImageFile(file, {
+        maxWidth: 720,
+        maxHeight: 540,
+        quality: 0.72,
+        maxChars: 110000,
+      });
+      setStarterProducts((prev) =>
+        prev.map((item) => (item.id === draftId ? { ...item, image: dataUrl } : item))
+      );
+    } catch {
+      setError('Could not process product photo. Try a smaller JPG/PNG.');
+    } finally {
+      setUploadingProductId(null);
+    }
+  };
+
+  const handleParseBulkMenu = () => {
+    const lines = bulkMenuText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    const remainingSlots = Math.max(0, maxQuickProducts - starterProducts.length);
+    if (remainingSlots === 0) {
+      onToast(`Reached the limit of ${maxQuickProducts} starter items.`);
+      return;
+    }
+
+    const parsed: StarterProductDraft[] = [];
+    for (const rawLine of lines) {
+      if (parsed.length >= remainingSlots) break;
+      // Match formats like "Chocolate Truffle 1kg - 950", "Cupcakes: ₹450", "Brownies | 399"
+      const match = rawLine.match(/^(.+?)\s*[-–—:|]\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d{1,2})?)\s*$/i);
+      let itemName = rawLine;
+      let itemPrice = '';
+      if (match) {
+        itemName = match[1].trim();
+        itemPrice = match[2].replace(/,/g, '');
+      } else {
+        const trailingNum = rawLine.match(/^(.+?)\s+(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)\s*$/i);
+        if (trailingNum) {
+          itemName = trailingNum[1].trim();
+          itemPrice = trailingNum[2].replace(/,/g, '');
+        }
+      }
+      const cleanName = sanitizePlainText(itemName, 100);
+      if (!cleanName) continue;
+      const lower = cleanName.toLowerCase();
+      const detectedFoodType: 'veg' | 'eggless' | 'non-veg' =
+        lower.includes('eggless')
+          ? 'eggless'
+          : /\b(chicken|mutton|fish|prawn|egg\b|non[- ]?veg)\b/i.test(lower)
+            ? 'non-veg'
+            : 'veg';
+      parsed.push({
+        id: `sp-${Date.now()}-${parsed.length}-${Math.random().toString(36).slice(2, 5)}`,
+        name: cleanName,
+        priceLocal: itemPrice,
+        serves: '',
+        foodType: detectedFoodType,
+        showInShop: true,
+        image: '',
+      });
+    }
+
+    if (parsed.length === 0) {
+      onToast('Could not find items to add. Use one item per line, e.g. Chocolate Cake 1kg - 950');
+      return;
+    }
+
+    setStarterProducts((prev) => [...prev, ...parsed]);
+    setBulkMenuText('');
+    setBulkMenuOpen(false);
+    onToast(`Added ${parsed.length} starter item${parsed.length === 1 ? '' : 's'}!`);
+  };
+
   const handleMarketplaceChange = (nextMarket: 'food' | 'party') => {
     if (nextMarket === marketplace) return;
     setMarketplace(nextMarket);
@@ -677,6 +801,9 @@ export function AdminPanelModal({
     setSecondaryPriceLabel('');
     setShowSecondaryPrice(false);
     setCoverImage(categoryDefaultImg);
+    setStarterProducts([]);
+    setBulkMenuText('');
+    setBulkMenuOpen(false);
     setPasscode(generateTransferPasscode());
     setCreatedHandover(null);
     setError(null);
@@ -731,11 +858,61 @@ export function AdminPanelModal({
     }
 
     const isFood = !isParty;
+
+    // Validate & build optional starter products added directly in Create & Transfer
+    const builtStarterProducts: VendorProduct[] = [];
+    for (let idx = 0; idx < starterProducts.length; idx += 1) {
+      const draft = starterProducts[idx];
+      const cleanProdName = sanitizePlainText(draft.name, 100);
+      if (!cleanProdName) continue;
+      if (hasDisallowedText(cleanProdName)) {
+        setError(`Starter item "${cleanProdName}" contains restricted wording or HTML.`);
+        return;
+      }
+      const parsedPriceLocal = Number(draft.priceLocal);
+      const priceUsd =
+        Number.isFinite(parsedPriceLocal) && parsedPriceLocal > 0
+          ? Math.max(0.5, Number(localToUsd(parsedPriceLocal, formCurrency).toFixed(2)))
+          : 0;
+      if (priceUsd <= 0) {
+        setError(`Please enter a valid price for "${cleanProdName}" (or remove the item).`);
+        return;
+      }
+      const cleanServes = sanitizePlainText(draft.serves, 60);
+      builtStarterProducts.push({
+        id: `prod-${Date.now().toString(36)}-${idx + 1}`,
+        name: cleanProdName,
+        description: cleanServes
+          ? `${cleanProdName} (${cleanServes}) by ${trimmedName}.`
+          : `Freshly prepared ${cleanProdName} by ${trimmedName}.`,
+        priceUsd,
+        serves: cleanServes || (isParty ? 'Standard package' : 'Freshly made to order'),
+        image: draft.image || coverImage || categoryDefaultImg,
+        inStock: true,
+        showInShop: draft.showInShop,
+        ...(isFood
+          ? { foodType: draft.foodType === 'non-veg' ? ('non-veg' as const) : ('veg' as const) }
+          : {}),
+        ...(isFood && draft.foodType === 'eggless' ? { dietaryTags: ['Eggless'] } : {}),
+      });
+    }
+
+    if (planTier === 'free' && builtStarterProducts.length > FREE_PLAN_MAX_PRODUCTS) {
+      setError(
+        `Free Plan stores can list up to ${FREE_PLAN_MAX_PRODUCTS} products. Remove extra items or grant Business Plan.`
+      );
+      return;
+    }
+
     const parsedStartingLocal = Number(startingPriceLocal);
     const hasCustomStartingPrice = Number.isFinite(parsedStartingLocal) && parsedStartingLocal > 0;
+    const lowestStarterPriceUsd =
+      builtStarterProducts.length > 0
+        ? Math.min(...builtStarterProducts.map((p) => p.priceUsd))
+        : 0;
     const resolvedStartingPriceUsd = hasCustomStartingPrice
       ? Math.max(0.5, localToUsd(parsedStartingLocal, formCurrency))
-      : 0;
+      : lowestStarterPriceUsd;
     const parsedSecondaryLocal = Number(secondaryPriceLocal);
     const secondaryStartingPriceUsd =
       showSecondaryPrice && Number.isFinite(parsedSecondaryLocal) && parsedSecondaryLocal > 0
@@ -855,7 +1032,7 @@ export function AdminPanelModal({
         : serviceStates.filter((s) => s && s !== stateName),
       specialties: [category, ...extraCategories.filter((c) => c && c !== category)],
       image: coverImage || categoryDefaultImg,
-      products: [],
+      products: builtStarterProducts,
       reviews: [],
       status: 'active',
       claimStatus: 'pending',
@@ -1219,7 +1396,7 @@ export function AdminPanelModal({
                         <button
                           type="button"
                           onClick={() => setRevealCreatedPasscode((prev) => !prev)}
-                          className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-background px-2 py-1 text-[11px] font-bold text-amber-900 dark:text-amber-200"
+                          className="inline-flex min-h-[44px] sm:min-h-[30px] cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-background px-2 py-1 text-[11px] font-bold text-amber-900 dark:text-amber-200"
                         >
                           {revealCreatedPasscode ? (
                             <>
@@ -1242,7 +1419,7 @@ export function AdminPanelModal({
                               'Secret key'
                             )
                           }
-                          className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-500/30 dark:text-amber-200"
+                          className="inline-flex min-h-[44px] sm:min-h-[30px] cursor-pointer items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-500/30 dark:text-amber-200"
                         >
                           {copiedKey === 'pass' ? <Check className="size-3" /> : <Copy className="size-3" />}
                           Copy
@@ -1274,7 +1451,7 @@ export function AdminPanelModal({
                             'Claim link'
                           )
                         }
-                        className="min-h-[32px] shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 font-semibold hover:border-brand"
+                        className="min-h-[44px] sm:min-h-[32px] shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 font-semibold hover:border-brand"
                       >
                         Copy
                       </button>
@@ -1295,7 +1472,7 @@ export function AdminPanelModal({
                             'Store link'
                           )
                         }
-                        className="min-h-[32px] shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 font-semibold hover:border-brand"
+                        className="min-h-[44px] sm:min-h-[32px] shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 font-semibold hover:border-brand"
                       >
                         Copy
                       </button>
@@ -1920,6 +2097,10 @@ export function AdminPanelModal({
                           src={coverImage}
                           alt="Store cover preview"
                           className="h-16 w-24 rounded-lg object-cover ring-1 ring-border"
+                          width={640}
+                          height={400}
+                          loading="lazy"
+                          decoding="async"
                         />
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-bold text-foreground">Storefront Cover Photo</p>
@@ -1960,7 +2141,7 @@ export function AdminPanelModal({
                               setAdminFssaiNumber(e.target.value.replace(/\D/g, '').slice(0, 14))
                             }
                             placeholder="14-digit FSSAI (optional)"
-                            className="min-h-[36px] w-full rounded-lg border border-border bg-background px-2.5 py-1 font-mono text-xs text-foreground sm:w-44"
+                            className="min-h-[44px] sm:min-h-[36px] w-full rounded-lg border border-border bg-background px-2.5 py-1 font-mono text-xs text-foreground sm:w-44"
                           />
                         )}
                         {!isParty && (
@@ -1983,7 +2164,7 @@ export function AdminPanelModal({
                             setConfirmGrantBusiness(false);
                             if (nextPlan === 'free') setCustomBuilderEnabled(false);
                           }}
-                          className="min-h-[36px] w-full rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold sm:ml-auto sm:w-auto sm:max-w-full"
+                          className="min-h-[44px] sm:min-h-[36px] w-full rounded-lg border border-border bg-background px-2 py-1 text-xs font-bold sm:ml-auto sm:w-auto sm:max-w-full"
                         >
                           <option value="free">Free Plan (₹0)</option>
                           <option value="business">Business Plan (₹299/mo · Founding ₹199/mo · Direct Ordering)</option>
@@ -2143,7 +2324,213 @@ export function AdminPanelModal({
                   )}
                 </div>
 
-                {/* Section 2: Secret Claim Passcode & Publish */}
+                {/* Section 2: Quick-Add Starter Products / Menu Items (Optional) */}
+                <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-foreground">
+                        2. Quick-Add {isParty ? 'Starter Packages' : 'Starter Products / Menu'} (Optional ·{' '}
+                        {starterProducts.length}/{maxQuickProducts})
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        Add 3–5 signature items right here so the store &amp; Shop look full before you send the claim link.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBulkMenuOpen((prev) => !prev)}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand"
+                      >
+                        <ClipboardCheck className="size-3.5 text-brand" aria-hidden="true" />
+                        {bulkMenuOpen ? 'Hide Bulk Paste' : 'Bulk Paste Menu'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddStarterProduct}
+                        disabled={starterProducts.length >= maxQuickProducts}
+                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
+                      >
+                        <Plus className="size-3.5" aria-hidden="true" />
+                        Add Item
+                      </button>
+                    </div>
+                  </div>
+
+                  {bulkMenuOpen && (
+                    <div className="mt-3 rounded-xl border border-brand-border/70 bg-brand-soft/20 p-3">
+                      <label className="block text-xs font-bold text-foreground">
+                        Paste menu lines from WhatsApp (one item per line: Name - Price in {currencySymbol.trim()})
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={bulkMenuText}
+                        onChange={(e) => setBulkMenuText(e.target.value)}
+                        placeholder={
+                          isParty
+                            ? 'Birthday Balloon Arch Setup - 3500\nTheme Backdrop with Neon Sign - 6500\nKids Party Full Package - 12000'
+                            : 'Belgian Chocolate Truffle 1kg - 950\nEggless Rasmalai Cake 1kg - 1100\nFudgy Brownie Box (6 pcs) - 450'
+                        }
+                        className="mt-1.5 w-full rounded-xl border border-border bg-background p-2.5 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                      />
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          Auto-detects Eggless / Non-Veg from item names. You can upload photos for each item after parsing.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleParseBulkMenu}
+                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-3.5 py-1.5 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover"
+                        >
+                          <Check className="size-3.5" aria-hidden="true" />
+                          Parse &amp; Add Items
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {starterProducts.length > 0 && (
+                    <div className="mt-3 space-y-2.5">
+                      {starterProducts.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          className="grid gap-2.5 rounded-xl border border-border bg-muted/20 p-3 sm:grid-cols-12 sm:items-center"
+                        >
+                          <div className="flex items-center gap-2 sm:col-span-2">
+                            <img
+                              src={item.image || coverImage || categoryDefaultImg}
+                              alt={item.name || `Item ${idx + 1}`}
+                              width={56}
+                              height={56}
+                              loading="lazy"
+                              decoding="async"
+                              className="size-12 shrink-0 rounded-lg object-cover ring-1 ring-border"
+                            />
+                            <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold hover:border-brand">
+                              {uploadingProductId === item.id ? (
+                                <Loader2 className="size-3 animate-spin" />
+                              ) : (
+                                <Upload className="size-3" />
+                              )}
+                              Photo
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) =>
+                                  void handleStarterProductPhoto(item.id, e.target.files?.[0] || null)
+                                }
+                              />
+                            </label>
+                          </div>
+
+                          <div className="sm:col-span-4">
+                            <input
+                              type="text"
+                              value={item.name}
+                              onChange={(e) =>
+                                setStarterProducts((prev) =>
+                                  prev.map((p) =>
+                                    p.id === item.id ? { ...p, name: e.target.value } : p
+                                  )
+                                )
+                              }
+                              placeholder={
+                                isParty ? 'e.g. Birthday Balloon Backdrop' : 'e.g. Chocolate Truffle 1kg'
+                              }
+                              className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 sm:col-span-4">
+                            <input
+                              type="number"
+                              min={1}
+                              value={item.priceLocal}
+                              onChange={(e) =>
+                                setStarterProducts((prev) =>
+                                  prev.map((p) =>
+                                    p.id === item.id ? { ...p, priceLocal: e.target.value } : p
+                                  )
+                                )
+                              }
+                              placeholder={`Price (${currencySymbol.trim()})`}
+                              className="w-full rounded-lg border border-border bg-background px-2.5 py-2 font-mono text-xs font-bold text-foreground focus:border-brand focus:outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={item.serves}
+                              onChange={(e) =>
+                                setStarterProducts((prev) =>
+                                  prev.map((p) =>
+                                    p.id === item.id ? { ...p, serves: e.target.value } : p
+                                  )
+                                )
+                              }
+                              placeholder={isParty ? 'e.g. 8x8 ft' : 'e.g. 1kg / 6 pcs'}
+                              className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 sm:justify-end">
+                            {!isParty && (
+                              <select
+                                aria-label="Food type"
+                                value={item.foodType}
+                                onChange={(e) =>
+                                  setStarterProducts((prev) =>
+                                    prev.map((p) =>
+                                      p.id === item.id
+                                        ? {
+                                            ...p,
+                                            foodType: e.target.value as 'veg' | 'eggless' | 'non-veg',
+                                          }
+                                        : p
+                                    )
+                                  )
+                                }
+                                className="rounded-lg border border-border bg-background px-2 py-1.5 text-[11px] font-bold text-foreground"
+                              >
+                                <option value="veg">Veg</option>
+                                <option value="eggless">Eggless</option>
+                                <option value="non-veg">Non-Veg</option>
+                              </select>
+                            )}
+                            <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+                              <input
+                                type="checkbox"
+                                checked={item.showInShop}
+                                onChange={(e) =>
+                                  setStarterProducts((prev) =>
+                                    prev.map((p) =>
+                                      p.id === item.id
+                                        ? { ...p, showInShop: e.target.checked }
+                                        : p
+                                    )
+                                  )
+                                }
+                                className="size-3.5 accent-brand"
+                              />
+                              Shop
+                            </label>
+                            <button
+                              type="button"
+                              aria-label="Remove item"
+                              onClick={() =>
+                                setStarterProducts((prev) => prev.filter((p) => p.id !== item.id))
+                              }
+                              className="grid size-9 cursor-pointer place-items-center rounded-lg border border-rose-500/30 bg-rose-500/5 text-rose-600 hover:bg-rose-500/15"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 3: Secret Claim Passcode & Publish */}
                 <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5">
                   {duplicatePhoneWarning && (
                     <div className="mb-4 rounded-xl border border-amber-500/50 bg-background p-3 text-xs">
@@ -2159,14 +2546,14 @@ export function AdminPanelModal({
                           type="button"
                           disabled={submitting}
                           onClick={() => void handleCreateAndGenerateTransfer(undefined, true)}
-                          className="min-h-[38px] cursor-pointer rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                          className="min-h-[44px] sm:min-h-[38px] cursor-pointer rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
                         >
                           Yes, Create Second Store Anyway
                         </button>
                         <button
                           type="button"
                           onClick={() => setDuplicatePhoneWarning(null)}
-                          className="min-h-[38px] cursor-pointer rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-foreground"
+                          className="min-h-[44px] sm:min-h-[38px] cursor-pointer rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-foreground"
                         >
                           Cancel
                         </button>
@@ -2178,10 +2565,10 @@ export function AdminPanelModal({
                     <div className="min-w-0 flex-1">
                       <label className="mb-1 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-300">
                         <KeyRound className="size-3.5" aria-hidden="true" />
-                        2. Secret Transfer Key (8-char random code · Expires in 14 days)
+                        3. Secret Transfer Key (8-char random code · Expires in 14 days)
                       </label>
                       <p className="mb-2 text-xs text-amber-900/80 dark:text-amber-200/80">
-                        Share this code on WhatsApp (never put it in a URL). Once the owner claims the storefront, they can add {isParty ? 'event packages, photos & prices' : 'products, menu items & prices'} in Edit Storefront.
+                        Share this code on WhatsApp (never put it in a URL). Once the owner claims the storefront, they can edit or add more {isParty ? 'event packages, photos & prices' : 'products, menu items & prices'} in Edit Storefront.
                       </p>
                       <div className="flex max-w-md flex-wrap gap-2 sm:flex-nowrap">
                         <input
@@ -2271,7 +2658,7 @@ export function AdminPanelModal({
                             setTransferStatusFilter(f.id);
                             setTransferPage(1);
                           }}
-                          className={`min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold ${
+                          className={`min-h-[44px] sm:min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold ${
                             transferStatusFilter === f.id
                               ? 'bg-brand text-brand-foreground'
                               : 'border border-border bg-card text-muted-foreground hover:text-foreground'
@@ -2291,7 +2678,7 @@ export function AdminPanelModal({
                           setTransferPage(1);
                         }}
                         placeholder="Search store or phone..."
-                        className="min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
+                        className="min-h-[44px] sm:min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2468,7 +2855,7 @@ export function AdminPanelModal({
                                     onClick={() =>
                                       void adminLogHandoverSent(t.vendorId, t.vendorName, 'whatsapp')
                                     }
-                                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1ebe5d]"
+                                    className="inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1ebe5d]"
                                   >
                                     <MessageCircle className="size-3.5" />
                                     Send WhatsApp
@@ -2479,7 +2866,7 @@ export function AdminPanelModal({
                                       copyText(waMessage, `wamsg-${t.vendorId}`, 'WhatsApp handover message');
                                       void adminLogHandoverSent(t.vendorId, t.vendorName, 'copy');
                                     }}
-                                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-[#25D366]/40 bg-[#25D366]/10 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-[#25D366]/20 dark:text-emerald-300"
+                                    className="inline-flex min-h-[44px] sm:min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-[#25D366]/40 bg-[#25D366]/10 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-[#25D366]/20 dark:text-emerald-300"
                                   >
                                     {copiedKey === `wamsg-${t.vendorId}` ? (
                                       <Check className="size-3" />
@@ -2491,7 +2878,7 @@ export function AdminPanelModal({
                                   <button
                                     type="button"
                                     onClick={() => copyText(claimUrl, `link-${t.vendorId}`, 'Claim link')}
-                                    className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:border-brand"
+                                    className="inline-flex min-h-[44px] sm:min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:border-brand"
                                   >
                                     <Copy className="size-3" />
                                     Claim Link
@@ -2509,14 +2896,14 @@ export function AdminPanelModal({
                                           await handleRegeneratePasscode(t);
                                           setConfirmRegenerateId(null);
                                         }}
-                                        className="min-h-[32px] cursor-pointer rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                                        className="min-h-[44px] sm:min-h-[32px] cursor-pointer rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
                                       >
                                         Confirm New Key
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setConfirmRegenerateId(null)}
-                                        className="min-h-[32px] cursor-pointer px-2 text-[11px] text-foreground"
+                                        className="min-h-[44px] sm:min-h-[32px] cursor-pointer px-2 text-[11px] text-foreground"
                                       >
                                         Cancel
                                       </button>
@@ -2530,7 +2917,7 @@ export function AdminPanelModal({
                                         setConfirmRegenerateId(t.vendorId);
                                       }}
                                       title="Issue a new passcode, revoke the old one, and reset expiry to 14 days"
-                                      className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-55 ${
+                                      className={`inline-flex min-h-[44px] sm:min-h-[38px] cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-55 ${
                                         isExpiredPending || t.liveStatus === 'revoked'
                                           ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
                                           : 'border border-border bg-background text-foreground hover:border-brand'
@@ -2553,14 +2940,14 @@ export function AdminPanelModal({
                                           await handleRevoke(t);
                                           setConfirmRevokeId(null);
                                         }}
-                                        className="min-h-[32px] cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                                        className="min-h-[44px] sm:min-h-[32px] cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
                                       >
                                         Confirm Revoke
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setConfirmRevokeId(null)}
-                                        className="min-h-[32px] cursor-pointer px-2 text-[11px] text-foreground"
+                                        className="min-h-[44px] sm:min-h-[32px] cursor-pointer px-2 text-[11px] text-foreground"
                                       >
                                         Cancel
                                       </button>
@@ -2573,7 +2960,7 @@ export function AdminPanelModal({
                                         setConfirmRegenerateId(null);
                                         setConfirmRevokeId(t.vendorId);
                                       }}
-                                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
+                                      className="inline-flex min-h-[44px] sm:min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
                                     >
                                       Revoke
                                     </button>
@@ -2587,7 +2974,7 @@ export function AdminPanelModal({
                                     onClose();
                                     onEditVendor(vendor);
                                   }}
-                                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-bold hover:border-brand"
+                                  className="inline-flex min-h-[44px] sm:min-h-[38px] cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs font-bold hover:border-brand"
                                 >
                                   <Edit3 className="size-3" />
                                   Edit Products
@@ -2611,7 +2998,7 @@ export function AdminPanelModal({
                             type="button"
                             disabled={safeTransferPage <= 1}
                             onClick={() => setTransferPage((p) => Math.max(1, p - 1))}
-                            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                            className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
                           >
                             <ChevronLeft className="size-3.5" />
                             Prev
@@ -2623,7 +3010,7 @@ export function AdminPanelModal({
                             type="button"
                             disabled={safeTransferPage >= transferTotalPages}
                             onClick={() => setTransferPage((p) => Math.min(transferTotalPages, p + 1))}
-                            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                            className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
                           >
                             Next
                             <ChevronRight className="size-3.5" />

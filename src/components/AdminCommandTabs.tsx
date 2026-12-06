@@ -381,7 +381,7 @@ export function AdminOverviewTab({
                     <button
                       type="button"
                       onClick={() => onPreviewVendor(vendor)}
-                      className="min-h-[34px] cursor-pointer rounded-lg border border-border px-2.5 py-1 font-sans text-[11px] font-bold hover:border-brand"
+                      className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border px-2.5 py-1 font-sans text-[11px] font-bold hover:border-brand"
                     >
                       Open
                     </button>
@@ -410,7 +410,7 @@ export function AdminOverviewTab({
             type="button"
             disabled={auditLoading}
             onClick={() => void loadAuditLog(auditPage)}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand disabled:opacity-50"
+            className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand disabled:opacity-50"
           >
             <RefreshCw className={`size-3.5 ${auditLoading ? 'animate-spin' : ''}`} />
             Refresh
@@ -479,7 +479,7 @@ export function AdminOverviewTab({
                     type="button"
                     disabled={auditLoading || auditPage <= 1}
                     onClick={() => void loadAuditLog(auditPage - 1)}
-                    className="min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-3 py-1 text-xs font-bold text-foreground hover:border-brand disabled:cursor-not-allowed disabled:opacity-40"
+                    className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-3 py-1 text-xs font-bold text-foreground hover:border-brand disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Previous
                   </button>
@@ -487,7 +487,7 @@ export function AdminOverviewTab({
                     type="button"
                     disabled={auditLoading || !auditHasMore}
                     onClick={() => void loadAuditLog(auditPage + 1)}
-                    className="min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-3 py-1 text-xs font-bold text-foreground hover:border-brand disabled:cursor-not-allowed disabled:opacity-40"
+                    className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-3 py-1 text-xs font-bold text-foreground hover:border-brand disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Next
                   </button>
@@ -741,7 +741,7 @@ export function AdminApprovalsTab({
               key={f.id}
               type="button"
               onClick={() => setStatusFilter(f.id)}
-              className={`min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+              className={`min-h-[44px] sm:min-h-[38px] shrink-0 cursor-pointer whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
                 statusFilter === f.id
                   ? f.id === 'pending_review' && pendingCount > 0
                     ? 'bg-rose-600 text-white'
@@ -759,7 +759,7 @@ export function AdminApprovalsTab({
             aria-label="Filter by plan tier"
             value={planFilter}
             onChange={(e) => setPlanFilter(e.target.value as 'all' | 'free' | 'business')}
-            className="min-h-[38px] rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-bold text-foreground focus:border-brand focus:outline-none"
+            className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-bold text-foreground focus:border-brand focus:outline-none"
           >
             <option value="all">All Plans</option>
             <option value="free">Free Plan</option>
@@ -773,7 +773,7 @@ export function AdminApprovalsTab({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search store, city, phone..."
-              className="min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
+              className="min-h-[44px] sm:min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
             />
           </div>
         </div>
@@ -823,6 +823,10 @@ export function AdminApprovalsTab({
                     src={v.image}
                     alt={v.name}
                     className="h-20 w-24 shrink-0 rounded-xl object-cover ring-1 ring-border"
+                    width={96}
+                    height={80}
+                    loading="lazy"
+                    decoding="async"
                   />
 
                   <div className="min-w-0 flex-1">
@@ -953,14 +957,14 @@ export function AdminApprovalsTab({
                               );
                               setPendingPlanChange(null);
                             }}
-                            className="min-h-[34px] cursor-pointer rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+                            className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
                           >
                             Confirm {pendingPlanChange.nextPlan === 'business' ? 'Grant Business' : 'Downgrade Free'}
                           </button>
                           <button
                             type="button"
                             onClick={() => setPendingPlanChange(null)}
-                            className="min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold text-foreground"
+                            className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold text-foreground"
                           >
                             Cancel
                           </button>
@@ -1019,7 +1023,7 @@ export function AdminApprovalsTab({
                       {!isPending && normalizePhoneDigits(v.whatsappNumber) && (
                         <a
                           href={`https://wa.me/${normalizePhoneDigits(v.whatsappNumber)}?text=${encodeURIComponent(
-                            `Hi ${v.name}! Great news — your store on FindMyBites is now LIVE! Share your page link with customers: https://findmybites.com/v/${v.slug}`
+                            `Hi ${v.name}! Great news — your store on FindMyBites is now LIVE! Share your page link with customers: ${getSiteOrigin()}/v/${v.slug}`
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -1040,7 +1044,7 @@ export function AdminApprovalsTab({
                             type="text"
                             value={rejectReason}
                             onChange={(e) => setRejectReason(e.target.value)}
-                            className="min-h-[36px] w-full rounded-lg border border-rose-500/30 bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-rose-500 focus:outline-none"
+                            className="min-h-[44px] sm:min-h-[36px] w-full rounded-lg border border-rose-500/30 bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-rose-500 focus:outline-none"
                           />
                           <div className="mt-2 flex flex-wrap items-center gap-2">
                             <button
@@ -1054,7 +1058,7 @@ export function AdminApprovalsTab({
                                 );
                                 setRejectVendorId(null);
                               }}
-                              className="min-h-[34px] cursor-pointer rounded-lg bg-rose-600 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                              className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg bg-rose-600 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
                             >
                               Pause Store
                             </button>
@@ -1065,7 +1069,7 @@ export function AdminApprovalsTab({
                                 )}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#25D366] px-3 py-1 text-[11px] font-extrabold text-white hover:bg-[#1ebe5d]"
+                                className="inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1 rounded-lg bg-[#25D366] px-3 py-1 text-[11px] font-extrabold text-white hover:bg-[#1ebe5d]"
                               >
                                 <MessageCircle className="size-3.5" />
                                 Notify on WhatsApp
@@ -1074,7 +1078,7 @@ export function AdminApprovalsTab({
                             <button
                               type="button"
                               onClick={() => setRejectVendorId(null)}
-                              className="min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold text-foreground"
+                              className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold text-foreground"
                             >
                               Cancel
                             </button>
@@ -1266,7 +1270,7 @@ export function AdminApprovalsTab({
                             nextPlan: isPaid ? 'free' : 'business',
                           })
                         }
-                        className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
+                        className={`inline-flex min-h-[44px] sm:min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
                           isPaid
                             ? 'border-amber-500/50 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
                             : 'border-border bg-background text-foreground hover:border-amber-500'
@@ -1283,14 +1287,14 @@ export function AdminApprovalsTab({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleDelete(v)}
-                            className="min-h-[30px] cursor-pointer rounded bg-rose-600 px-2 py-0.5 text-white hover:bg-rose-700"
+                            className="min-h-[44px] sm:min-h-[30px] cursor-pointer rounded bg-rose-600 px-2 py-0.5 text-white hover:bg-rose-700"
                           >
                             Yes, Delete
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="min-h-[30px] cursor-pointer px-1.5 text-muted-foreground hover:text-foreground"
+                            className="min-h-[44px] sm:min-h-[30px] cursor-pointer px-1.5 text-muted-foreground hover:text-foreground"
                           >
                             No
                           </button>
@@ -1300,7 +1304,7 @@ export function AdminApprovalsTab({
                           type="button"
                           onClick={() => setConfirmDeleteId(v.id)}
                           aria-label={`Delete ${v.name}`}
-                          className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/5 px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-500/15"
+                          className="inline-flex min-h-[44px] sm:min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/5 px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-500/15"
                         >
                           <Trash2 className="size-3.5" />
                         </button>
@@ -1359,7 +1363,7 @@ export function AdminApprovalsTab({
                   type="button"
                   disabled={safePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                  className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
                 >
                   <ChevronLeft className="size-3.5" />
                   Prev
@@ -1371,7 +1375,7 @@ export function AdminApprovalsTab({
                   type="button"
                   disabled={safePage >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+                  className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
                 >
                   Next
                   <ChevronRight className="size-3.5" />
@@ -1719,7 +1723,7 @@ export function AdminSeoManagerTab({
                   value={seoStoreSearch}
                   onChange={(e) => setSeoStoreSearch(e.target.value)}
                   placeholder="Search store name, slug, city..."
-                  className="min-h-[38px] w-full rounded-xl border border-border bg-background py-1.5 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
+                  className="min-h-[44px] sm:min-h-[38px] w-full rounded-xl border border-border bg-background py-1.5 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
                 />
               </div>
               <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
@@ -1770,7 +1774,7 @@ export function AdminSeoManagerTab({
                     type="button"
                     disabled={safeSeoPage <= 1}
                     onClick={() => setSeoStorePage((p) => Math.max(1, p - 1))}
-                    className="min-h-[34px] cursor-pointer rounded-lg border border-border px-2.5 font-bold disabled:opacity-40"
+                    className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border px-2.5 font-bold disabled:opacity-40"
                   >
                     Prev
                   </button>
@@ -1781,7 +1785,7 @@ export function AdminSeoManagerTab({
                     type="button"
                     disabled={safeSeoPage >= seoTotalPages}
                     onClick={() => setSeoStorePage((p) => Math.min(seoTotalPages, p + 1))}
-                    className="min-h-[34px] cursor-pointer rounded-lg border border-border px-2.5 font-bold disabled:opacity-40"
+                    className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border px-2.5 font-bold disabled:opacity-40"
                   >
                     Next
                   </button>
@@ -2063,7 +2067,7 @@ export function AdminModerationTab({
                   ? 'Search booking ref, customer, or store...'
                   : 'Search occasion, city, or details...'
             }
-            className="min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
+            className="min-h-[44px] sm:min-h-[38px] w-full rounded-xl border border-border bg-card py-2 pl-8 pr-3 text-xs text-foreground focus:border-brand focus:outline-none"
           />
         </div>
         {subTab === 'reviews' && (
@@ -2071,7 +2075,7 @@ export function AdminModerationTab({
             aria-label="Filter reviews by rating"
             value={ratingFilter}
             onChange={(e) => setRatingFilter(e.target.value as 'all' | 'low')}
-            className="min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
+            className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
           >
             <option value="all">All Ratings</option>
             <option value="low">3 Stars &amp; Below</option>
@@ -2082,7 +2086,7 @@ export function AdminModerationTab({
             aria-label="Filter bookings by status"
             value={bookingStatusFilter}
             onChange={(e) => setBookingStatusFilter(e.target.value)}
-            className="min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
+            className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
           >
             <option value="all">All Statuses</option>
             <option value="Confirmed Enquiry">Confirmed Enquiry</option>
@@ -2099,7 +2103,7 @@ export function AdminModerationTab({
                 e.target.value as 'all' | 'open' | 'closed' | 'store_reports'
               )
             }
-            className="min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
+            className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
           >
             <option value="all">All Requests &amp; Reports</option>
             <option value="store_reports">Store Reports Only ({openStoreReportsCount} open)</option>
@@ -2150,14 +2154,14 @@ export function AdminModerationTab({
                           setBusyId(null);
                         }
                       }}
-                      className="min-h-[32px] cursor-pointer rounded bg-rose-600 px-2.5 py-1 text-white hover:bg-rose-700 disabled:opacity-50"
+                      className="min-h-[44px] sm:min-h-[32px] cursor-pointer rounded bg-rose-600 px-2.5 py-1 text-white hover:bg-rose-700 disabled:opacity-50"
                     >
                       Confirm Delete
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteReviewId(null)}
-                      className="min-h-[32px] cursor-pointer px-2 text-foreground"
+                      className="min-h-[44px] sm:min-h-[32px] cursor-pointer px-2 text-foreground"
                     >
                       Cancel
                     </button>
@@ -2167,7 +2171,7 @@ export function AdminModerationTab({
                     type="button"
                     disabled={busyId === r.id}
                     onClick={() => setConfirmDeleteReviewId(r.id)}
-                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
+                    className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
                   >
                     <Trash2 className="size-3.5" />
                     Delete
@@ -2245,7 +2249,7 @@ export function AdminModerationTab({
                           setBusyId(null);
                         }
                       }}
-                      className="min-h-[36px] rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold"
+                      className="min-h-[44px] sm:min-h-[36px] rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-bold"
                     >
                       <option value="Confirmed Enquiry">Confirmed Enquiry</option>
                       <option value="Completed">Completed</option>
@@ -2268,14 +2272,14 @@ export function AdminModerationTab({
                               setBusyId(null);
                             }
                           }}
-                          className="min-h-[30px] cursor-pointer rounded bg-rose-600 px-2 py-0.5 text-white hover:bg-rose-700"
+                          className="min-h-[44px] sm:min-h-[30px] cursor-pointer rounded bg-rose-600 px-2 py-0.5 text-white hover:bg-rose-700"
                         >
                           Confirm
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteBookingId(null)}
-                          className="min-h-[30px] cursor-pointer px-1.5 text-foreground"
+                          className="min-h-[44px] sm:min-h-[30px] cursor-pointer px-1.5 text-foreground"
                         >
                           Cancel
                         </button>
@@ -2286,7 +2290,7 @@ export function AdminModerationTab({
                         disabled={busyId === b.id}
                         aria-label={`Delete booking ${b.reference}`}
                         onClick={() => setConfirmDeleteBookingId(b.id)}
-                        className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-500/20"
+                        className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-500/20"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -2367,7 +2371,7 @@ export function AdminModerationTab({
                         setBusyId(null);
                       }
                     }}
-                    className="min-h-[36px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold hover:border-brand"
+                    className="min-h-[44px] sm:min-h-[36px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold hover:border-brand"
                   >
                     {req.status === 'open'
                       ? isStoreReport
@@ -2392,14 +2396,14 @@ export function AdminModerationTab({
                             setBusyId(null);
                           }
                         }}
-                        className="min-h-[30px] cursor-pointer rounded bg-rose-600 px-2 py-0.5 text-white hover:bg-rose-700"
+                        className="min-h-[44px] sm:min-h-[30px] cursor-pointer rounded bg-rose-600 px-2 py-0.5 text-white hover:bg-rose-700"
                       >
                         Confirm
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteRequestId(null)}
-                        className="min-h-[30px] cursor-pointer px-1.5 text-foreground"
+                        className="min-h-[44px] sm:min-h-[30px] cursor-pointer px-1.5 text-foreground"
                       >
                         Cancel
                       </button>
@@ -2410,7 +2414,7 @@ export function AdminModerationTab({
                       disabled={busyId === req.id}
                       aria-label={`Delete event request ${req.occasion}`}
                       onClick={() => setConfirmDeleteRequestId(req.id)}
-                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-500/20"
+                      className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-500/20"
                     >
                       <Trash2 className="size-3.5" />
                     </button>
@@ -2433,7 +2437,7 @@ export function AdminModerationTab({
               type="button"
               disabled={safePage <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+              className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
             >
               <ChevronLeft className="size-3.5" />
               Prev
@@ -2445,7 +2449,7 @@ export function AdminModerationTab({
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
+              className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 font-bold disabled:opacity-40"
             >
               Next
               <ChevronRight className="size-3.5" />
@@ -2491,6 +2495,12 @@ export function AdminCampaignsTab({
   );
   const [contactPhone, setContactPhone] = useState(
     siteSettings.contactPhone || '+91 90526 81374'
+  );
+  const [grievanceOfficerName, setGrievanceOfficerName] = useState(
+    siteSettings.grievanceOfficerName || ''
+  );
+  const [grievanceOfficerAddress, setGrievanceOfficerAddress] = useState(
+    siteSettings.grievanceOfficerAddress || ''
   );
   const [commissionPolicyText, setCommissionPolicyText] = useState(
     siteSettings.commissionPolicyText || DEFAULT_COMMISSION_POLICY_TEXT
@@ -2539,6 +2549,8 @@ export function AdminCampaignsTab({
     setPromoCtaLabel(siteSettings.promoCtaLabel);
     setContactEmail(siteSettings.contactEmail || 'hello@findmybites.com');
     setContactPhone(siteSettings.contactPhone || '+91 90526 81374');
+    setGrievanceOfficerName(siteSettings.grievanceOfficerName || '');
+    setGrievanceOfficerAddress(siteSettings.grievanceOfficerAddress || '');
     setCommissionPolicyText(
       siteSettings.commissionPolicyText || DEFAULT_COMMISSION_POLICY_TEXT
     );
@@ -2671,6 +2683,8 @@ export function AdminCampaignsTab({
           promoCtaLabel,
           contactEmail: trimmedEmail,
           contactPhone: contactPhone.trim() || '+91 90526 81374',
+          grievanceOfficerName: grievanceOfficerName.trim(),
+          grievanceOfficerAddress: grievanceOfficerAddress.trim(),
           commissionPolicyText: trimmedPolicy,
           freeCommissionPercent: freeCheck.value,
           businessCommissionPercent: bizCheck.value,
@@ -2773,14 +2787,14 @@ export function AdminCampaignsTab({
                   setRazorpayLive(true);
                   setConfirmRazorpayOn(false);
                 }}
-                className="min-h-[36px] cursor-pointer rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-emerald-700"
+                className="min-h-[44px] sm:min-h-[36px] cursor-pointer rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-emerald-700"
               >
                 Confirm: Enable Live Payments
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmRazorpayOn(false)}
-                className="min-h-[36px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground"
+                className="min-h-[44px] sm:min-h-[36px] cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground"
               >
                 Cancel
               </button>
@@ -2826,6 +2840,10 @@ export function AdminCampaignsTab({
                 src={manualUpiQrUrl}
                 alt="Manual UPI QR preview"
                 className="size-20 shrink-0 rounded-xl border border-border bg-white object-contain p-1"
+                width={80}
+                height={80}
+                loading="lazy"
+                decoding="async"
               />
             )}
             <div className="flex-1 space-y-2">
@@ -3226,6 +3244,38 @@ export function AdminCampaignsTab({
               placeholder="+91 90526 81374"
               className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
             />
+          </div>
+        </div>
+        <div className="border-t border-border/70 pt-3">
+          <p className="text-xs font-bold text-foreground">
+            Complaints / Grievance Officer (optional)
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Shown in the Terms &amp; Privacy &ldquo;Contact for complaints&rdquo; section only when filled in.
+          </p>
+          <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-bold">Grievance Officer Name</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={grievanceOfficerName}
+                onChange={(e) => setGrievanceOfficerName(e.target.value)}
+                placeholder="Optional — leave blank to hide"
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">Grievance Officer Address</label>
+              <input
+                type="text"
+                maxLength={300}
+                value={grievanceOfficerAddress}
+                onChange={(e) => setGrievanceOfficerAddress(e.target.value)}
+                placeholder="Optional — office / correspondence address"
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
           </div>
         </div>
       </div>

@@ -462,6 +462,10 @@ export function MysteryBoxUnboxingModal({
                       src={resolveRevealedItemImage(item.image, 'celebration')}
                       alt={item.productName}
                       className="size-20 shrink-0 rounded-xl object-cover bg-[#F7EFE6]"
+                      width={80}
+                      height={80}
+                      loading="lazy"
+                      decoding="async"
                     />
                     <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B21A8] dark:text-purple-300">

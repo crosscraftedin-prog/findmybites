@@ -11,6 +11,7 @@ import {
   extractClientIp,
   hashRateLimitKey,
 } from './rateLimit.ts';
+import { sendAdminAlert } from './alerts.ts';
 
 export const LEAD_NOTE_PREFIX = '[FMB_LEAD_V1]';
 export const LEAD_POLICY_VERSION = '2026-12-05';
@@ -148,8 +149,34 @@ function normalizeIndianMobileServer(raw: unknown): { ok: true; normalized: stri
   };
 }
 
-function hashPhone(normalizedPhone: string): string {
+let warnedMissingLeadHashSecret = false;
+
+function hashPhoneLegacy(normalizedPhone: string): string {
   return crypto.createHash('sha256').update(`fmb-lead-phone:${normalizedPhone}`).digest('hex').slice(0, 32);
+}
+
+function hashPhone(normalizedPhone: string): string {
+  const secret = (process.env.LEAD_HASH_SECRET || '').trim();
+  if (secret) {
+    return crypto
+      .createHmac('sha256', secret)
+      .update(`fmb-lead-phone:${normalizedPhone}`)
+      .digest('hex')
+      .slice(0, 32);
+  }
+  if (!warnedMissingLeadHashSecret) {
+    warnedMissingLeadHashSecret = true;
+    console.warn(
+      '[Leads] LEAD_HASH_SECRET is not configured; falling back to legacy SHA-256 phone hashing.'
+    );
+  }
+  return hashPhoneLegacy(normalizedPhone);
+}
+
+function getAllPhoneHashVariants(normalizedPhone: string): string[] {
+  const primary = hashPhone(normalizedPhone);
+  const legacy = hashPhoneLegacy(normalizedPhone);
+  return primary === legacy ? [primary] : [primary, legacy];
 }
 
 function bookingStatusForLead(status: LeadStatus): string {
@@ -372,25 +399,43 @@ export function verifyCronSecretHeader(
   return { ok: true };
 }
 
+const LEAD_BATCH_SIZE = 200;
+const LEAD_MAX_PURGE_BATCHES = 50;
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[%_\\]/g, (ch) => `\\${ch}`);
+}
+
 async function countExpiredPendingPurgeLeads(
   supabase: SupabaseClient,
   retentionDays: number
 ): Promise<number> {
   const cutoffIso = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
-  const { data: oldRows, error } = await supabase
-    .from('bookings')
-    .select('id, notes')
-    .like('id', 'lead-%')
-    .lt('created_at', cutoffIso)
-    .limit(1000);
-  if (error || !Array.isArray(oldRows)) return 0;
   let pending = 0;
-  for (const r of oldRows as Array<Record<string, unknown>>) {
-    const env = parseLeadEnvelope(r);
-    if (env && !env.piiDeletedAtIso) {
-      pending += 1;
+  let offset = 0;
+  const pageSize = 500;
+
+  for (let page = 0; page < LEAD_MAX_PURGE_BATCHES; page += 1) {
+    const { data: oldRows, error } = await supabase
+      .from('bookings')
+      .select('id, notes')
+      .like('id', 'lead-%')
+      .lt('created_at', cutoffIso)
+      .neq('customer_email', 'deleted')
+      .order('created_at', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error || !Array.isArray(oldRows) || oldRows.length === 0) break;
+
+    for (const r of oldRows as Array<Record<string, unknown>>) {
+      const env = parseLeadEnvelope(r);
+      if (env && !env.piiDeletedAtIso) {
+        pending += 1;
+      }
     }
+    if (oldRows.length < pageSize) break;
+    offset += pageSize;
   }
+
   return pending;
 }
 
@@ -409,38 +454,68 @@ export async function runLeadRetentionPurge(
   const retentionDays = leadSettings.leadRetentionDays;
   const cutoffIso = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
 
-  const { data: oldRows, error } = await supabase
-    .from('bookings')
-    .select('*')
-    .like('id', 'lead-%')
-    .lt('created_at', cutoffIso)
-    .limit(500);
-  if (error) throw new Error(error.message);
-
   const nowIso = new Date().toISOString();
   let purgedCount = 0;
-  for (const r of (oldRows || []) as Array<Record<string, unknown>>) {
-    const env = parseLeadEnvelope(r);
-    if (!env || env.piiDeletedAtIso) continue;
-    env.customerName = '[Deleted - Retention]';
-    env.customerPhone = '';
-    env.phoneLast4 = '••••';
-    env.phoneHash = '';
-    env.notes = '';
-    env.locality = 'Redacted';
-    env.customerReassignNote = undefined;
-    env.piiDeletedAtIso = nowIso;
 
-    const { error: updErr } = await supabase
+  for (let batch = 0; batch < LEAD_MAX_PURGE_BATCHES; batch += 1) {
+    const { data: oldRows, error } = await supabase
       .from('bookings')
-      .update({
-        customer_name: 'Customer data deleted',
-        customer_email: 'deleted',
-        notes: encodeLeadEnvelope(env),
-        updated_at: nowIso,
-      })
-      .eq('id', String(r.id));
-    if (!updErr) purgedCount += 1;
+      .select('*')
+      .like('id', 'lead-%')
+      .lt('created_at', cutoffIso)
+      .neq('customer_email', 'deleted')
+      .order('created_at', { ascending: true })
+      .limit(LEAD_BATCH_SIZE);
+    if (error) throw new Error(error.message);
+    if (!oldRows || oldRows.length === 0) break;
+
+    let progressed = 0;
+    for (const r of oldRows as Array<Record<string, unknown>>) {
+      const env = parseLeadEnvelope(r);
+      if (!env) {
+        // Ensure malformed/non-envelope expired lead rows do not stall subsequent batches
+        const { error: markErr } = await supabase
+          .from('bookings')
+          .update({ customer_email: 'deleted', updated_at: nowIso })
+          .eq('id', String(r.id));
+        if (!markErr) progressed += 1;
+        continue;
+      }
+      if (env.piiDeletedAtIso) {
+        // Backfill customer_email = 'deleted' on already-redacted rows so they are skipped in future queries
+        const { error: markErr } = await supabase
+          .from('bookings')
+          .update({ customer_email: 'deleted', updated_at: nowIso })
+          .eq('id', String(r.id));
+        if (!markErr) progressed += 1;
+        continue;
+      }
+
+      env.customerName = '[Deleted - Retention]';
+      env.customerPhone = '';
+      env.phoneLast4 = '••••';
+      env.phoneHash = '';
+      env.notes = '';
+      env.locality = 'Redacted';
+      env.customerReassignNote = undefined;
+      env.piiDeletedAtIso = nowIso;
+
+      const { error: updErr } = await supabase
+        .from('bookings')
+        .update({
+          customer_name: 'Customer data deleted',
+          customer_email: 'deleted',
+          notes: encodeLeadEnvelope(env),
+          updated_at: nowIso,
+        })
+        .eq('id', String(r.id));
+      if (!updErr) {
+        purgedCount += 1;
+        progressed += 1;
+      }
+    }
+
+    if (oldRows.length < LEAD_BATCH_SIZE || progressed === 0) break;
   }
 
   const currentFunnel = await readLeadFunnelState(supabase);
@@ -852,6 +927,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       }
 
       const pHash = hashPhone(phoneCheck.normalized);
+      const matchingPhoneHashes = new Set(getAllPhoneHashVariants(phoneCheck.normalized));
       const normalizedItemKey = itemNeeded.toLowerCase();
       const thirtyMinsAgoIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
 
@@ -868,7 +944,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         const env = parseLeadEnvelope(recent);
         if (!env || env.piiDeletedAtIso) continue;
         if (
-          env.phoneHash === pHash &&
+          matchingPhoneHashes.has(env.phoneHash) &&
           (env.itemNeeded || '').trim().toLowerCase() === normalizedItemKey
         ) {
           return res.status(409).json({
@@ -947,6 +1023,20 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         const avgMins = minsList.reduce((a, b) => a + b, 0) / minsList.length;
         avgReplyHours = Math.max(0.5, Math.round((avgMins / 60) * 10) / 10);
       }
+
+      // Fire non-blocking admin alert (PII-masked: phone last-4 only)
+      void sendAdminAlert({
+        kind: 'new_quote_lead',
+        title: `New Quote Lead (${reference}) — ${String(vendorRow.name)}`,
+        lines: [
+          `Vendor: ${String(vendorRow.name)} (${String(vendorRow.city || 'Hyderabad')})`,
+          `Item: ${itemNeeded}`,
+          `Date needed: ${dateNeeded} · Locality: ${locality}`,
+          ...(budgetInr ? [`Budget: ₹${budgetInr.toLocaleString('en-IN')}`] : []),
+          `Customer: •••• ${phoneCheck.last4} · Ref: ${reference}`,
+        ],
+        url: 'https://www.findmybites.com/?dashboard=leads',
+      });
 
       // Return ONLY non-PII confirmation fields
       res.status(201).json({
@@ -1321,25 +1411,34 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
     }
   });
 
-  // 9. Admin Leads List (masked by default + real funnel + real vendor responsiveness + retention status)
-  router.get('/leads/admin', requireAdmin, async (_req, res) => {
+  // 9. Admin Leads List (masked by default + real funnel + real vendor responsiveness + retention status + pagination)
+  router.get('/leads/admin', requireAdmin, async (req, res) => {
     try {
       const supabase = getSupabase();
-      const [{ data: bookingRows, error }, { data: vendorRows }, leadSettings, funnelState] =
-        await Promise.all([
-          supabase
-            .from('bookings')
-            .select('*')
-            .like('id', 'lead-%')
-            .order('created_at', { ascending: false })
-            .limit(500),
-          supabase
-            .from('vendors')
-            .select('id, slug, plan_tier, whatsapp_number, name, city, status, custom_links')
-            .limit(500),
-          fetchLeadSettings(supabase),
-          readLeadFunnelState(supabase),
-        ]);
+      const page = Math.max(1, Math.floor(Number(req.query?.page) || 1));
+      const pageSize = Math.max(1, Math.min(200, Math.floor(Number(req.query?.pageSize) || 50)));
+      const from = (page - 1) * pageSize;
+      const to = from + pageSize - 1;
+
+      const [
+        { data: pageBookingRows, error, count: totalLeadCount },
+        { data: vendorRows },
+        leadSettings,
+        funnelState,
+      ] = await Promise.all([
+        supabase
+          .from('bookings')
+          .select('*', { count: 'exact' })
+          .like('id', 'lead-%')
+          .order('created_at', { ascending: false })
+          .range(from, to),
+        supabase
+          .from('vendors')
+          .select('id, slug, plan_tier, whatsapp_number, name, city, status, custom_links')
+          .limit(500),
+        fetchLeadSettings(supabase),
+        readLeadFunnelState(supabase),
+      ]);
       if (error) throw new Error(error.message);
 
       const expiredPendingPurgeCount = await countExpiredPendingPurgeLeads(
@@ -1383,11 +1482,31 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         return a.vendorName.localeCompare(b.vendorName);
       });
 
-      const parsedEntries: Array<{ row: Record<string, unknown>; env: StoredLeadEnvelope }> = [];
-      for (const r of (bookingRows || []) as Array<Record<string, unknown>>) {
+      const pageEntries: Array<{ row: Record<string, unknown>; env: StoredLeadEnvelope }> = [];
+      for (const r of (pageBookingRows || []) as Array<Record<string, unknown>>) {
         const env = parseLeadEnvelope(r);
         if (!env) continue;
-        parsedEntries.push({ row: r, env });
+        pageEntries.push({ row: r, env });
+      }
+
+      // Compute accurate funnel & responsiveness across all leads via paginated lightweight scan
+      const summaryEntries: Array<{ row: Record<string, unknown>; env: StoredLeadEnvelope }> = [];
+      let scanOffset = 0;
+      const scanBatch = 500;
+      for (let b = 0; b < 20; b += 1) {
+        const { data: scanRows, error: scanErr } = await supabase
+          .from('bookings')
+          .select('id, vendor_id, vendor_name, notes, created_at')
+          .like('id', 'lead-%')
+          .order('created_at', { ascending: false })
+          .range(scanOffset, scanOffset + scanBatch - 1);
+        if (scanErr || !Array.isArray(scanRows) || scanRows.length === 0) break;
+        for (const r of scanRows as Array<Record<string, unknown>>) {
+          const env = parseLeadEnvelope(r);
+          if (env) summaryEntries.push({ row: r, env });
+        }
+        if (scanRows.length < scanBatch) break;
+        scanOffset += scanBatch;
       }
 
       // Compute real funnel counts (deduplicated by groupId for submitted so reassignments don't inflate submitted count)
@@ -1396,7 +1515,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       const repliedGroups = new Set<string>();
       const orderedGroups = new Set<string>();
 
-      for (const { row, env } of parsedEntries) {
+      for (const { row, env } of summaryEntries) {
         const gid = env.groupId || String(row.id);
         submittedGroups.add(gid);
         if (env.acceptedAtIso || env.status === 'accepted' || env.status === 'replied' || env.status === 'ordered') {
@@ -1411,7 +1530,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       }
 
       // Mask customer names & phones by default in Admin list!
-      const leads = parsedEntries.map(({ row, env }) =>
+      const leads = pageEntries.map(({ row, env }) =>
         serializeLeadForClient(row, env, {
           unlockContact: false,
           vendorMeta: vendorMap.get(String(row.vendor_id || '')),
@@ -1419,10 +1538,19 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         })
       );
 
-      const responsiveness = buildResponsivenessByVendor(parsedEntries);
+      const responsiveness = buildResponsivenessByVendor(summaryEntries);
+      const total = typeof totalLeadCount === 'number' ? totalLeadCount : summaryEntries.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
       res.json({
         leads,
+        pagination: {
+          page,
+          pageSize,
+          total,
+          totalPages,
+          hasMore: from + leads.length < total,
+        },
         funnel: {
           formOpened: funnelState.formOpened,
           submitted: submittedGroups.size,
@@ -1590,24 +1718,39 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         return res.status(410).json({ error: 'Cannot reassign a lead whose customer data was deleted.' });
       }
 
-      const groupId = sourceEnv.groupId || leadId;
+      const groupId = safeId(sourceEnv.groupId || leadId);
 
-      // Load all existing leads in this group to strictly enforce MAX 3 vendors per lead
-      const { data: allLeadRows } = await supabase
-        .from('bookings')
-        .select('*')
-        .like('id', 'lead-%')
-        .limit(500);
-
+      // Query directly by leadGroupId with pagination to strictly enforce MAX 3 vendors per lead
       const groupRows: Array<{ row: Record<string, unknown>; env: StoredLeadEnvelope }> = [];
       const existingVendorIds = new Set<string>();
-      for (const r of (allLeadRows || []) as Array<Record<string, unknown>>) {
-        const env = parseLeadEnvelope(r);
-        if (!env) continue;
-        if ((env.groupId || String(r.id)) === groupId) {
-          groupRows.push({ row: r, env });
-          existingVendorIds.add(String(r.vendor_id));
+      const seenGroupRowIds = new Set<string>();
+      const escapedGroup = escapeLikePattern(groupId);
+      let groupOffset = 0;
+
+      for (let page = 0; page < LEAD_MAX_PURGE_BATCHES; page += 1) {
+        const { data: matchedRows, error: groupErr } = await supabase
+          .from('bookings')
+          .select('*')
+          .like('id', 'lead-%')
+          .or(`id.eq.${groupId},notes.ilike.%"groupId":"${escapedGroup}"%`)
+          .order('created_at', { ascending: true })
+          .range(groupOffset, groupOffset + LEAD_BATCH_SIZE - 1);
+        if (groupErr) throw new Error(groupErr.message);
+        if (!matchedRows || matchedRows.length === 0) break;
+
+        for (const r of matchedRows as Array<Record<string, unknown>>) {
+          const rid = String(r.id);
+          if (seenGroupRowIds.has(rid)) continue;
+          const env = parseLeadEnvelope(r);
+          if (!env) continue;
+          if ((env.groupId || rid) === groupId) {
+            seenGroupRowIds.add(rid);
+            groupRows.push({ row: r, env });
+            existingVendorIds.add(String(r.vendor_id));
+          }
         }
+        if (matchedRows.length < LEAD_BATCH_SIZE) break;
+        groupOffset += LEAD_BATCH_SIZE;
       }
 
       const freshTargets = targetVendorIds.filter((vid) => !existingVendorIds.has(vid));
@@ -1755,26 +1898,57 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       const targetEnv = parseLeadEnvelope(targetRow as Record<string, unknown>);
       if (!targetEnv) return res.status(400).json({ error: 'Invalid lead record.' });
 
-      const targetPhoneHash = targetEnv.phoneHash;
+      const targetHashes = new Set<string>();
+      if (targetEnv.phoneHash) targetHashes.add(targetEnv.phoneHash);
+      if (targetEnv.customerPhone) {
+        for (const h of getAllPhoneHashVariants(targetEnv.customerPhone)) {
+          if (h) targetHashes.add(h);
+        }
+      }
       const nowIso = new Date().toISOString();
       let redactedCount = 0;
 
       const rowsToRedact: Array<{ row: Record<string, unknown>; env: StoredLeadEnvelope }> = [];
-      if (deleteAllMatchingCustomer && targetPhoneHash) {
-        const { data: allRows } = await supabase
-          .from('bookings')
-          .select('*')
-          .like('id', 'lead-%')
-          .limit(500);
-        for (const r of (allRows || []) as Array<Record<string, unknown>>) {
-          const env = parseLeadEnvelope(r);
-          if (!env) continue;
-          if (String(r.id) === leadId || (env.phoneHash && env.phoneHash === targetPhoneHash)) {
-            rowsToRedact.push({ row: r, env });
+      const seenRedactIds = new Set<string>();
+      const pushRedactRow = (row: Record<string, unknown>, env: StoredLeadEnvelope) => {
+        const rid = String(row.id);
+        if (seenRedactIds.has(rid)) return;
+        seenRedactIds.add(rid);
+        rowsToRedact.push({ row, env });
+      };
+
+      pushRedactRow(targetRow as Record<string, unknown>, targetEnv);
+
+      if (deleteAllMatchingCustomer && targetHashes.size > 0) {
+        const safeHashes = Array.from(targetHashes).filter((h) => /^[a-f0-9]{16,64}$/i.test(h));
+        if (safeHashes.length > 0) {
+          const orFilter = safeHashes
+            .map((h) => `notes.ilike.%"phoneHash":"${escapeLikePattern(h)}"%`)
+            .join(',');
+          let piiOffset = 0;
+          for (let page = 0; page < LEAD_MAX_PURGE_BATCHES; page += 1) {
+            const { data: matchedRows, error: matchErr } = await supabase
+              .from('bookings')
+              .select('*')
+              .like('id', 'lead-%')
+              .neq('customer_email', 'deleted')
+              .or(orFilter)
+              .order('created_at', { ascending: true })
+              .range(piiOffset, piiOffset + LEAD_BATCH_SIZE - 1);
+            if (matchErr) throw new Error(matchErr.message);
+            if (!matchedRows || matchedRows.length === 0) break;
+
+            for (const r of matchedRows as Array<Record<string, unknown>>) {
+              const env = parseLeadEnvelope(r);
+              if (!env) continue;
+              if (env.phoneHash && targetHashes.has(env.phoneHash)) {
+                pushRedactRow(r, env);
+              }
+            }
+            if (matchedRows.length < LEAD_BATCH_SIZE) break;
+            piiOffset += LEAD_BATCH_SIZE;
           }
         }
-      } else {
-        rowsToRedact.push({ row: targetRow as Record<string, unknown>, env: targetEnv });
       }
 
       for (const { row, env } of rowsToRedact) {

@@ -11,7 +11,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'favicon.ico',
           'favicon-32x32.png',
@@ -19,9 +19,6 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
-          'icons/icon-192.png',
-          'icons/icon-512.png',
-          'icons/icon-maskable-512.png',
         ],
         manifest: {
           id: '/',
@@ -128,6 +125,24 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
+          // Always strip private AI Studio chat attachments from built output
+          const distAiStudio = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distAiStudio)) {
+            fs.rmSync(distAiStudio, { recursive: true, force: true });
+          }
+        },
+      },
+      {
+        name: 'block-aistudio-attachments-dev',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            if (req.url && req.url.startsWith('/assets/aistudio/')) {
+              res.statusCode = 404;
+              res.end('Not found');
+              return;
+            }
+            next();
+          });
         },
       },
     ],

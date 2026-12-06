@@ -26,6 +26,7 @@ import {
 import { CustomMenuDish } from '../data/christmasMenu';
 import type { BoxBuilderItem, CorporateBoxProduct } from '../data/boxAndBiteCatalog';
 import { auth } from '../firebase';
+import { normalizeWhatsAppNumber } from '../utils/vendorValidation';
 
 type TopicName =
   | 'vendors'
@@ -83,6 +84,7 @@ async function apiFetch<T>(
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
     requireAuth?: boolean;
+    optionalAuth?: boolean;
     authUser?: User | null;
     forceRefreshToken?: boolean;
   } = {}
@@ -91,7 +93,7 @@ async function apiFetch<T>(
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (options.requireAuth) {
+  if (options.requireAuth || options.optionalAuth) {
     const authHdr = await getAuthHeader(options.authUser, Boolean(options.forceRefreshToken));
     Object.assign(headers, authHdr);
   }
@@ -139,9 +141,14 @@ function createPollingSubscription<T>(
 ): () => void {
   let cancelled = false;
   let inFlight = false;
+  let queuedReload = false;
 
   const load = async () => {
-    if (cancelled || inFlight) return;
+    if (cancelled) return;
+    if (inFlight) {
+      queuedReload = true;
+      return;
+    }
     inFlight = true;
     try {
       const result = await fetcher();
@@ -155,6 +162,10 @@ function createPollingSubscription<T>(
       console.warn(`[Supabase sync:${topic}]`, err instanceof Error ? err.message : err);
     } finally {
       inFlight = false;
+      if (queuedReload && !cancelled) {
+        queuedReload = false;
+        void load();
+      }
     }
   };
 
@@ -800,10 +811,14 @@ export async function adminCreateStoreWithTransfer(
   passcodeRaw: string,
   options?: { confirmGrantBusiness?: boolean; confirmDuplicatePhone?: boolean }
 ): Promise<AdminCreateStoreTransferResult> {
-  const targetPhone = normalizePhoneDigits(targetPhoneRaw);
-  if (targetPhone.length < 7) {
-    throw new Error('Please enter a valid baker phone number with country code (at least 7 digits).');
+  const normalizedPhone = normalizeWhatsAppNumber(targetPhoneRaw, vendor.country || 'India');
+  if (!normalizedPhone.ok) {
+    throw new Error(
+      normalizedPhone.error ||
+        'Please enter a valid baker phone number with country code (at least 7 digits).'
+    );
   }
+  const targetPhone = normalizedPhone.digits;
   const cleanPasscode = normalizePasscode(passcodeRaw);
   if (cleanPasscode.length < 6) {
     throw new Error('Passcode must be at least 6 characters (letters/numbers).');
@@ -833,10 +848,14 @@ export async function adminIssueTransferForExistingStore(
   previousClaimId?: string,
   options?: { forceRegenerate?: boolean }
 ): Promise<AdminTransferRecord> {
-  const targetPhone = normalizePhoneDigits(targetPhoneRaw);
-  if (targetPhone.length < 7) {
-    throw new Error('Please enter a valid baker phone number with country code (at least 7 digits).');
+  const normalizedPhone = normalizeWhatsAppNumber(targetPhoneRaw, vendor.country || 'India');
+  if (!normalizedPhone.ok) {
+    throw new Error(
+      normalizedPhone.error ||
+        'Please enter a valid baker phone number with country code (at least 7 digits).'
+    );
   }
+  const targetPhone = normalizedPhone.digits;
   const cleanPasscode = normalizePasscode(passcodeRaw);
   if (cleanPasscode.length < 6) {
     throw new Error('Passcode must be at least 6 characters.');
@@ -968,14 +987,20 @@ export async function redeemStoreClaim(
   claimId: string,
   vendorId: string,
   _bakerUid: string,
-  authUser?: User | null
+  authUser?: User | null,
+  options?: { legalConsentAccepted?: boolean; termsVersion?: string }
 ): Promise<Vendor | undefined> {
   const res = await apiFetch<{ ok: boolean; vendor?: Vendor }>('/concierge/redeem', {
     method: 'POST',
     requireAuth: true,
     authUser,
     forceRefreshToken: true,
-    body: { claimId, vendorId },
+    body: {
+      claimId,
+      vendorId,
+      legalConsentAccepted: options?.legalConsentAccepted === true,
+      ...(options?.termsVersion ? { termsVersion: options.termsVersion } : {}),
+    },
   });
   emitTopics('vendors', 'concierge');
   return res.vendor;
@@ -989,7 +1014,9 @@ export function subscribeSiteSettings(onData: (settings: SiteSettings) => void):
   return createPollingSubscription(
     'siteSettings',
     async () => {
-      const res = await apiFetch<{ settings: SiteSettings | null }>('/site-settings');
+      const res = await apiFetch<{ settings: SiteSettings | null }>('/site-settings', {
+        optionalAuth: true,
+      });
       if (!res.settings) return DEFAULT_SITE_SETTINGS;
       return {
         ...DEFAULT_SITE_SETTINGS,

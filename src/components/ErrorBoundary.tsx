@@ -1,5 +1,6 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { reportClientError } from '../utils/analytics';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -7,30 +8,24 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
-  message: string;
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, message: '' };
+    this.state = { hasError: false };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let display = error.message || 'An unexpected error occurred.';
-    try {
-      const parsed = JSON.parse(display) as { error?: string; operationType?: string; path?: string };
-      if (parsed.error) {
-        display = `Cloud sync issue (${parsed.operationType || 'request'} on ${parsed.path || 'data'}): ${parsed.error}`;
-      }
-    } catch {
-      // plain error message
-    }
-    return { hasError: true, message: display };
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('App ErrorBoundary caught:', error, info);
+    reportClientError(error, {
+      source: 'ErrorBoundary',
+      componentStack: info.componentStack || undefined,
+    });
   }
 
   render() {
@@ -45,7 +40,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               Something went wrong
             </h1>
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-              {this.state.message}
+              Something went wrong. Please refresh or contact us on WhatsApp.
             </p>
             <button
               type="button"

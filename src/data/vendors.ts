@@ -1078,6 +1078,8 @@ export interface SiteSettings {
   manualUpiQrUrl?: string;
   contactEmail?: string;
   contactPhone?: string;
+  grievanceOfficerName?: string;
+  grievanceOfficerAddress?: string;
   commissionPolicyText?: string;
   freeCommissionPercent?: number;
   businessCommissionPercent?: number;
@@ -1124,6 +1126,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   manualUpiQrUrl: '',
   contactEmail: 'hello@findmybites.com',
   contactPhone: '+91 90526 81374',
+  grievanceOfficerName: '',
+  grievanceOfficerAddress: '',
   commissionPolicyText: DEFAULT_COMMISSION_POLICY_TEXT,
   freeCommissionPercent: 0,
   businessCommissionPercent: 0,

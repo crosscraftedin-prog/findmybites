@@ -42,6 +42,7 @@ import {
   X,
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { trackEvent } from './utils/analytics';
 import {
   DEFAULT_MARKETING_CONFIG,
   DEFAULT_MYSTERY_BOX_PACKAGES,
@@ -53,7 +54,11 @@ import { CityCategorySeoBanner } from './components/CityCategorySeoBanner';
 import type { ClaimModalInitialTab } from './components/ClaimStoreModal';
 import { Ecosystem, Header } from './components/Header';
 import type { SelectedLocation } from './components/LocationPickerModal';
-import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
+import {
+  OfflineIndicator,
+  PWAInstallBanner,
+  PWAUpdatePrompt,
+} from './components/PWAInstallBanner';
 import { SnowfallOverlay } from './components/SnowfallOverlay';
 import { VendorCard } from './components/VendorCard';
 import type { VendorMetrics } from './components/VendorWebsiteView';
@@ -315,30 +320,6 @@ const POPULAR_LOCAL_SEARCHES: Array<{
     cityHint: 'Bengaluru',
   },
   {
-    label: 'Mocktail & Mobile Bars in Dubai',
-    category: 'Bar, Mocktails & Beverage Carts',
-    ecosystem: 'FINDMYBITES',
-    country: 'Dubai / UAE',
-    state: 'Dubai',
-    cityHint: 'Dubai',
-  },
-  {
-    label: 'Mithai & Stuffed Dates in Dubai',
-    category: 'Mithai, Chocolatiers & Dates',
-    ecosystem: 'FINDMYBITES',
-    country: 'Dubai / UAE',
-    state: 'Dubai',
-    cityHint: 'Dubai',
-  },
-  {
-    label: 'Wedding & Party Decor in Dubai',
-    category: 'Wedding & Party Decor',
-    ecosystem: 'PIMPMYPARTY',
-    country: 'Dubai / UAE',
-    state: 'Dubai',
-    cityHint: 'Dubai',
-  },
-  {
     label: 'Gifting Hampers & Favors in Bengaluru',
     category: 'Gifting, Hampers & Return Favors',
     ecosystem: 'FINDMYBITES',
@@ -362,46 +343,6 @@ const POPULAR_LOCAL_SEARCHES: Array<{
     state: 'Maharashtra',
     cityHint: 'Mumbai',
   },
-  {
-    label: 'Wedding Catering in Colombo',
-    category: 'Catering Services',
-    ecosystem: 'FINDMYBITES',
-    country: 'Sri Lanka',
-    state: 'Western Province',
-    cityHint: 'Colombo',
-  },
-  {
-    label: 'Live BBQ & Catering in Lahore',
-    category: 'Catering Services',
-    ecosystem: 'FINDMYBITES',
-    country: 'Pakistan',
-    state: 'Punjab',
-    cityHint: 'Lahore',
-  },
-  {
-    label: 'Home Bakers & Cakes in Karachi',
-    category: 'Home Bakers & Cloud Kitchens',
-    ecosystem: 'FINDMYBITES',
-    country: 'Pakistan',
-    state: 'Sindh',
-    cityHint: 'Karachi',
-  },
-  {
-    label: 'Custom Cakes & Hampers in Dhaka',
-    category: 'Bakers & Cakes',
-    ecosystem: 'FINDMYBITES',
-    country: 'Bangladesh',
-    state: 'Dhaka Division',
-    cityHint: 'Dhaka',
-  },
-  {
-    label: 'Wedding Decor & Florists in Kathmandu',
-    category: 'Wedding & Party Decor',
-    ecosystem: 'PIMPMYPARTY',
-    country: 'Nepal',
-    state: 'Bagmati Province',
-    cityHint: 'Kathmandu',
-  },
 ];
 
 function buildSeoFaqs(commissionPolicyText: string) {
@@ -409,7 +350,7 @@ function buildSeoFaqs(commissionPolicyText: string) {
     {
       question: 'How do I find bakers, live counters, catering, or party decor near me?',
       answer:
-        'Tap Find Vendors Near Me to select your country, state or emirate, and city. All local FindMyBites food artisans and PimpMyParty event professionals appear immediately with their one-page product websites and direct WhatsApp buttons.',
+        'Tap Find Vendors Near Me to select your state and city. All local FindMyBites food artisans and PimpMyParty event professionals appear immediately with their one-page product websites and direct WhatsApp buttons.',
     },
     {
       question: 'Can customers talk directly to bakers and event vendors on WhatsApp?',
@@ -423,7 +364,7 @@ function buildSeoFaqs(commissionPolicyText: string) {
     {
       question: 'Which cities does FindMyBites × PimpMyParty serve?',
       answer:
-        'We are launching first in Hyderabad & Secunderabad (Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur & nearby areas), with other Indian and international cities also available via the city picker.',
+        'We are launching first in Hyderabad & Secunderabad (Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur & nearby areas), with more Indian cities coming soon.',
     },
     {
       question: 'How does Plan your Event work?',
@@ -704,6 +645,9 @@ export default function App() {
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [cloudVendors, setCloudVendors] = useState<Vendor[]>([]);
+  const [cloudVendorsLoaded, setCloudVendorsLoaded] = useState(false);
+  const [notFoundPath, setNotFoundPath] = useState<string | null>(null);
+  const [swUpdateVisible, setSwUpdateVisible] = useState(false);
   const [myCloudVendors, setMyCloudVendors] = useState<Vendor[]>([]);
   const [cloudBookings, setCloudBookings] = useState<BookingEnquiry[]>([]);
   const [vendorLeads, setVendorLeads] = useState<BookingEnquiry[]>([]);
@@ -788,6 +732,7 @@ export default function App() {
     try {
       unsubVendors = subscribeActiveVendors((list) => {
         setCloudVendors(list);
+        setCloudVendorsLoaded(true);
       });
       unsubSettings = subscribeSiteSettings((cfg) => {
         setSiteSettings(cfg);
@@ -799,7 +744,7 @@ export default function App() {
         setCloudBoxBiteCatalog(catalog);
       });
     } catch {
-      // ignore if offline
+      setCloudVendorsLoaded(true);
     }
     return () => {
       unsubVendors?.();
@@ -946,6 +891,7 @@ export default function App() {
       };
     });
     void incrementVendorMetricInCloud(id, 'views');
+    trackEvent('storefront_view', { vendor_slug: activeVendor.slug, city: activeVendor.city });
   }, [activeVendor]);
 
   const trackWhatsAppClick = (vendorId: string) => {
@@ -957,6 +903,7 @@ export default function App() {
       };
     });
     void incrementVendorMetricInCloud(vendorId, 'whatsappClicks');
+    trackEvent('whatsapp_click', { vendor_id: vendorId });
     setShareFriendToastOpen(true);
   };
 
@@ -1282,7 +1229,8 @@ export default function App() {
                 p.id.toLowerCase() === pSlug
             );
             if (!matchedProduct || !isProductShownInShop(matchedVendor, matchedProduct)) {
-              // Hidden or ineligible Shop item -> redirect cleanly to vendor storefront
+              // Hidden or ineligible Shop item -> redirect cleanly to vendor storefront with a short notice
+              setNotFoundPath(null);
               setShopOpen(false);
               setShopCategorySlug(null);
               setShopProductTarget(null);
@@ -1290,6 +1238,9 @@ export default function App() {
               setSeoDirectoryRoute(null);
               setForBakersOpen(false);
               setActiveVendor(matchedVendor);
+              setNotice(
+                `Showing ${matchedVendor.name}'s store page — that item is not listed in the Shop.`
+              );
               try {
                 window.history.replaceState(
                   { vendorSlug: matchedVendor.slug },
@@ -1301,18 +1252,35 @@ export default function App() {
               }
               return;
             }
+            setNotFoundPath(null);
             setShopCategorySlug(null);
             setShopProductTarget({ vendorSlug: matchedVendor.slug, productSlug: pSlug });
+          } else if (cloudVendorsLoaded) {
+            setShopOpen(false);
+            setShopCategorySlug(null);
+            setShopProductTarget(null);
+            setActiveVendor(null);
+            setBioVendor(null);
+            setNotFoundPath(cleanPath);
+            return;
           } else {
             setShopCategorySlug(null);
             setShopProductTarget({ vendorSlug: vSlug, productSlug: pSlug });
           }
         } else if (shopSegs.length === 3 && shopSegs[1].toLowerCase() === 'category') {
+          setNotFoundPath(null);
           setShopCategorySlug(decodeURIComponent(shopSegs[2]).toLowerCase());
           setShopProductTarget(null);
-        } else {
+        } else if (shopSegs.length === 1) {
+          setNotFoundPath(null);
           setShopCategorySlug(null);
           setShopProductTarget(null);
+        } else {
+          setShopOpen(false);
+          setShopCategorySlug(null);
+          setShopProductTarget(null);
+          setNotFoundPath(cleanPath);
+          return;
         }
         setActiveVendor(null);
         setBioVendor(null);
@@ -1324,6 +1292,7 @@ export default function App() {
         setForBakersOpen(false);
         setShopOpen(true);
       } else if (pathname === '/for-bakers' || pathname === '/for-bakers/') {
+        setNotFoundPath(null);
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
@@ -1337,6 +1306,7 @@ export default function App() {
         pathname === '/mystery-boxes' ||
         pathname.startsWith('/mystery-boxes/')
       ) {
+        setNotFoundPath(null);
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
@@ -1362,6 +1332,7 @@ export default function App() {
         pathname === '/corporate-gifting' ||
         pathname.startsWith('/corporate-gifting/')
       ) {
+        setNotFoundPath(null);
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
@@ -1378,6 +1349,7 @@ export default function App() {
         pathname.startsWith('/growth-tips/') ||
         pathname.startsWith('/vendor-guide/')
       ) {
+        setNotFoundPath(null);
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
@@ -1390,6 +1362,7 @@ export default function App() {
         pathname === '/cake-pricing-kit' ||
         pathname.startsWith('/pricing-kit/')
       ) {
+        setNotFoundPath(null);
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
@@ -1401,6 +1374,7 @@ export default function App() {
         const slugPart = pathname.startsWith('/claim/')
           ? decodeURIComponent(pathname.slice(7)).replace(/\/$/, '').toLowerCase()
           : '';
+        setNotFoundPath(null);
         setActiveVendor(null);
         setBioVendor(null);
         setSeoDirectoryRoute(null);
@@ -1412,32 +1386,63 @@ export default function App() {
         const handle = decodeURIComponent(pathname.slice(5)).replace(/\/$/, '').toLowerCase();
         const matched = findVendorBySlugOrAlias(handle);
         if (matched) {
+          setNotFoundPath(null);
           setForBakersOpen(false);
           setActiveVendor(null);
           setBioVendor((prev) => (prev?.id === matched.id ? prev : matched));
+        } else if (cloudVendorsLoaded) {
+          setBioVendor(null);
+          setActiveVendor(null);
+          setNotFoundPath(cleanPath);
         }
       } else if (pathname.startsWith('/@')) {
         const handle = decodeURIComponent(pathname.slice(2)).replace(/\/$/, '').toLowerCase();
         const matched = findVendorBySlugOrAlias(handle);
         if (matched) {
+          setNotFoundPath(null);
           setForBakersOpen(false);
           setActiveVendor(null);
           setBioVendor((prev) => (prev?.id === matched.id ? prev : matched));
+        } else if (cloudVendorsLoaded) {
+          setBioVendor(null);
+          setActiveVendor(null);
+          setNotFoundPath(cleanPath);
         }
       } else if (pathname.startsWith('/v/')) {
         const slug = decodeURIComponent(pathname.slice(3)).replace(/\/$/, '').toLowerCase();
         const matched = findVendorBySlugOrAlias(slug);
         if (matched) {
+          setNotFoundPath(null);
           setForBakersOpen(false);
           setBioVendor(null);
           setActiveVendor((prev) => (prev?.id === matched.id ? prev : matched));
+        } else if (cloudVendorsLoaded) {
+          setActiveVendor(null);
+          setBioVendor(null);
+          setNotFoundPath(cleanPath);
         }
       } else {
+        const legalMatched = resolveLegalTabFromPath(pathname);
         const seoResolved = resolveSeoDirectoryRoute(pathname, commissionPolicyText);
         if (seoResolved) {
+          setNotFoundPath(null);
           setForBakersOpen(false);
           applySeoDirectoryRoute(seoResolved);
-        } else if (fromPopState) {
+        } else if (cleanPath === '/' || legalMatched) {
+          setNotFoundPath(null);
+          if (fromPopState) {
+            setActiveVendor(null);
+            setBioVendor(null);
+            setClaimModalOpen(false);
+            setPricingKitOpen(false);
+            setGrowthHubOpen(false);
+            setForBakersOpen(false);
+            setShopOpen(false);
+            setBoxAndBiteOpen(false);
+            setMysteryBoxOpen(false);
+            setSeoDirectoryRoute(null);
+          }
+        } else {
           setActiveVendor(null);
           setBioVendor(null);
           setClaimModalOpen(false);
@@ -1448,6 +1453,7 @@ export default function App() {
           setBoxAndBiteOpen(false);
           setMysteryBoxOpen(false);
           setSeoDirectoryRoute(null);
+          setNotFoundPath(cleanPath);
         }
       }
     };
@@ -1457,7 +1463,7 @@ export default function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allVendors]);
+  }, [allVendors, cloudVendorsLoaded]);
 
   // Keep browser address bar synced with /fmb/<handle> or /v/<slug> on www.findmybites.com
   useEffect(() => {
@@ -2028,15 +2034,17 @@ export default function App() {
     seoDirectoryRoute,
   ]);
 
-  const activeSeoView: ActiveStandaloneSeoView = shopOpen
-    ? 'shop'
-    : forBakersOpen
-      ? 'for-bakers'
-      : mysteryBoxOpen
-        ? 'mystery-boxes'
-        : boxAndBiteOpen
-          ? 'box-and-bite'
-          : legalPolicyTab ?? 'home';
+  const activeSeoView: ActiveStandaloneSeoView = notFoundPath
+    ? 'not-found'
+    : shopOpen
+      ? 'shop'
+      : forBakersOpen
+        ? 'for-bakers'
+        : mysteryBoxOpen
+          ? 'mystery-boxes'
+          : boxAndBiteOpen
+            ? 'box-and-bite'
+            : legalPolicyTab ?? 'home';
 
   useSeoMeta({
     activeVendor: resolvedActiveVendor ?? resolvedBioVendor,
@@ -2466,7 +2474,7 @@ export default function App() {
                 type="button"
                 disabled={gpsDetecting}
                 onClick={() => void handleRequestLiveLocation({ scroll: true })}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover disabled:opacity-60"
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover disabled:opacity-60 sm:min-h-0 sm:py-1.5"
               >
                 {gpsDetecting ? (
                   <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
@@ -2478,7 +2486,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLocationPickerOpen(true)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:border-brand hover:text-brand"
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:border-brand hover:text-brand sm:min-h-0 sm:py-1.5"
               >
                 <Search className="size-3.5" aria-hidden="true" />
                 Search by City instead
@@ -2494,31 +2502,32 @@ export default function App() {
                     // ignore
                   }
                 }}
-                className="grid size-7 cursor-pointer place-items-center rounded-full text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10 sm:size-8"
               >
-                <X className="size-3.5" aria-hidden="true" />
+                <X className="size-4" aria-hidden="true" />
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {notice && (
+      {/* Keep at most ONE floating bottom bar above the mobile bottom nav on 360px screens */}
+      {notice ? (
         <div
           role="status"
-          className="fixed bottom-[116px] left-3 right-3 z-50 rounded-xl border border-border bg-foreground px-3.5 py-2 text-xs font-medium text-background shadow-xl sm:left-auto sm:right-4 sm:max-w-sm lg:bottom-20"
+          className="fixed bottom-[72px] left-3 right-3 z-50 rounded-xl border border-border bg-foreground px-3.5 py-2.5 text-xs font-medium text-background shadow-xl sm:left-auto sm:right-4 sm:max-w-sm lg:bottom-6"
         >
           {notice}
         </div>
+      ) : (
+        <PWAUpdatePrompt onVisibilityChange={setSwUpdateVisible} />
       )}
 
-      {shareFriendToastOpen && (
+      {shareFriendToastOpen && !notice && !swUpdateVisible && (
         <div
           role="status"
           aria-live="polite"
-          className={`fixed left-3 right-3 z-50 flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/40 bg-card px-3 py-2 text-foreground shadow-2xl sm:left-auto sm:right-4 sm:max-w-sm ${
-            notice ? 'bottom-[164px] lg:bottom-32' : 'bottom-[116px] lg:bottom-20'
-          }`}
+          className="fixed bottom-[72px] left-3 right-3 z-50 flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/40 bg-card px-3 py-2 text-foreground shadow-2xl sm:left-auto sm:right-4 sm:max-w-sm lg:bottom-6"
         >
           <div className="flex min-w-0 items-center gap-2">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#25D366]/15 text-[#25D366]">
@@ -2528,7 +2537,7 @@ export default function App() {
               Share FindMyBites with a friend
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
                 'Check out FindMyBites for Christmas cakes, mystery boxes & party catering in Hyderabad: https://www.findmybites.com'
@@ -2536,23 +2545,69 @@ export default function App() {
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setShareFriendToastOpen(false)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-2.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap sm:min-h-[34px] sm:text-[11px]"
             >
-              <MessageCircle className="size-3" aria-hidden="true" />
+              <MessageCircle className="size-3.5" aria-hidden="true" />
               Share
             </a>
             <button
               type="button"
               aria-label="Dismiss share prompt"
               onClick={() => setShareFriendToastOpen(false)}
-              className="grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground sm:size-8"
             >
-              <X className="size-3.5" aria-hidden="true" />
+              <X className="size-4" aria-hidden="true" />
             </button>
           </div>
         </div>
       )}
 
+      {notFoundPath ? (
+        <main id="main-content" className="flex flex-1 items-center justify-center px-4 py-16 sm:px-6 lg:px-8">
+          <div className="w-full max-w-lg rounded-3xl border border-border bg-card p-8 text-center shadow-sm">
+            <p className="font-mono text-xs font-bold uppercase tracking-widest text-brand">404</p>
+            <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+              Page not found
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              We could not find <span className="font-mono text-foreground">{notFoundPath}</span>.
+              The page may have moved or the link may be out of date.
+            </p>
+            <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <a
+                href="/"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setNotFoundPath(null);
+                  try {
+                    window.history.pushState({}, '', '/');
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-2.5 text-sm font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover sm:w-auto"
+              >
+                <Home className="size-4" aria-hidden="true" />
+                Back to Home
+              </a>
+              <a
+                href="/shop"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setNotFoundPath(null);
+                  openShop();
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-background px-5 py-2.5 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand sm:w-auto"
+              >
+                <ShoppingBag className="size-4 text-brand" aria-hidden="true" />
+                Browse Shop
+              </a>
+            </div>
+          </div>
+        </main>
+      ) : (
       <main id="main-content" className="flex-1">
         {/* Dynamic Seasonal Promotion Strip (Controlled Live from Admin Site Controls) */}
         {siteSettings.promoEnabled && (
@@ -3349,9 +3404,9 @@ export default function App() {
                     onChange={(e) => handleCountrySelect(e.target.value as LaunchCountry)}
                     className="cursor-pointer rounded-full border border-border bg-background px-3.5 py-1.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
                   >
-                    {LAUNCH_COUNTRIES.map((c) => (
+                    {(['All', 'India'] as const).map((c) => (
                       <option key={c} value={c}>
-                        {c === 'All' ? 'All Countries' : c}
+                        {c === 'All' ? 'All of India' : c}
                       </option>
                     ))}
                   </select>
@@ -3420,7 +3475,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSelectedQuickTag('All')}
-                  className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] cursor-pointer rounded-md border px-3 py-2 text-xs font-semibold transition-colors sm:min-h-[32px] sm:px-2.5 sm:py-1 ${
                     selectedQuickTag === 'All'
                       ? 'border-brand bg-brand text-brand-foreground'
                       : 'border-border bg-background text-muted-foreground hover:text-foreground'
@@ -3435,7 +3490,7 @@ export default function App() {
                     onClick={() =>
                       setSelectedQuickTag((prev) => (prev === tag ? 'All' : tag))
                     }
-                    className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] cursor-pointer rounded-md border px-3 py-2 text-xs font-semibold transition-colors sm:min-h-[32px] sm:px-2.5 sm:py-1 ${
                       selectedQuickTag === tag
                         ? 'border-brand bg-brand text-brand-foreground'
                         : 'border-border bg-background text-muted-foreground hover:border-brand/50 hover:text-foreground'
@@ -3589,9 +3644,9 @@ export default function App() {
                       onChange={(e) => handleCountrySelect(e.target.value as LaunchCountry)}
                       className="mt-2 w-full cursor-pointer rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
                     >
-                      {LAUNCH_COUNTRIES.map((c) => (
+                      {(['All', 'India'] as const).map((c) => (
                         <option key={c} value={c}>
-                          {c === 'All' ? 'All Countries' : c}
+                          {c === 'All' ? 'All of India' : c}
                         </option>
                       ))}
                     </select>
@@ -4194,6 +4249,7 @@ export default function App() {
           </div>
         </section>
       </main>
+      )}
 
       {/* 10. SITE FOOTER MATCHING WWW.FINDMYBITES.COM */}
       <footer ref={footerRef} className="mt-auto border-t border-border bg-background">
@@ -4308,12 +4364,7 @@ export default function App() {
                   Coming soon
                 </li>
                 {[
-                  { label: 'India (other cities)', country: 'India' as const },
-                  { label: 'Dubai / UAE', country: 'Dubai / UAE' as const },
-                  { label: 'Sri Lanka', country: 'Sri Lanka' as const },
-                  { label: 'Pakistan', country: 'Pakistan' as const },
-                  { label: 'Bangladesh', country: 'Bangladesh' as const },
-                  { label: 'Nepal', country: 'Nepal' as const },
+                  { label: 'India (more cities soon)', country: 'India' as const },
                 ].map((m) => (
                   <li key={m.label}>
                     <button
@@ -4670,7 +4721,7 @@ export default function App() {
                   href="/about"
                   onClick={(e) => {
                     e.preventDefault();
-                    openLegalPolicy('contact');
+                    openLegalPolicy('about');
                   }}
                   className="hover:text-brand hover:underline"
                 >
@@ -4768,20 +4819,29 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Sticky Mobile WhatsApp Button for Christmas Orders */}
-      {!resolvedActiveVendor && !resolvedBioVendor && !forBakersOpen && !boxAndBiteOpen && !mysteryBoxOpen && (
-        <a
-          href={`https://wa.me/${CHRISTMAS_BOOKING_WHATSAPP}?text=${encodeURIComponent(
-            'Hi, I want to know about Christmas orders'
-          )}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="fixed bottom-[64px] left-3 right-3 z-40 flex items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-lg ring-1 ring-white/25 transition-colors hover:bg-[#1ebe5d] lg:hidden"
-        >
-          <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
-          <span>WhatsApp for Christmas Orders</span>
-        </a>
-      )}
+      {/* Sticky Mobile WhatsApp Button — hidden whenever a toast, update prompt, or overlay is active so at most one floating bottom bar shows */}
+      {!notice &&
+        !shareFriendToastOpen &&
+        !swUpdateVisible &&
+        !notFoundPath &&
+        !shopOpen &&
+        !resolvedActiveVendor &&
+        !resolvedBioVendor &&
+        !forBakersOpen &&
+        !boxAndBiteOpen &&
+        !mysteryBoxOpen && (
+          <a
+            href={`https://wa.me/${CHRISTMAS_BOOKING_WHATSAPP}?text=${encodeURIComponent(
+              'Hi, I want to know about Christmas orders'
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="fixed bottom-[64px] left-3 right-3 z-40 flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-lg ring-1 ring-white/25 transition-colors hover:bg-[#1ebe5d] lg:hidden"
+          >
+            <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
+            <span>WhatsApp for Christmas Orders</span>
+          </a>
+        )}
 
       {/* Mobile Bottom Nav */}
       <nav
@@ -4891,6 +4951,18 @@ export default function App() {
                 initialProductId: productId,
               })
             }
+            onClaimStore={(v) => {
+              setActiveVendor(null);
+              setBioVendor(null);
+              setClaimHintSlug(v.slug.toLowerCase());
+              setClaimModalTab('claim');
+              setClaimModalOpen(true);
+              try {
+                window.history.pushState({}, '', `/claim/${encodeURIComponent(v.slug)}`);
+              } catch {
+                // ignore history restrictions
+              }
+            }}
           />
         )}
 
@@ -5039,6 +5111,8 @@ export default function App() {
             sectionAnchor={legalPolicySection}
             contactEmail={siteSettings.contactEmail}
             contactPhone={siteSettings.contactPhone}
+            grievanceOfficerName={siteSettings.grievanceOfficerName}
+            grievanceOfficerAddress={siteSettings.grievanceOfficerAddress}
             leadRetentionDays={siteSettings.leadRetentionDays}
             onSelectTab={(tab) => openLegalPolicy(tab)}
             onClose={closeLegalPolicy}
@@ -5122,6 +5196,8 @@ export default function App() {
             }
             currentUser={authUser}
             isAdminUser={isAdminUser}
+            businessPhone={siteSettings.contactPhone}
+            onOpenLegalPolicy={(tab, sectionId) => openLegalPolicy(tab, sectionId)}
             onClaimSuccess={(claimedVendorId, claimedVendorName, claimedVendor) => {
               if (claimedVendor) {
                 setMyCloudVendors((prev) => [

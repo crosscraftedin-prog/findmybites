@@ -34,6 +34,7 @@ import {
 } from '../data/leads';
 import type { SiteSettings, Vendor } from '../data/vendors';
 import {
+  type AdminLeadsPagination,
   type AdminVendorLeadTermsRow,
   type LeadRetentionSummary,
   deleteAdminLeadCustomerData,
@@ -137,6 +138,9 @@ export function AdminLeadsTab({
   const [retentionInfo, setRetentionInfo] = useState<LeadRetentionSummary | null>(null);
   const [vendorTermsRows, setVendorTermsRows] = useState<AdminVendorLeadTermsRow[]>([]);
   const [showVendorTermsTable, setShowVendorTermsTable] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState<AdminLeadsPagination | null>(null);
+  const PAGE_SIZE = 50;
 
   const retentionDays =
     retentionInfo?.retentionDays ?? siteSettings.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS;
@@ -184,8 +188,9 @@ export function AdminLeadsTab({
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchAdminPlatformLeads(adminUser);
+      const data = await fetchAdminPlatformLeads(adminUser, { page, pageSize: PAGE_SIZE });
       setLeads(data.leads);
+      setPagination(data.pagination ?? null);
       setFunnel(data.funnel);
       setResponsiveness(data.responsiveness);
       setRetentionInfo(data.retention ?? null);
@@ -195,7 +200,7 @@ export function AdminLeadsTab({
     } finally {
       setLoading(false);
     }
-  }, [adminUser]);
+  }, [adminUser, page]);
 
   useEffect(() => {
     void loadData();
@@ -1158,6 +1163,34 @@ export function AdminLeadsTab({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {pagination && pagination.totalPages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card px-4 py-3 text-xs">
+          <span className="text-muted-foreground">
+            Page <strong className="text-foreground">{pagination.page}</strong> of{' '}
+            <strong className="text-foreground">{pagination.totalPages}</strong> (
+            {pagination.total} total leads)
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={loading || pagination.page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-3 py-1 font-bold text-foreground hover:border-brand disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={loading || !pagination.hasMore}
+              onClick={() => setPage((p) => p + 1)}
+              className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg border border-border bg-background px-3 py-1 font-bold text-foreground hover:border-brand disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
         </div>
       )}
 

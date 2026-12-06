@@ -765,6 +765,10 @@ export function AdminBoxBiteTab({
                         alt="Product preview"
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover"
+                        width={640}
+                        height={400}
+                        loading="lazy"
+                        decoding="async"
                       />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
@@ -1248,6 +1252,10 @@ export function AdminBoxBiteTab({
                     alt={prod.name}
                     referrerPolicy="no-referrer"
                     className="size-20 shrink-0 rounded-xl object-cover"
+                    width={80}
+                    height={80}
+                    loading="lazy"
+                    decoding="async"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">

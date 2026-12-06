@@ -1135,6 +1135,10 @@ export function DirectOrderCheckoutModal({
                         src={upiQrDataUrl}
                         alt={`UPI QR code for ${vendor.name}`}
                         className="size-36 object-contain"
+                        width={144}
+                        height={144}
+                        loading="lazy"
+                        decoding="async"
                       />
                     </div>
                   ) : (
@@ -1638,6 +1642,10 @@ export function DirectOrderCheckoutModal({
                             src={cakeRefPhotoDataUrl}
                             alt="Cake design reference"
                             className="size-14 rounded-md object-cover"
+                            width={56}
+                            height={56}
+                            loading="lazy"
+                            decoding="async"
                           />
                           <p className="text-[11px] text-muted-foreground">
                             Reference design ready! Share this image directly in the vendor WhatsApp

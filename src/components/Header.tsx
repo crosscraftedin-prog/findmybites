@@ -204,7 +204,7 @@ export function Header({
             type="button"
             onClick={onToggleDarkMode}
             aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="grid size-8 cursor-pointer place-items-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:size-9 shrink-0"
+            className="grid size-11 cursor-pointer place-items-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:size-9 shrink-0"
           >
             {darkMode ? (
               <Sun className="size-4" aria-hidden="true" />
@@ -217,10 +217,10 @@ export function Header({
             <button
               type="button"
               onClick={onOpenAdminPanel}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-neutral-950 px-2.5 text-xs font-extrabold text-amber-300 shadow-sm transition-colors hover:bg-neutral-900 dark:bg-amber-500/15 dark:text-amber-300 sm:h-9 sm:gap-1.5 sm:px-3 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-neutral-950 px-2.5 text-xs font-extrabold text-amber-300 shadow-sm transition-colors hover:bg-neutral-900 dark:bg-amber-500/15 dark:text-amber-300 sm:min-h-[36px] sm:min-w-0 sm:gap-1.5 sm:px-3 whitespace-nowrap shrink-0"
               title={adminBadgeTooltip ? `Admin Panel · ${adminBadgeTooltip}` : 'Open Admin Concierge Panel'}
             >
-              <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+              <ShieldCheck className="size-4 shrink-0 sm:size-3.5" aria-hidden="true" />
               <span className="hidden md:inline">Admin</span>
               {adminBadgeCount > 0 && (
                 <span
@@ -240,7 +240,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenDashboard}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/60 px-2.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand sm:h-9 sm:px-3 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/60 px-2.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand sm:min-h-[36px] sm:min-w-0 sm:px-3 whitespace-nowrap shrink-0"
               title="Open Vendor Portal & Edit Storefronts"
             >
               {user.photoURL ? (
@@ -249,11 +249,12 @@ export function Header({
                   alt={user.displayName || 'Account'}
                   width={20}
                   height={20}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="size-5 rounded-full object-cover"
                 />
               ) : (
-                <Store className="size-3.5 text-brand" aria-hidden="true" />
+                <Store className="size-4 text-brand sm:size-3.5" aria-hidden="true" />
               )}
               <span className="hidden md:inline">
                 {myVendorCount > 0 ? `Portal (${myVendorCount})` : 'Portal'}
@@ -284,9 +285,9 @@ export function Header({
                 type="button"
                 onClick={onSignIn}
                 aria-label="Sign in"
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-brand hover:text-brand sm:h-9 sm:px-3 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-brand hover:text-brand sm:min-h-[36px] sm:min-w-0 sm:px-3 whitespace-nowrap shrink-0"
               >
-                <LogIn className="size-3.5" aria-hidden="true" />
+                <LogIn className="size-4 sm:size-3.5" aria-hidden="true" />
                 <span className="hidden md:inline">Sign in</span>
               </button>
             </>
@@ -307,7 +308,7 @@ export function Header({
       <div className="flex items-center gap-2 overflow-x-auto border-t border-border/60 bg-background/70 px-3 py-1.5 text-xs lg:hidden">
         <a
           href="#explore"
-          className="shrink-0 rounded-full border border-border bg-card px-3 py-1 font-semibold text-foreground hover:border-brand"
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
           Explore
         </a>
@@ -318,22 +319,22 @@ export function Header({
             e.preventDefault();
             onOpenShop();
           }}
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3 py-1 font-bold text-brand hover:border-brand"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3.5 font-bold text-brand hover:border-brand"
         >
-          <ShoppingBag className="size-3" aria-hidden="true" />
+          <ShoppingBag className="size-3.5" aria-hidden="true" />
           Shop
         </a>
         <a
           href="#categories"
-          className="shrink-0 rounded-full border border-border bg-card px-3 py-1 font-semibold text-foreground hover:border-brand"
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
           Categories
         </a>
         <a
           href="#christmas-special"
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-bold text-emerald-700 dark:text-emerald-300"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
         >
-          <Snowflake className="size-3" aria-hidden="true" />
+          <Snowflake className="size-3.5" aria-hidden="true" />
           Christmas
         </a>
         <a
@@ -343,7 +344,7 @@ export function Header({
             e.preventDefault();
             onOpenMysteryBoxes();
           }}
-          className="shrink-0 rounded-full border border-border bg-card px-3 py-1 font-semibold text-foreground hover:border-brand"
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
           Mystery Boxes
         </a>
@@ -354,7 +355,7 @@ export function Header({
             e.preventDefault();
             onOpenBoxAndBite();
           }}
-          className="shrink-0 rounded-full border border-border bg-card px-3 py-1 font-semibold text-foreground hover:border-brand"
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
           BOX &amp; BITE
         </a>
@@ -362,9 +363,9 @@ export function Header({
           <button
             type="button"
             onClick={onOpenClaimStore}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 font-bold text-emerald-700 dark:text-emerald-300 sm:hidden"
+            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300 sm:hidden"
           >
-            <KeyRound className="size-3" aria-hidden="true" />
+            <KeyRound className="size-3.5" aria-hidden="true" />
             Claim Store
           </button>
         )}

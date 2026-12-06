@@ -66,7 +66,7 @@ export default async function handler(req: CronReq, res: CronRes) {
   } catch (err) {
     console.error('[Cron /api/cron/purge-leads error]:', err);
     return sendJson(res, 500, {
-      error: err instanceof Error ? err.message : 'Scheduled retention purge failed.',
+      error: 'Scheduled retention purge failed.',
     });
   }
 }

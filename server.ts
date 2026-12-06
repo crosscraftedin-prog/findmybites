@@ -269,9 +269,10 @@ app.post('/api/ai/event-planner', async (req, res) => {
     const result = await runJoshEventPlanner(guarded.data);
     return res.json(result);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to reach Josh AI Event Planner.';
     console.error('AI event planner error:', err);
-    return res.status(503).json({ error: message });
+    return res.status(503).json({
+      error: 'Event Planner could not generate a plan right now. Please try again.',
+    });
   }
 });
 
@@ -290,10 +291,10 @@ app.post('/api/ai/product-copy', async (req, res) => {
     const result = await generateProductCopy(guarded.data);
     return res.json(result);
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : 'AI Writer could not generate copy right now.';
     console.error('AI product copy error:', err);
-    return res.status(503).json({ error: message });
+    return res.status(503).json({
+      error: 'AI Writer could not generate copy right now. Please try again.',
+    });
   }
 });
 

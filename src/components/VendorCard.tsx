@@ -155,7 +155,7 @@ export function VendorCard({
                 e.stopPropagation();
                 onShare(vendor);
               }}
-              className={`flex h-9 cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 text-xs font-bold shadow-sm backdrop-blur-md transition-all ${
+              className={`flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1 rounded-full px-2.5 text-xs font-bold shadow-sm backdrop-blur-md transition-all sm:min-h-[36px] sm:min-w-0 ${
                 isRecentlyShared
                   ? 'bg-emerald-600 text-white'
                   : 'bg-white/90 text-neutral-800 hover:bg-white hover:text-brand dark:bg-neutral-900/85 dark:text-neutral-100'
@@ -181,7 +181,7 @@ export function VendorCard({
               e.stopPropagation();
               onToggleSave(vendor.id);
             }}
-            className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/90 text-neutral-700 shadow-sm backdrop-blur-md transition-colors hover:bg-white hover:text-brand dark:bg-neutral-900/85 dark:text-neutral-200"
+            className="flex size-11 cursor-pointer items-center justify-center rounded-full bg-white/90 text-neutral-700 shadow-sm backdrop-blur-md transition-colors hover:bg-white hover:text-brand dark:bg-neutral-900/85 dark:text-neutral-200 sm:size-9"
           >
             <Heart
               className={`size-4 ${isSaved ? 'fill-brand text-brand' : ''}`}

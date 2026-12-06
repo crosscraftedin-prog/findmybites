@@ -445,6 +445,10 @@ export function VendorMysteryBoxTab({ user, myVendors, onNotify }: VendorMystery
                 src={imageDataUrl}
                 alt="Preview"
                 className="h-20 w-28 rounded-xl border border-border object-cover"
+                width={112}
+                height={80}
+                loading="lazy"
+                decoding="async"
               />
             )}
             {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
@@ -537,6 +541,10 @@ export function VendorMysteryBoxTab({ user, myVendors, onNotify }: VendorMystery
                   src={resolveMysteryBoxImage(sub.image, 'hero')}
                   alt={sub.productName}
                   className="size-16 shrink-0 rounded-lg object-cover"
+                  width={64}
+                  height={64}
+                  loading="lazy"
+                  decoding="async"
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">

@@ -13,6 +13,7 @@ import {
   registerLeadsRoutes,
 } from './leadsApi.ts';
 import { checkServerlessRateLimit, extractClientIp, hashRateLimitKey } from './rateLimit.ts';
+import { sendAdminAlert } from './alerts.ts';
 import {
   inferProductItemType,
   isCateringOrLiveCounterVendor,
@@ -420,7 +421,7 @@ function createMicroRouter(): MicroRouter {
       console.error('[Supabase API Unhandled Error]:', err);
       if (!apiRes.headersSent) {
         apiRes.status(500).json({
-          error: err instanceof Error ? err.message : 'Internal server error.',
+          error: 'Internal server error.',
         });
       }
     });
@@ -741,6 +742,33 @@ async function uploadDataUrlIfNeeded(
     throw createHttpError(400, 'Uploaded image exceeds the 2 MB maximum size.');
   }
 
+  const isValidJpeg =
+    buffer.byteLength >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isValidPng =
+    buffer.byteLength >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a;
+  const isValidWebp =
+    buffer.byteLength >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+  const matchesMime =
+    (mime === 'image/jpeg' && isValidJpeg) ||
+    (mime === 'image/png' && isValidPng) ||
+    (mime === 'image/webp' && isValidWebp);
+  if (!matchesMime) {
+    throw createHttpError(
+      400,
+      'Invalid image file content. Only genuine JPEG, PNG, and WebP images are allowed.'
+    );
+  }
+
   const hash = crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 24);
   const safeFolder = folder.replace(/[^a-zA-Z0-9/_-]/g, '').slice(0, 60) || 'uploads';
   const objectPath = `${safeFolder}/${hash}.${ext}`;
@@ -1027,6 +1055,7 @@ function sanitizeOrderingConfig(
     allowPaidOrderingFeatures?: boolean;
     existing?: StoredOrderingConfig;
     strictFssai?: boolean;
+    resetPhoneVerified?: boolean;
   }
 ): StoredOrderingConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -1102,9 +1131,9 @@ function sanitizeOrderingConfig(
     resolvedPhoneVerified =
       o.phoneVerified !== undefined ? o.phoneVerified === true : opts.existing?.phoneVerified;
   } else if (opts && opts.allowAdminVerificationFields === false) {
-    // Non-admin write: always preserve existing admin-approved values and ignore client attempts
+    // Non-admin write: always preserve existing admin-approved values (unless phone changed -> reset phoneVerified)
     resolvedFssai = opts.existing?.fssaiNumber;
-    resolvedPhoneVerified = opts.existing?.phoneVerified;
+    resolvedPhoneVerified = opts.resetPhoneVerified ? false : opts.existing?.phoneVerified;
   } else {
     // Reading stored JSON from DB
     if (typeof o.fssaiNumber === 'string') {
@@ -1284,7 +1313,8 @@ function buildStoredCustomLinks(
   primaryCategory?: string,
   allowAdminVerificationFields = false,
   allowPaidOrderingFeatures = true,
-  newLegalConsent?: StoredLegalConsent
+  newLegalConsent?: StoredLegalConsent,
+  resetPhoneVerified = false
 ): Array<Record<string, unknown>> {
   const existing = extractGbpAndCustomLinks(existingRaw);
   const regularSource = Array.isArray(nextCustomLinks)
@@ -1331,8 +1361,16 @@ function buildStoredCustomLinks(
           allowAdminVerificationFields,
           allowPaidOrderingFeatures,
           existing: existing.orderingConfig,
+          resetPhoneVerified,
         })
-      : existing.orderingConfig;
+      : resetPhoneVerified && existing.orderingConfig
+        ? sanitizeOrderingConfig(existing.orderingConfig, {
+            allowAdminVerificationFields,
+            allowPaidOrderingFeatures,
+            existing: existing.orderingConfig,
+            resetPhoneVerified: true,
+          })
+        : existing.orderingConfig;
   const resolvedExtraCategories =
     nextExtraCategories !== undefined
       ? sanitizeExtraCategories(nextExtraCategories, primaryCategory)
@@ -1699,19 +1737,22 @@ function rowToAdminTransfer(
 }
 
 function handleApiError(res: Response, err: unknown, fallback: string) {
-  const message = err instanceof Error ? err.message : fallback;
+  const rawMessage = err instanceof Error ? err.message : '';
   const explicitStatus =
     err && typeof err === 'object' && 'status' in err
       ? Number((err as { status?: unknown }).status)
       : NaN;
+  const hasExplicitClientStatus =
+    Number.isInteger(explicitStatus) && explicitStatus >= 400 && explicitStatus < 500;
   const status =
     Number.isInteger(explicitStatus) && explicitStatus >= 400 && explicitStatus <= 599
       ? explicitStatus
-      : message.includes('not configured on the server')
+      : rawMessage.includes('not configured on the server')
         ? 503
         : 500;
   console.error('[Supabase API Error]:', err);
-  return res.status(status).json({ error: message || fallback });
+  const safeMessage = hasExplicitClientStatus && rawMessage ? rawMessage : fallback;
+  return res.status(status).json({ error: safeMessage });
 }
 
 export interface AdminAuditEntry {
@@ -1874,15 +1915,14 @@ async function recordAdminAuditLog(
     details?: string;
   }
 ): Promise<void> {
-  if (!user) return;
   try {
     await ensureAdminAuditLogMigrated(supabase);
     const nowIso = new Date().toISOString();
     const row = {
       id: `aud-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
       created_at: nowIso,
-      actor_email: String(user.email || 'admin').slice(0, 120),
-      actor_uid: String(user.uid || '').slice(0, 80),
+      actor_email: String(user?.email || (user ? 'admin' : 'system')).slice(0, 120),
+      actor_uid: String(user?.uid || 'system').slice(0, 80),
       action: String(entry.action || 'admin_action').slice(0, 60),
       target_type: String(entry.targetType || 'resource').slice(0, 40),
       target_id: String(entry.targetId || '').slice(0, 120),
@@ -2612,7 +2652,7 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const { data: existing, error: fetchErr } = await supabase
         .from('vendors')
-        .select('id, owner_id, status, plan_tier, category, country, custom_links, products')
+        .select('id, owner_id, status, plan_tier, category, country, whatsapp_number, custom_links, products')
         .eq('id', vendorId)
         .maybeSingle();
 
@@ -2679,11 +2719,41 @@ export function createSupabaseApiRouter(): MicroRouter {
       }
       if (updates.instagramHandle !== undefined)
         patch.instagram_handle = stripHtmlAndControl(String(updates.instagramHandle || '')).slice(0, 80) || null;
+      let phoneChangedByNonAdmin = false;
       if (updates.whatsappNumber !== undefined) {
-        patch.whatsapp_number = validateAndNormalizePhone(
+        const nextWhatsApp = validateAndNormalizePhone(
           updates.whatsappNumber,
-          existing.country || 'India'
+          (typeof updates.country === 'string' && updates.country.trim()) || existing.country || 'India'
         );
+        const prevWhatsAppDigits = sanitizeDigits(existing.whatsapp_number);
+        const phoneActuallyChanged =
+          nextWhatsApp !== prevWhatsAppDigits &&
+          nextWhatsApp.slice(-10) !== prevWhatsAppDigits.slice(-10);
+
+        if (phoneActuallyChanged) {
+          if (!(admin && updates.confirmDuplicatePhone === true)) {
+            const suffix10 = nextWhatsApp.slice(-10);
+            const { data: dupRows } = await supabase
+              .from('vendors')
+              .select('id, name, slug, whatsapp_number, status')
+              .neq('id', vendorId)
+              .or(`whatsapp_number.eq.${nextWhatsApp},whatsapp_number.eq.${suffix10}`)
+              .limit(1);
+            const dup = Array.isArray(dupRows) && dupRows.length > 0 ? dupRows[0] : null;
+            if (dup) {
+              return res.status(409).json({
+                error: `A store named "${String(dup.name || 'Existing Store')}" is already registered with this WhatsApp number.`,
+                code: 'DUPLICATE_PHONE',
+                existingVendorName: String(dup.name || 'Existing Store'),
+                existingVendorSlug: String(dup.slug || ''),
+              });
+            }
+          }
+          if (!admin) {
+            phoneChangedByNonAdmin = true;
+          }
+        }
+        patch.whatsapp_number = nextWhatsApp;
       }
       if (updates.planTier === 'free' || updates.planTier === 'pro' || updates.planTier === 'business') {
         const currentlyPaid = existing.plan_tier === 'business' || existing.plan_tier === 'pro';
@@ -2705,7 +2775,8 @@ export function createSupabaseApiRouter(): MicroRouter {
         updates.orderingConfig !== undefined ||
         hasShopVisibilityUpdate ||
         updates.extraCategories !== undefined ||
-        updates.category !== undefined
+        updates.category !== undefined ||
+        phoneChangedByNonAdmin
       ) {
         const resolvedPrimaryCategory = String(
           patch.category || existing.category || 'Bakers & Cakes'
@@ -2733,7 +2804,9 @@ export function createSupabaseApiRouter(): MicroRouter {
           updates.extraCategories,
           resolvedPrimaryCategory,
           admin,
-          admin || effectiveIsPaid
+          admin || effectiveIsPaid,
+          undefined,
+          phoneChangedByNonAdmin
         );
       }
       if (updates.monthlyAutoPay !== undefined) {
@@ -3070,6 +3143,7 @@ export function createSupabaseApiRouter(): MicroRouter {
       const { data, error } = await supabase
         .from('bookings')
         .select('*')
+        .not('id', 'like', 'lead-%')
         .order('created_at', { ascending: false })
         .limit(300);
       if (error) throw new Error(error.message);
@@ -3208,14 +3282,28 @@ export function createSupabaseApiRouter(): MicroRouter {
         });
       }
       const b = (req.body?.booking || req.body || {}) as Record<string, unknown>;
+      const vendorId = sanitizeId(b.vendorId || 'vendor');
+      let resolvedVendorOwnerId = 'platform';
+      if (vendorId !== 'box-and-bite') {
+        const { data: vendorRow, error: vendorErr } = await supabase
+          .from('vendors')
+          .select('id, owner_id')
+          .eq('id', vendorId)
+          .maybeSingle();
+        if (vendorErr) throw new Error(vendorErr.message);
+        if (!vendorRow) {
+          return res.status(404).json({ error: 'Storefront not found.' });
+        }
+        resolvedVendorOwnerId = String(vendorRow.owner_id || 'platform');
+      }
       const bookingId = sanitizeId(b.id || `bk-${Date.now()}`, 'bk');
       const nowIso = new Date().toISOString();
       const row = {
         id: bookingId,
         reference: sanitizeId(b.reference || bookingId, 'ref'),
         customer_id: user.uid,
-        vendor_id: sanitizeId(b.vendorId || 'vendor'),
-        vendor_owner_id: sanitizeId(req.body?.vendorOwnerId || b.vendorOwnerId || 'platform'),
+        vendor_id: vendorId,
+        vendor_owner_id: resolvedVendorOwnerId,
         vendor_name: clampStr(b.vendorName, 1, 120, 'Vendor'),
         vendor_city: clampStr(b.vendorCity, 1, 120, 'City'),
         vendor_category: clampStr(b.vendorCategory, 1, 80, 'Events'),
@@ -3232,6 +3320,17 @@ export function createSupabaseApiRouter(): MicroRouter {
       };
       const { data, error } = await supabase.from('bookings').insert(row).select('*').single();
       if (error) throw new Error(error.message);
+      void sendAdminAlert({
+        kind: 'new_booking',
+        title: `New Booking Enquiry (${row.reference}) — ${row.vendor_name}`,
+        lines: [
+          `Vendor: ${row.vendor_name} (${row.vendor_city})`,
+          `Package: ${row.package_name}`,
+          `Event date: ${row.event_date} · Guests: ${row.guests}`,
+          `Customer: ${row.customer_name}`,
+        ],
+        url: 'https://www.findmybites.com/',
+      });
       res.status(201).json({ booking: rowToBooking(data as Record<string, unknown>) });
     } catch (err) {
       handleApiError(res, err, 'Failed to create booking enquiry.');
@@ -3299,19 +3398,32 @@ export function createSupabaseApiRouter(): MicroRouter {
         // guest checkout stays allowed
       }
 
-      // Per-IP serverless rate limit for guest direct orders (10 orders per 15 min)
-      if (customerId === 'guest') {
-        const clientIp = extractClientIp(req.headers, req.ip);
-        const rl = await checkServerlessRateLimit(
+      // Per-IP and per-user serverless rate limits for ALL direct order callers (guests and signed-in)
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('orders-direct-ip', clientIp),
+        15 * 60,
+        customerId === 'guest' ? 10 : 20
+      );
+      if (!ipRl.allowed) {
+        res.status(429).json({
+          error: `Too many order requests from this device. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+          retryAfterSeconds: ipRl.retryAfterSeconds,
+        });
+        return;
+      }
+      if (customerId !== 'guest') {
+        const userRl = await checkServerlessRateLimit(
           supabase,
-          hashRateLimitKey('orders-direct-guest', clientIp),
+          hashRateLimitKey('orders-direct-user', customerId),
           15 * 60,
           10
         );
-        if (!rl.allowed) {
+        if (!userRl.allowed) {
           res.status(429).json({
-            error: `Too many order requests from this device. Please try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minute(s).`,
-            retryAfterSeconds: rl.retryAfterSeconds,
+            error: `Too many order requests from this account. Please try again in ${Math.ceil(userRl.retryAfterSeconds / 60)} minute(s).`,
+            retryAfterSeconds: userRl.retryAfterSeconds,
           });
           return;
         }
@@ -3495,12 +3607,15 @@ export function createSupabaseApiRouter(): MicroRouter {
       const orderId = sanitizeId(b.id || `ord-${Date.now()}-${randomCode}`, 'ord');
       const nowIso = new Date().toISOString();
 
+      if (typeof b.notes === 'string') {
+        assertCleanUserText(b.notes, 'Order notes');
+      }
       const row = {
         id: orderId,
         reference: orderRef,
         customer_id: customerId,
         vendor_id: vendorRow?.id || vendorId,
-        vendor_owner_id: String(vendorRow?.owner_id || b.vendorOwnerId || 'platform'),
+        vendor_owner_id: String(vendorRow?.owner_id || 'platform'),
         vendor_name: clampStr(vendorRow?.name || b.vendorName, 1, 120, 'Vendor'),
         vendor_city: clampStr(vendorRow?.city || b.vendorCity, 1, 120, 'City'),
         vendor_category: clampStr(vendorRow?.category || b.vendorCategory, 1, 80, 'Online Order'),
@@ -3515,13 +3630,24 @@ export function createSupabaseApiRouter(): MicroRouter {
           160,
           'guest-order'
         ),
-        notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 1200) : '',
+        notes: typeof b.notes === 'string' ? stripHtmlAndControl(b.notes).slice(0, 1200) : '',
         status: 'New Order',
         created_at: nowIso,
         updated_at: nowIso,
       };
       const { data, error } = await supabase.from('bookings').insert(row).select('*').single();
       if (error) throw new Error(error.message);
+      void sendAdminAlert({
+        kind: 'new_direct_order',
+        title: `New Direct Order (${row.reference}) — ${row.vendor_name}`,
+        lines: [
+          `Vendor: ${row.vendor_name} (${row.vendor_city})`,
+          `Items: ${row.package_name}`,
+          `Date: ${row.event_date} · Est: ₹${Math.round(row.estimated_usd * 84).toLocaleString('en-IN')}`,
+          `Customer: ${row.customer_name}`,
+        ],
+        url: 'https://www.findmybites.com/',
+      });
       res.status(201).json({ booking: rowToBooking(data as Record<string, unknown>) });
     } catch (err) {
       handleApiError(res, err, 'Failed to place direct online order.');
@@ -3537,6 +3663,9 @@ export function createSupabaseApiRouter(): MicroRouter {
       const user = req.user!;
       const admin = isRootAdmin(user);
       const bookingId = sanitizeId(req.params.bookingId);
+      if (bookingId.startsWith('lead-')) {
+        return res.status(400).json({ error: 'Quote leads cannot be modified through this endpoint.' });
+      }
       const nextStatus = req.body?.status;
       const validStatuses = new Set([
         'New Order',
@@ -3595,6 +3724,9 @@ export function createSupabaseApiRouter(): MicroRouter {
       const user = req.user!;
       const admin = isRootAdmin(user);
       const bookingId = sanitizeId(req.params.bookingId);
+      if (bookingId.startsWith('lead-')) {
+        return res.status(400).json({ error: 'Quote leads cannot be deleted through this endpoint.' });
+      }
 
       const { data: existing } = await supabase
         .from('bookings')
@@ -3925,6 +4057,16 @@ export function createSupabaseApiRouter(): MicroRouter {
       };
       const { error } = await supabase.from('event_requests').insert(row);
       if (error) throw new Error(error.message);
+      void sendAdminAlert({
+        kind: 'new_event_request',
+        title: `New Event Request — ${row.occasion} (${row.city})`,
+        lines: [
+          `Occasion: ${row.occasion} · Categories: ${row.categories.join(', ')}`,
+          `City: ${row.city} · Date: ${row.event_date} · Guests: ${row.guests}`,
+          `Host: ${row.customer_name}`,
+        ],
+        url: 'https://www.findmybites.com/',
+      });
       res.status(201).json({ id: requestId });
     } catch (err) {
       handleApiError(res, err, 'Failed to post event request.');
@@ -4031,29 +4173,80 @@ export function createSupabaseApiRouter(): MicroRouter {
     try {
       const supabase = getSupabase();
       const user = req.user!;
+      const clientIp = extractClientIp(req.headers, req.ip);
+
+      const userRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('event-quote-user', user.uid),
+        15 * 60,
+        15
+      );
+      if (!userRl.allowed) {
+        return res.status(429).json({
+          error: `Too many quotes sent. Please try again in ${Math.ceil(userRl.retryAfterSeconds / 60)} minute(s).`,
+          retryAfterSeconds: userRl.retryAfterSeconds,
+        });
+      }
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('event-quote-ip', clientIp),
+        15 * 60,
+        25
+      );
+      if (!ipRl.allowed) {
+        return res.status(429).json({
+          error: `Too many quotes sent from this network. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+          retryAfterSeconds: ipRl.retryAfterSeconds,
+        });
+      }
+
       const requestId = sanitizeId(req.params.requestId);
 
       const { data: parentReq } = await supabase
         .from('event_requests')
-        .select('id, customer_id, status')
+        .select('id, customer_id, status, occasion')
         .eq('id', requestId)
         .maybeSingle();
-      if (!parentReq || parentReq.status !== 'open') {
+      if (!parentReq || parentReq.status !== 'open' || parentReq.occasion === 'Store Report') {
         return res.status(400).json({ error: 'This event request is no longer open.' });
       }
 
-      const vendor = (req.body?.vendor || {}) as Record<string, unknown>;
-      const vendorId = sanitizeId(vendor.id || 'vendor');
+      const vendorInput = (req.body?.vendor || {}) as Record<string, unknown>;
+      const vendorId = sanitizeId(vendorInput.id || req.body?.vendorId || '');
+      if (!vendorId) {
+        return res.status(400).json({ error: 'A valid vendorId is required to send a quote.' });
+      }
+
+      const { data: vendorRow, error: vendorErr } = await supabase
+        .from('vendors')
+        .select('id, owner_id, name, slug, whatsapp_number')
+        .eq('id', vendorId)
+        .maybeSingle();
+      if (vendorErr) throw new Error(vendorErr.message);
+      if (!vendorRow) {
+        return res.status(404).json({ error: 'Storefront not found.' });
+      }
+      if (String(vendorRow.owner_id || '') !== user.uid) {
+        return res.status(403).json({ error: 'You can only send quotes from a storefront you own.' });
+      }
+
+      if (typeof req.body?.message === 'string') {
+        assertCleanUserText(req.body.message, 'Quote message');
+      }
+
+      const storedVendorName = clampStr(vendorRow.name, 2, 100, 'Vendor');
+      const storedVendorSlug = sanitizeSlug(vendorRow.slug || storedVendorName);
+      const storedVendorWhatsapp = sanitizeDigits(vendorRow.whatsapp_number);
       const quoteId = sanitizeId(`q-${vendorId.slice(0, 24)}-${Date.now()}`, 'q');
       const row = {
         id: quoteId,
         request_id: requestId,
         request_customer_id: String(parentReq.customer_id),
         vendor_owner_id: user.uid,
-        vendor_id: vendorId,
-        vendor_name: clampStr(vendor.name, 2, 100, 'Vendor'),
-        vendor_slug: sanitizeSlug(vendor.slug || vendor.name),
-        vendor_whatsapp: sanitizeDigits(vendor.whatsappNumber),
+        vendor_id: String(vendorRow.id),
+        vendor_name: storedVendorName,
+        vendor_slug: storedVendorSlug,
+        vendor_whatsapp: storedVendorWhatsapp,
         price_usd: Math.max(1, Math.min(500000, Number(req.body?.priceUsd) || 1)),
         message: clampStr(req.body?.message, 5, 600, 'We would love to cater/decorate your event!'),
         created_at: new Date().toISOString(),
@@ -4128,6 +4321,14 @@ export function createSupabaseApiRouter(): MicroRouter {
       const field = req.body?.field;
       if (field !== 'views' && field !== 'whatsappClicks' && field !== 'shares') {
         return res.status(400).json({ error: 'Invalid metric field.' });
+      }
+      const { data: vendorRow } = await supabase
+        .from('vendors')
+        .select('id')
+        .eq('id', vendorId)
+        .maybeSingle();
+      if (!vendorRow) {
+        return res.status(404).json({ error: 'Storefront not found.' });
       }
       const { data: existing } = await supabase
         .from('vendor_metrics')
@@ -4212,9 +4413,21 @@ export function createSupabaseApiRouter(): MicroRouter {
     return { ok: true, value: Math.round(n * 100) / 100 };
   }
 
-  router.get('/site-settings', async (_req, res) => {
+  router.get('/site-settings', async (req, res) => {
     try {
       const supabase = getSupabase();
+      let isAdminCaller = false;
+      try {
+        const rawHeader = req.headers.authorization;
+        const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+        if (header && header.startsWith('Bearer ')) {
+          const decoded = await verifyFirebaseIdToken(header.slice('Bearer '.length).trim());
+          isAdminCaller = isRootAdmin(decoded);
+        }
+      } catch {
+        isAdminCaller = false;
+      }
+
       const { data: rows } = await supabase
         .from('site_settings')
         .select('*')
@@ -4234,6 +4447,27 @@ export function createSupabaseApiRouter(): MicroRouter {
         commissionRow.site_description.trim()
           ? commissionRow.site_description.trim()
           : DEFAULT_COMMISSION_POLICY;
+
+      let grievanceOfficerName = '';
+      let grievanceOfficerAddress = '';
+      if (contactRow && typeof contactRow.site_keywords === 'string' && contactRow.site_keywords.trim()) {
+        try {
+          const parsed = JSON.parse(contactRow.site_keywords) as Record<string, unknown>;
+          if (typeof parsed.grievanceOfficerName === 'string') {
+            grievanceOfficerName = parsed.grievanceOfficerName.trim();
+          }
+          if (typeof parsed.grievanceOfficerAddress === 'string') {
+            grievanceOfficerAddress = parsed.grievanceOfficerAddress.trim();
+          }
+        } catch {
+          // ignore malformed legacy value
+        }
+      }
+
+      if (isAdminCaller) {
+        res.setHeader?.('Cache-Control', 'no-store');
+      }
+
       res.json({
         settings: {
           requireVendorApproval: Boolean(data?.require_vendor_approval),
@@ -4264,17 +4498,23 @@ export function createSupabaseApiRouter(): MicroRouter {
           contactRow.site_description.trim()
             ? { contactPhone: contactRow.site_description.trim() }
             : {}),
+          ...(grievanceOfficerName ? { grievanceOfficerName } : {}),
+          ...(grievanceOfficerAddress ? { grievanceOfficerAddress } : {}),
           commissionPolicyText,
-          freeCommissionPercent: commissionNums.freeCommissionPercent,
-          businessCommissionPercent: commissionNums.businessCommissionPercent,
-          payoutDelayDays: commissionNums.payoutDelayDays,
-          onlineCheckoutCommissionMode: Boolean(commissionRow?.promo_enabled),
           leadModeMasterEnabled: leadCfg.leadModeMasterEnabled,
           leadUnlockMode: leadCfg.leadUnlockMode,
-          leadReminderTemplate: leadCfg.leadReminderTemplate,
           leadDashboardUrl: leadCfg.leadDashboardUrl,
           leadRetentionDays: leadCfg.leadRetentionDays,
-          updatedBy: typeof data?.updated_by === 'string' ? data.updated_by : undefined,
+          ...(isAdminCaller
+            ? {
+                freeCommissionPercent: commissionNums.freeCommissionPercent,
+                businessCommissionPercent: commissionNums.businessCommissionPercent,
+                payoutDelayDays: commissionNums.payoutDelayDays,
+                onlineCheckoutCommissionMode: Boolean(commissionRow?.promo_enabled),
+                leadReminderTemplate: leadCfg.leadReminderTemplate,
+                updatedBy: typeof data?.updated_by === 'string' ? data.updated_by : undefined,
+              }
+            : {}),
         },
       });
     } catch (err) {
@@ -4371,9 +4611,23 @@ export function createSupabaseApiRouter(): MicroRouter {
         .upsert(row, { onConflict: 'id' });
       if (error) throw new Error(error.message);
 
-      if (typeof s.contactEmail === 'string' || typeof s.contactPhone === 'string') {
+      if (
+        typeof s.contactEmail === 'string' ||
+        typeof s.contactPhone === 'string' ||
+        typeof s.grievanceOfficerName === 'string' ||
+        typeof s.grievanceOfficerAddress === 'string'
+      ) {
         const contactEmail = clampStr(s.contactEmail, 3, 120, 'hello@findmybites.com');
         const contactPhone = clampStr(s.contactPhone, 5, 40, '+91 90526 81374');
+        const grievanceOfficerName = clampStr(s.grievanceOfficerName, 0, 120, '');
+        const grievanceOfficerAddress = clampStr(s.grievanceOfficerAddress, 0, 300, '');
+        const grievanceJson =
+          grievanceOfficerName || grievanceOfficerAddress
+            ? JSON.stringify({
+                grievanceOfficerName,
+                grievanceOfficerAddress,
+              })
+            : '';
         const { error: contactErr } = await supabase.from('site_settings').upsert(
           {
             id: 'contact_info',
@@ -4384,7 +4638,7 @@ export function createSupabaseApiRouter(): MicroRouter {
             promo_cta_label: '',
             site_title: contactEmail,
             site_description: contactPhone,
-            site_keywords: '',
+            site_keywords: grievanceJson,
             updated_by: req.user!.uid,
             updated_at: nowIso,
           },
@@ -5307,19 +5561,23 @@ export function createSupabaseApiRouter(): MicroRouter {
         });
       }
 
-      const rawStoreKey = typeof req.body?.storeKey === 'string' ? req.body.storeKey.trim().toLowerCase().slice(0, 120) : '';
       const rawClaimIds: string[] = Array.isArray(req.body?.claimIds)
-        ? (req.body.claimIds as unknown[]).map((c) => String(c || '').toLowerCase())
-        : [String(req.body?.claimId || '').toLowerCase()];
+        ? (req.body.claimIds as unknown[]).map((c) => String(c || '').trim().toLowerCase())
+        : [String(req.body?.claimId || '').trim().toLowerCase()];
       const validClaimIds = Array.from(
         new Set(rawClaimIds.filter((c) => /^[a-f0-9]{64}$/.test(c)))
-      ).slice(0, 6);
+      )
+        .sort()
+        .slice(0, 6);
 
-      // Per-store lockout: max 5 attempts per store (or phone-keyed bucket) per 15 minutes
-      const storeScope = rawStoreKey || validClaimIds[0]?.slice(0, 16) || clientIp;
+      // Per-lookup lockout: key strictly on normalized lookup value (never client-supplied storeKey)
+      const normalizedLookupScope =
+        validClaimIds.length > 0
+          ? crypto.createHash('sha256').update(validClaimIds.join('|')).digest('hex').slice(0, 24)
+          : clientIp;
       const storeRl = await checkServerlessRateLimit(
         supabase,
-        hashRateLimitKey('claim-store-lock', storeScope),
+        hashRateLimitKey('claim-store-lock', normalizedLookupScope),
         15 * 60,
         5
       );
@@ -5328,8 +5586,8 @@ export function createSupabaseApiRouter(): MicroRouter {
           await recordAdminAuditLog(supabase, undefined, {
             action: 'claim_lockout',
             targetType: 'transfer',
-            targetId: rawStoreKey || 'unknown-store',
-            details: `Store claim locked for 15 minutes after 5 failed attempts`,
+            targetId: normalizedLookupScope,
+            details: `Store claim lookup locked for 15 minutes after 5 failed attempts`,
           });
         }
         res.setHeader?.('Retry-After', String(storeRl.retryAfterSeconds));
@@ -5438,6 +5696,14 @@ export function createSupabaseApiRouter(): MicroRouter {
         });
       }
 
+      const legalConsentAccepted = req.body?.legalConsentAccepted === true;
+      if (!legalConsentAccepted) {
+        return res.status(400).json({
+          error:
+            'Please tick the box to accept the Terms & Conditions (including lead terms) and Privacy Policy before claiming your storefront.',
+        });
+      }
+
       const nowIso = new Date().toISOString();
       const { data: claimedRow, error: cErr } = await supabase
         .from('store_claims')
@@ -5466,12 +5732,46 @@ export function createSupabaseApiRouter(): MicroRouter {
         });
       }
 
+      const { data: existingVendorRow } = await supabase
+        .from('vendors')
+        .select('category, plan_tier, custom_links')
+        .eq('id', vendorId)
+        .maybeSingle();
+
+      const nextConsent: StoredLegalConsent = {
+        acceptedAt: nowIso,
+        acceptedByUid: user.uid,
+        termsVersion: LEGAL_CONSENT_VERSION,
+        privacyVersion: LEGAL_CONSENT_VERSION,
+        leadTermsAcceptedAt: nowIso,
+        leadTermsVersion: LEGAL_CONSENT_VERSION,
+      };
+      const primaryCategory =
+        typeof existingVendorRow?.category === 'string'
+          ? existingVendorRow.category
+          : 'Bakers & Cakes';
+      const isPaid =
+        existingVendorRow?.plan_tier === 'business' || existingVendorRow?.plan_tier === 'pro';
+      const nextCustomLinks = buildStoredCustomLinks(
+        existingVendorRow?.custom_links,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        primaryCategory,
+        true,
+        isPaid,
+        nextConsent
+      );
+
       const { data: updatedVendor, error: vErr } = await supabase
         .from('vendors')
         .update({
           owner_id: user.uid,
           claim_status: 'claimed',
           claimed_by_token: claimId,
+          custom_links: nextCustomLinks,
           updated_at: nowIso,
         })
         .eq('id', vendorId)
@@ -5489,12 +5789,29 @@ export function createSupabaseApiRouter(): MicroRouter {
         targetType: 'vendor',
         targetId: vendorId,
         targetLabel: String(claim.vendor_name || updatedVendor?.name || 'Storefront'),
-        details: `Claimed by user ${user.uid.slice(0, 12)}…`,
+        details: `Claimed by user ${user.uid.slice(0, 12)}… (accepted Terms, Privacy & Lead Terms v${LEGAL_CONSENT_VERSION})`,
+      });
+
+      const claimedStoreName = String(claim.vendor_name || updatedVendor?.name || 'Storefront');
+      const claimedSlug = String(updatedVendor?.slug || claim.vendor_slug || '');
+      void sendAdminAlert({
+        kind: 'store_claimed',
+        title: `Store Claimed: ${claimedStoreName}`,
+        lines: [
+          `Vendor: ${claimedStoreName}`,
+          `Claimed by UID: ${user.uid.slice(0, 12)}…`,
+          `Terms & Lead Terms v${LEGAL_CONSENT_VERSION} accepted`,
+        ],
+        url: claimedSlug
+          ? `https://www.findmybites.com/v/${encodeURIComponent(claimedSlug)}`
+          : 'https://www.findmybites.com/',
       });
 
       res.json({
         ok: true,
-        vendor: updatedVendor ? rowToVendor(updatedVendor as Record<string, unknown>) : undefined,
+        vendor: updatedVendor
+          ? rowToVendor(updatedVendor as Record<string, unknown>, { includeLegalConsent: true })
+          : undefined,
       });
     } catch (err) {
       handleApiError(res, err, 'Failed to claim storefront.');
@@ -5916,6 +6233,7 @@ export function createSupabaseApiRouter(): MicroRouter {
     getSupabase,
     requireAuth,
     isRootAdmin,
+    verifyFirebaseIdToken,
     mediaBucket: MEDIA_BUCKET,
     adminEmail: getPrimaryAdminEmail(),
     handleApiError,
@@ -5929,6 +6247,55 @@ export function createSupabaseApiRouter(): MicroRouter {
     handleApiError,
     recordAdminAuditLog,
     verifyFirebaseIdToken,
+  });
+
+  // Lightweight rate-limited production client crash logger (no DB table required)
+  router.post('/client-error', async (req, res) => {
+    try {
+      const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('client-error', clientIp),
+        15 * 60,
+        10
+      );
+      if (!rl.allowed) {
+        return res.status(200).json({ ok: true });
+      }
+      const body = (req.body || {}) as Record<string, unknown>;
+      const message = stripHtmlAndControl(String(body.message || '')).slice(0, 400);
+      if (!message) {
+        return res.status(200).json({ ok: true });
+      }
+      const path = stripHtmlAndControl(String(body.path || '/')).slice(0, 200);
+      const source = stripHtmlAndControl(String(body.source || 'client')).slice(0, 40);
+      const stack = stripHtmlAndControl(String(body.stack || '')).slice(0, 1000);
+      const uaHeader = req.headers?.['user-agent'];
+      const ua = stripHtmlAndControl(
+        Array.isArray(uaHeader) ? uaHeader[0] || '' : String(uaHeader || '')
+      ).slice(0, 180);
+
+      console.error(
+        '[ClientError]',
+        JSON.stringify({ source, path, message, ua, ...(stack ? { stack } : {}) })
+      );
+
+      if (String(process.env.ALERT_ON_CLIENT_ERRORS || '').toLowerCase() === 'true') {
+        void sendAdminAlert({
+          kind: 'client_error',
+          title: `Client Crash (${source}) on ${path}`,
+          lines: [
+            `Message: ${message}`,
+            `Path: ${path}`,
+            ...(ua ? [`Device: ${ua}`] : []),
+          ],
+        });
+      }
+      return res.status(200).json({ ok: true });
+    } catch {
+      return res.status(200).json({ ok: true });
+    }
   });
 
   return router;

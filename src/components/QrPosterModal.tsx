@@ -249,6 +249,10 @@ export function QrPosterModal({ vendor, onClose }: QrPosterModalProps) {
                     src={qrDataUrl}
                     alt={`QR code for ${vendor.name}`}
                     className="size-44 object-contain"
+                    width={176}
+                    height={176}
+                    loading="lazy"
+                    decoding="async"
                   />
                 ) : (
                   <div className="grid size-44 place-items-center text-xs text-neutral-500">

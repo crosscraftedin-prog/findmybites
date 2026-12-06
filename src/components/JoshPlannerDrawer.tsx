@@ -480,6 +480,8 @@ export function JoshPlannerDrawer({
                                 decoding="async"
                                 referrerPolicy="no-referrer"
                                 className="size-13 shrink-0 rounded-lg object-cover"
+                                width={640}
+                                height={400}
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">

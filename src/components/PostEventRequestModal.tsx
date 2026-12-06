@@ -359,7 +359,7 @@ export function PostEventRequestModal({
                     }
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
                   >
-                    {LAUNCH_COUNTRIES.filter((c) => c !== 'All').map((c) => (
+                    {(['India'] as const).map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -398,7 +398,7 @@ export function PostEventRequestModal({
                     required
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    placeholder="Hyderabad / Mumbai / Dubai"
+                    placeholder="Hyderabad / Secunderabad / Bengaluru"
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
                   />
                 </div>

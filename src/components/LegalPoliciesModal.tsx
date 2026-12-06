@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import {
   FileText,
+  Info,
   Mail,
   MapPin,
   Phone,
@@ -17,11 +18,12 @@ import {
 
 export const PRIVACY_LEADS_SECTION_ID = 'privacy-quote-requests';
 
-export type LegalPolicyTab = 'contact' | 'terms' | 'privacy' | 'refund' | 'shipping';
+export type LegalPolicyTab = 'about' | 'contact' | 'terms' | 'privacy' | 'refund' | 'shipping';
 
 export const LEGAL_ENTITY_INFO = {
   legalName: 'JOSHUASUSHEEL KUMAR GOWADA',
   brandName: 'FindMyBites',
+  sisterBrandName: 'PimpMyParty',
   email: 'hello@findmybites.com',
   supportEmail: 'hello@findmybites.com',
   phoneDisplay: '+91 90526 81374',
@@ -32,6 +34,7 @@ export const LEGAL_ENTITY_INFO = {
 } as const;
 
 export const LEGAL_POLICY_PATHS: Record<LegalPolicyTab, string> = {
+  about: '/about',
   contact: '/contact',
   terms: '/terms',
   privacy: '/privacy',
@@ -41,7 +44,7 @@ export const LEGAL_POLICY_PATHS: Record<LegalPolicyTab, string> = {
 
 export function resolveLegalTabFromPath(pathname: string): LegalPolicyTab | null {
   const clean = pathname.replace(/\/+$/, '').toLowerCase();
-  if (clean === '/about' || clean === '/about-us') return 'contact';
+  if (clean === '/about' || clean === '/about-us') return 'about';
   if (clean === '/contact' || clean === '/contact-us') return 'contact';
   if (clean === '/terms' || clean === '/terms-and-conditions') return 'terms';
   if (clean === '/privacy' || clean === '/privacy-policy') return 'privacy';
@@ -59,12 +62,15 @@ interface LegalPoliciesModalProps {
   sectionAnchor?: string | null;
   contactEmail?: string;
   contactPhone?: string;
+  grievanceOfficerName?: string;
+  grievanceOfficerAddress?: string;
   leadRetentionDays?: number;
   onSelectTab: (tab: LegalPolicyTab) => void;
   onClose: () => void;
 }
 
 const TABS: Array<{ id: LegalPolicyTab; label: string; icon: typeof FileText }> = [
+  { id: 'about', label: 'About Us', icon: Info },
   { id: 'contact', label: 'Contact Us', icon: Phone },
   { id: 'terms', label: 'Terms & Conditions', icon: FileText },
   { id: 'privacy', label: 'Privacy Policy', icon: Shield },
@@ -77,6 +83,8 @@ export function LegalPoliciesModal({
   sectionAnchor = null,
   contactEmail,
   contactPhone,
+  grievanceOfficerName,
+  grievanceOfficerAddress,
   leadRetentionDays,
   onSelectTab,
   onClose,
@@ -116,6 +124,9 @@ export function LegalPoliciesModal({
 
   const resolvedEmail = (contactEmail || '').trim() || LEGAL_ENTITY_INFO.email;
   const resolvedPhoneDisplay = (contactPhone || '').trim() || LEGAL_ENTITY_INFO.phoneDisplay;
+  const resolvedGrievanceName = (grievanceOfficerName || '').trim();
+  const resolvedGrievanceAddress = (grievanceOfficerAddress || '').trim();
+  const hasGrievanceOfficer = Boolean(resolvedGrievanceName || resolvedGrievanceAddress);
   const rawDigits = resolvedPhoneDisplay.replace(/\D/g, '');
   const resolvedTelHref = rawDigits
     ? `tel:+${rawDigits.startsWith('91') || rawDigits.length > 10 ? rawDigits : `91${rawDigits}`}`
@@ -178,12 +189,63 @@ export function LegalPoliciesModal({
 
         {/* Content Body */}
         <div className="space-y-4 overflow-y-auto p-5 text-sm leading-relaxed text-muted-foreground sm:p-6">
+          {activeTab === 'about' && (
+            <div className="space-y-4">
+              <p className="text-foreground">
+                <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (together
+                with <strong className="text-foreground">{LEGAL_ENTITY_INFO.sisterBrandName}</strong>{' '}
+                and curated gifting label <strong className="text-foreground">BOX &amp; BITE</strong>)
+                is a local discovery and storefront platform based in{' '}
+                <strong className="text-foreground">{LEGAL_ENTITY_INFO.location}</strong>.
+              </p>
+
+              <div className="space-y-2.5">
+                <h3 className="font-bold text-foreground">Who runs FindMyBites</h3>
+                <p>
+                  FindMyBites and PimpMyParty are owned and operated by{' '}
+                  <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> from{' '}
+                  {LEGAL_ENTITY_INFO.location}.
+                </p>
+
+                <h3 className="font-bold text-foreground">What we do</h3>
+                <p>
+                  We help customers discover and request quotes from independent home bakers, custom
+                  cake makers, caterers, live food counters, decorators, and party vendors. For local
+                  vendors, FindMyBites provides a simple one-page online storefront, shareable
+                  bio-link, printable QR menu poster, and lead inbox so customers can reach them
+                  easily.
+                </p>
+
+                <h3 className="font-bold text-foreground">Where we operate</h3>
+                <p>
+                  We are based in <strong className="text-foreground">Hyderabad, Telangana</strong>{' '}
+                  and are launching across Hyderabad and Secunderabad first, with more Indian cities
+                  coming soon.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border bg-background p-4 text-xs">
+                <p className="font-bold text-foreground">Need help or want to partner with us?</p>
+                <p className="mt-1 text-muted-foreground">
+                  Email{' '}
+                  <a href={`mailto:${resolvedEmail}`} className="font-semibold text-brand underline">
+                    {resolvedEmail}
+                  </a>{' '}
+                  or reach us on phone / WhatsApp at{' '}
+                  <a href={resolvedTelHref} className="font-mono font-semibold text-brand underline">
+                    {resolvedPhoneDisplay}
+                  </a>
+                  .
+                </p>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'contact' && (
             <div className="space-y-4">
               <p className="text-foreground">
-                We are here to help with custom bakery orders, curated dessert &amp; gifting boxes,
-                catering inquiries, vendor storefront subscriptions, and payment or refund support
-                in Hyderabad.
+                We are here to help with custom bakery enquiries, curated dessert &amp; gifting
+                boxes, catering inquiries, vendor storefronts, and support in Hyderabad.
               </p>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -195,7 +257,7 @@ export function LegalPoliciesModal({
                     {LEGAL_ENTITY_INFO.legalName}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Brand: {LEGAL_ENTITY_INFO.brandName}
+                    Brands: {LEGAL_ENTITY_INFO.brandName} &amp; {LEGAL_ENTITY_INFO.sisterBrandName}
                   </p>
                 </div>
 
@@ -242,61 +304,106 @@ export function LegalPoliciesModal({
                   </div>
                 </div>
               </div>
+
+              {hasGrievanceOfficer && (
+                <div className="rounded-xl border border-border bg-background p-4">
+                  <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                    Grievance Officer
+                  </p>
+                  {resolvedGrievanceName && (
+                    <p className="mt-1 text-sm font-bold text-foreground">
+                      {resolvedGrievanceName}
+                    </p>
+                  )}
+                  {resolvedGrievanceAddress && (
+                    <p className="mt-1 text-xs text-muted-foreground">{resolvedGrievanceAddress}</p>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
           {activeTab === 'terms' && (
             <div className="space-y-3.5">
               <p>
-                Welcome to <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (
+                Welcome to <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong>{' '}
+                and <strong className="text-foreground">{LEGAL_ENTITY_INFO.sisterBrandName}</strong> (
                 <code className="font-mono text-xs">{LEGAL_ENTITY_INFO.website}</code>), owned and
-                operated by <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>
-                . By accessing our platform, purchasing curated gifting/bakery boxes, ordering from
-                our official stores, or subscribing to a Business Plan storefront, you agree to
-                these Terms &amp; Conditions.
+                operated by <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>{' '}
+                in {LEGAL_ENTITY_INFO.location}. By browsing the platform, requesting quotes,
+                ordering curated boxes, or listing a vendor storefront, you agree to these Terms
+                &amp; Conditions.
               </p>
-              <h3 className="font-bold text-foreground">1. Services Provided</h3>
+
+              <h3 className="font-bold text-foreground">
+                1. Services Provided &amp; Marketplace Role
+              </h3>
               <p>
-                FindMyBites provides (a) SaaS storefront listings and recurring Business Plan
-                subscriptions for local home bakers, caterers, and event vendors, and (b) direct
-                online ordering for FindMyBites&apos; own curated brands including BOX &amp; BITE
-                gifting hampers, curated dessert boxes, Govada Catering &amp; Events, and PartyPop
-                Crew.
+                FindMyBites and PimpMyParty provide (a) online storefront listings, quote-request
+                tools, and Business Plan storefront features for independent local home bakers,
+                caterers, and event vendors, and (b) curated gifting and dessert boxes offered under
+                FindMyBites&apos; BOX &amp; BITE and Mystery Box labels.
               </p>
+              <p>
+                <strong className="text-foreground">
+                  Independent vendors and marketplace role:
+                </strong>{' '}
+                FindMyBites connects customers with independent vendors. Each vendor operates their
+                own business and is solely responsible for their products, food preparation,
+                ingredients, licensing, pricing, services, and delivery. FindMyBites does not bake,
+                cook, decorate, or deliver independent vendor orders.
+              </p>
+
               <h3 className="font-bold text-foreground">2. Pricing &amp; Payments</h3>
               <p>
                 All prices are listed in Indian Rupees (INR) unless otherwise displayed. Online
-                payments and recurring Business Plan subscriptions are securely processed via
-                Razorpay (UPI, UPI AutoPay, Credit/Debit Cards, NetBanking). FindMyBites does not
-                store your raw card or UPI PIN credentials.
+                checkout and automated subscriptions are launching soon. Current bookings, Mystery
+                Boxes, and vendor plan requests are confirmed directly over WhatsApp or UPI. Once
+                online checkout launches, online payments will be processed through Razorpay (UPI,
+                Cards, NetBanking), and FindMyBites will not store your raw card or UPI PIN details.
               </p>
-              <h3 className="font-bold text-foreground">3. Vendor Storefront Subscriptions</h3>
+
+              <h3 className="font-bold text-foreground">
+                3. Vendor Storefront Plans &amp; Online Checkout Commission
+              </h3>
               <p>
-                Vendor Business Plans are billed at ₹299/month (Founding Vendor offer: ₹199/month
+                Vendor Business Plans are priced at ₹299/month (Founding Vendor offer: ₹199/month
                 for the first 50 vendors) or ₹2,990/year (annual, 2 months free), with an optional
-                30-day free trial. Vendors may cancel their recurring subscription at any time from
-                their Vendor Dashboard before the next billing cycle.
+                30-day free trial. Automated recurring subscriptions are launching soon; until then,
+                plan requests and renewals are confirmed directly over WhatsApp or UPI. Once
+                recurring billing is active, vendors may cancel from their Vendor Dashboard before
+                the next billing cycle.
               </p>
+              <p>
+                <strong className="text-foreground">Online checkout commission:</strong> If online
+                checkout launches on FindMyBites, a commission at the rate shown in the Vendor
+                Dashboard will apply to orders paid through FindMyBites. We will give vendors at
+                least 15 days&apos; advance notice before any commission rate change takes effect.
+              </p>
+
               <h3 className="font-bold text-foreground">4. Food Allergens &amp; Custom Orders</h3>
               <p>
                 Bakery, catering, and dessert items are freshly prepared in kitchens that may handle
-                nuts, dairy, gluten, soy, and egg products. Customers must specify dietary
-                preferences (such as 100% eggless) before placing an order.
+                nuts, dairy, gluten, soy, and egg products. Customers must confirm dietary
+                preferences (such as 100% eggless or nut-free) directly with the vendor before
+                placing an order.
               </p>
-              <h3 className="font-bold text-foreground">5. Governing Law &amp; Grievance Contact</h3>
+
+              <h3 className="font-bold text-foreground">
+                5. Minimum Age, Reviews &amp; User Content
+              </h3>
               <p>
-                These terms are governed by the laws of India, with jurisdiction in Hyderabad,
-                Telangana. For any dispute or support query, contact{' '}
-                <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> at{' '}
-                <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
-                  {resolvedEmail}
-                </a>{' '}
-                or{' '}
-                <a href={resolvedTelHref} className="text-brand underline">
-                  {resolvedPhoneDisplay}
-                </a>
-                .
+                <strong className="text-foreground">Minimum age:</strong> You must be at least 18
+                years old to create an account, list a vendor storefront, place an order, or submit
+                a quote request on FindMyBites.
               </p>
+              <p>
+                <strong className="text-foreground">Reviews and user content:</strong> Any reviews,
+                photos, listings, or messages you submit must be genuine, respectful, and accurate.
+                We may remove content or suspend accounts that break these rules or appear abusive,
+                spammy, misleading, or unlawful.
+              </p>
+
               <h3 id="terms-vendor-leads" className="scroll-mt-4 font-bold text-foreground">
                 6. Vendor responsibilities for leads
               </h3>
@@ -314,6 +421,37 @@ export function LegalPoliciesModal({
                 for the quotes, food, products, delivery, and services they provide, as stated
                 elsewhere in these Terms.
               </p>
+
+              <h3 className="font-bold text-foreground">
+                7. Contact for Complaints &amp; Governing Law
+              </h3>
+              <p>
+                If you have a complaint, dispute, or support issue, contact{' '}
+                <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> by email
+                at{' '}
+                <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
+                  {resolvedEmail}
+                </a>{' '}
+                or by phone / WhatsApp at{' '}
+                <a href={resolvedTelHref} className="text-brand underline">
+                  {resolvedPhoneDisplay}
+                </a>
+                .
+              </p>
+              {hasGrievanceOfficer && (
+                <p>
+                  <strong className="text-foreground">Grievance Officer:</strong>{' '}
+                  {resolvedGrievanceName ? (
+                    <strong className="text-foreground">{resolvedGrievanceName}</strong>
+                  ) : null}
+                  {resolvedGrievanceName && resolvedGrievanceAddress ? ' — ' : null}
+                  {resolvedGrievanceAddress || null}
+                </p>
+              )}
+              <p>
+                These Terms are governed by the laws of India, with courts in Hyderabad, Telangana
+                having jurisdiction.
+              </p>
             </div>
           )}
 
@@ -321,44 +459,63 @@ export function LegalPoliciesModal({
             <div className="space-y-3.5">
               <p>
                 <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>{' '}
-                (&quot;{LEGAL_ENTITY_INFO.brandName}&quot;) respects your privacy and is committed to protecting your
-                personal information in accordance with applicable Indian data protection laws.
+                (&quot;{LEGAL_ENTITY_INFO.brandName}&quot; and &quot;
+                {LEGAL_ENTITY_INFO.sisterBrandName}&quot;) respects your privacy. We collect only the
+                personal details needed to run storefronts, pass on quote requests and orders, and
+                provide support, and we handle that information carefully.
               </p>
+
               <h3 className="font-bold text-foreground">1. Information We Collect</h3>
               <p>
                 We collect information you provide directly when creating an account, listing a
-                storefront, or placing an order: name, email address, phone/WhatsApp number,
-                delivery address, and order details.
+                storefront, requesting a quote, or placing an order: name, email address,
+                phone/WhatsApp number, delivery address or locality, and order or event details.
               </p>
+
               <h3 className="font-bold text-foreground">2. How We Use Information</h3>
               <p>
-                Your information is used solely to fulfill orders, coordinate delivery slots,
-                activate and manage Business Plan subscriptions, send order and billing receipts,
-                and provide customer support.
+                Your information is used to pass enquiries to vendors, coordinate orders and
+                delivery slots, manage vendor storefronts and plan requests, and provide support.
+                Order and booking confirmations are shared directly over WhatsApp (and by email once
+                enabled).
               </p>
-              <h3 className="font-bold text-foreground">3. Payment Security</h3>
+
+              <h3 className="font-bold text-foreground">3. Payment Details</h3>
               <p>
-                All online transactions are processed via PCI-DSS compliant payment gateway{' '}
-                <strong className="text-foreground">Razorpay</strong>. We only store non-sensitive
-                payment references (such as Razorpay Order ID and Payment ID) for verification and
-                refund handling.
+                Online checkout and automated subscriptions are launching soon. Current bookings,
+                Mystery Boxes, and plan requests are confirmed directly over WhatsApp or UPI. Once
+                online payments launch through <strong className="text-foreground">Razorpay</strong>,
+                we will only store non-sensitive payment references (such as an order ID or payment
+                reference) for verification and refund handling, never your raw card or UPI PIN
+                details.
               </p>
-              <h3 className="font-bold text-foreground">4. Data Sharing &amp; Deletion</h3>
+
+              <h3 className="font-bold text-foreground">4. Cookies and Local Storage</h3>
               <p>
-                We never sell your personal data. Information is shared only with delivery partners
-                or the specific baker/storefront you choose to order from. To request data deletion
-                or updates, email{' '}
+                We use browser cookies and local storage to keep you signed in, remember saved items
+                and preferences, and cache app data so FindMyBites loads faster. You can clear
+                cookies and site data in your browser settings at any time, though doing so may sign
+                you out or reset saved items.
+              </p>
+
+              <h3 className="font-bold text-foreground">5. Data Sharing &amp; Deletion</h3>
+              <p>
+                We do not sell your personal data. Information is shared only with the vendor you
+                choose to contact or order from, delivery partners when needed for fulfilment, and
+                service providers that host and secure the platform. To request data deletion or
+                corrections, email{' '}
                 <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
                   {resolvedEmail}
                 </a>
                 .
               </p>
+
               <section
                 id={PRIVACY_LEADS_SECTION_ID}
                 className="scroll-mt-4 space-y-2.5 rounded-xl border border-border bg-background/70 p-4"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border/70 pb-2">
-                  <h3 className="font-bold text-foreground">5. Quote requests (leads)</h3>
+                  <h3 className="font-bold text-foreground">6. Quote requests (leads)</h3>
                   <p className="text-xs text-muted-foreground">
                     Effective date:{' '}
                     <strong className="text-foreground">{LEAD_POLICY_EFFECTIVE_DATE}</strong> ·
@@ -443,24 +600,56 @@ export function LegalPoliciesModal({
                   .
                 </p>
               </section>
+
+              <h3 className="font-bold text-foreground">7. Contact for Complaints</h3>
+              <p>
+                If you have a privacy question or complaint, email{' '}
+                <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
+                  {resolvedEmail}
+                </a>{' '}
+                or contact us on phone / WhatsApp at{' '}
+                <a href={resolvedTelHref} className="text-brand underline">
+                  {resolvedPhoneDisplay}
+                </a>
+                .
+              </p>
+              {hasGrievanceOfficer && (
+                <p>
+                  <strong className="text-foreground">Grievance Officer:</strong>{' '}
+                  {resolvedGrievanceName ? (
+                    <strong className="text-foreground">{resolvedGrievanceName}</strong>
+                  ) : null}
+                  {resolvedGrievanceName && resolvedGrievanceAddress ? ' — ' : null}
+                  {resolvedGrievanceAddress || null}
+                </p>
+              )}
             </div>
           )}
 
           {activeTab === 'refund' && (
             <div className="space-y-3.5">
               <p>
-                At <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (operated by{' '}
-                <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>), we
-                follow a clear and fair Refund &amp; Cancellation Policy for perishable bakery/food
-                orders and digital SaaS subscriptions.
+                At <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong>{' '}
+                (operated by <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>
+                ), we aim to keep cancellations and refunds clear and fair for freshly prepared food
+                orders and vendor plans.
               </p>
-              <h3 className="font-bold text-foreground">1. Bakery, Catering &amp; Gifting Box Orders</h3>
+              <h3 className="font-bold text-foreground">
+                1. Curated Boxes &amp; Direct Vendor Orders
+              </h3>
               <ul className="list-disc space-y-1.5 pl-5">
                 <li>
-                  <strong className="text-foreground">Free Cancellation:</strong> Orders cancelled
-                  at least <strong>24 hours</strong> before the scheduled delivery date (or 4 hours
-                  before scheduled preparation slot for standard curated boxes) are eligible for a
-                  100% refund.
+                  <strong className="text-foreground">Independent Vendor Orders:</strong> Orders
+                  confirmed directly with an independent vendor over WhatsApp or UPI follow that
+                  vendor&apos;s own cancellation and refund terms.
+                </li>
+                <li>
+                  <strong className="text-foreground">
+                    FindMyBites Curated Boxes (Mystery Boxes &amp; BOX &amp; BITE):
+                  </strong>{' '}
+                  Orders cancelled at least <strong>24 hours</strong> before the scheduled delivery
+                  date (or 4 hours before the preparation slot for standard curated boxes) are
+                  eligible for a full refund.
                 </li>
                 <li>
                   <strong className="text-foreground">Perishable / Custom Orders:</strong> Once
@@ -468,24 +657,27 @@ export function LegalPoliciesModal({
                   not eligible for a refund.
                 </li>
                 <li>
-                  <strong className="text-foreground">Damaged or Wrong Item:</strong> If an order
-                  arrives damaged in transit or differs from your confirmed order, share a photo on
-                  WhatsApp ({resolvedPhoneDisplay}) or email ({resolvedEmail})
-                  within <strong>4 hours</strong> of delivery for a full refund or free replacement.
+                  <strong className="text-foreground">Damaged or Wrong Item:</strong> If a curated
+                  box arrives damaged in transit or differs from your confirmed order, share a photo
+                  on WhatsApp ({resolvedPhoneDisplay}) or email ({resolvedEmail}) within{' '}
+                  <strong>4 hours</strong> of delivery for a full refund or free replacement.
                 </li>
               </ul>
-              <h3 className="font-bold text-foreground">2. Vendor Business Plan Subscriptions</h3>
+              <h3 className="font-bold text-foreground">2. Vendor Business Plan Requests</h3>
               <p>
-                Vendors can cancel monthly or annual auto-pay anytime from the Vendor Dashboard.
-                Cancellation stops future automatic renewals immediately; already-billed periods
-                remain active until the end of the current cycle. Duplicate or accidental charges
-                reported within 7 days are refunded in full.
+                Automated recurring subscriptions are launching soon; current plan requests are
+                confirmed directly over WhatsApp or UPI. Once recurring billing is live, vendors can
+                cancel monthly or annual auto-pay anytime from the Vendor Dashboard to stop future
+                renewals, while already-billed periods stay active until the end of the current
+                cycle. Duplicate or accidental charges reported within 7 days are refunded in full.
               </p>
               <h3 className="font-bold text-foreground">3. Refund Processing Timeline</h3>
               <p>
-                Approved refunds are initiated within <strong>2 business days</strong> and credited
-                back to the original payment source (UPI / Card / Bank Account) within{' '}
-                <strong>5–7 business days</strong> via Razorpay.
+                Approved refunds for direct UPI payments are initiated within{' '}
+                <strong>2 business days</strong>. Once online checkout launches, approved online
+                refunds will be initiated within <strong>2 business days</strong> and typically
+                credited to the original payment method within <strong>5–7 business days</strong> via
+                Razorpay.
               </p>
             </div>
           )}
@@ -493,28 +685,35 @@ export function LegalPoliciesModal({
           {activeTab === 'shipping' && (
             <div className="space-y-3.5">
               <p>
-                This Shipping &amp; Delivery Policy applies to all orders placed through{' '}
-                <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (operated by{' '}
-                <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>).
+                This Shipping &amp; Delivery Policy applies to curated boxes and storefront services
+                offered through{' '}
+                <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (operated
+                by <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong>).
               </p>
-              <h3 className="font-bold text-foreground">1. Fresh Bakery, Catering &amp; Curated Boxes</h3>
+              <h3 className="font-bold text-foreground">
+                1. Independent Vendor Orders &amp; Curated Boxes
+              </h3>
               <p>
-                All freshly baked cakes, brownies, catering spreads, and curated dessert boxes are
-                made to order and delivered via temperature-safe local delivery across Hyderabad (and
-                applicable partner cities) on your selected date and time slot. Standard advance
-                notice is <strong>24 hours</strong> (no same-day dispatch for curated boxes).
+                Independent vendors manage their own delivery areas, pickup slots, and delivery fees
+                directly with customers. FindMyBites curated dessert and Mystery Boxes are made to
+                order and delivered across Hyderabad on the delivery date and slot confirmed on
+                WhatsApp (standard advance notice is <strong>24 hours</strong>).
               </p>
-              <h3 className="font-bold text-foreground">2. BOX &amp; BITE Corporate Gifting Hampers</h3>
+              <h3 className="font-bold text-foreground">
+                2. BOX &amp; BITE Corporate Gifting Hampers
+              </h3>
               <p>
-                Sample hampers ship within <strong>2–4 business days</strong> across India via
-                tracked courier partners (Hyderabad metro deliveries typically arrive within 24–48
-                hours). Bulk corporate orders are dispatched according to the agreed event schedule.
+                Sample hampers ship within <strong>2–4 business days</strong> via tracked courier
+                partners (Hyderabad metro deliveries typically arrive within 24–48 hours). Bulk
+                corporate orders are dispatched according to the schedule confirmed directly with
+                our team.
               </p>
-              <h3 className="font-bold text-foreground">3. Digital SaaS Storefront Subscriptions</h3>
+              <h3 className="font-bold text-foreground">3. Digital Vendor Storefront Plans</h3>
               <p>
-                FindMyBites Vendor Business Plan features are digital services activated{' '}
-                <strong>instantly</strong> upon successful payment verification—no physical shipping
-                is required.
+                FindMyBites Vendor Business Plan features are digital services with no physical
+                shipping required. Current plan requests are activated after confirmation over
+                WhatsApp or UPI, and once automated subscriptions launch, activation will happen
+                automatically after payment confirmation.
               </p>
               <h3 className="font-bold text-foreground">4. Delivery Support</h3>
               <p>

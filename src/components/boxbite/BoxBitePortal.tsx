@@ -367,10 +367,10 @@ export function BoxBitePortal({
               type="button"
               onClick={onBackToFindMyBites}
               className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold opacity-75 transition-opacity hover:opacity-100 whitespace-nowrap shrink-0"
-              title="Return to Find My Bites"
+              title="Return to FindMyBites"
             >
               <ArrowLeft className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Find My Bites</span>
+              <span className="hidden sm:inline">FindMyBites</span>
             </button>
             <span className="h-4 w-px bg-black/15 shrink-0" aria-hidden="true" />
             <a
@@ -1110,7 +1110,7 @@ export function BoxBitePortal({
               className="cursor-pointer rounded-lg px-4 py-2 font-semibold"
               style={{ backgroundColor: colors.chocolate, color: colors.cream }}
             >
-              Return to Find My Bites Marketplace
+              Return to FindMyBites Marketplace
             </button>
           </div>
         </div>
