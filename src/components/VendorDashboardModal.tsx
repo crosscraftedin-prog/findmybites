@@ -543,6 +543,7 @@ export function VendorDashboardModal({
   >({});
 
   // Storefront full editor state
+  const [editSaveError, setEditSaveError] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editCategory, setEditCategory] = useState('');
   const [editExtraCategories, setEditExtraCategories] = useState<string[]>([]);
@@ -654,6 +655,7 @@ export function VendorDashboardModal({
   const populateVendorEditForm = useCallback(
     (v: Vendor) => {
       setEditingVendorId(v.id);
+      setEditSaveError(null);
       setEditName(v.name);
       setEditCategory(v.category);
       setEditExtraCategories(
@@ -924,7 +926,10 @@ export function VendorDashboardModal({
     setBusyId(v.id);
     try {
       const next = !v.christmasSpecial;
-      await updateVendorInCloud(v.id, { christmasSpecial: next });
+      await updateVendorInCloud(v.id, {
+        christmasSpecial: next,
+        ...(next ? {} : { christmasOffer: '' }),
+      });
       onNotify(
         next
           ? `${v.name} is now highlighted in the Christmas & New Year Spotlight!`
@@ -935,7 +940,7 @@ export function VendorDashboardModal({
       onNotify(
         msg.toLowerCase().includes('permission')
           ? 'Could not update — permission denied. Please refresh or sign in again.'
-          : 'Could not update Christmas highlight. Please try again.'
+          : msg || 'Could not update Christmas highlight. Please try again.'
       );
     } finally {
       setBusyId(null);
@@ -1027,6 +1032,7 @@ export function VendorDashboardModal({
 
   const handleSaveVendorEdit = async (e: FormEvent, vendor: Vendor) => {
     e.preventDefault();
+    setEditSaveError(null);
     setBusyId(vendor.id);
     try {
       const parsedSlots = editOrderTimeSlots
@@ -1049,18 +1055,24 @@ export function VendorDashboardModal({
       const isBusinessEdit = isPaidPlanTier(editPlanTier);
       const phoneCheck = normalizeWhatsAppNumber(editWhatsapp, vendor.country);
       if (!phoneCheck.ok) {
-        onNotify(phoneCheck.error || 'Please enter a valid WhatsApp number before saving.');
+        const errMsg = phoneCheck.error || 'Please enter a valid WhatsApp number before saving.';
+        setEditSaveError(errMsg);
+        onNotify(errMsg);
         setBusyId(null);
         return;
       }
       if (editOrderUpiId.trim() && !isValidUpiId(editOrderUpiId.trim())) {
-        onNotify('Please enter a valid UPI ID (for example: yourname@okaxis).');
+        const errMsg = 'Please enter a valid UPI ID (for example: yourname@okaxis).';
+        setEditSaveError(errMsg);
+        onNotify(errMsg);
         setBusyId(null);
         return;
       }
       const cleanedFssai = editFssaiNumber.replace(/[\s-]+/g, '');
       if (isAdminEditor && cleanedFssai.length > 0 && !/^\d{14}$/.test(cleanedFssai)) {
-        onNotify('FSSAI license number must be exactly 14 digits before saving.');
+        const errMsg = 'FSSAI license number must be exactly 14 digits before saving.';
+        setEditSaveError(errMsg);
+        onNotify(errMsg);
         setBusyId(null);
         return;
       }
@@ -1155,7 +1167,7 @@ export function VendorDashboardModal({
         promoBanner: editPromoBanner,
         startingPriceUsd: nextStartingPriceUsd,
         christmasSpecial: editChristmasSpecial,
-        christmasOffer: editChristmasOffer,
+        christmasOffer: editChristmasSpecial ? editChristmasOffer : '',
         customBuilderEnabled: isPaidPlanTier(editPlanTier) && editCustomBuilderEnabled,
         customBuilderMode: editCustomBuilderMode,
         customBuilderMinQty: Math.max(1, Math.min(5000, Math.round(editCustomBuilderMinQty || 10))),
@@ -1196,6 +1208,7 @@ export function VendorDashboardModal({
       const isRootAdmin = Boolean(isAdmin);
       const needsRazorpayUpgrade =
         razorpayLive && !isRootAdmin && !isPaidPlanTier(vendor.planTier) && isPaidPlanTier(editPlanTier);
+      setEditSaveError(null);
       setEditingVendorId(null);
       if (needsRazorpayUpgrade) {
         setRazorpayBillingCycle(editBillingCycle);
@@ -1208,11 +1221,11 @@ export function VendorDashboardModal({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      onNotify(
-        msg.toLowerCase().includes('permission')
-          ? 'Could not save storefront — permission denied. Please check your sign-in.'
-          : 'Could not save storefront updates. Please check your inputs and try again.'
-      );
+      const displayErr = msg.toLowerCase().includes('permission')
+        ? 'Could not save storefront — permission denied. Please check your sign-in.'
+        : msg || 'Could not save storefront updates. Please check your inputs and try again.';
+      setEditSaveError(displayErr);
+      onNotify(displayErr);
     } finally {
       setBusyId(null);
     }
@@ -3032,8 +3045,7 @@ export function VendorDashboardModal({
                                 );
                               })()}
 
-                              {/* Christmas & New Year Spotlight Controls (Food / FindMyBites Only) */}
-                              {v.marketplace !== 'party' && (
+                              {/* Christmas & New Year Spotlight Controls */}
                               <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/85 p-3 text-white">
                                 <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-amber-200">
                                   <input
@@ -3056,7 +3068,6 @@ export function VendorDashboardModal({
                                   />
                                 )}
                               </div>
-                              )}
 
                               {/* Custom Plate / Snack Box / Meal Box Builder Controls (Food Only, Business Plan) */}
                               {v.marketplace !== 'party' && (
@@ -3358,7 +3369,7 @@ export function VendorDashboardModal({
                                       Razorpay / Stripe Link (Optional)
                                     </label>
                                     <input
-                                      type="url"
+                                      type="text"
                                       value={editOrderPaymentLink}
                                       onChange={(e) => setEditOrderPaymentLink(e.target.value)}
                                       placeholder="https://rzp.io/l/..."
@@ -3922,7 +3933,7 @@ export function VendorDashboardModal({
                                       Google Maps Place Link (Optional)
                                     </label>
                                     <input
-                                      type="url"
+                                      type="text"
                                       maxLength={300}
                                       value={editGoogleMapsUrl}
                                       onChange={(e) => setEditGoogleMapsUrl(e.target.value)}
@@ -3935,7 +3946,7 @@ export function VendorDashboardModal({
                                       Google Review Link (Optional)
                                     </label>
                                     <input
-                                      type="url"
+                                      type="text"
                                       maxLength={300}
                                       value={editGoogleReviewUrl}
                                       onChange={(e) => setEditGoogleReviewUrl(e.target.value)}
@@ -4025,13 +4036,19 @@ export function VendorDashboardModal({
                                 </div>
                               </div>
 
+                              {editSaveError && (
+                                <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
+                                  {editSaveError}
+                                </p>
+                              )}
+
                               <div className="flex justify-end">
                                 <button
                                   type="submit"
                                   disabled={isBusy}
                                   className="cursor-pointer rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
                                 >
-                                  Save Storefront Updates
+                                  {isBusy ? 'Saving…' : 'Save Storefront Updates'}
                                 </button>
                               </div>
                             </form>

@@ -1250,19 +1250,7 @@ export async function computeClaimId(phoneRaw: string, passcodeRaw: string): Pro
 }
 
 export function isChristmasVendor(vendor: Vendor): boolean {
-  if (vendor.christmasSpecial) return true;
-  const hay = `${vendor.category} ${vendor.tagline} ${vendor.promoBanner ?? ''} ${vendor.christmasOffer ?? ''} ${vendor.specialties.join(' ')} ${vendor.products.map((p) => p.name).join(' ')}`.toLowerCase();
-  return (
-    hay.includes('christmas') ||
-    hay.includes('xmas') ||
-    hay.includes('plum cake') ||
-    hay.includes('yule') ||
-    hay.includes('new year') ||
-    hay.includes('nye') ||
-    hay.includes('gingerbread') ||
-    vendor.category === 'Bakers & Cakes' ||
-    vendor.category === 'Home Bakers & Cloud Kitchens'
-  );
+  return Boolean(vendor.christmasSpecial);
 }
 
 export function getVendorBioHandle(vendor: Pick<Vendor, 'slug' | 'bioHandle'>): string {

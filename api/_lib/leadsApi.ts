@@ -1051,6 +1051,212 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
     }
   });
 
+  // 3b. Plan your Event Concierge Quote Request (guest-friendly, saved to Admin Leads + Telegram alert)
+  router.post('/leads/planner', async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+
+      // Honeypot check
+      if (typeof body.website === 'string' && body.website.trim().length > 0) {
+        return res.status(400).json({ error: 'Unable to submit request.' });
+      }
+
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('planner-lead-ip', clientIp),
+        15 * 60,
+        5
+      );
+      if (!ipRl.allowed) {
+        return res.status(429).json({
+          error: `Too many quote requests from this network. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+        });
+      }
+
+      const phoneCheck = normalizeIndianMobileServer(body.phone);
+      if (!phoneCheck.ok) {
+        return res.status(400).json({ error: phoneCheck.error });
+      }
+
+      const phoneRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('planner-lead-phone', phoneCheck.normalized),
+        15 * 60,
+        3
+      );
+      if (!phoneRl.allowed) {
+        return res.status(429).json({
+          error: `You have sent several requests recently. Please try again in ${Math.ceil(phoneRl.retryAfterSeconds / 60)} minute(s).`,
+        });
+      }
+
+      if (body.consentAccepted !== true) {
+        return res.status(400).json({
+          error: 'Please tick the consent checkbox so FindMyBites can connect you with local vendors.',
+        });
+      }
+
+      const customerName = stripHtmlAndControl(body.name, 80);
+      const itemNeeded = stripHtmlAndControl(body.itemNeeded, 160);
+      const locality = stripHtmlAndControl(body.locality, 100);
+      const notes = stripHtmlAndControl(body.notes, 500);
+      const dateNeeded = stripHtmlAndControl(body.dateNeeded, 20);
+
+      if (customerName.length < 2) {
+        return res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
+      }
+      if (itemNeeded.length < 3) {
+        return res.status(400).json({ error: 'Please briefly describe your event or order.' });
+      }
+      if (locality.length < 2) {
+        return res.status(400).json({ error: 'Please enter your locality or city.' });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateNeeded)) {
+        return res.status(400).json({ error: 'Please select the event date (YYYY-MM-DD).' });
+      }
+
+      const minDateMs = Date.now() - 36 * 60 * 60 * 1000;
+      const maxDateMs = Date.now() + 730 * 24 * 60 * 60 * 1000;
+      const parsedDateMs = Date.parse(`${dateNeeded}T12:00:00Z`);
+      if (!Number.isFinite(parsedDateMs) || parsedDateMs < minDateMs || parsedDateMs > maxDateMs) {
+        return res.status(400).json({ error: 'Please pick a valid upcoming date.' });
+      }
+
+      if (
+        containsSpam(customerName) ||
+        containsSpam(itemNeeded) ||
+        containsSpam(locality) ||
+        containsSpam(notes)
+      ) {
+        return res.status(400).json({
+          error: 'Please remove links or promotional text and describe your event clearly.',
+        });
+      }
+
+      let budgetInr: number | undefined;
+      if (body.budgetInr !== undefined && body.budgetInr !== null && body.budgetInr !== '') {
+        const parsedBudget = Math.round(Number(body.budgetInr));
+        if (!Number.isFinite(parsedBudget) || parsedBudget < 0 || parsedBudget > 10_000_000) {
+          return res.status(400).json({ error: 'Budget must be a valid amount in ₹.' });
+        }
+        if (parsedBudget > 0) budgetInr = parsedBudget;
+      }
+
+      // Optional signed-in customer UID
+      let customerUid = 'planner-guest';
+      try {
+        const authHeader = String(req.headers?.authorization || '');
+        if (authHeader.startsWith('Bearer ') && verifyFirebaseIdToken) {
+          const decoded = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+          if (decoded?.uid) customerUid = decoded.uid;
+        }
+      } catch {
+        // guest allowed
+      }
+
+      const pHash = hashPhone(phoneCheck.normalized);
+      const matchingPhoneHashes = new Set(getAllPhoneHashVariants(phoneCheck.normalized));
+      const normalizedItemKey = itemNeeded.toLowerCase();
+      const thirtyMinsAgoIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+
+      const { data: recentPlannerLeads } = await supabase
+        .from('bookings')
+        .select('id, reference, notes, created_at')
+        .eq('vendor_id', 'platform-event-planner')
+        .like('id', 'lead-%')
+        .gte('created_at', thirtyMinsAgoIso)
+        .limit(50);
+
+      for (const recent of (recentPlannerLeads || []) as Array<Record<string, unknown>>) {
+        const env = parseLeadEnvelope(recent);
+        if (!env || env.piiDeletedAtIso) continue;
+        if (
+          matchingPhoneHashes.has(env.phoneHash) &&
+          (env.itemNeeded || '').trim().toLowerCase() === normalizedItemKey
+        ) {
+          return res.status(409).json({
+            error: `We already received this event plan request within the last 30 minutes (Ref: ${String(recent.reference)}).`,
+            reference: String(recent.reference),
+          });
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const randCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+      const leadId = `lead-${Date.now()}-${randCode.toLowerCase()}`;
+      const reference = `FMB-P${randCode}`;
+
+      const envelope: StoredLeadEnvelope = {
+        v: 1,
+        groupId: leadId,
+        status: 'new',
+        customerName,
+        customerPhone: phoneCheck.normalized,
+        phoneLast4: phoneCheck.last4,
+        phoneHash: pHash,
+        itemNeeded,
+        dateNeeded,
+        locality,
+        ...(budgetInr ? { budgetInr } : {}),
+        ...(notes ? { notes: `[Plan your Event] ${notes}`.slice(0, 500) } : { notes: '[Plan your Event] Submitted from AI Event Planner' }),
+        consentAcceptedAt: nowIso,
+        consentPolicyVersion: LEAD_POLICY_VERSION,
+        reminderCount: 0,
+        assignedVendorIds: ['platform-event-planner'],
+      };
+
+      const row = {
+        id: leadId,
+        reference,
+        customer_id: customerUid,
+        vendor_id: 'platform-event-planner',
+        vendor_owner_id: 'platform',
+        vendor_name: 'Plan your Event (Concierge)',
+        vendor_city: locality.slice(0, 120),
+        vendor_category: 'Event Planner Inquiry',
+        package_name: itemNeeded.slice(0, 240),
+        estimated_usd: budgetInr ? Math.round((budgetInr / 84) * 100) / 100 : 0,
+        event_date: dateNeeded,
+        guests: 1,
+        customer_name: `Customer •••• ${phoneCheck.last4}`,
+        customer_email: 'lead-private',
+        notes: encodeLeadEnvelope(envelope),
+        status: bookingStatusForLead('new'),
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+
+      const { error: insertErr } = await supabase.from('bookings').insert(row);
+      if (insertErr) throw new Error(insertErr.message);
+
+      void sendAdminAlert({
+        kind: 'new_quote_lead',
+        title: `Plan your Event Inquiry (${reference})`,
+        lines: [
+          `Need: ${itemNeeded}`,
+          `Date: ${dateNeeded} · Locality: ${locality}`,
+          ...(budgetInr ? [`Budget: ₹${budgetInr.toLocaleString('en-IN')}`] : []),
+          ...(notes ? [`Plan notes: ${notes.slice(0, 180)}`] : []),
+          `Customer: ${customerName} (•••• ${phoneCheck.last4}) · Ref: ${reference}`,
+          `Open Admin Panel → Leads to reveal phone & assign local vendors.`,
+        ],
+        url: 'https://www.findmybites.com/?dashboard=leads',
+      });
+
+      res.status(201).json({
+        ok: true,
+        leadId,
+        reference,
+        vendorName: 'FindMyBites Concierge',
+        avgReplyHours: null,
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not submit your event quote request. Please try again.');
+    }
+  });
+
   // 4. Vendor Leads Inbox (server enforces vendor_owner_id === req.user.uid)
   router.get('/leads/vendor', requireAuth, async (req: AuthedRequest, res) => {
     try {

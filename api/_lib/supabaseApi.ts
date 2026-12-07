@@ -1996,6 +1996,7 @@ export function createSupabaseApiRouter(): MicroRouter {
   // --- VENDORS ---
   router.get('/vendors', async (_req, res) => {
     try {
+      res.setHeader?.('Cache-Control', 'no-store');
       const supabase = getSupabase();
       const { data, error } = await supabase
         .from('vendors')
@@ -2012,6 +2013,7 @@ export function createSupabaseApiRouter(): MicroRouter {
 
   router.get('/vendors/mine', requireAuth, async (req: AuthedRequest, res) => {
     try {
+      res.setHeader?.('Cache-Control', 'no-store');
       const supabase = getSupabase();
       const query = supabase.from('vendors').select('*');
       const scoped = isRootAdmin(req.user)
@@ -2139,6 +2141,7 @@ export function createSupabaseApiRouter(): MicroRouter {
 
   router.get('/vendors/admin', requireAdmin, async (_req, res) => {
     try {
+      res.setHeader?.('Cache-Control', 'no-store');
       const supabase = getSupabase();
       const { data, error } = await supabase
         .from('vendors')

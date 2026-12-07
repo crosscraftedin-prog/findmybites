@@ -1141,9 +1141,11 @@ export function AdminApprovalsTab({
                             v,
                             {
                               christmasSpecial: !v.christmasSpecial,
-                              ...(!v.christmasSpecial && !v.christmasOffer
-                                ? { christmasOffer: 'Christmas Plum Cakes & NYE Specials · Pre-orders Open' }
-                                : {}),
+                              ...(v.christmasSpecial
+                                ? { christmasOffer: '' }
+                                : !v.christmasOffer
+                                  ? { christmasOffer: 'Christmas Plum Cakes & NYE Specials · Pre-orders Open' }
+                                  : {}),
                             },
                             !v.christmasSpecial
                               ? `${v.name} added to Christmas Spotlight!`

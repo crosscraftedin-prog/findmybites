@@ -106,6 +106,29 @@ export async function submitCustomerLead(
   });
 }
 
+export interface SubmitPlannerLeadPayload {
+  name: string;
+  phone: string;
+  itemNeeded: string;
+  dateNeeded: string;
+  locality: string;
+  budgetInr?: number;
+  notes?: string;
+  consentAccepted: boolean;
+  website?: string; // honeypot
+}
+
+export async function submitPlannerLead(
+  payload: SubmitPlannerLeadPayload,
+  user?: User | null
+): Promise<SubmitLeadResult> {
+  return leadApiFetch<SubmitLeadResult>('/leads/planner', {
+    method: 'POST',
+    user,
+    body: payload,
+  });
+}
+
 export interface VendorLeadsResponse {
   leads: PlatformLead[];
   newCount: number;

@@ -4910,6 +4910,7 @@ export default function App() {
           onTrackWhatsAppClick={trackWhatsAppClick}
           commissionPolicyText={commissionPolicyText}
           footerVisible={isFooterInView}
+          user={authUser}
         />
       </Suspense>
 

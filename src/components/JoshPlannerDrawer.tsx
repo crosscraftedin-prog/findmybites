@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Briefcase,
   CheckCircle2,
@@ -6,6 +7,7 @@ import {
   ExternalLink,
   Loader2,
   MapPin,
+  Megaphone,
   MessageCircle,
   RotateCcw,
   Send,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { CorporateBoxProduct } from '../data/boxAndBiteCatalog';
 import type { CustomMenuDish } from '../data/christmasMenu';
+import { normalizeIndianMobile } from '../data/leads';
 import {
   CurrencyCode,
   LaunchCountry,
@@ -25,6 +28,8 @@ import {
   getVendorBioHandle,
   hasActiveBusinessPlan,
 } from '../data/vendors';
+import { submitPlannerLead } from '../services/leadsService';
+import { trackEvent } from '../utils/analytics';
 
 interface ChatMessage {
   id: string;
@@ -54,6 +59,12 @@ interface JoshPlannerDrawerProps {
   onTrackWhatsAppClick?: (vendorId: string) => void;
   commissionPolicyText?: string;
   footerVisible?: boolean;
+  user?: User | null;
+}
+
+function getDefaultEventDateIso(daysAhead = 7): string {
+  const d = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000);
+  return d.toISOString().slice(0, 10);
 }
 
 function buildQuickPrompts(country?: LaunchCountry, locationLabel?: string): string[] {
@@ -156,6 +167,7 @@ export function JoshPlannerDrawer({
   onTrackWhatsAppClick,
   commissionPolicyText,
   footerVisible = false,
+  user = null,
 }: JoshPlannerDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(() =>
     createInitialMessages(selectedCountry, userLocationLabel)
@@ -163,7 +175,21 @@ export function JoshPlannerDrawer({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [collapsedOnScroll, setCollapsedOnScroll] = useState(false);
+  const [quoteOpen, setQuoteOpen] = useState(false);
+  const [quoteName, setQuoteName] = useState('');
+  const [quotePhone, setQuotePhone] = useState('');
+  const [quoteLocality, setQuoteLocality] = useState('');
+  const [quoteDate, setQuoteDate] = useState(() => getDefaultEventDateIso(7));
+  const [quoteItem, setQuoteItem] = useState('');
+  const [quoteBudget, setQuoteBudget] = useState('');
+  const [quoteNotes, setQuoteNotes] = useState('');
+  const [quoteConsent, setQuoteConsent] = useState(false);
+  const [quoteHoneypot, setQuoteHoneypot] = useState('');
+  const [quoteSubmitting, setQuoteSubmitting] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteSuccess, setQuoteSuccess] = useState<{ reference: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const quoteCardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -216,6 +242,101 @@ export function JoshPlannerDrawer({
   const handleResetChat = () => {
     setMessages(createInitialMessages(selectedCountry, userLocationLabel));
     setInput('');
+    setQuoteOpen(false);
+    setQuoteError(null);
+    setQuoteSuccess(null);
+  };
+
+  const openQuoteForMessage = (msg: ChatMessage) => {
+    const userPrompts = messages
+      .filter((m) => m.role === 'user')
+      .slice(-2)
+      .map((m) => m.text.trim())
+      .filter(Boolean);
+    const summary = userPrompts.join(' · ').slice(0, 155) || 'Custom event celebration plan';
+    const matchedNames = (msg.recommendedVendorIds ?? [])
+      .map((id) => vendors.find((v) => v.id === id)?.name)
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(', ');
+    const noteParts = [
+      msg.estimatedBudget ? `AI Budget: ${msg.estimatedBudget}` : '',
+      matchedNames ? `Matched: ${matchedNames}` : '',
+    ].filter(Boolean);
+
+    if (!quoteName && user?.displayName) {
+      setQuoteName(user.displayName);
+    }
+    if (!quoteLocality) {
+      setQuoteLocality(userLocationLabel?.trim() || 'Hyderabad');
+    }
+    setQuoteItem(summary);
+    setQuoteNotes(noteParts.join(' | ').slice(0, 450));
+    setQuoteError(null);
+    setQuoteSuccess(null);
+    setQuoteOpen(true);
+    setTimeout(() => {
+      quoteCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+  };
+
+  const handleSubmitPlanQuote = async (e: FormEvent) => {
+    e.preventDefault();
+    setQuoteError(null);
+
+    const cleanName = quoteName.trim();
+    const cleanItem = quoteItem.trim();
+    const cleanLocality = quoteLocality.trim();
+    if (cleanName.length < 2) {
+      setQuoteError('Please enter your name.');
+      return;
+    }
+    const mobile = normalizeIndianMobile(quotePhone);
+    if (!mobile.ok) {
+      setQuoteError(mobile.error);
+      return;
+    }
+    if (cleanItem.length < 3) {
+      setQuoteError('Please briefly describe what you need.');
+      return;
+    }
+    if (cleanLocality.length < 2) {
+      setQuoteError('Please enter your area or city.');
+      return;
+    }
+    if (!quoteConsent) {
+      setQuoteError('Please tick the consent box so we can connect you with local vendors.');
+      return;
+    }
+
+    const parsedBudget = Number(quoteBudget);
+    setQuoteSubmitting(true);
+    try {
+      const res = await submitPlannerLead(
+        {
+          name: cleanName,
+          phone: mobile.normalized,
+          itemNeeded: cleanItem,
+          dateNeeded: quoteDate,
+          locality: cleanLocality,
+          ...(Number.isFinite(parsedBudget) && parsedBudget > 0
+            ? { budgetInr: Math.round(parsedBudget) }
+            : {}),
+          notes: quoteNotes.trim() || undefined,
+          consentAccepted: true,
+          website: quoteHoneypot,
+        },
+        user
+      );
+      setQuoteSuccess({ reference: res.reference });
+      trackEvent('planner_quote_submitted', { locality: cleanLocality });
+    } catch (err) {
+      setQuoteError(
+        err instanceof Error ? err.message : 'Could not send your request. Please try again.'
+      );
+    } finally {
+      setQuoteSubmitting(false);
+    }
   };
 
   const sendMessage = async (text: string) => {
@@ -405,15 +526,15 @@ export function JoshPlannerDrawer({
                   onClick={handleResetChat}
                   aria-label="Reset conversation"
                   title="New chat"
-                  className="grid size-8 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="grid size-11 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground sm:size-9"
                 >
-                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                  <RotateCcw className="size-4 sm:size-3.5" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenChange(false)}
                   aria-label="Close Plan your Event"
-                  className="grid size-8 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="grid size-11 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground sm:size-9"
                 >
                   <X className="size-4" aria-hidden="true" />
                 </button>
@@ -611,9 +732,202 @@ export function JoshPlannerDrawer({
                         </ul>
                       </div>
                     )}
+
+                    {/* One-tap lead capture CTA on real AI replies */}
+                    {msg.role === 'assistant' && !msg.isError && msg.id !== 'welcome-planner' && (
+                      <button
+                        type="button"
+                        onClick={() => openQuoteForMessage(msg)}
+                        className="mt-2.5 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-brand-border bg-brand-soft/80 px-3.5 py-2 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground"
+                      >
+                        <Megaphone className="size-3.5 shrink-0" aria-hidden="true" />
+                        Get Vendor Quotes for This Plan
+                      </button>
+                    )}
                   </div>
                 );
               })}
+
+              {/* Inline guest-friendly Quote Request Card */}
+              {quoteOpen && (
+                <div
+                  ref={quoteCardRef}
+                  className="rounded-2xl border border-brand-border bg-background p-4 shadow-sm"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-extrabold text-foreground">
+                        Get Vendor Quotes for This Plan
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        No sign-in needed. FindMyBites matches you with verified local vendors.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setQuoteOpen(false)}
+                      aria-label="Close quote form"
+                      className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground sm:size-8"
+                    >
+                      <X className="size-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {quoteSuccess ? (
+                    <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-foreground">
+                      <div className="flex items-center gap-2 font-bold text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                        Request sent! Ref: {quoteSuccess.reference}
+                      </div>
+                      <p className="mt-1 text-muted-foreground">
+                        Our team and verified local vendors will reach out on WhatsApp with custom quotes shortly.
+                      </p>
+                    </div>
+                  ) : (
+                    <form onSubmit={(e) => void handleSubmitPlanQuote(e)} className="mt-3 space-y-2.5">
+                      {/* Honeypot */}
+                      <input
+                        type="text"
+                        tabIndex={-1}
+                        autoComplete="off"
+                        value={quoteHoneypot}
+                        onChange={(e) => setQuoteHoneypot(e.target.value)}
+                        aria-hidden="true"
+                        className="hidden"
+                      />
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div>
+                          <label htmlFor="planner-q-name" className="block text-[11px] font-semibold text-foreground">
+                            Your Name *
+                          </label>
+                          <input
+                            id="planner-q-name"
+                            type="text"
+                            required
+                            value={quoteName}
+                            onChange={(e) => setQuoteName(e.target.value)}
+                            placeholder="e.g. Priya Sharma"
+                            className="mt-1 h-11 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground focus:border-brand focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="planner-q-phone" className="block text-[11px] font-semibold text-foreground">
+                            WhatsApp / Mobile (10 digits) *
+                          </label>
+                          <input
+                            id="planner-q-phone"
+                            type="tel"
+                            inputMode="numeric"
+                            required
+                            value={quotePhone}
+                            onChange={(e) => setQuotePhone(e.target.value)}
+                            placeholder="98765 43210"
+                            className="mt-1 h-11 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground focus:border-brand focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div>
+                          <label htmlFor="planner-q-locality" className="block text-[11px] font-semibold text-foreground">
+                            Area / City *
+                          </label>
+                          <input
+                            id="planner-q-locality"
+                            type="text"
+                            required
+                            value={quoteLocality}
+                            onChange={(e) => setQuoteLocality(e.target.value)}
+                            placeholder="Jubilee Hills, Hyderabad"
+                            className="mt-1 h-11 w-full rounded-lg border border-border bg-card px-3 text-sm text-foreground focus:border-brand focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="planner-q-date" className="block text-[11px] font-semibold text-foreground">
+                            Event Date *
+                          </label>
+                          <input
+                            id="planner-q-date"
+                            type="date"
+                            required
+                            value={quoteDate}
+                            onChange={(e) => setQuoteDate(e.target.value)}
+                            className="mt-1 h-11 w-full rounded-lg border border-border bg-card px-3 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="planner-q-budget" className="block text-[11px] font-semibold text-foreground">
+                            Budget (₹, optional)
+                          </label>
+                          <input
+                            id="planner-q-budget"
+                            type="number"
+                            min={0}
+                            max={10000000}
+                            value={quoteBudget}
+                            onChange={(e) => setQuoteBudget(e.target.value)}
+                            placeholder="e.g. 8000"
+                            className="mt-1 h-11 w-full rounded-lg border border-border bg-card px-3 font-mono text-sm text-foreground focus:border-brand focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="planner-q-item" className="block text-[11px] font-semibold text-foreground">
+                          What do you need? *
+                        </label>
+                        <textarea
+                          id="planner-q-item"
+                          rows={2}
+                          required
+                          maxLength={160}
+                          value={quoteItem}
+                          onChange={(e) => setQuoteItem(e.target.value)}
+                          placeholder="e.g. Eggless birthday cake + brownies for 25 guests"
+                          className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+                        />
+                      </div>
+
+                      <label className="flex cursor-pointer items-start gap-2.5 py-1 text-[11px] text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={quoteConsent}
+                          onChange={(e) => setQuoteConsent(e.target.checked)}
+                          className="mt-0.5 size-4 shrink-0 accent-brand"
+                        />
+                        <span>
+                          I agree to let FindMyBites share my event brief with matched local vendors so they can send quotes on WhatsApp.
+                        </span>
+                      </label>
+
+                      {quoteError && (
+                        <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
+                          {quoteError}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={quoteSubmitting}
+                        className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover disabled:opacity-60"
+                      >
+                        {quoteSubmitting ? (
+                          <>
+                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                            Sending Request…
+                          </>
+                        ) : (
+                          <>
+                            <Megaphone className="size-4" aria-hidden="true" />
+                            Send Plan &amp; Get Quotes
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
 
               {loading && (
                 <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-xs text-muted-foreground">

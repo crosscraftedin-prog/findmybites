@@ -100,6 +100,7 @@ async function apiFetch<T>(
 
   const response = await fetch(`/api/db${path}`, {
     method: options.method || 'GET',
+    cache: 'no-store',
     headers,
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
   });
