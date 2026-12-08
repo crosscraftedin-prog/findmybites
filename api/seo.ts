@@ -899,6 +899,9 @@ function buildActiveFooterHtml(
         hydCatMap.set('custom-cakes', 'Custom Cakes');
         hydCatMap.set('home-bakers', 'Home Bakers');
         hydCatMap.set('christmas-cakes', 'Christmas Cakes');
+        if (vendorMatchesCategorySlug(v, 'eggless-cakes')) {
+          hydCatMap.set('eggless-cakes', 'Eggless Cakes');
+        }
       }
     }
   }
@@ -1131,15 +1134,20 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
     const hydCategories = new Map<string, string>();
     const hydLocalities = new Map<string, { label: string; catSlug: string; catLabel: string }>();
+    const hydEgglessLocalities = new Map<string, string>();
     for (const v of hydVendors) {
       for (const catName of getVendorAllCategoryNames(v)) {
         const catSlug = slugifySegment(catName);
         if (catSlug) hydCategories.set(catSlug, catName);
       }
+      const matchesEggless = isVendorBaker(v) && vendorMatchesCategorySlug(v, 'eggless-cakes');
       if (isVendorBaker(v)) {
         hydCategories.set('custom-cakes', 'Custom Cakes');
         hydCategories.set('home-bakers', 'Home Bakers');
         hydCategories.set('christmas-cakes', 'Christmas Cakes');
+        if (matchesEggless) {
+          hydCategories.set('eggless-cakes', 'Eggless Cakes');
+        }
       }
       const areaSlug = slugifySegment(v.area);
       const primaryCatSlug = isVendorBaker(v) ? 'custom-cakes' : slugifySegment(v.category);
@@ -1150,6 +1158,17 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
             catSlug: primaryCatSlug,
             catLabel: isVendorBaker(v) ? 'Custom Cakes' : v.category,
           });
+        }
+        if (matchesEggless && !hydEgglessLocalities.has(areaSlug)) {
+          hydEgglessLocalities.set(areaSlug, v.area);
+        }
+      }
+      if (matchesEggless) {
+        for (const sa of v.serviceAreas) {
+          const saSlug = slugifySegment(sa);
+          if (saSlug && saSlug !== 'hyderabad' && !STATE_NAME_SLUGS.has(saSlug) && !hydEgglessLocalities.has(saSlug)) {
+            hydEgglessLocalities.set(saSlug, sa);
+          }
         }
       }
     }
@@ -1173,16 +1192,23 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           .join('')}</ul></section>`
       : '';
 
-    const localitiesHtml = hydLocalities.size
-      ? `<section><h2>Hyderabad Neighbourhoods with Active Listings</h2><ul style="padding-left:18px;">${Array.from(
-          hydLocalities.entries()
-        )
-          .map(
-            ([locSlug, info]) =>
-              `<li><a href="${SITE_ORIGIN}/hyderabad/${encodeURIComponent(locSlug)}/${encodeURIComponent(info.catSlug)}">${escapeHtml(info.catLabel)} in ${escapeHtml(info.label)}, Hyderabad</a></li>`
+    const localitiesHtml =
+      hydLocalities.size || hydEgglessLocalities.size
+        ? `<section><h2>Hyderabad Neighbourhoods with Active Listings</h2><ul style="padding-left:18px;">${Array.from(
+            hydLocalities.entries()
           )
-          .join('')}<li><a href="${SITE_ORIGIN}/city/hyderabad">All Hyderabad Vendors</a></li></ul></section>`
-      : `<section><h2>Explore Hyderabad</h2><p><a href="${SITE_ORIGIN}/city/hyderabad">Browse all Hyderabad listings</a></p></section>`;
+            .map(
+              ([locSlug, info]) =>
+                `<li><a href="${SITE_ORIGIN}/hyderabad/${encodeURIComponent(locSlug)}/${encodeURIComponent(info.catSlug)}">${escapeHtml(info.catLabel)} in ${escapeHtml(info.label)}, Hyderabad</a></li>`
+            )
+            .join('')}${Array.from(hydEgglessLocalities.entries())
+            .slice(0, 12)
+            .map(
+              ([locSlug, label]) =>
+                `<li><a href="${SITE_ORIGIN}/hyderabad/${encodeURIComponent(locSlug)}/eggless-cakes">Eggless Cakes in ${escapeHtml(label)}, Hyderabad</a></li>`
+            )
+            .join('')}<li><a href="${SITE_ORIGIN}/city/hyderabad">All Hyderabad Vendors</a></li></ul></section>`
+        : `<section><h2>Explore Hyderabad</h2><p><a href="${SITE_ORIGIN}/city/hyderabad">Browse all Hyderabad listings</a></p></section>`;
 
     const coreLinksHtml = `<section><h2>Gifting &amp; For Vendors</h2><ul style="padding-left:18px;">
       <li><a href="${SITE_ORIGIN}/mystery-boxes">Curated Mystery Gift Boxes in Hyderabad</a></li>

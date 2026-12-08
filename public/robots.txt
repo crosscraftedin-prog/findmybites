@@ -2,7 +2,11 @@ User-agent: *
 Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 Disallow: /api/
+Disallow: /admin
 Disallow: /claim
 Disallow: /mystery-boxes/order/
+
+User-agent: OAI-SearchBot
+Allow: /
 
 Sitemap: https://www.findmybites.com/sitemap.xml

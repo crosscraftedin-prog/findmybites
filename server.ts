@@ -31,7 +31,7 @@ app.all('/api/cron/purge-leads', (req, res) => {
 });
 
 const CRAWLER_UA_RE =
-  /(googlebot|google-inspectiontool|google-site-verification|bingbot|bingpreview|bingwebmaster|adidxbot|msnbot|yandex|baiduspider|duckduckbot|slurp|facebookexternalhit|facebot|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot)/i;
+  /(googlebot|google-inspectiontool|google-site-verification|bingbot|bingpreview|bingwebmaster|adidxbot|msnbot|yandex|baiduspider|duckduckbot|slurp|facebookexternalhit|facebot|meta-externalagent|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot|gptbot|oai-searchbot|chatgpt-user|claudebot|perplexitybot)/i;
 
 function resolveBaseUrl(req: express.Request): string {
   if (process.env.APP_URL && !process.env.APP_URL.includes('MY_APP_URL')) {
@@ -149,8 +149,12 @@ app.get('/robots.txt', (req, res) => {
       'Content-Signal: search=yes, ai-input=yes, ai-train=yes',
       'Allow: /',
       'Disallow: /api/',
+      'Disallow: /admin',
       'Disallow: /claim',
       'Disallow: /mystery-boxes/order/',
+      '',
+      'User-agent: OAI-SearchBot',
+      'Allow: /',
       '',
       `Sitemap: ${baseUrl}/sitemap.xml`,
     ].join('\n')
