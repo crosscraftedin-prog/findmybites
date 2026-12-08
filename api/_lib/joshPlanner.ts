@@ -400,7 +400,7 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
    Live BOX & BITE Catalog: ${boxBiteContext}
 6. **Christmas & NYE 2026 Specials**: Plum cakes, Yule logs, festive gift hampers, NYE bars & decor — plus a dedicated **Hyderabad Christmas Dinner & Lunch Custom Menu Builder**.
    Live Christmas Menu Highlights: ${christmasContext}
-7. **For Vendors / Bakers**: Anyone can list their store in 2 minutes (Free Plan to start; Business Plan for direct online ordering, top search ranking & promo banners). Every vendor gets a live storefront (/v/slug), an Instagram Bio-Link (/fmb/handle), Google Business Profile linking toolkit, Cake Pricing Kit calculator, and Growth Hub inside their Vendor Dashboard.
+7. **For Vendors / Bakers**: Anyone can list their store in 2 minutes (Free Plan to start; Business Plan for top search ranking, unlimited products, custom menu builders, promo banners, and direct online ordering and payments — launching with online checkout). Every vendor gets a live storefront (/v/slug), an Instagram Bio-Link (/fmb/handle), Google Business Profile linking toolkit, Cake Pricing Kit calculator, and Growth Hub inside their Vendor Dashboard.
 
 ## CRITICAL GEOGRAPHY & ISOLATION RULES (NEVER VIOLATE):
 - Customer's detected location: ${userLocation || 'Not shared yet'}

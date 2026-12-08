@@ -1,7 +1,10 @@
 import {
+  DEFAULT_LEAD_AUTO_SEND_MINUTES,
   DEFAULT_LEAD_DASHBOARD_URL,
   DEFAULT_LEAD_REMINDER_TEMPLATE,
   DEFAULT_LEAD_RETENTION_DAYS,
+  DEFAULT_LEAD_ROUTING_MODE,
+  type LeadRoutingMode,
   type LeadUnlockMode,
 } from './leads';
 
@@ -1087,6 +1090,9 @@ export interface SiteSettings {
   onlineCheckoutCommissionMode?: boolean;
   leadModeMasterEnabled?: boolean;
   leadUnlockMode?: LeadUnlockMode;
+  leadRoutingMode?: LeadRoutingMode;
+  leadAutoSendMinutes?: number;
+  allowDirectOrderingOnLeadMode?: boolean;
   leadReminderTemplate?: string;
   leadDashboardUrl?: string;
   leadRetentionDays?: number;
@@ -1135,6 +1141,9 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   onlineCheckoutCommissionMode: false,
   leadModeMasterEnabled: true,
   leadUnlockMode: 'free_for_all',
+  leadRoutingMode: DEFAULT_LEAD_ROUTING_MODE,
+  leadAutoSendMinutes: DEFAULT_LEAD_AUTO_SEND_MINUTES,
+  allowDirectOrderingOnLeadMode: false,
   leadReminderTemplate: DEFAULT_LEAD_REMINDER_TEMPLATE,
   leadDashboardUrl: DEFAULT_LEAD_DASHBOARD_URL,
   leadRetentionDays: DEFAULT_LEAD_RETENTION_DAYS,
@@ -1367,14 +1376,14 @@ export const SAAS_PLANS: SaasPlan[] = [
     pricesByCurrency: { INR: 0, AED: 0, LKR: 0, PKR: 0, BDT: 0, NPR: 0, USD: 0 },
     yearlyPricesByCurrency: { INR: 0, AED: 0, LKR: 0, PKR: 0, BDT: 0, NPR: 0, USD: 0 },
     tagline:
-      'Launch your bakery, kitchen, or event storefront free with a Bio-Link and direct WhatsApp chat.',
+      'Launch your bakery, kitchen, or event storefront free with a Bio-Link and customer quote leads.',
     billingNote: 'No monthly fee · Free storefront & QR poster',
     yearlyBillingNote: 'No monthly fee · Free storefront & QR poster',
     features: [
       'Listed in local search & Near Me directory',
       'Dedicated storefront page (/v/your-store) & Bio-Link',
       'List per-plate packages, catering offerings & up to 10 products',
-      'Direct WhatsApp button, QR poster & social product sharing',
+      'Quote requests inbox, QR poster & social product sharing',
       'Verified customer reviews & Google Maps link',
     ],
   },
@@ -1397,17 +1406,15 @@ export const SAAS_PLANS: SaasPlan[] = [
     foundingVendorLimit: 50,
     freeTrialDays: 30,
     tagline:
-      'Turn your storefront into an SEO-optimised store page with direct online ordering, advance payments, and a live order board.',
+      'Turn your storefront into an SEO-optimised store page with custom menu builders, priority ranking, and direct online ordering and payments (launching with online checkout).',
     billingNote: 'Founding Vendor ₹199/mo (first 50) · Regular ₹299/mo · 30-day free trial',
     yearlyBillingNote: 'Pay for 10 months — 2 months FREE · 30-day free trial',
     highlighted: true,
     features: [
       'Menu builder: custom plates, snack boxes, meal boxes, cakes',
-      'Direct online ordering: pickup or delivery, date/time slots, cake messages',
-      'UPI QR + payment link checkout (you confirm payment received) and advance payments',
-      'Order board, one-tap WhatsApp order summaries, sold-out toggle, promo codes',
-      'Daily order limits, lead time and holiday dates',
-      'Live dashboard: store views and WhatsApp clicks',
+      'Direct online ordering and payments (launching with online checkout)',
+      'Order board, sold-out toggle, promo codes, daily order limits, lead time and holiday dates',
+      'Live dashboard: store views and enquiry analytics',
       'Priority ranking with a "Featured" badge + verified badge',
       'AI product descriptions and Instagram captions',
       'SEO page for your store, recommended by our AI Planner',

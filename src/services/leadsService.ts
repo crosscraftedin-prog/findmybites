@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import type {
   LeadAdminSettingsSnapshot,
   LeadFunnelStats,
+  LeadRoutingMode,
   LeadUnlockMode,
   PlatformLead,
   VendorResponsiveness,
@@ -91,8 +92,9 @@ export interface SubmitLeadResult {
   ok: boolean;
   leadId: string;
   reference: string;
-  vendorName: string;
-  avgReplyHours: number | null;
+  routingMode?: LeadRoutingMode;
+  vendorName?: string;
+  avgReplyHours?: number | null;
 }
 
 export async function submitCustomerLead(
@@ -209,12 +211,84 @@ export interface AdminLeadsPagination {
 
 export interface AdminLeadsResponse {
   leads: PlatformLead[];
+  pendingCount?: number;
+  autoSentCount?: number;
   pagination?: AdminLeadsPagination;
   funnel: LeadFunnelStats;
   responsiveness: Record<string, VendorResponsiveness>;
   settings: LeadAdminSettingsSnapshot;
   retention?: LeadRetentionSummary;
   vendorTerms?: AdminVendorLeadTermsRow[];
+}
+
+export interface AdminPendingLeadCountResponse {
+  pendingCount: number;
+  routingMode: LeadRoutingMode;
+  autoSentCount?: number;
+  latestPendingAtIso?: string | null;
+}
+
+export async function fetchAdminPendingLeadCount(
+  user: User
+): Promise<AdminPendingLeadCountResponse> {
+  return leadApiFetch<AdminPendingLeadCountResponse>('/leads/admin/pending-count', { user });
+}
+
+export async function adminSendPendingLead(
+  leadId: string,
+  payload: {
+    mode: 'chosen' | 'replace' | 'multi';
+    vendorIds?: string[];
+    adminNote?: string;
+  },
+  user: User
+): Promise<{
+  ok: boolean;
+  sentCount: number;
+  sentVendorNames: string[];
+  lead?: PlatformLead;
+  createdLeads?: PlatformLead[];
+}> {
+  return leadApiFetch(`/leads/admin/${encodeURIComponent(leadId)}/send`, {
+    method: 'POST',
+    user,
+    body: payload,
+  });
+}
+
+export async function adminBulkSendPendingLeads(
+  leadIds: string[],
+  user: User
+): Promise<{ ok: boolean; sentCount: number; skippedCount: number }> {
+  return leadApiFetch('/leads/admin/bulk-send', {
+    method: 'POST',
+    user,
+    body: { leadIds },
+  });
+}
+
+export async function adminRejectLeadAsSpam(
+  leadId: string,
+  reason: string,
+  user: User
+): Promise<{ ok: boolean; lead: PlatformLead }> {
+  return leadApiFetch(`/leads/admin/${encodeURIComponent(leadId)}/reject`, {
+    method: 'POST',
+    user,
+    body: { reason },
+  });
+}
+
+export async function adminUpdateLeadNote(
+  leadId: string,
+  adminNote: string,
+  user: User
+): Promise<{ ok: boolean; lead: PlatformLead }> {
+  return leadApiFetch(`/leads/admin/${encodeURIComponent(leadId)}/note`, {
+    method: 'POST',
+    user,
+    body: { adminNote },
+  });
 }
 
 export async function fetchAdminPlatformLeads(

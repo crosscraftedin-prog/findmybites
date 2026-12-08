@@ -105,15 +105,21 @@ function RequestQuotesPanel({
               </div>
               <p className="mt-1 text-xs text-muted-foreground">{q.message}</p>
             </div>
-            <a
-              href={`https://wa.me/${q.vendorWhatsapp}?text=${waText}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1ebe5d]"
-            >
-              <MessageCircle className="size-3.5" aria-hidden="true" />
-              Chat on WhatsApp
-            </a>
+            {q.vendorWhatsapp && q.vendorWhatsapp.trim() ? (
+              <a
+                href={`https://wa.me/${q.vendorWhatsapp}?text=${waText}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#1ebe5d]"
+              >
+                <MessageCircle className="size-3.5" aria-hidden="true" />
+                Chat on WhatsApp
+              </a>
+            ) : (
+              <span className="inline-flex shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60 px-3 py-1.5 text-[11px] font-semibold text-muted-foreground">
+                Coordinated via FindMyBites
+              </span>
+            )}
           </div>
         );
       })}

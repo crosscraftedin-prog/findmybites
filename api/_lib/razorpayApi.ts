@@ -203,6 +203,23 @@ export function getRazorpayCredentials() {
   };
 }
 
+// Separate Razorpay account strictly for one-time Product payments (NEVER falls back to Subscription keys)
+export function getRazorpayProductsCredentials() {
+  const keyId = (process.env.RAZORPAY_PRODUCTS_KEY_ID || '').trim();
+  const keySecret = (process.env.RAZORPAY_PRODUCTS_KEY_SECRET || '').trim();
+  // Strict: never fall back to RAZORPAY_PRODUCTS_KEY_SECRET or RAZORPAY_WEBHOOK_SECRET
+  const webhookSecret = (process.env.RAZORPAY_PRODUCTS_WEBHOOK_SECRET || '').trim();
+  const mode: 'test' | 'live' = keyId.startsWith('rzp_live_') ? 'live' : 'test';
+
+  return {
+    keyId,
+    keySecret,
+    webhookSecret,
+    mode,
+    configured: Boolean(keyId && keySecret),
+  };
+}
+
 export function sanitizeId(raw: unknown): string {
   return String(raw || '')
     .trim()
@@ -223,18 +240,14 @@ export function sanitizeEmail(raw: unknown): string {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
 }
 
-export async function razorpayRequest<T>(
+async function razorpayApiCall<T>(
+  creds: { keyId: string; keySecret: string; configured: boolean },
+  notConfiguredMessage: string,
   path: string,
   options: { method?: 'GET' | 'POST'; body?: unknown } = {}
 ): Promise<T> {
-  const creds = getRazorpayCredentials();
   if (!creds.configured) {
-    throw Object.assign(
-      new Error(
-        'Razorpay is not configured on the server yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Settings -> Secrets.'
-      ),
-      { status: 503 }
-    );
+    throw Object.assign(new Error(notConfiguredMessage), { status: 503 });
   }
 
   const authHeader = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64');
@@ -275,6 +288,30 @@ export async function razorpayRequest<T>(
   }
 
   return parsed as T;
+}
+
+export async function razorpayRequest<T>(
+  path: string,
+  options: { method?: 'GET' | 'POST'; body?: unknown } = {}
+): Promise<T> {
+  return razorpayApiCall<T>(
+    getRazorpayCredentials(),
+    'Razorpay Subscriptions is not configured on the server yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in your server environment variables.',
+    path,
+    options
+  );
+}
+
+export async function razorpayProductsRequest<T>(
+  path: string,
+  options: { method?: 'GET' | 'POST'; body?: unknown } = {}
+): Promise<T> {
+  return razorpayApiCall<T>(
+    getRazorpayProductsCredentials(),
+    'Products Razorpay Payment Gateway is not configured on the server yet. Add RAZORPAY_PRODUCTS_KEY_ID and RAZORPAY_PRODUCTS_KEY_SECRET in your server environment variables.',
+    path,
+    options
+  );
 }
 
 export function verifyRazorpayHmac(payload: string, signature: string, secret: string): boolean {
@@ -1595,13 +1632,13 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   });
 
   // =========================================================================
-  // 6. ONE-TIME PAYMENT GATEWAY: DISABLED (Razorpay is for subscriptions only)
+  // 6. ONE-TIME PRODUCT PAYMENT GATEWAY (SEPARATE RAZORPAY ACCOUNT)
   // =========================================================================
   router.get('/payments/razorpay/store-eligibility/:vendorId', async (_req, res) => {
-    const creds = getRazorpayCredentials();
+    const creds = getRazorpayProductsCredentials();
     return res.json({
       razorpayAvailable: false,
-      configured: false,
+      configured: creds.configured,
       razorpayLive: false,
       mode: creds.mode,
       keyId: null,
@@ -1609,18 +1646,19 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   });
 
   // =========================================================================
-  // 7. ONE-TIME PAYMENT GATEWAY: DISABLED (Razorpay is for subscriptions only)
+  // 7. ONE-TIME PRODUCT PAYMENT GATEWAY: CREATE ORDER (PENDING SEPARATE PG SETUP)
   // =========================================================================
   router.post('/payments/razorpay/create-order', async (_req, res) => {
     return res.status(403).json({
-      error: 'Razorpay is enabled for vendor Business Plan subscriptions only, not product orders.',
+      error:
+        'Direct product checkout via the separate Products Razorpay gateway is not enabled yet. Subscriptions and Product Payments are kept strictly separate.',
       razorpayLive: false,
     });
   });
 
 
   // =========================================================================
-  // 8. ONE-TIME PAYMENT GATEWAY: VERIFY ORDER (HMAC + live Razorpay API check)
+  // 8. ONE-TIME PRODUCT PAYMENT GATEWAY: VERIFY ORDER (USES SEPARATE PRODUCTS KEYS)
   // =========================================================================
   router.post('/payments/razorpay/verify-order', async (req, res) => {
     try {
@@ -1639,7 +1677,13 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         });
       }
 
-      const creds = getRazorpayCredentials();
+      const creds = getRazorpayProductsCredentials();
+      if (!creds.configured) {
+        return res.status(503).json({
+          error:
+            'Products Razorpay Payment Gateway is not configured on the server yet (RAZORPAY_PRODUCTS_KEY_ID / RAZORPAY_PRODUCTS_KEY_SECRET).',
+        });
+      }
       const body = (req.body || {}) as Record<string, unknown>;
       const orderId = sanitizeId(body.orderId);
       const razorpayOrderId = sanitizeId(body.razorpayOrderId || body.razorpay_order_id);
@@ -1727,7 +1771,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         signatureValid = true;
       }
 
-      const rzpOrder = await razorpayRequest<RazorpayOrderApiResponse>(
+      const rzpOrder = await razorpayProductsRequest<RazorpayOrderApiResponse>(
         `/orders/${encodeURIComponent(existing.razorpayOrderId)}`,
         { method: 'GET' }
       );
@@ -1735,7 +1779,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       let paymentCaptured = false;
       if (razorpayPaymentId) {
         try {
-          const rzpPay = await razorpayRequest<RazorpayPaymentApiResponse>(
+          const rzpPay = await razorpayProductsRequest<RazorpayPaymentApiResponse>(
             `/payments/${encodeURIComponent(razorpayPaymentId)}`,
             { method: 'GET' }
           );
@@ -1789,9 +1833,9 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
   });
 
   // =========================================================================
-  // 9. UNIFIED RAZORPAY WEBHOOK (HMAC-SHA256 verified against exact rawBody)
+  // 9A. SUBSCRIPTIONS RAZORPAY WEBHOOK ONLY (Account #1: RAZORPAY_WEBHOOK_SECRET)
   // =========================================================================
-  const handleRazorpayWebhook: MicroHandler = async (req, res) => {
+  const handleRazorpaySubscriptionWebhook: MicroHandler = async (req, res) => {
     try {
       const creds = getRazorpayCredentials();
       if (!creds.webhookSecret) {
@@ -1815,7 +1859,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       }
 
       if (!verifyRazorpayHmac(rawBody, signature, creds.webhookSecret)) {
-        return res.status(401).json({ error: 'Invalid Razorpay webhook signature.' });
+        return res.status(401).json({ error: 'Invalid Razorpay subscription webhook signature.' });
       }
 
       const payload = (
@@ -1825,7 +1869,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       const entityPayload = (payload.payload || {}) as Record<string, unknown>;
       const supabase = getSupabase();
 
-      // A. Subscription lifecycle webhooks
+      // Strictly handle ONLY subscription.* lifecycle events on this webhook
       if (event.startsWith('subscription.')) {
         const subWrap = (entityPayload.subscription || {}) as Record<string, unknown>;
         const subEntity = (subWrap.entity || {}) as Record<string, unknown>;
@@ -1890,7 +1934,50 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         return res.status(200).json({ ok: true, handled: 'subscription', status: nextStatus });
       }
 
-      // B. One-time Payment / Order captured webhooks
+      return res.status(200).json({ ok: true, ignored: true });
+    } catch (err) {
+      handleApiError(res, err, 'Failed to process Razorpay subscription webhook.');
+    }
+  };
+
+  // =========================================================================
+  // 9B. PRODUCTS PAYMENT GATEWAY WEBHOOK ONLY (Account #2: RAZORPAY_PRODUCTS_WEBHOOK_SECRET)
+  // =========================================================================
+  const handleRazorpayProductsWebhook: MicroHandler = async (req, res) => {
+    try {
+      const creds = getRazorpayProductsCredentials();
+      if (!creds.webhookSecret) {
+        return res.status(503).json({
+          error:
+            'RAZORPAY_PRODUCTS_WEBHOOK_SECRET is not configured on the server. Set RAZORPAY_PRODUCTS_WEBHOOK_SECRET for your separate Products Razorpay gateway.',
+        });
+      }
+
+      const sigHeader = req.headers['x-razorpay-signature'];
+      const signature = typeof sigHeader === 'string' ? sigHeader : '';
+      const rawBody =
+        typeof req.rawBody === 'string' && req.rawBody.length > 0
+          ? req.rawBody
+          : typeof req.body === 'string'
+            ? req.body
+            : '';
+
+      if (!rawBody) {
+        return res.status(400).json({ error: 'Raw webhook request body is missing.' });
+      }
+
+      if (!verifyRazorpayHmac(rawBody, signature, creds.webhookSecret)) {
+        return res.status(401).json({ error: 'Invalid Razorpay products webhook signature.' });
+      }
+
+      const payload = (
+        typeof req.body === 'object' && req.body !== null ? req.body : JSON.parse(rawBody)
+      ) as Record<string, unknown>;
+      const event = String(payload.event || '').trim();
+      const entityPayload = (payload.payload || {}) as Record<string, unknown>;
+      const supabase = getSupabase();
+
+      // Strictly handle ONLY one-time product payment events on this webhook
       if (event === 'payment.captured' || event === 'order.paid') {
         const payWrap = (entityPayload.payment || {}) as Record<string, unknown>;
         const payEntity = (payWrap.entity || {}) as Record<string, unknown>;
@@ -1916,7 +2003,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
           return res.status(200).json({ ok: true, handled: 'mystery_box', status: 'paid' });
         }
 
-        // Storefront / BOX & BITE orders
+        // Storefront / BOX & BITE product orders
         if (razorpayOrderId || noteOrderId) {
           const existing = await getPgOrderByIdOrRzpId(supabase, noteOrderId, razorpayOrderId);
           if (existing) {
@@ -1936,10 +2023,10 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
 
       return res.status(200).json({ ok: true, ignored: true });
     } catch (err) {
-      handleApiError(res, err, 'Failed to process Razorpay webhook.');
+      handleApiError(res, err, 'Failed to process Razorpay products webhook.');
     }
   };
 
-  router.post('/payments/razorpay/webhook', handleRazorpayWebhook);
-  router.post('/subscriptions/razorpay/webhook', handleRazorpayWebhook);
+  router.post('/subscriptions/razorpay/webhook', handleRazorpaySubscriptionWebhook);
+  router.post('/payments/razorpay/webhook', handleRazorpayProductsWebhook);
 }

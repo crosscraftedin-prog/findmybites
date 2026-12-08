@@ -392,12 +392,24 @@ export function VendorCard({
               )}
             </a>
 
-            {leadModeActive && onGetQuote ? (
+            {(leadModeActive || !vendor.whatsappNumber?.trim()) && onGetQuote ? (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onGetQuote(vendor);
+                }}
+                className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+              >
+                <MessageSquareQuote className="size-3.5" aria-hidden="true" />
+                Get quote
+              </button>
+            ) : !vendor.whatsappNumber?.trim() ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect(vendor);
                 }}
                 className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
               >

@@ -710,7 +710,7 @@ export function MysteryBoxCheckoutModal({
                 )}
               </button>
             </form>
-          ) : !razorpayLive ? (
+          ) : !(session ? Boolean(session.razorpayLive) : razorpayLive) ? (
             /* STEP 2 (PRE-ACTIVATION MODE): MANUAL UPI QR + WHATSAPP CONFIRMATION */
             (() => {
               const displayUpiId =

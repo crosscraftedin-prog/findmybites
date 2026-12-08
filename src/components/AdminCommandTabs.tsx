@@ -62,9 +62,12 @@ import {
   suggestBuilderModeForCategory,
 } from '../data/vendors';
 import {
+  DEFAULT_LEAD_AUTO_SEND_MINUTES,
   DEFAULT_LEAD_DASHBOARD_URL,
   DEFAULT_LEAD_REMINDER_TEMPLATE,
   DEFAULT_LEAD_RETENTION_DAYS,
+  DEFAULT_LEAD_ROUTING_MODE,
+  LeadRoutingMode,
   LeadUnlockMode,
 } from '../data/leads';
 import {
@@ -93,6 +96,10 @@ import {
   maskEmail,
   maskPhone,
 } from '../utils/adminSafety';
+import {
+  buildRemoveContactInfoWhatsAppMessage,
+  scanVendorForContactInfo,
+} from '../utils/contactFilter';
 import { StateCoveragePicker } from './StateCoveragePicker';
 
 function getSiteOrigin(): string {
@@ -547,6 +554,19 @@ export function AdminApprovalsTab({
   const [draftServiceStates, setDraftServiceStates] = useState<string[]>([]);
   const [rejectVendorId, setRejectVendorId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState<string>('Please add a clear menu photo & confirm your WhatsApp number so we can approve your store.');
+  const [copiedContactVendorId, setCopiedContactVendorId] = useState<string | null>(null);
+  const [showContactReport, setShowContactReport] = useState(true);
+
+  const vendorsWithContactText = useMemo(
+    () =>
+      allCloudVendors
+        .map((vendor) => ({
+          vendor,
+          violations: scanVendorForContactInfo(vendor),
+        }))
+        .filter((entry) => entry.violations.length > 0),
+    [allCloudVendors]
+  );
 
   const openCoverageEditor = (vendor: Vendor) => {
     if (coverageVendorId === vendor.id) {
@@ -658,6 +678,112 @@ export function AdminApprovalsTab({
 
   return (
     <div className="space-y-4">
+      {/* Existing Stores with Phone Numbers / WhatsApp Links in Public Text (Read-Only Report) */}
+      <div className="rounded-2xl border border-amber-500/35 bg-amber-500/5 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div>
+              <h4 className="text-xs font-extrabold text-foreground">
+                Phone Numbers or WhatsApp Links in Store Public Text ({vendorsWithContactText.length})
+              </h4>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Read-only scan of existing store taglines, descriptions, promo banners, product descriptions,
+                and custom links. Existing store data is never auto-edited — copy a WhatsApp message asking the
+                vendor to remove it.
+              </p>
+            </div>
+          </div>
+          {vendorsWithContactText.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowContactReport((prev) => !prev)}
+              className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold text-foreground hover:border-brand"
+            >
+              {showContactReport ? 'Hide list' : `Show ${vendorsWithContactText.length} store(s)`}
+            </button>
+          )}
+        </div>
+
+        {vendorsWithContactText.length === 0 ? (
+          <p className="mt-2.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+            No stores currently have phone numbers or WhatsApp links in their public text.
+          </p>
+        ) : showContactReport ? (
+          <div className="mt-3 space-y-2.5 max-h-72 overflow-y-auto pr-1">
+            {vendorsWithContactText.map(({ vendor, violations }) => {
+              const isLeadOn = vendor.orderingConfig?.leadModeEnabled !== false;
+              const wasCopied = copiedContactVendorId === vendor.id;
+              return (
+                <div
+                  key={vendor.id}
+                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-border bg-card p-3 sm:flex-row sm:items-start"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-extrabold text-foreground">{vendor.name}</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        · {vendor.city}
+                      </span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                          isLeadOn
+                            ? 'bg-brand/15 text-brand'
+                            : 'bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {isLeadOn ? 'Lead Mode ON' : 'Lead Mode OFF'}
+                      </span>
+                    </div>
+                    <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+                      {violations.map((item, idx) => (
+                        <li key={`${vendor.id}-${idx}`} className="truncate">
+                          <strong className="text-foreground">{item.field}:</strong> {item.snippet}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const msg = buildRemoveContactInfoWhatsAppMessage(vendor.name, violations);
+                        navigator.clipboard
+                          ?.writeText(msg)
+                          .then(() => {
+                            setCopiedContactVendorId(vendor.id);
+                            onToast(`Copied WhatsApp message for ${vendor.name}.`);
+                            window.setTimeout(() => {
+                              setCopiedContactVendorId((curr) =>
+                                curr === vendor.id ? null : curr
+                              );
+                            }, 2500);
+                          })
+                          .catch(() => {
+                            onToast('Could not access clipboard. Please copy manually.');
+                          });
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#1ebe5d]"
+                    >
+                      {wasCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                      {wasCopied ? 'Copied!' : 'Copy WhatsApp message to vendor'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onEditVendor(vendor)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground hover:border-brand"
+                    >
+                      <Edit3 className="size-3" />
+                      Edit
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+
       {/* Inline Transfer Banner */}
       {transferTarget && (
         <form
@@ -2522,6 +2648,15 @@ export function AdminCampaignsTab({
   const [leadModeMasterEnabled, setLeadModeMasterEnabled] = useState(
     siteSettings.leadModeMasterEnabled !== false
   );
+  const [allowDirectOrderingOnLeadMode, setAllowDirectOrderingOnLeadMode] = useState(
+    Boolean(siteSettings.allowDirectOrderingOnLeadMode)
+  );
+  const [leadRoutingMode, setLeadRoutingMode] = useState<LeadRoutingMode>(
+    siteSettings.leadRoutingMode || DEFAULT_LEAD_ROUTING_MODE
+  );
+  const [leadAutoSendMinutes, setLeadAutoSendMinutes] = useState(
+    String(siteSettings.leadAutoSendMinutes ?? DEFAULT_LEAD_AUTO_SEND_MINUTES)
+  );
   const [leadUnlockMode, setLeadUnlockMode] = useState<LeadUnlockMode>(
     siteSettings.leadUnlockMode || 'free_for_all'
   );
@@ -2561,6 +2696,11 @@ export function AdminCampaignsTab({
     setPayoutDelayDays(String(siteSettings.payoutDelayDays ?? 0));
     setOnlineCheckoutCommissionMode(Boolean(siteSettings.onlineCheckoutCommissionMode));
     setLeadModeMasterEnabled(siteSettings.leadModeMasterEnabled !== false);
+    setAllowDirectOrderingOnLeadMode(Boolean(siteSettings.allowDirectOrderingOnLeadMode));
+    setLeadRoutingMode(siteSettings.leadRoutingMode || DEFAULT_LEAD_ROUTING_MODE);
+    setLeadAutoSendMinutes(
+      String(siteSettings.leadAutoSendMinutes ?? DEFAULT_LEAD_AUTO_SEND_MINUTES)
+    );
     setLeadUnlockMode(siteSettings.leadUnlockMode || 'free_for_all');
     setLeadReminderTemplate(
       siteSettings.leadReminderTemplate || DEFAULT_LEAD_REMINDER_TEMPLATE
@@ -2657,6 +2797,17 @@ export function AdminCampaignsTab({
       setValidationError('Lead personal data retention must be a whole number between 7 and 3650 days.');
       return;
     }
+    const parsedAutoSendMinutes = Number(
+      leadAutoSendMinutes.trim() || DEFAULT_LEAD_AUTO_SEND_MINUTES
+    );
+    if (
+      !Number.isInteger(parsedAutoSendMinutes) ||
+      parsedAutoSendMinutes < 1 ||
+      parsedAutoSendMinutes > 1440
+    ) {
+      setValidationError('Auto-send timer must be a whole number between 1 and 1440 minutes.');
+      return;
+    }
     const trimmedReminderTpl =
       leadReminderTemplate.trim() || DEFAULT_LEAD_REMINDER_TEMPLATE;
     if (trimmedReminderTpl.length > 600) {
@@ -2693,6 +2844,9 @@ export function AdminCampaignsTab({
           payoutDelayDays: delayCheck.value,
           onlineCheckoutCommissionMode,
           leadModeMasterEnabled,
+          allowDirectOrderingOnLeadMode,
+          leadRoutingMode,
+          leadAutoSendMinutes: parsedAutoSendMinutes,
           leadUnlockMode,
           leadReminderTemplate: trimmedReminderTpl,
           leadDashboardUrl: trimmedDashboardUrl,
@@ -3025,6 +3179,76 @@ export function AdminCampaignsTab({
             />
             <div className="h-6 w-11 rounded-full bg-muted transition-colors peer-checked:bg-brand after:absolute after:left-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5" />
           </label>
+        </div>
+
+        <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-background/70 p-3.5">
+          <div>
+            <p className="text-xs font-extrabold text-foreground">
+              Allow direct ordering on lead-mode stores
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Default: <strong>OFF</strong>. While OFF, lead-mode-ON stores hide basket checkout and
+              &ldquo;Checkout &amp; Order&rdquo; (showing &ldquo;Get quote&rdquo; instead), and block
+              direct order API calls. Vendor WhatsApp numbers and UPI details are never returned for
+              lead-mode-ON stores.
+            </p>
+          </div>
+          <label className="relative inline-flex shrink-0 cursor-pointer items-center">
+            <input
+              type="checkbox"
+              checked={allowDirectOrderingOnLeadMode}
+              onChange={(e) => setAllowDirectOrderingOnLeadMode(e.target.checked)}
+              className="peer sr-only"
+            />
+            <div className="h-6 w-11 rounded-full bg-muted transition-colors peer-checked:bg-brand after:absolute after:left-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5" />
+          </label>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-brand/25 bg-brand-soft/20 p-3.5">
+          <div>
+            <label className="mb-1 block text-xs font-bold text-foreground">
+              Lead Routing Mode
+            </label>
+            <select
+              value={leadRoutingMode}
+              onChange={(e) => setLeadRoutingMode(e.target.value as LeadRoutingMode)}
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+            >
+              <option value="admin_review">
+                Admin review first (default — leads wait for me)
+              </option>
+              <option value="admin_review_auto">
+                Admin review + auto-send after timer
+              </option>
+              <option value="direct_to_vendor">
+                Direct to vendor (immediate — old behaviour)
+              </option>
+            </select>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Switching modes applies cleanly to new leads without losing or duplicating existing
+              ones. Every mode change is logged in the Audit Log.
+            </p>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-foreground">
+              Auto-Send Delay (N Minutes)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={1440}
+              step={1}
+              value={leadAutoSendMinutes}
+              onChange={(e) => setLeadAutoSendMinutes(e.target.value)}
+              disabled={leadRoutingMode !== 'admin_review_auto'}
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none disabled:opacity-50"
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Default: 45 minutes · Used in <strong>Admin review + auto-send</strong> mode to
+              automatically release pending leads to the customer&apos;s chosen vendor once the
+              timer runs out.
+            </p>
+          </div>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">

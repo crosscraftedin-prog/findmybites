@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -132,9 +132,14 @@ interface AdminPanelModalProps {
   onPreviewBoxAndBite: () => void;
   onNavigateSeoPath: (path: string) => void;
   onToast: (message: string) => void;
+  initialTab?: AdminTab;
+  pendingLeadCount?: number;
+  leadSoundEnabled?: boolean;
+  onToggleLeadSound?: (enabled: boolean) => void;
+  onPendingLeadCountChange?: (count: number) => void;
 }
 
-type AdminTab =
+export type AdminTab =
   | 'overview'
   | 'leads'
   | 'shop'
@@ -298,8 +303,18 @@ export function AdminPanelModal({
   onPreviewBoxAndBite,
   onNavigateSeoPath,
   onToast,
+  initialTab,
+  pendingLeadCount = 0,
+  leadSoundEnabled = false,
+  onToggleLeadSound,
+  onPendingLeadCountChange,
 }: AdminPanelModalProps) {
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab || 'overview');
+  useEffect(() => {
+    if (open && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
   const activeChristmasDishCount = useMemo(
     () => mergeChristmasDishes(cloudChristmasDishes).activeDishes.length,
     [cloudChristmasDishes]
@@ -1196,7 +1211,13 @@ export function AdminPanelModal({
             {(
               [
                 { id: 'overview', label: 'Overview', icon: BarChart3, badge: 0 },
-                { id: 'leads', label: 'Leads', icon: MessageCircle, badge: 0 },
+                {
+                  id: 'leads',
+                  label: 'Leads',
+                  icon: MessageCircle,
+                  badge: pendingLeadCount,
+                  badgeTone: 'bg-orange-500 text-white',
+                },
                 { id: 'shop', label: 'Shop', icon: ShoppingBag, badge: 0 },
                 {
                   id: 'approvals',
@@ -1276,6 +1297,28 @@ export function AdminPanelModal({
           </div>
         </div>
 
+        {/* Top Leads Waiting Alert Banner */}
+        {pendingLeadCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/35 bg-amber-500/15 px-3.5 py-2.5 text-xs sm:px-5">
+            <div className="flex items-center gap-2 font-extrabold text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+              <span>
+                Leads waiting: {pendingLeadCount} pending lead{pendingLeadCount === 1 ? '' : 's'}{' '}
+                waiting for your review.
+              </span>
+            </div>
+            {activeTab !== 'leads' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('leads')}
+                className="cursor-pointer rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-extrabold text-white shadow-xs hover:bg-amber-700"
+              >
+                Open Leads Queue
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Scrollable Content Body */}
         <div className="flex-1 overflow-x-hidden overflow-y-auto p-3 sm:p-5">
           {error && (
@@ -1311,6 +1354,9 @@ export function AdminPanelModal({
               allVendors={allCatalogVendors}
               siteSettings={siteSettings}
               onToast={onToast}
+              leadSoundEnabled={leadSoundEnabled}
+              onToggleLeadSound={onToggleLeadSound}
+              onPendingCountChange={onPendingLeadCountChange}
             />
           )}
 

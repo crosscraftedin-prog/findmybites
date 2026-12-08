@@ -34,11 +34,14 @@ import {
 import { FoodTypeBadge } from './FoodTypeBadge';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
+import { isBlockedContactCustomLinkUrl } from '../utils/contactFilter';
 
 interface VendorBioLinkViewProps {
   vendor: Vendor | null;
   currency: CurrencyCode;
   canEdit?: boolean;
+  leadModeActive?: boolean;
+  onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
   onClose: () => void;
   onOpenStorefront: (vendor: Vendor) => void;
   onEditStorefront?: (vendor: Vendor) => void;
@@ -114,6 +117,8 @@ export function VendorBioLinkView({
   vendor,
   currency,
   canEdit = false,
+  leadModeActive = false,
+  onGetQuote,
   onClose,
   onOpenStorefront,
   onEditStorefront,
@@ -136,6 +141,7 @@ export function VendorBioLinkView({
 
   if (!vendor) return null;
 
+  const hideDirectWhatsApp = leadModeActive || !vendor.whatsappNumber?.trim();
   const handle = getVendorBioHandle(vendor);
   const fmbShortUrl = `https://www.findmybites.com/fmb/${handle}`;
   const atShortUrl = `https://www.findmybites.com/@${handle}`;
@@ -170,7 +176,9 @@ export function VendorBioLinkView({
       try {
         await navigator.share({
           title: `${vendor.name} · FindMyBites Bio Link`,
-          text: `${vendor.tagline} — Order directly on WhatsApp:`,
+          text: hideDirectWhatsApp
+            ? `${vendor.tagline} — View menu & request a quote on FindMyBites:`
+            : `${vendor.tagline} — Order directly on WhatsApp:`,
           url: fmbShortUrl,
         });
         return;
@@ -296,28 +304,51 @@ export function VendorBioLinkView({
 
           {/* Primary Bio Action Stack */}
           <div className="mt-6 space-y-3">
-            {/* #1 Hero CTA: Direct WhatsApp Order */}
-            <a
-              href={buildWhatsAppUrl(
-                vendor,
-                `Hi ${vendor.name}! I found your FindMyBites bio link (findmybites.com/fmb/${handle}) and would love to see your menu & availability.`
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-              className="flex w-full items-center justify-between rounded-2xl bg-[#25D366] px-4 py-3.5 text-white shadow-lg transition-transform hover:scale-[1.015] hover:bg-[#1ebe5d]"
-            >
-              <div className="flex items-center gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/20">
-                  <MessageCircle className="size-5" aria-hidden="true" />
-                </span>
-                <div className="text-left">
-                  <p className="text-sm font-extrabold leading-tight">Order / Chat on WhatsApp</p>
-                  <p className="text-[11px] font-medium text-white/90">{vendor.responseTime}</p>
+            {/* #1 Hero CTA: Request Quote (lead mode ON) OR Direct WhatsApp (lead mode OFF) */}
+            {hideDirectWhatsApp ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onGetQuote ? onGetQuote(vendor, vendor.category) : onOpenStorefront(vendor)
+                }
+                className="flex w-full cursor-pointer items-center justify-between rounded-2xl bg-brand px-4 py-3.5 text-brand-foreground shadow-lg transition-transform hover:scale-[1.015] hover:bg-brand-hover"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/20">
+                    <MessageCircle className="size-5" aria-hidden="true" />
+                  </span>
+                  <div className="text-left">
+                    <p className="text-sm font-extrabold leading-tight">Get a Quote</p>
+                    <p className="text-[11px] font-medium text-white/90">
+                      Share your date &amp; requirement on FindMyBites
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <ChevronRight className="size-5 shrink-0 opacity-90" aria-hidden="true" />
-            </a>
+                <ChevronRight className="size-5 shrink-0 opacity-90" aria-hidden="true" />
+              </button>
+            ) : (
+              <a
+                href={buildWhatsAppUrl(
+                  vendor,
+                  `Hi ${vendor.name}! I found your FindMyBites bio link (findmybites.com/fmb/${handle}) and would love to see your menu & availability.`
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                className="flex w-full items-center justify-between rounded-2xl bg-[#25D366] px-4 py-3.5 text-white shadow-lg transition-transform hover:scale-[1.015] hover:bg-[#1ebe5d]"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/20">
+                    <MessageCircle className="size-5" aria-hidden="true" />
+                  </span>
+                  <div className="text-left">
+                    <p className="text-sm font-extrabold leading-tight">Order / Chat on WhatsApp</p>
+                    <p className="text-[11px] font-medium text-white/90">{vendor.responseTime}</p>
+                  </div>
+                </div>
+                <ChevronRight className="size-5 shrink-0 opacity-90" aria-hidden="true" />
+              </a>
+            )}
 
             {/* #2 Primary CTA: Full One-Page Menu & Storefront */}
             <button
@@ -334,7 +365,9 @@ export function VendorBioLinkView({
                     View Full Menu &amp; Packages ({vendor.products.length})
                   </p>
                   <p className="text-[11px] opacity-75">
-                    Prices, photo gallery, reviews &amp; instant WhatsApp basket
+                    {hideDirectWhatsApp
+                      ? 'Prices, photo gallery, reviews & quote requests'
+                      : 'Prices, photo gallery, reviews & instant WhatsApp basket'}
                   </p>
                 </div>
               </div>
@@ -344,6 +377,7 @@ export function VendorBioLinkView({
             {/* #3 Custom Vendor Links (Swiggy, Zomato, Talabat, Reviews, Reels, Website, etc.) */}
             {vendor.customLinks &&
               vendor.customLinks.map((link) => {
+                if (hideDirectWhatsApp && isBlockedContactCustomLinkUrl(link.url)) return null;
                 const safeHref = sanitizeSafeHttpUrl(link.url);
                 if (!safeHref) return null;
                 return (
@@ -458,53 +492,100 @@ export function VendorBioLinkView({
                 </button>
               </div>
               <div className="space-y-2">
-                {vendor.products.slice(0, 3).map((prod) => (
-                  <a
-                    key={prod.id}
-                    href={buildWhatsAppUrl(
-                      vendor,
-                      `Hi ${vendor.name}! I'm interested in "${prod.name}" (${prod.serves}${prod.foodType === 'veg' ? ' · Veg' : prod.foodType === 'non-veg' ? ' · Non-Veg' : ''}${prod.dietaryTags?.length ? ` · ${prod.dietaryTags.join(', ')}` : ''} · ${formatMoney(prod.priceUsd, currency)}) from your FindMyBites bio link.`
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                    className={`flex items-center gap-3 rounded-2xl border p-2.5 transition-all ${t.linkBg} ${t.linkHover}`}
-                  >
-                    <div className="flex aspect-[4/3] w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-white dark:border-white/10 dark:bg-neutral-900">
-                      <img
-                        src={prod.image}
-                        alt={prod.name}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-contain object-center"
-                        width={640}
-                        height={400}
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1 text-left">
-                      <div className="flex items-center gap-1.5">
-                        <p className="truncate text-xs font-bold">{prod.name}</p>
-                        <FoodTypeBadge foodType={prod.foodType} size="xs" />
+                {vendor.products.slice(0, 3).map((prod) =>
+                  hideDirectWhatsApp ? (
+                    <button
+                      key={prod.id}
+                      type="button"
+                      onClick={() =>
+                        onGetQuote
+                          ? onGetQuote(vendor, prod.name, prod.id)
+                          : onOpenStorefront(vendor)
+                      }
+                      className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl border p-2.5 text-left transition-all ${t.linkBg} ${t.linkHover}`}
+                    >
+                      <div className="flex aspect-[4/3] w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-white dark:border-white/10 dark:bg-neutral-900">
+                        <img
+                          src={prod.image}
+                          alt={prod.name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain object-center"
+                          width={640}
+                          height={400}
+                          loading="lazy"
+                          decoding="async"
+                        />
                       </div>
-                      <p className="truncate text-[11px] opacity-70">
-                        {prod.variants && prod.variants.length > 1
-                          ? prod.variants.map((v) => v.label).join(' · ')
-                          : prod.serves}
-                        {prod.dietaryTags && prod.dietaryTags.length > 0
-                          ? ` · ${prod.dietaryTags.slice(0, 2).join(', ')}`
-                          : ''}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className="font-mono text-xs font-extrabold">
-                        {prod.variants && prod.variants.length > 1 ? 'From ' : ''}
-                        {formatMoney(prod.priceUsd, currency)}
-                      </p>
-                      <span className="text-[10px] font-bold text-[#16a34a]">WhatsApp →</span>
-                    </div>
-                  </a>
-                ))}
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-xs font-bold">{prod.name}</p>
+                          <FoodTypeBadge foodType={prod.foodType} size="xs" />
+                        </div>
+                        <p className="truncate text-[11px] opacity-70">
+                          {prod.variants && prod.variants.length > 1
+                            ? prod.variants.map((v) => v.label).join(' · ')
+                            : prod.serves}
+                          {prod.dietaryTags && prod.dietaryTags.length > 0
+                            ? ` · ${prod.dietaryTags.slice(0, 2).join(', ')}`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-xs font-extrabold">
+                          {prod.variants && prod.variants.length > 1 ? 'From ' : ''}
+                          {formatMoney(prod.priceUsd, currency)}
+                        </p>
+                        <span className="text-[10px] font-bold text-brand">Get quote →</span>
+                      </div>
+                    </button>
+                  ) : (
+                    <a
+                      key={prod.id}
+                      href={buildWhatsAppUrl(
+                        vendor,
+                        `Hi ${vendor.name}! I'm interested in "${prod.name}" (${prod.serves}${prod.foodType === 'veg' ? ' · Veg' : prod.foodType === 'non-veg' ? ' · Non-Veg' : ''}${prod.dietaryTags?.length ? ` · ${prod.dietaryTags.join(', ')}` : ''} · ${formatMoney(prod.priceUsd, currency)}) from your FindMyBites bio link.`
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                      className={`flex items-center gap-3 rounded-2xl border p-2.5 transition-all ${t.linkBg} ${t.linkHover}`}
+                    >
+                      <div className="flex aspect-[4/3] w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-white dark:border-white/10 dark:bg-neutral-900">
+                        <img
+                          src={prod.image}
+                          alt={prod.name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain object-center"
+                          width={640}
+                          height={400}
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-xs font-bold">{prod.name}</p>
+                          <FoodTypeBadge foodType={prod.foodType} size="xs" />
+                        </div>
+                        <p className="truncate text-[11px] opacity-70">
+                          {prod.variants && prod.variants.length > 1
+                            ? prod.variants.map((v) => v.label).join(' · ')
+                            : prod.serves}
+                          {prod.dietaryTags && prod.dietaryTags.length > 0
+                            ? ` · ${prod.dietaryTags.slice(0, 2).join(', ')}`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-xs font-extrabold">
+                          {prod.variants && prod.variants.length > 1 ? 'From ' : ''}
+                          {formatMoney(prod.priceUsd, currency)}
+                        </p>
+                        <span className="text-[10px] font-bold text-[#16a34a]">WhatsApp →</span>
+                      </div>
+                    </a>
+                  )
+                )}
               </div>
             </div>
           )}
@@ -596,12 +677,14 @@ export function VendorBioLinkView({
 
       <QrPosterModal
         vendor={qrOpen ? vendor : null}
+        leadModeActive={hideDirectWhatsApp}
         onClose={() => setQrOpen(false)}
       />
 
       <PromoCardModal
         vendor={storyOpen ? vendor : null}
         currency={currency}
+        leadModeActive={hideDirectWhatsApp}
         onClose={() => setStoryOpen(false)}
         onTrackShare={onTrackShare}
       />

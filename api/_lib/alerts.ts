@@ -69,15 +69,19 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
     return;
   }
 
+  const ADMIN_LEADS_URL = 'https://www.findmybites.com/?admin=leads';
   const title = safeTrim(payload.title, 160);
   const cleanLines = payload.lines.map((l) => safeTrim(l, 240)).filter(Boolean);
   const safeUrl =
-    payload.url && /^https?:\/\//i.test(payload.url) ? safeTrim(payload.url, 300) : undefined;
+    payload.url && /^https?:\/\//i.test(payload.url)
+      ? safeTrim(payload.url, 300)
+      : ADMIN_LEADS_URL;
+  const sensitiveLine = `Sensitive alert — Open the admin dashboard for details: ${ADMIN_LEADS_URL}`;
 
   const plainText = [
     title,
     ...cleanLines.map((l) => `• ${l}`),
-    ...(safeUrl ? [`Open: ${safeUrl}`] : []),
+    sensitiveLine,
   ].join('\n');
 
   const tasks: Promise<void>[] = [];
@@ -105,7 +109,7 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
         body: JSON.stringify({
           event: payload.kind,
           title,
-          details: cleanLines,
+          details: [...cleanLines, sensitiveLine],
           url: safeUrl,
           timestamp: new Date().toISOString(),
           // Compatible with Discord ("content") and Slack/Make/Zapier ("text")
@@ -122,7 +126,7 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
       <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;color:#111;">
         <h2 style="margin:0 0 12px;font-size:18px;">${escapeHtml(title)}</h2>
         <ul style="padding-left:18px;line-height:1.6;">${htmlList}</ul>
-        ${safeUrl ? `<p style="margin-top:16px;"><a href="${escapeHtml(safeUrl)}" style="color:#ef6c22;font-weight:700;">Open FindMyBites</a></p>` : ''}
+        <p style="margin-top:16px;font-size:13px;color:#444;">Sensitive alert &mdash; <a href="${escapeHtml(ADMIN_LEADS_URL)}" style="color:#ef6c22;font-weight:700;">Open the admin dashboard for details</a></p>
       </div>
     `;
     tasks.push(

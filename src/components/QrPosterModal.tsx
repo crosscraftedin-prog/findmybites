@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Download, MessageCircle, Printer, QrCode, X } from 'lucide-react';
-import { Vendor } from '../data/vendors';
+import { Vendor, isVendorLeadModeActive } from '../data/vendors';
 
 interface QrPosterModalProps {
   vendor: Vendor | null;
+  leadModeActive?: boolean;
   onClose: () => void;
 }
 
-export function QrPosterModal({ vendor, onClose }: QrPosterModalProps) {
+export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModalProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [targetMode, setTargetMode] = useState<'menu' | 'storefront'>('menu');
   const [copied, setCopied] = useState(false);
@@ -52,6 +53,8 @@ export function QrPosterModal({ vendor, onClose }: QrPosterModalProps) {
 
   if (!vendor) return null;
 
+  const hideVendorNumber =
+    (leadModeActive ?? isVendorLeadModeActive(vendor)) || !vendor.whatsappNumber?.trim();
   const isParty = vendor.marketplace === 'party';
   const accentHex = isParty ? '#db2fb2' : '#ef6c22';
 
@@ -101,12 +104,18 @@ export function QrPosterModal({ vendor, onClose }: QrPosterModalProps) {
       // Scan instruction
       ctx.fillStyle = '#111111';
       ctx.font = '800 32px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText('Scan to View Full Menu & Order', canvas.width / 2, 294);
+      ctx.fillText(
+        hideVendorNumber ? 'Scan to View Full Menu & Get a Quote' : 'Scan to View Full Menu & Order',
+        canvas.width / 2,
+        294
+      );
 
       ctx.fillStyle = '#52525b';
       ctx.font = '500 22px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillText(
-        'Browse products, prices & chat directly on WhatsApp',
+        hideVendorNumber
+          ? 'Browse products, prices & request a quote on FindMyBites'
+          : 'Browse products, prices & chat directly on WhatsApp',
         canvas.width / 2,
         334
       );
@@ -127,12 +136,18 @@ export function QrPosterModal({ vendor, onClose }: QrPosterModalProps) {
       });
       ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
 
-      // WhatsApp pill
-      ctx.fillStyle = '#25D366';
+      // CTA pill (never prints vendor phone when lead mode is ON)
+      ctx.fillStyle = hideVendorNumber ? accentHex : '#25D366';
       ctx.fillRect(190, 926, 520, 68);
       ctx.fillStyle = '#ffffff';
       ctx.font = '700 26px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText(`WhatsApp: +${vendor.whatsappNumber}`, canvas.width / 2, 970);
+      ctx.fillText(
+        hideVendorNumber
+          ? 'Request a Quote on FindMyBites'
+          : `WhatsApp: +${vendor.whatsappNumber}`,
+        canvas.width / 2,
+        970
+      );
 
       // URL & footer
       ctx.fillStyle = '#18181b';
@@ -238,9 +253,13 @@ export function QrPosterModal({ vendor, onClose }: QrPosterModalProps) {
 
             <div className="flex flex-col items-center px-5 py-5 text-center">
               <p className="text-xs font-bold text-neutral-900">
-                {targetMode === 'menu'
-                  ? 'Scan for Instant Digital Menu & Direct Online Order'
-                  : 'Scan to see full menu & order on WhatsApp'}
+                {hideVendorNumber
+                  ? targetMode === 'menu'
+                    ? 'Scan for Digital Menu & Quote Request'
+                    : 'Scan to browse full menu & get a quote'
+                  : targetMode === 'menu'
+                    ? 'Scan for Instant Digital Menu & Direct Online Order'
+                    : 'Scan to see full menu & order on WhatsApp'}
               </p>
 
               <div className="mt-3 rounded-2xl border border-neutral-200 bg-white p-3 shadow-xs">
@@ -261,10 +280,17 @@ export function QrPosterModal({ vendor, onClose }: QrPosterModalProps) {
                 )}
               </div>
 
-              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#25D366]/15 px-3 py-1 text-xs font-bold text-[#15803d]">
-                <MessageCircle className="size-3.5" aria-hidden="true" />
-                +{vendor.whatsappNumber}
-              </div>
+              {hideVendorNumber ? (
+                <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-xs font-bold text-brand">
+                  <MessageCircle className="size-3.5" aria-hidden="true" />
+                  Request a Quote on FindMyBites
+                </div>
+              ) : (
+                <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#25D366]/15 px-3 py-1 text-xs font-bold text-[#15803d]">
+                  <MessageCircle className="size-3.5" aria-hidden="true" />
+                  +{vendor.whatsappNumber}
+                </div>
+              )}
 
               <p className="mt-2 font-mono text-[11px] text-neutral-600">
                 {displayShortUrl}

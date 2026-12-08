@@ -21,6 +21,7 @@ import {
 import {
   CurrencyCode,
   LaunchCountry,
+  SiteSettings,
   Vendor,
   buildWhatsAppUrl,
   formatMoney,
@@ -28,6 +29,7 @@ import {
   hasActiveBusinessPlan,
   isChristmasVendor,
   isCustomBuilderActive,
+  isVendorLeadModeActive,
   planRankWeight,
   suggestBuilderModeForCategory,
   vendorCoversState,
@@ -54,6 +56,8 @@ interface ChristmasSpotlightSectionProps {
   onOpenChristmasListModal: () => void;
   onTrackWhatsAppClick: (vendorId: string) => void;
   onNotify?: (message: string) => void;
+  siteSettings?: SiteSettings;
+  onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
 }
 
 const BASE_FESTIVE_TABS: Array<{ id: Exclude<FestiveTab, 'dinner-lunch'>; label: string }> = [
@@ -115,6 +119,8 @@ export function ChristmasSpotlightSection({
   onOpenChristmasListModal,
   onTrackWhatsAppClick,
   onNotify,
+  siteSettings,
+  onGetQuote,
 }: ChristmasSpotlightSectionProps) {
   const [activeTab, setActiveTab] = useState<FestiveTab>('all');
 
@@ -484,19 +490,38 @@ export function ChristmasSpotlightSection({
                             </>
                           )}
                         </button>
-                        <a
-                          href={buildWhatsAppUrl(
-                            vendor,
-                            `Hi ${vendor.name}! I saw your Christmas & New Year 2026 Special on FindMyBites (www.findmybites.com) and would love to see your Christmas cakes / festive packages.`
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => onTrackWhatsAppClick(vendor.id)}
-                          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
-                        >
-                          <MessageCircle className="size-3.5" aria-hidden="true" />
-                          Pre-Order
-                        </a>
+                        {isVendorLeadModeActive(vendor, siteSettings) ||
+                        !vendor.whatsappNumber?.trim() ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onGetQuote
+                                ? onGetQuote(
+                                    vendor,
+                                    vendor.christmasOffer || 'Christmas & New Year Pre-Order'
+                                  )
+                                : onSelectVendor(vendor)
+                            }
+                            className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+                          >
+                            <MessageCircle className="size-3.5" aria-hidden="true" />
+                            Get quote
+                          </button>
+                        ) : (
+                          <a
+                            href={buildWhatsAppUrl(
+                              vendor,
+                              `Hi ${vendor.name}! I saw your Christmas & New Year 2026 Special on FindMyBites (www.findmybites.com) and would love to see your Christmas cakes / festive packages.`
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => onTrackWhatsAppClick(vendor.id)}
+                            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+                          >
+                            <MessageCircle className="size-3.5" aria-hidden="true" />
+                            Pre-Order
+                          </a>
+                        )}
                       </div>
                     </div>
                   </div>

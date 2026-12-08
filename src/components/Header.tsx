@@ -28,6 +28,7 @@ interface HeaderProps {
   pendingTransferCount?: number;
   pendingApprovalCount?: number;
   openStoreReportsCount?: number;
+  pendingLeadCount?: number;
   myVendorCount: number;
   newLeadCount?: number;
   onOpenSaved?: () => void;
@@ -53,6 +54,7 @@ export function Header({
   pendingTransferCount = 0,
   pendingApprovalCount = 0,
   openStoreReportsCount = 0,
+  pendingLeadCount = 0,
   myVendorCount,
   newLeadCount = 0,
   onOpenListBusiness,
@@ -65,9 +67,10 @@ export function Header({
   onSignIn,
   onNotice,
 }: HeaderProps) {
-  const adminAlertCount = pendingApprovalCount + openStoreReportsCount;
+  const adminAlertCount = pendingLeadCount + pendingApprovalCount + openStoreReportsCount;
   const adminBadgeCount = adminAlertCount + pendingTransferCount;
   const adminBadgeTooltip = [
+    pendingLeadCount > 0 ? `${pendingLeadCount} pending lead${pendingLeadCount === 1 ? '' : 's'} waiting for review` : '',
     pendingApprovalCount > 0 ? `${pendingApprovalCount} pending store approval${pendingApprovalCount === 1 ? '' : 's'}` : '',
     openStoreReportsCount > 0 ? `${openStoreReportsCount} open store report${openStoreReportsCount === 1 ? '' : 's'}` : '',
     pendingTransferCount > 0 ? `${pendingTransferCount} pending transfer${pendingTransferCount === 1 ? '' : 's'}` : '',

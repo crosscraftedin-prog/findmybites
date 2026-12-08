@@ -1001,11 +1001,17 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         .filter((p) => p.active !== false)
         .map(stripPublicPackageSecrets);
 
+      const productsRzpKey = (process.env.RAZORPAY_PRODUCTS_KEY_ID || '').trim();
+      const productsRzpSecret = (process.env.RAZORPAY_PRODUCTS_KEY_SECRET || '').trim();
+      const productsRazorpayReady = Boolean(
+        paymentControls.razorpayLive && productsRzpKey && productsRzpSecret
+      );
+
       res.json({
         packages: publicPackages,
         marketing: sanitizePublicMarketing(marketing),
-        razorpayLive: paymentControls.razorpayLive,
-        razorpayKeyId: paymentControls.razorpayLive ? process.env.RAZORPAY_KEY_ID || null : null,
+        razorpayLive: productsRazorpayReady,
+        razorpayKeyId: productsRazorpayReady ? productsRzpKey : null,
       });
     } catch (err) {
       deps.handleApiError(res, err, 'Failed to load Mystery Boxes catalog.');
@@ -1191,8 +1197,8 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           paymentStatus: 'pending',
           paymentMethod:
             paymentControls.razorpayLive &&
-            process.env.RAZORPAY_KEY_ID &&
-            process.env.RAZORPAY_KEY_SECRET
+            (process.env.RAZORPAY_PRODUCTS_KEY_ID || '').trim() &&
+            (process.env.RAZORPAY_PRODUCTS_KEY_SECRET || '').trim()
               ? 'razorpay'
               : 'upi',
           isGift,
@@ -1231,12 +1237,13 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         return { order: newOrder, paymentSessionToken, marketing };
       });
 
-      // Only call Razorpay when "Razorpay live" switch is ON
+      // Only call the SEPARATE Products Razorpay gateway when configured + live switch is ON
       let razorpayOrder: { id: string; amount: number; currency: string } | null = null;
-      const rzpKey = (process.env.RAZORPAY_KEY_ID || '').trim();
-      const rzpSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+      const rzpKey = (process.env.RAZORPAY_PRODUCTS_KEY_ID || '').trim();
+      const rzpSecret = (process.env.RAZORPAY_PRODUCTS_KEY_SECRET || '').trim();
+      const productsRazorpayReady = Boolean(paymentControls.razorpayLive && rzpKey && rzpSecret);
       const amountPaise = Math.round(result.order.totalPaidInr * 100);
-      if (paymentControls.razorpayLive && rzpKey && rzpSecret && amountPaise >= 100) {
+      if (productsRazorpayReady && amountPaise >= 100) {
         try {
           const authHeader = Buffer.from(`${rzpKey}:${rzpSecret}`).toString('base64');
           const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
@@ -1276,10 +1283,10 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
         upiHandle: activeUpiHandle,
         upiMerchantName: activeUpiMerchantName,
         manualUpiQrUrl: paymentControls.manualUpiQrUrl || '',
-        razorpayLive: paymentControls.razorpayLive,
-        razorpayKeyId: paymentControls.razorpayLive && razorpayOrder ? rzpKey : null,
+        razorpayLive: productsRazorpayReady,
+        razorpayKeyId: productsRazorpayReady && razorpayOrder ? rzpKey : null,
         razorpayMode: rzpKey.startsWith('rzp_live_') ? 'live' : 'test',
-        razorpayOrder: paymentControls.razorpayLive ? razorpayOrder : null,
+        razorpayOrder: productsRazorpayReady ? razorpayOrder : null,
       });
     } catch (err) {
       deps.handleApiError(res, err, 'Unable to initiate Mystery Box order.');
@@ -1310,7 +1317,12 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
 
         const supabase = deps.getSupabase();
         const paymentControls = await loadPaymentControls(supabase);
-        if (!paymentControls.razorpayLive && !deps.isRootAdmin(user)) {
+        const rzpProductsKey = (process.env.RAZORPAY_PRODUCTS_KEY_ID || '').trim();
+        const rzpProductsSecret = (process.env.RAZORPAY_PRODUCTS_KEY_SECRET || '').trim();
+        const productsRazorpayReady = Boolean(
+          paymentControls.razorpayLive && rzpProductsKey && rzpProductsSecret
+        );
+        if (!productsRazorpayReady && !deps.isRootAdmin(user)) {
           return res.status(403).json({
             error:
               "We'll confirm your manual UPI payment on WhatsApp within a few hours and unlock your digital unboxing once verified.",
@@ -1345,13 +1357,12 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
           let verifiedMethod: MysteryBoxOrder['paymentMethod'] = paymentMethod;
           let verifiedRef = paymentProviderRef;
 
-          // 1. Authoritative server-side Razorpay signature verification
-          const rzpSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+          // 1. Authoritative server-side Products Razorpay signature verification
           const hasAnyRzpField = Boolean(razorpayOrderId || razorpayPaymentId || razorpaySignature);
           if (paymentMethod === 'razorpay' || hasAnyRzpField) {
-            if (!rzpSecret) {
+            if (!rzpProductsSecret) {
               throw Object.assign(
-                new Error('Razorpay is not configured on the server yet.'),
+                new Error('Products Razorpay Payment Gateway is not configured on the server yet.'),
                 { statusCode: 503 }
               );
             }
@@ -1369,7 +1380,7 @@ export function registerMysteryBoxRoutes(baseRouter: MicroRouterLike, deps: Myst
               );
             }
             const expectedRzpSig = crypto
-              .createHmac('sha256', rzpSecret)
+              .createHmac('sha256', rzpProductsSecret)
               .update(`${razorpayOrderId}|${razorpayPaymentId}`)
               .digest('hex');
             const a = Buffer.from(cleanSig, 'hex');

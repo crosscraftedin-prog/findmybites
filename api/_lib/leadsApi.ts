@@ -14,14 +14,26 @@ import {
 import { sendAdminAlert } from './alerts.ts';
 
 export const LEAD_NOTE_PREFIX = '[FMB_LEAD_V1]';
-export const LEAD_POLICY_VERSION = '2026-12-05';
+export const LEAD_POLICY_VERSION = '2026-12-07';
 export const DEFAULT_LEAD_REMINDER_TEMPLATE =
   'Hi {vendor}, you have a new enquiry on FindMyBites for {item}, needed on {date}. Please open your dashboard and reply today: {dashboard link}. If you are not available, reply NO and we will offer it to another baker.';
 export const DEFAULT_LEAD_DASHBOARD_URL = 'https://www.findmybites.com/?dashboard=leads';
 export const DEFAULT_LEAD_RETENTION_DAYS = 180;
 
-export type LeadStatus = 'new' | 'seen' | 'accepted' | 'replied' | 'ordered' | 'lost';
+export type LeadStatus =
+  | 'pending_review'
+  | 'new'
+  | 'seen'
+  | 'accepted'
+  | 'replied'
+  | 'ordered'
+  | 'lost'
+  | 'rejected_spam';
 export type LeadUnlockMode = 'free_for_all' | 'business_only' | 'paid';
+export type LeadRoutingMode = 'direct_to_vendor' | 'admin_review' | 'admin_review_auto';
+
+export const DEFAULT_LEAD_ROUTING_MODE: LeadRoutingMode = 'admin_review';
+export const DEFAULT_LEAD_AUTO_SEND_MINUTES = 45;
 
 export type DecodedUser = NonNullable<ApiRequest['user']>;
 
@@ -30,6 +42,9 @@ export type AuthedRequest = ApiRequest;
 export interface LeadSettingsRowData {
   leadModeMasterEnabled: boolean;
   leadUnlockMode: LeadUnlockMode;
+  leadRoutingMode: LeadRoutingMode;
+  leadAutoSendMinutes: number;
+  allowDirectOrderingOnLeadMode: boolean;
   leadReminderTemplate: string;
   leadDashboardUrl: string;
   leadRetentionDays: number;
@@ -39,6 +54,15 @@ interface StoredLeadEnvelope {
   v: 1;
   groupId: string;
   status: LeadStatus;
+  chosenVendorId?: string;
+  chosenVendorName?: string;
+  routingModeAtCreate?: LeadRoutingMode;
+  sentToVendorAtIso?: string;
+  sentBy?: 'admin' | 'auto' | 'direct';
+  adminNote?: string;
+  rejectedAtIso?: string;
+  rejectedReason?: string;
+  rejectedBy?: string;
   customerName: string;
   customerPhone: string;
   phoneLast4: string;
@@ -180,6 +204,8 @@ function getAllPhoneHashVariants(normalizedPhone: string): string[] {
 }
 
 function bookingStatusForLead(status: LeadStatus): string {
+  if (status === 'pending_review') return 'Pending Admin Review';
+  if (status === 'rejected_spam') return 'Rejected Spam';
   if (status === 'new' || status === 'seen') return 'Awaiting Vendor Reply';
   if (status === 'accepted' || status === 'replied') return 'Confirmed Enquiry';
   if (status === 'ordered') return 'Completed';
@@ -257,6 +283,9 @@ export function parseLeadSettingsRow(row?: Record<string, unknown> | null): Lead
       ? row.promo_text.trim()
       : DEFAULT_LEAD_DASHBOARD_URL;
   let leadRetentionDays = DEFAULT_LEAD_RETENTION_DAYS;
+  let leadRoutingMode: LeadRoutingMode = DEFAULT_LEAD_ROUTING_MODE;
+  let leadAutoSendMinutes = DEFAULT_LEAD_AUTO_SEND_MINUTES;
+  let allowDirectOrderingOnLeadMode = false;
   if (typeof row?.site_keywords === 'string' && row.site_keywords.trim()) {
     try {
       const parsed = JSON.parse(row.site_keywords) as Record<string, unknown>;
@@ -264,14 +293,31 @@ export function parseLeadSettingsRow(row?: Record<string, unknown> | null): Lead
       if (Number.isFinite(n) && n >= 7 && n <= 3650) {
         leadRetentionDays = n;
       }
+      if (
+        parsed.leadRoutingMode === 'direct_to_vendor' ||
+        parsed.leadRoutingMode === 'admin_review' ||
+        parsed.leadRoutingMode === 'admin_review_auto'
+      ) {
+        leadRoutingMode = parsed.leadRoutingMode;
+      }
+      const autoMins = Math.round(Number(parsed.leadAutoSendMinutes));
+      if (Number.isFinite(autoMins) && autoMins >= 1 && autoMins <= 1440) {
+        leadAutoSendMinutes = autoMins;
+      }
+      if (typeof parsed.allowDirectOrderingOnLeadMode === 'boolean') {
+        allowDirectOrderingOnLeadMode = parsed.allowDirectOrderingOnLeadMode;
+      }
     } catch {
-      // use default
+      // use defaults
     }
   }
   const leadModeMasterEnabled = row ? Boolean(row.promo_enabled) : true;
   return {
     leadModeMasterEnabled,
     leadUnlockMode,
+    leadRoutingMode,
+    leadAutoSendMinutes,
+    allowDirectOrderingOnLeadMode,
     leadReminderTemplate,
     leadDashboardUrl,
     leadRetentionDays,
@@ -555,6 +601,82 @@ export async function runLeadRetentionPurge(
   };
 }
 
+export async function runAutoSendPendingLeads(
+  supabase: SupabaseClient,
+  recordAudit?: LeadsRouteDeps['recordAdminAuditLog']
+): Promise<{ autoSentCount: number; checked: number }> {
+  const leadSettings = await fetchLeadSettings(supabase);
+  if (leadSettings.leadRoutingMode !== 'admin_review_auto') {
+    return { autoSentCount: 0, checked: 0 };
+  }
+  const delayMinutes = Math.max(1, Math.min(1440, leadSettings.leadAutoSendMinutes || DEFAULT_LEAD_AUTO_SEND_MINUTES));
+  const cutoffIso = new Date(Date.now() - delayMinutes * 60_000).toISOString();
+
+  const { data: pendingRows, error } = await supabase
+    .from('bookings')
+    .select('*')
+    .like('id', 'lead-%')
+    .eq('status', 'Pending Admin Review')
+    .lte('created_at', cutoffIso)
+    .order('created_at', { ascending: true })
+    .limit(100);
+  if (error || !Array.isArray(pendingRows) || pendingRows.length === 0) {
+    return { autoSentCount: 0, checked: 0 };
+  }
+
+  const nowIso = new Date().toISOString();
+  let autoSentCount = 0;
+
+  for (const r of pendingRows as Array<Record<string, unknown>>) {
+    const rowId = String(r.id || '');
+    const vendorId = String(r.vendor_id || '');
+    if (!rowId || !vendorId || vendorId === 'platform-event-planner') continue;
+
+    const env = parseLeadEnvelope(r);
+    if (!env || env.status !== 'pending_review' || env.piiDeletedAtIso) continue;
+
+    const createdMs = Date.parse(String(r.created_at || ''));
+    if (Number.isFinite(createdMs) && Date.now() - createdMs < delayMinutes * 60_000) {
+      continue;
+    }
+
+    env.status = 'new';
+    env.sentToVendorAtIso = nowIso;
+    env.sentBy = 'auto';
+
+    // Atomic conditional update prevents duplicates if multiple requests trigger the sweep concurrently
+    const { data: updatedRows, error: updErr } = await supabase
+      .from('bookings')
+      .update({
+        notes: encodeLeadEnvelope(env),
+        status: bookingStatusForLead('new'),
+        updated_at: nowIso,
+      })
+      .eq('id', rowId)
+      .eq('status', 'Pending Admin Review')
+      .select('id');
+
+    if (!updErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
+      autoSentCount += 1;
+      if (recordAudit) {
+        await recordAudit(
+          supabase,
+          { uid: 'auto-send', email: 'auto@system' },
+          {
+            action: 'lead_auto_sent',
+            targetType: 'lead',
+            targetId: rowId,
+            targetLabel: `${String(r.reference || rowId)} -> ${String(r.vendor_name || 'Vendor')}`,
+            details: `Auto-sent to chosen vendor after ${delayMinutes} min timer expired.`,
+          }
+        );
+      }
+    }
+  }
+
+  return { autoSentCount, checked: pendingRows.length };
+}
+
 function serializeLeadForClient(
   row: Record<string, unknown>,
   env: StoredLeadEnvelope,
@@ -569,7 +691,10 @@ function serializeLeadForClient(
   const last4 = isDeleted ? '••••' : env.phoneLast4 || '••••';
   const customerNameMasked = isDeleted ? 'Customer data deleted' : `Customer •••• ${last4}`;
   const customerPhoneMasked = isDeleted ? 'Deleted' : `••••••${last4}`;
-  const responseTimeMinutes = computeResponseMinutes(createdAtIso, env.acceptedAtIso);
+  const responseTimeMinutes = computeResponseMinutes(
+    env.sentToVendorAtIso || createdAtIso,
+    env.acceptedAtIso
+  );
   const showContact = opts.unlockContact && !isDeleted;
 
   return {
@@ -586,7 +711,15 @@ function serializeLeadForClient(
     ...(opts.includeVendorWhatsapp && opts.vendorMeta?.whatsappNumber
       ? { vendorWhatsapp: opts.vendorMeta.whatsappNumber }
       : {}),
+    chosenVendorId: env.chosenVendorId || String(row.vendor_id || ''),
+    chosenVendorName: env.chosenVendorName || String(row.vendor_name || ''),
     status: env.status,
+    routingModeAtCreate: env.routingModeAtCreate,
+    sentToVendorAtIso: env.sentToVendorAtIso,
+    sentBy: env.sentBy,
+    adminNote: env.adminNote,
+    rejectedAtIso: env.rejectedAtIso,
+    rejectedReason: env.rejectedReason,
     isContactUnlocked: showContact,
     customerNameMasked,
     customerPhoneMasked,
@@ -644,9 +777,9 @@ function buildResponsivenessByVendor(
 > {
   const byVendor: Record<string, { total: number; accepted: number; totalAcceptMins: number; timedAccepts: number }> = {};
   for (const { row, env } of rows) {
-    if (env.spamReported) continue;
+    if (env.spamReported || env.status === 'pending_review' || env.status === 'rejected_spam') continue;
     const vid = String(row.vendor_id || '');
-    if (!vid) continue;
+    if (!vid || vid === 'platform-event-planner') continue;
     if (!byVendor[vid]) {
       byVendor[vid] = { total: 0, accepted: 0, totalAcceptMins: 0, timedAccepts: 0 };
     }
@@ -658,7 +791,10 @@ function buildResponsivenessByVendor(
       env.status === 'ordered';
     if (isAccepted) {
       byVendor[vid].accepted += 1;
-      const mins = computeResponseMinutes(String(row.created_at || ''), env.acceptedAtIso);
+      const mins = computeResponseMinutes(
+        env.sentToVendorAtIso || String(row.created_at || ''),
+        env.acceptedAtIso
+      );
       if (mins !== null) {
         byVendor[vid].totalAcceptMins += mins;
         byVendor[vid].timedAccepts += 1;
@@ -757,10 +893,14 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
     }
   });
 
-  // 2. Public real vendor response-time hint (never invents data, returns null if no accepted leads)
+  // 2. Public real vendor response-time hint (never invents data, returns null if no accepted leads or in admin-first routing)
   router.get('/leads/vendor-response-hint/:vendorId', async (req, res) => {
     try {
       const supabase = getSupabase();
+      const leadSettings = await fetchLeadSettings(supabase);
+      if (leadSettings.leadRoutingMode !== 'direct_to_vendor') {
+        return res.json({ avgReplyHours: null, sampleCount: 0 });
+      }
       const vendorId = safeId(req.params.vendorId);
       if (!vendorId) return res.json({ avgReplyHours: null, sampleCount: 0 });
       const { data, error } = await supabase
@@ -775,8 +915,19 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       const acceptedMins: number[] = [];
       for (const r of (data || []) as Array<Record<string, unknown>>) {
         const env = parseLeadEnvelope(r);
-        if (!env || env.spamReported || !env.acceptedAtIso) continue;
-        const mins = computeResponseMinutes(String(r.created_at || ''), env.acceptedAtIso);
+        if (
+          !env ||
+          env.spamReported ||
+          env.status === 'pending_review' ||
+          env.status === 'rejected_spam' ||
+          !env.acceptedAtIso
+        ) {
+          continue;
+        }
+        const mins = computeResponseMinutes(
+          env.sentToVendorAtIso || String(r.created_at || ''),
+          env.acceptedAtIso
+        );
         if (mins !== null) acceptedMins.push(mins);
       }
       if (acceptedMins.length === 0) {
@@ -959,10 +1110,17 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       const leadId = `lead-${Date.now()}-${randCode.toLowerCase()}`;
       const reference = `FMB-L${randCode}`;
 
+      const isAdminFirst = leadSettings.leadRoutingMode !== 'direct_to_vendor';
+      const initialStatus: LeadStatus = isAdminFirst ? 'pending_review' : 'new';
+
       const envelope: StoredLeadEnvelope = {
         v: 1,
         groupId: leadId,
-        status: 'new',
+        status: initialStatus,
+        chosenVendorId: String(vendorRow.id),
+        chosenVendorName: String(vendorRow.name || 'Vendor').slice(0, 120),
+        routingModeAtCreate: leadSettings.leadRoutingMode,
+        ...(isAdminFirst ? {} : { sentToVendorAtIso: nowIso, sentBy: 'direct' as const }),
         customerName,
         customerPhone: phoneCheck.normalized,
         phoneLast4: phoneCheck.last4,
@@ -996,7 +1154,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         customer_name: `Customer •••• ${phoneCheck.last4}`,
         customer_email: 'lead-private',
         notes: encodeLeadEnvelope(envelope),
-        status: bookingStatusForLead('new'),
+        status: bookingStatusForLead(initialStatus),
         created_at: nowIso,
         updated_at: nowIso,
       };
@@ -1004,47 +1162,60 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       const { error: insertErr } = await supabase.from('bookings').insert(row);
       if (insertErr) throw new Error(insertErr.message);
 
-      // Compute REAL vendor average reply hours (null if no prior accepted leads)
+      // Compute REAL vendor average reply hours only in direct_to_vendor mode
       let avgReplyHours: number | null = null;
-      const { data: priorVendorLeads } = await supabase
-        .from('bookings')
-        .select('id, notes, created_at')
-        .eq('vendor_id', vendorId)
-        .like('id', 'lead-%')
-        .limit(100);
-      const minsList: number[] = [];
-      for (const r of (priorVendorLeads || []) as Array<Record<string, unknown>>) {
-        const env = parseLeadEnvelope(r);
-        if (!env || env.spamReported || !env.acceptedAtIso) continue;
-        const m = computeResponseMinutes(String(r.created_at || ''), env.acceptedAtIso);
-        if (m !== null) minsList.push(m);
-      }
-      if (minsList.length > 0) {
-        const avgMins = minsList.reduce((a, b) => a + b, 0) / minsList.length;
-        avgReplyHours = Math.max(0.5, Math.round((avgMins / 60) * 10) / 10);
+      if (!isAdminFirst) {
+        const { data: priorVendorLeads } = await supabase
+          .from('bookings')
+          .select('id, notes, created_at')
+          .eq('vendor_id', vendorId)
+          .like('id', 'lead-%')
+          .limit(100);
+        const minsList: number[] = [];
+        for (const r of (priorVendorLeads || []) as Array<Record<string, unknown>>) {
+          const env = parseLeadEnvelope(r);
+          if (
+            !env ||
+            env.spamReported ||
+            env.status === 'pending_review' ||
+            env.status === 'rejected_spam' ||
+            !env.acceptedAtIso
+          ) {
+            continue;
+          }
+          const m = computeResponseMinutes(
+            env.sentToVendorAtIso || String(r.created_at || ''),
+            env.acceptedAtIso
+          );
+          if (m !== null) minsList.push(m);
+        }
+        if (minsList.length > 0) {
+          const avgMins = minsList.reduce((a, b) => a + b, 0) / minsList.length;
+          avgReplyHours = Math.max(0.5, Math.round((avgMins / 60) * 10) / 10);
+        }
       }
 
-      // Fire non-blocking admin alert (PII-masked: phone last-4 only)
+      // Fire non-blocking admin alert (non-sensitive summary only: ref, vendor, city, item, date)
       void sendAdminAlert({
         kind: 'new_quote_lead',
-        title: `New Quote Lead (${reference}) — ${String(vendorRow.name)}`,
+        title: `${isAdminFirst ? '[Pending Review] ' : ''}New Quote Lead (${reference})`,
         lines: [
-          `Vendor: ${String(vendorRow.name)} (${String(vendorRow.city || 'Hyderabad')})`,
+          `Ref: ${reference}`,
+          `Vendor: ${String(vendorRow.name)}`,
+          `City: ${String(vendorRow.city || 'Hyderabad')}`,
           `Item: ${itemNeeded}`,
-          `Date needed: ${dateNeeded} · Locality: ${locality}`,
-          ...(budgetInr ? [`Budget: ₹${budgetInr.toLocaleString('en-IN')}`] : []),
-          `Customer: •••• ${phoneCheck.last4} · Ref: ${reference}`,
+          `Date: ${dateNeeded}`,
         ],
-        url: 'https://www.findmybites.com/?dashboard=leads',
+        url: 'https://www.findmybites.com/?admin=leads',
       });
 
-      // Return ONLY non-PII confirmation fields
+      // Return ONLY non-PII confirmation fields; in admin modes omit vendorName and avgReplyHours
       res.status(201).json({
         ok: true,
         leadId,
         reference,
-        vendorName: String(vendorRow.name),
-        avgReplyHours,
+        routingMode: leadSettings.leadRoutingMode,
+        ...(isAdminFirst ? {} : { vendorName: String(vendorRow.name), avgReplyHours }),
       });
     } catch (err) {
       handleApiError(res, err, 'Could not submit your quote request. Please try again.');
@@ -1188,10 +1359,17 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       const leadId = `lead-${Date.now()}-${randCode.toLowerCase()}`;
       const reference = `FMB-P${randCode}`;
 
+      const leadSettings = await fetchLeadSettings(supabase);
+      const isAdminFirst = leadSettings.leadRoutingMode !== 'direct_to_vendor';
+      const plannerStatus: LeadStatus = isAdminFirst ? 'pending_review' : 'new';
+
       const envelope: StoredLeadEnvelope = {
         v: 1,
         groupId: leadId,
-        status: 'new',
+        status: plannerStatus,
+        chosenVendorId: 'platform-event-planner',
+        chosenVendorName: 'Plan your Event (Concierge)',
+        routingModeAtCreate: leadSettings.leadRoutingMode,
         customerName,
         customerPhone: phoneCheck.normalized,
         phoneLast4: phoneCheck.last4,
@@ -1223,7 +1401,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         customer_name: `Customer •••• ${phoneCheck.last4}`,
         customer_email: 'lead-private',
         notes: encodeLeadEnvelope(envelope),
-        status: bookingStatusForLead('new'),
+        status: bookingStatusForLead(plannerStatus),
         created_at: nowIso,
         updated_at: nowIso,
       };
@@ -1235,21 +1413,21 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         kind: 'new_quote_lead',
         title: `Plan your Event Inquiry (${reference})`,
         lines: [
-          `Need: ${itemNeeded}`,
-          `Date: ${dateNeeded} · Locality: ${locality}`,
-          ...(budgetInr ? [`Budget: ₹${budgetInr.toLocaleString('en-IN')}`] : []),
-          ...(notes ? [`Plan notes: ${notes.slice(0, 180)}`] : []),
-          `Customer: ${customerName} (•••• ${phoneCheck.last4}) · Ref: ${reference}`,
-          `Open Admin Panel → Leads to reveal phone & assign local vendors.`,
+          `Ref: ${reference}`,
+          `Vendor: Plan your Event (Concierge)`,
+          `City: ${locality}`,
+          `Item: ${itemNeeded}`,
+          `Date: ${dateNeeded}`,
+          `Notes provided: ${notes ? 'yes' : 'no'}`,
         ],
-        url: 'https://www.findmybites.com/?dashboard=leads',
+        url: 'https://www.findmybites.com/?admin=leads',
       });
 
       res.status(201).json({
         ok: true,
         leadId,
         reference,
-        vendorName: 'FindMyBites Concierge',
+        routingMode: leadSettings.leadRoutingMode,
         avgReplyHours: null,
       });
     } catch (err) {
@@ -1257,12 +1435,19 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
     }
   });
 
-  // 4. Vendor Leads Inbox (server enforces vendor_owner_id === req.user.uid)
+  // 4. Vendor Leads Inbox (server enforces vendor_owner_id === req.user.uid and hides pending_review/rejected_spam)
   router.get('/leads/vendor', requireAuth, async (req: AuthedRequest, res) => {
     try {
       const supabase = getSupabase();
       const user = req.user!;
       const admin = isRootAdmin(user);
+
+      // Run auto-send timer sweep when vendor inbox loads (only acts in admin_review_auto mode)
+      try {
+        await runAutoSendPendingLeads(supabase, recordAdminAuditLog);
+      } catch {
+        // non-fatal sweep error should not block vendor inbox
+      }
 
       // Load vendors owned by this user to attach plan tier / slug / lead-terms status
       const vendorQuery = admin
@@ -1304,6 +1489,9 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       for (const r of (data || []) as Array<Record<string, unknown>>) {
         const env = parseLeadEnvelope(r);
         if (!env) continue;
+        // Never expose pending_review or rejected_spam leads in the vendor inbox, counts, or badges
+        if (env.status === 'pending_review' || env.status === 'rejected_spam') continue;
+        if (String(r.vendor_id || '') === 'platform-event-planner') continue;
         parsedEntries.push({ row: r, env });
       }
 
@@ -1325,7 +1513,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         const aNew = a.status === 'new' ? 0 : 1;
         const bNew = b.status === 'new' ? 0 : 1;
         if (aNew !== bNew) return aNew - bNew;
-        return Date.parse(b.createdAtIso) - Date.parse(a.createdAtIso);
+        return Date.parse(b.sentToVendorAtIso || b.createdAtIso) - Date.parse(a.sentToVendorAtIso || a.createdAtIso);
       });
 
       const newCount = leads.filter((l) => l.status === 'new').length;
@@ -1367,6 +1555,9 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
 
       const env = parseLeadEnvelope(row as Record<string, unknown>);
       if (!env) return res.status(400).json({ error: 'Invalid lead record.' });
+      if (env.status === 'pending_review' || env.status === 'rejected_spam') {
+        return res.status(404).json({ error: 'Lead not found.' });
+      }
 
       if (env.status === 'new') {
         const nowIso = new Date().toISOString();
@@ -1417,6 +1608,9 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
 
       const env = parseLeadEnvelope(row as Record<string, unknown>);
       if (!env) return res.status(400).json({ error: 'Invalid lead record.' });
+      if (env.status === 'pending_review' || env.status === 'rejected_spam') {
+        return res.status(404).json({ error: 'Lead not found.' });
+      }
       if (env.piiDeletedAtIso) {
         return res.status(410).json({ error: 'Customer personal data for this lead has been deleted.' });
       }
@@ -1617,10 +1811,502 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
     }
   });
 
+  // 8b. Lightweight Admin Pending Review Count (for 30-60s header/tab/title alerts & auto-send check)
+  router.get('/leads/admin/pending-count', requireAdmin, async (_req, res) => {
+    try {
+      const supabase = getSupabase();
+      let autoSentCount = 0;
+      try {
+        const autoRes = await runAutoSendPendingLeads(supabase, recordAdminAuditLog);
+        autoSentCount = autoRes.autoSentCount;
+      } catch {
+        // non-fatal
+      }
+
+      const [leadSettings, { data: pendingRows, error }] = await Promise.all([
+        fetchLeadSettings(supabase),
+        supabase
+          .from('bookings')
+          .select('id, created_at, notes')
+          .like('id', 'lead-%')
+          .eq('status', 'Pending Admin Review')
+          .order('created_at', { ascending: false })
+          .limit(200),
+      ]);
+      if (error) throw new Error(error.message);
+
+      let pendingCount = 0;
+      let latestPendingAtIso: string | null = null;
+      for (const r of (pendingRows || []) as Array<Record<string, unknown>>) {
+        const env = parseLeadEnvelope(r);
+        if (!env || env.status !== 'pending_review') continue;
+        pendingCount += 1;
+        if (!latestPendingAtIso && typeof r.created_at === 'string') {
+          latestPendingAtIso = r.created_at;
+        }
+      }
+
+      res.json({
+        pendingCount,
+        routingMode: leadSettings.leadRoutingMode,
+        autoSentCount,
+        latestPendingAtIso,
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not fetch pending lead count.');
+    }
+  });
+
+  // 8c. Admin Send Pending Lead (chosen vendor, replace with another vendor, or send to up to 3 vendors)
+  router.post('/leads/admin/:leadId/send', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const leadId = safeId(req.params.leadId);
+      const modeRaw = typeof req.body?.mode === 'string' ? req.body.mode.trim() : 'chosen';
+      const mode: 'chosen' | 'replace' | 'multi' =
+        modeRaw === 'replace' || modeRaw === 'multi' ? modeRaw : 'chosen';
+      const rawNote =
+        typeof req.body?.adminNote === 'string'
+          ? stripHtmlAndControl(req.body.adminNote, 400)
+          : undefined;
+
+      const { data: sourceRow, error } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', leadId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!sourceRow) return res.status(404).json({ error: 'Lead not found.' });
+
+      const sourceEnv = parseLeadEnvelope(sourceRow as Record<string, unknown>);
+      if (!sourceEnv) return res.status(400).json({ error: 'Invalid lead record.' });
+      if (sourceEnv.piiDeletedAtIso) {
+        return res.status(410).json({ error: 'Customer personal data for this lead has been deleted.' });
+      }
+      if (sourceEnv.status !== 'pending_review') {
+        return res.status(409).json({
+          error: 'This lead has already been sent or rejected.',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      if (rawNote !== undefined) {
+        sourceEnv.adminNote = rawNote || undefined;
+      }
+
+      if (mode === 'chosen') {
+        const chosenId = String(sourceRow.vendor_id || '');
+        if (!chosenId || chosenId === 'platform-event-planner') {
+          return res.status(400).json({
+            error: 'This concierge lead has no chosen vendor yet. Pick a vendor using "Send to another vendor" or "Send to up to 3 vendors".',
+          });
+        }
+        sourceEnv.status = 'new';
+        sourceEnv.sentToVendorAtIso = nowIso;
+        sourceEnv.sentBy = 'admin';
+        sourceEnv.assignedVendorIds = [chosenId];
+
+        const { data: updatedRows, error: updErr } = await supabase
+          .from('bookings')
+          .update({
+            notes: encodeLeadEnvelope(sourceEnv),
+            status: bookingStatusForLead('new'),
+            updated_at: nowIso,
+          })
+          .eq('id', leadId)
+          .eq('status', 'Pending Admin Review')
+          .select('*');
+        if (updErr) throw new Error(updErr.message);
+        if (!updatedRows || updatedRows.length === 0) {
+          return res.status(409).json({ error: 'This lead was already sent.' });
+        }
+
+        await recordAdminAuditLog(supabase, req.user, {
+          action: 'lead_sent_to_vendor',
+          targetType: 'lead',
+          targetId: leadId,
+          targetLabel: `${String(sourceRow.reference)} -> ${String(sourceRow.vendor_name)}`,
+          details: 'Admin sent pending lead to chosen vendor.',
+        });
+
+        return res.json({
+          ok: true,
+          sentCount: 1,
+          sentVendorNames: [String(sourceRow.vendor_name || 'Vendor')],
+          lead: serializeLeadForClient(updatedRows[0] as Record<string, unknown>, sourceEnv, {
+            unlockContact: false,
+            includeVendorWhatsapp: false,
+          }),
+        });
+      }
+
+      // 'replace' (1 vendor) or 'multi' (1-3 vendors)
+      const maxTargets = mode === 'replace' ? 1 : 3;
+      const rawTargets = Array.isArray(req.body?.vendorIds) ? req.body.vendorIds : [];
+      const targetIds: string[] = Array.from(
+        new Set<string>(
+          rawTargets
+            .map((id: unknown) => safeId(id))
+            .filter((s: string): s is string => Boolean(s) && s !== 'platform-event-planner')
+        )
+      ).slice(0, maxTargets);
+
+      if (targetIds.length === 0) {
+        return res.status(400).json({
+          error:
+            mode === 'replace'
+              ? 'Please pick 1 vendor to send this lead to.'
+              : 'Please pick between 1 and 3 vendors to send this lead to.',
+        });
+      }
+
+      const { data: targetVendorsRaw, error: vErr } = await supabase
+        .from('vendors')
+        .select('id, owner_id, name, slug, city, category, status, plan_tier, whatsapp_number')
+        .in('id', targetIds);
+      if (vErr) throw new Error(vErr.message);
+      const targetVendors = (targetVendorsRaw || []) as Array<Record<string, unknown>>;
+      if (targetVendors.length === 0) {
+        return res.status(404).json({ error: 'Selected vendor(s) not found.' });
+      }
+
+      // Preserve requested ordering
+      const vendorById = new Map(targetVendors.map((v) => [String(v.id), v]));
+      const orderedVendors = targetIds
+        .map((id) => vendorById.get(id))
+        .filter((v): v is Record<string, unknown> => Boolean(v));
+      const allAssignedIds = orderedVendors.map((v) => String(v.id));
+      const primaryVendor = orderedVendors[0];
+      const groupId = safeId(sourceEnv.groupId || leadId);
+
+      // Update primary row atomically to primaryVendor
+      sourceEnv.groupId = groupId;
+      sourceEnv.status = 'new';
+      sourceEnv.sentToVendorAtIso = nowIso;
+      sourceEnv.sentBy = 'admin';
+      sourceEnv.assignedVendorIds = allAssignedIds;
+
+      const { data: updatedPrimaryRows, error: updErr } = await supabase
+        .from('bookings')
+        .update({
+          vendor_id: String(primaryVendor.id),
+          vendor_owner_id: String(primaryVendor.owner_id || 'platform'),
+          vendor_name: String(primaryVendor.name || 'Vendor').slice(0, 120),
+          vendor_city: String(primaryVendor.city || sourceRow.vendor_city || 'Hyderabad').slice(0, 120),
+          vendor_category: String(primaryVendor.category || sourceRow.vendor_category || 'Bakers & Cakes').slice(0, 80),
+          notes: encodeLeadEnvelope(sourceEnv),
+          status: bookingStatusForLead('new'),
+          updated_at: nowIso,
+        })
+        .eq('id', leadId)
+        .eq('status', 'Pending Admin Review')
+        .select('*');
+      if (updErr) throw new Error(updErr.message);
+      if (!updatedPrimaryRows || updatedPrimaryRows.length === 0) {
+        return res.status(409).json({ error: 'This lead was already sent.' });
+      }
+
+      const createdLeads: Array<ReturnType<typeof serializeLeadForClient>> = [];
+
+      // Insert clones for remaining vendors (up to 3 total)
+      for (let i = 1; i < orderedVendors.length; i += 1) {
+        const tv = orderedVendors[i];
+        const randCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+        const newLeadId = `lead-${Date.now()}-${i}-${randCode.toLowerCase()}`;
+        const newRef = `${String(sourceRow.reference)}-R${i}`;
+
+        const clonedEnv: StoredLeadEnvelope = {
+          v: 1,
+          groupId,
+          status: 'new',
+          chosenVendorId: sourceEnv.chosenVendorId,
+          chosenVendorName: sourceEnv.chosenVendorName,
+          routingModeAtCreate: sourceEnv.routingModeAtCreate,
+          sentToVendorAtIso: nowIso,
+          sentBy: 'admin',
+          ...(sourceEnv.adminNote ? { adminNote: sourceEnv.adminNote } : {}),
+          customerName: sourceEnv.customerName,
+          customerPhone: sourceEnv.customerPhone,
+          phoneLast4: sourceEnv.phoneLast4,
+          phoneHash: sourceEnv.phoneHash,
+          itemNeeded: sourceEnv.itemNeeded,
+          ...(sourceEnv.productId ? { productId: sourceEnv.productId } : {}),
+          dateNeeded: sourceEnv.dateNeeded,
+          locality: sourceEnv.locality,
+          ...(sourceEnv.budgetInr ? { budgetInr: sourceEnv.budgetInr } : {}),
+          ...(sourceEnv.notes ? { notes: sourceEnv.notes } : {}),
+          consentAcceptedAt: sourceEnv.consentAcceptedAt,
+          consentPolicyVersion: sourceEnv.consentPolicyVersion,
+          reminderCount: 0,
+          reassignedFromLeadId: leadId,
+          assignedVendorIds: allAssignedIds,
+        };
+
+        const insertRow = {
+          id: newLeadId,
+          reference: newRef,
+          customer_id: String(sourceRow.customer_id || 'lead-guest'),
+          vendor_id: String(tv.id),
+          vendor_owner_id: String(tv.owner_id || 'platform'),
+          vendor_name: String(tv.name || 'Vendor').slice(0, 120),
+          vendor_city: String(tv.city || sourceRow.vendor_city || 'Hyderabad').slice(0, 120),
+          vendor_category: String(tv.category || sourceRow.vendor_category || 'Bakers & Cakes').slice(0, 80),
+          package_name: sourceEnv.itemNeeded.slice(0, 240),
+          estimated_usd: Number(sourceRow.estimated_usd || 0),
+          event_date: sourceEnv.dateNeeded,
+          guests: 1,
+          customer_name: `Customer •••• ${sourceEnv.phoneLast4}`,
+          customer_email: 'lead-private',
+          notes: encodeLeadEnvelope(clonedEnv),
+          status: bookingStatusForLead('new'),
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+
+        const { error: insErr } = await supabase.from('bookings').insert(insertRow);
+        if (insErr) throw new Error(insErr.message);
+
+        createdLeads.push(
+          serializeLeadForClient(insertRow, clonedEnv, {
+            unlockContact: false,
+            vendorMeta: {
+              slug: typeof tv.slug === 'string' ? tv.slug : undefined,
+              planTier: typeof tv.plan_tier === 'string' ? tv.plan_tier : 'free',
+              whatsappNumber: typeof tv.whatsapp_number === 'string' ? tv.whatsapp_number : undefined,
+            },
+            includeVendorWhatsapp: true,
+          })
+        );
+      }
+
+      await recordAdminAuditLog(supabase, req.user, {
+        action: orderedVendors.length > 1 ? 'lead_sent_to_vendors' : 'lead_sent_to_vendor',
+        targetType: 'lead',
+        targetId: leadId,
+        targetLabel: `${String(sourceRow.reference)} -> ${orderedVendors.map((v) => String(v.name)).join(', ')}`,
+        details: `Admin routed pending lead (${mode}) to ${orderedVendors.length}/3 vendor(s).`,
+      });
+
+      return res.json({
+        ok: true,
+        sentCount: orderedVendors.length,
+        sentVendorNames: orderedVendors.map((v) => String(v.name || 'Vendor')),
+        lead: serializeLeadForClient(updatedPrimaryRows[0] as Record<string, unknown>, sourceEnv, {
+          unlockContact: false,
+          vendorMeta: {
+            slug: typeof primaryVendor.slug === 'string' ? primaryVendor.slug : undefined,
+            planTier: typeof primaryVendor.plan_tier === 'string' ? primaryVendor.plan_tier : 'free',
+            whatsappNumber: typeof primaryVendor.whatsapp_number === 'string' ? primaryVendor.whatsapp_number : undefined,
+          },
+          includeVendorWhatsapp: true,
+        }),
+        createdLeads,
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not send lead to vendor.');
+    }
+  });
+
+  // 8d. Admin Bulk Send Selected Pending Leads to their Chosen Vendors
+  router.post('/leads/admin/bulk-send', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const rawIds = Array.isArray(req.body?.leadIds) ? req.body.leadIds : [];
+      const leadIds: string[] = Array.from(
+        new Set<string>(
+          rawIds
+            .map((id: unknown) => safeId(id))
+            .filter((id: string): id is string => id.startsWith('lead-'))
+        )
+      ).slice(0, 50);
+
+      if (leadIds.length === 0) {
+        return res.status(400).json({ error: 'Select at least one pending lead to send.' });
+      }
+
+      const { data: rows, error } = await supabase
+        .from('bookings')
+        .select('*')
+        .in('id', leadIds)
+        .eq('status', 'Pending Admin Review');
+      if (error) throw new Error(error.message);
+
+      const nowIso = new Date().toISOString();
+      let sentCount = 0;
+      let skippedCount = 0;
+      const sentRefs: string[] = [];
+
+      for (const r of (rows || []) as Array<Record<string, unknown>>) {
+        const rid = String(r.id || '');
+        const vid = String(r.vendor_id || '');
+        const env = parseLeadEnvelope(r);
+        if (!env || env.status !== 'pending_review' || env.piiDeletedAtIso || !vid || vid === 'platform-event-planner') {
+          skippedCount += 1;
+          continue;
+        }
+        env.status = 'new';
+        env.sentToVendorAtIso = nowIso;
+        env.sentBy = 'admin';
+        env.assignedVendorIds = [vid];
+
+        const { data: updated, error: updErr } = await supabase
+          .from('bookings')
+          .update({
+            notes: encodeLeadEnvelope(env),
+            status: bookingStatusForLead('new'),
+            updated_at: nowIso,
+          })
+          .eq('id', rid)
+          .eq('status', 'Pending Admin Review')
+          .select('id');
+        if (!updErr && Array.isArray(updated) && updated.length > 0) {
+          sentCount += 1;
+          sentRefs.push(String(r.reference || rid));
+        } else {
+          skippedCount += 1;
+        }
+      }
+
+      if (sentCount > 0) {
+        await recordAdminAuditLog(supabase, req.user, {
+          action: 'lead_bulk_sent',
+          targetType: 'lead',
+          targetId: 'bulk',
+          targetLabel: `${sentCount} lead(s)`,
+          details: `Bulk sent to chosen vendors: ${sentRefs.slice(0, 15).join(', ')}${sentRefs.length > 15 ? '…' : ''}`,
+        });
+      }
+
+      res.json({ ok: true, sentCount, skippedCount });
+    } catch (err) {
+      handleApiError(res, err, 'Could not bulk send selected leads.');
+    }
+  });
+
+  // 8e. Admin Reject Pending Lead as Spam (with required reason; never shown to vendor)
+  router.post('/leads/admin/:leadId/reject', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const leadId = safeId(req.params.leadId);
+      const reason = stripHtmlAndControl(req.body?.reason, 300);
+      if (reason.length < 2) {
+        return res.status(400).json({ error: 'Please enter a short reason for rejecting this lead as spam.' });
+      }
+
+      const { data: row, error } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', leadId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!row) return res.status(404).json({ error: 'Lead not found.' });
+
+      const env = parseLeadEnvelope(row as Record<string, unknown>);
+      if (!env) return res.status(400).json({ error: 'Invalid lead record.' });
+
+      const nowIso = new Date().toISOString();
+      const actorLabel = req.user?.email || req.user?.uid || 'admin';
+      env.status = 'rejected_spam';
+      env.spamReported = true;
+      env.spamReportReason = reason;
+      env.spamReportedAtIso = nowIso;
+      env.rejectedAtIso = nowIso;
+      env.rejectedReason = reason;
+      env.rejectedBy = actorLabel;
+
+      const { error: updErr } = await supabase
+        .from('bookings')
+        .update({
+          notes: encodeLeadEnvelope(env),
+          status: bookingStatusForLead('rejected_spam'),
+          updated_at: nowIso,
+        })
+        .eq('id', leadId);
+      if (updErr) throw new Error(updErr.message);
+
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'lead_rejected_spam',
+        targetType: 'lead',
+        targetId: leadId,
+        targetLabel: `${String(row.reference)} · ${String(row.vendor_name)}`,
+        details: `Admin rejected lead as spam (Customer •••• ${env.phoneLast4}) · reason=${reason}`,
+      });
+
+      res.json({
+        ok: true,
+        lead: serializeLeadForClient(row as Record<string, unknown>, env, {
+          unlockContact: false,
+          includeVendorWhatsapp: false,
+        }),
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not reject lead as spam.');
+    }
+  });
+
+  // 8f. Admin Add / Update Internal Review Note on a Lead
+  router.post('/leads/admin/:leadId/note', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const leadId = safeId(req.params.leadId);
+      const adminNote = stripHtmlAndControl(req.body?.adminNote, 400);
+
+      const { data: row, error } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', leadId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!row) return res.status(404).json({ error: 'Lead not found.' });
+
+      const env = parseLeadEnvelope(row as Record<string, unknown>);
+      if (!env) return res.status(400).json({ error: 'Invalid lead record.' });
+
+      const nowIso = new Date().toISOString();
+      env.adminNote = adminNote || undefined;
+
+      const { error: updErr } = await supabase
+        .from('bookings')
+        .update({
+          notes: encodeLeadEnvelope(env),
+          updated_at: nowIso,
+        })
+        .eq('id', leadId);
+      if (updErr) throw new Error(updErr.message);
+
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'lead_admin_note_updated',
+        targetType: 'lead',
+        targetId: leadId,
+        targetLabel: `${String(row.reference)} · ${String(row.vendor_name)}`,
+        details: adminNote ? `Saved admin note (${adminNote.length} chars).` : 'Cleared admin note.',
+      });
+
+      res.json({
+        ok: true,
+        lead: serializeLeadForClient(row as Record<string, unknown>, env, {
+          unlockContact: false,
+          includeVendorWhatsapp: false,
+        }),
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not save admin note.');
+    }
+  });
+
   // 9. Admin Leads List (masked by default + real funnel + real vendor responsiveness + retention status + pagination)
   router.get('/leads/admin', requireAdmin, async (req, res) => {
     try {
       const supabase = getSupabase();
+      // Run auto-send timer sweep before reading admin queue (only acts in admin_review_auto mode)
+      let autoSentCount = 0;
+      try {
+        const autoRes = await runAutoSendPendingLeads(supabase, recordAdminAuditLog);
+        autoSentCount = autoRes.autoSentCount;
+      } catch {
+        // non-fatal
+      }
+
       const page = Math.max(1, Math.floor(Number(req.query?.page) || 1));
       const pageSize = Math.max(1, Math.min(200, Math.floor(Number(req.query?.pageSize) || 50)));
       const from = (page - 1) * pageSize;
@@ -1720,8 +2406,10 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       const acceptedGroups = new Set<string>();
       const repliedGroups = new Set<string>();
       const orderedGroups = new Set<string>();
+      let pendingCount = 0;
 
       for (const { row, env } of summaryEntries) {
+        if (env.status === 'pending_review') pendingCount += 1;
         const gid = env.groupId || String(row.id);
         submittedGroups.add(gid);
         if (env.acceptedAtIso || env.status === 'accepted' || env.status === 'replied' || env.status === 'ordered') {
@@ -1750,6 +2438,8 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
 
       res.json({
         leads,
+        pendingCount,
+        autoSentCount,
         pagination: {
           page,
           pageSize,
@@ -2234,12 +2924,18 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         return res.status(authCheck.status).json({ error: authCheck.error });
       }
 
-      const result = await runLeadRetentionPurge(
-        supabase,
-        { uid: 'cron', email: 'cron@system', source: 'cron' },
-        recordAdminAuditLog
-      );
-      res.json(result);
+      const [autoSendResult, purgeResult] = await Promise.all([
+        runAutoSendPendingLeads(supabase, recordAdminAuditLog),
+        runLeadRetentionPurge(
+          supabase,
+          { uid: 'cron', email: 'cron@system', source: 'cron' },
+          recordAdminAuditLog
+        ),
+      ]);
+      res.json({
+        ...purgeResult,
+        autoSentCount: autoSendResult.autoSentCount,
+      });
     } catch (err) {
       handleApiError(res, err, 'Could not complete scheduled retention purge.');
     }

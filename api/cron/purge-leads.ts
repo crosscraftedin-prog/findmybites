@@ -1,6 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient } from '@supabase/supabase-js';
-import { runLeadRetentionPurge, verifyCronSecretHeader } from '../_lib/leadsApi.js';
+import {
+  runAutoSendPendingLeads,
+  runLeadRetentionPurge,
+  verifyCronSecretHeader,
+} from '../_lib/leadsApi.js';
 import {
   checkServerlessRateLimit,
   extractClientIp,
@@ -57,12 +61,18 @@ export default async function handler(req: CronReq, res: CronRes) {
   }
 
   try {
-    const result = await runLeadRetentionPurge(supabase, {
-      uid: 'cron',
-      email: 'cron@system',
-      source: 'cron',
+    const [autoSendResult, result] = await Promise.all([
+      runAutoSendPendingLeads(supabase),
+      runLeadRetentionPurge(supabase, {
+        uid: 'cron',
+        email: 'cron@system',
+        source: 'cron',
+      }),
+    ]);
+    return sendJson(res, 200, {
+      ...result,
+      autoSentCount: autoSendResult.autoSentCount,
     });
-    return sendJson(res, 200, result);
   } catch (err) {
     console.error('[Cron /api/cron/purge-leads error]:', err);
     return sendJson(res, 500, {

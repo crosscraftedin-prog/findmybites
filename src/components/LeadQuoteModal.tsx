@@ -17,7 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import { formatMoney, type Vendor } from '../data/vendors';
-import { normalizeIndianMobile } from '../data/leads';
+import {
+  DEFAULT_LEAD_ROUTING_MODE,
+  type LeadRoutingMode,
+  isAdminReviewRoutingMode,
+  normalizeIndianMobile,
+} from '../data/leads';
 import {
   formatPerGuestPriceLabel,
   getEffectiveProductPriceUsd,
@@ -35,6 +40,7 @@ interface LeadQuoteModalProps {
   initialItem?: string;
   initialProductId?: string;
   defaultLocality?: string;
+  leadRoutingMode?: LeadRoutingMode;
   user?: User | null;
   onClose: () => void;
   onOpenPrivacyPolicy?: () => void;
@@ -54,6 +60,7 @@ export function LeadQuoteModal({
   initialItem,
   initialProductId,
   defaultLocality,
+  leadRoutingMode = DEFAULT_LEAD_ROUTING_MODE,
   user,
   onClose,
   onOpenPrivacyPolicy,
@@ -120,15 +127,17 @@ export function LeadQuoteModal({
     }
 
     let cancelled = false;
-    void fetchVendorResponseHint(vendor.id).then((res) => {
-      if (!cancelled) {
-        setAvgReplyHoursHint(res.avgReplyHours);
-      }
-    });
+    if (!isAdminReviewRoutingMode(leadRoutingMode)) {
+      void fetchVendorResponseHint(vendor.id).then((res) => {
+        if (!cancelled) {
+          setAvgReplyHoursHint(res.avgReplyHours);
+        }
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [vendor, initialItem, initialProductId, defaultLocality, user]);
+  }, [vendor, initialItem, initialProductId, defaultLocality, leadRoutingMode, user]);
 
   useEffect(() => {
     if (!vendor) return;
@@ -175,7 +184,9 @@ export function LeadQuoteModal({
     }
 
     if (!consentAccepted) {
-      setErrorMsg('Please tick the consent box to share these details with the vendor and FindMyBites.');
+      setErrorMsg(
+        'Please tick the consent box to share these details with FindMyBites and the vendors it chooses.'
+      );
       return;
     }
 
@@ -227,7 +238,8 @@ export function LeadQuoteModal({
     }
   };
 
-  const replyHoursToShow = result?.avgReplyHours ?? avgReplyHoursHint;
+  const isAdminFirst = isAdminReviewRoutingMode(result?.routingMode ?? leadRoutingMode);
+  const replyHoursToShow = isAdminFirst ? null : (result?.avgReplyHours ?? avgReplyHoursHint);
 
   return (
     <div
@@ -248,11 +260,13 @@ export function LeadQuoteModal({
               Get a Quote on FindMyBites
             </p>
             <h2 id="lead-quote-modal-title" className="mt-0.5 truncate text-lg font-extrabold text-foreground">
-              {vendor.name}
+              {result && isAdminFirst ? 'Request received' : vendor.name}
             </h2>
-            <p className="truncate text-xs text-muted-foreground">
-              {vendor.category} · {vendor.area ? `${vendor.area}, ` : ''}{vendor.city}
-            </p>
+            {!(result && isAdminFirst) && (
+              <p className="truncate text-xs text-muted-foreground">
+                {vendor.category} · {vendor.area ? `${vendor.area}, ` : ''}{vendor.city}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -271,12 +285,21 @@ export function LeadQuoteModal({
                 <span className="mx-auto grid size-12 place-items-center rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 className="size-6" aria-hidden="true" />
                 </span>
-                <h3 className="mt-3 text-lg font-extrabold text-foreground">
-                  Request sent to {result.vendorName}.
-                </h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Keep your reference number handy while the vendor reviews your request.
-                </p>
+                {isAdminFirst ? (
+                  <h3 className="mt-3 text-base font-extrabold text-foreground leading-snug">
+                    Request received. We will match you with the right baker and they will reply to
+                    you soon.
+                  </h3>
+                ) : (
+                  <>
+                    <h3 className="mt-3 text-lg font-extrabold text-foreground">
+                      Request sent to {result.vendorName || vendor.name}.
+                    </h3>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Keep your reference number handy while the vendor reviews your request.
+                    </p>
+                  </>
+                )}
 
                 <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-border bg-background px-3.5 py-2">
                   <span className="text-[11px] font-semibold uppercase text-muted-foreground">
@@ -299,7 +322,7 @@ export function LeadQuoteModal({
                   </button>
                 </div>
 
-                {replyHoursToShow !== null && (
+                {!isAdminFirst && replyHoursToShow !== null && (
                   <p className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-full bg-background/80 px-3 py-1 text-xs font-semibold text-foreground">
                     <Clock className="size-3.5 text-brand" aria-hidden="true" />
                     Usually replies within {replyHoursToShow}{' '}
@@ -331,7 +354,7 @@ export function LeadQuoteModal({
                 />
               </div>
 
-              {avgReplyHoursHint !== null && (
+              {!isAdminFirst && avgReplyHoursHint !== null && (
                 <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                   <Clock className="size-3.5" aria-hidden="true" />
                   Usually replies within {avgReplyHoursHint}{' '}
@@ -382,7 +405,9 @@ export function LeadQuoteModal({
                   />
                 </div>
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  Your number stays masked until {vendor.name} accepts your request.
+                  {isAdminFirst
+                    ? 'Your number stays masked until a matched vendor accepts your request.'
+                    : `Your number stays masked until ${vendor.name} accepts your request.`}
                 </p>
               </div>
 
@@ -531,7 +556,8 @@ export function LeadQuoteModal({
                   className="mt-0.5 size-4 shrink-0 accent-[#ef6c22]"
                 />
                 <span className="leading-relaxed text-muted-foreground">
-                  I agree to share these details with the vendor and FindMyBites. Read our{' '}
+                  I agree to share these details with FindMyBites and the vendors it chooses to
+                  respond to my request. Read our{' '}
                   {onOpenPrivacyPolicy ? (
                     <button
                       type="button"

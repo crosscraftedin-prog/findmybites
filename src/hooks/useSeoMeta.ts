@@ -7,6 +7,7 @@ import {
   Vendor,
   getCommissionPolicyText,
   getVendorAllCategories,
+  isVendorLeadModeActive,
   usdToLocal,
   vendorCoversState,
 } from '../data/vendors';
@@ -518,7 +519,9 @@ export function useSeoMeta({
         description: activeVendor.description || activeVendor.tagline,
         url: canonical,
         image: ogImage,
-        telephone: `+${activeVendor.whatsappNumber}`,
+        ...(!isVendorLeadModeActive(activeVendor, siteSettings) && activeVendor.whatsappNumber
+          ? { telephone: `+${activeVendor.whatsappNumber}` }
+          : {}),
         priceRange: formatPriceRangeForCountry(activeVendor.priceTier, activeVendor.country),
         sameAs: [
           activeVendor.googleMapsUrl,

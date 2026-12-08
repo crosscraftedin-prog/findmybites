@@ -826,7 +826,8 @@ export function ShopMarketplaceView({
                   isEggless,
                   isPerGuest,
                 } = entry;
-                const leadMode = isVendorLeadModeActive(vendor, siteSettings);
+                const leadMode =
+                  isVendorLeadModeActive(vendor, siteSettings) || !vendor.whatsappNumber?.trim();
                 const locationText =
                   vendor.area && vendor.area.toLowerCase() !== vendor.city.toLowerCase()
                     ? `${vendor.area}, ${vendor.city}`
@@ -841,10 +842,12 @@ export function ShopMarketplaceView({
                       : isEggless
                         ? 'Eggless'
                         : '';
-                const waUrl = buildWhatsAppUrl(
-                  vendor,
-                  `Hi ${vendor.name}, I saw "${product.name}" on FindMyBites Shop and would like to enquire about ordering it.`
-                );
+                const waUrl = leadMode
+                  ? ''
+                  : buildWhatsAppUrl(
+                      vendor,
+                      `Hi ${vendor.name}, I saw "${product.name}" on FindMyBites Shop and would like to enquire about ordering it.`
+                    );
                 const variantCount = product.variants?.length ?? 0;
                 const formattedPrice = formatMoney(effectivePriceUsd, currency);
                 const perGuestPriceText = isPerGuest
@@ -1120,7 +1123,8 @@ export function ShopMarketplaceView({
               )}
 
               <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
-                {isVendorLeadModeActive(previewEntry.vendor, siteSettings) ? (
+                {isVendorLeadModeActive(previewEntry.vendor, siteSettings) ||
+                !previewEntry.vendor.whatsappNumber?.trim() ? (
                   <button
                     type="button"
                     onClick={() => {

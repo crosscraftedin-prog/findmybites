@@ -3,9 +3,11 @@ import { Calendar, Check, Heart, MessageCircle, Send, Trash2, X } from 'lucide-r
 import {
   BookingEnquiry,
   CurrencyCode,
+  SiteSettings,
   Vendor,
   buildWhatsAppUrl,
   formatMoney,
+  isVendorLeadModeActive,
 } from '../data/vendors';
 
 interface SavedBookingsDrawerProps {
@@ -15,7 +17,9 @@ interface SavedBookingsDrawerProps {
   savedVendors: Vendor[];
   bookings: BookingEnquiry[];
   currency: CurrencyCode;
+  siteSettings?: SiteSettings;
   onSelectVendor: (vendor: Vendor) => void;
+  onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
   onToggleSave: (vendorId: string) => void;
   onCancelBooking: (bookingId: string) => void;
   onTrackWhatsAppClick?: (vendorId: string) => void;
@@ -28,7 +32,9 @@ export function SavedBookingsDrawer({
   savedVendors,
   bookings,
   currency,
+  siteSettings,
   onSelectVendor,
+  onGetQuote,
   onToggleSave,
   onCancelBooking,
   onTrackWhatsAppClick,
@@ -110,19 +116,19 @@ export function SavedBookingsDrawer({
                 <h3 className="mt-3 text-lg font-bold text-foreground">No saved vendors yet</h3>
                 <p className="mt-1 max-w-xs text-sm text-muted-foreground">
                   Shortlist bakers, live counters, and event stylists as you browse to compare them
-                  and request quotes on WhatsApp together.
+                  and request quotes together.
                 </p>
               </div>
             ) : (
               <div className="space-y-5">
-                {/* Multi-Vendor WhatsApp Quote Brief */}
+                {/* Multi-Vendor Quote Brief */}
                 <div className="rounded-2xl border border-brand-border bg-brand-soft/40 p-4">
                   <div className="flex items-center gap-2 text-xs font-bold text-foreground">
                     <Send className="size-3.5 text-brand" aria-hidden="true" />
                     Quick Quote Brief for Shortlisted Vendors
                   </div>
                   <p className="mt-1 text-[11px] text-muted-foreground">
-                    Set your event details once, then tap WhatsApp Quote on each saved vendor below.
+                    Set your event details once, then request a quote from any saved vendor below.
                   </p>
                   <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <input
@@ -181,29 +187,51 @@ export function SavedBookingsDrawer({
                             {vendor.reviewCount > 0 ? `${vendor.rating.toFixed(2)}★` : 'New'}
                           </p>
                           <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-                            <a
-                              href={buildWhatsAppUrl(vendor, briefMessage)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={() => markSent(vendor.id)}
-                              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold text-white transition-colors whitespace-nowrap ${
-                                isSent
-                                  ? 'bg-emerald-600 hover:bg-emerald-700'
-                                  : 'bg-[#25D366] hover:bg-[#1ebe5d]'
-                              }`}
-                            >
-                              {isSent ? (
-                                <>
-                                  <Check className="size-3" aria-hidden="true" />
-                                  Quote Sent
-                                </>
-                              ) : (
-                                <>
-                                  <MessageCircle className="size-3" aria-hidden="true" />
-                                  WhatsApp Quote
-                                </>
-                              )}
-                            </a>
+                            {isVendorLeadModeActive(vendor, siteSettings) ||
+                            !vendor.whatsappNumber?.trim() ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  if (onGetQuote) {
+                                    onGetQuote(
+                                      vendor,
+                                      `${occasion} · ${eventDate} · ${guests} guests`
+                                    );
+                                  } else {
+                                    onSelectVendor(vendor);
+                                  }
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-brand px-2.5 py-1 text-[11px] font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+                              >
+                                <Send className="size-3" aria-hidden="true" />
+                                Get quote
+                              </button>
+                            ) : (
+                              <a
+                                href={buildWhatsAppUrl(vendor, briefMessage)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => markSent(vendor.id)}
+                                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold text-white transition-colors whitespace-nowrap ${
+                                  isSent
+                                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                                    : 'bg-[#25D366] hover:bg-[#1ebe5d]'
+                                }`}
+                              >
+                                {isSent ? (
+                                  <>
+                                    <Check className="size-3" aria-hidden="true" />
+                                    Quote Sent
+                                  </>
+                                ) : (
+                                  <>
+                                    <MessageCircle className="size-3" aria-hidden="true" />
+                                    WhatsApp Quote
+                                  </>
+                                )}
+                              </a>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -234,8 +262,7 @@ export function SavedBookingsDrawer({
               <Calendar className="h-8 w-8 text-muted-foreground/40" aria-hidden="true" />
               <h3 className="mt-3 text-lg font-bold text-foreground">No enquiries sent yet</h3>
               <p className="mt-1 max-w-xs text-sm text-muted-foreground">
-                Open any vendor mini-website to build a WhatsApp order or send a direct booking
-                request.
+                Open any vendor mini-website to request a quote or place a booking request.
               </p>
             </div>
           ) : (

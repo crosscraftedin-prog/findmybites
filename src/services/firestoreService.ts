@@ -227,7 +227,7 @@ export function subscribeActiveVendors(onData: (vendors: Vendor[]) => void): () 
   return createPollingSubscription(
     'vendors',
     async () => {
-      const res = await apiFetch<{ vendors: Vendor[] }>('/vendors');
+      const res = await apiFetch<{ vendors: Vendor[] }>('/vendors', { optionalAuth: true });
       return Array.isArray(res.vendors) ? res.vendors : [];
     },
     onData
@@ -527,14 +527,17 @@ export async function createDirectOrderInCloud(
     timeSlot?: string;
     promoCode?: string;
   }
-): Promise<BookingEnquiry> {
-  const res = await apiFetch<{ booking: BookingEnquiry }>('/orders/direct', {
+): Promise<BookingEnquiry & { postOrderVendorWhatsapp?: string }> {
+  const res = await apiFetch<{ booking: BookingEnquiry; vendorWhatsapp?: string }>('/orders/direct', {
     method: 'POST',
     requireAuth: false,
     body: { order: { ...order, vendorOwnerId, ...meta } },
   });
   emitTopics('bookings');
-  return res.booking;
+  return {
+    ...res.booking,
+    ...(res.vendorWhatsapp ? { postOrderVendorWhatsapp: res.vendorWhatsapp } : {}),
+  };
 }
 
 export async function updateBookingStatusInCloud(

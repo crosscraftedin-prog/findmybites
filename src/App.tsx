@@ -90,6 +90,7 @@ const JoshPlannerDrawer = lazy(() =>
 const AdminPanelModal = lazy(() =>
   import('./components/AdminPanelModal').then((m) => ({ default: m.AdminPanelModal }))
 );
+import type { AdminTab } from './components/AdminPanelModal';
 const CakePricingKitModal = lazy(() =>
   import('./components/CakePricingKitModal').then((m) => ({ default: m.CakePricingKitModal }))
 );
@@ -192,7 +193,10 @@ import {
   vendorCoversState,
   vendorMatchesCategory,
 } from './data/vendors';
-import { fetchVendorPlatformLeads } from './services/leadsService';
+import {
+  fetchAdminPendingLeadCount,
+  fetchVendorPlatformLeads,
+} from './services/leadsService';
 import { auth, formatUserDisplayLabel, signOutUser } from './firebase';
 import { ActiveStandaloneSeoView, useSeoMeta } from './hooks/useSeoMeta';
 import {
@@ -350,16 +354,16 @@ function buildSeoFaqs(commissionPolicyText: string) {
     {
       question: 'How do I find bakers, live counters, catering, or party decor near me?',
       answer:
-        'Tap Find Vendors Near Me to select your state and city. All local FindMyBites food artisans and PimpMyParty event professionals appear immediately with their one-page product websites and direct WhatsApp buttons.',
+        'Tap Find Vendors Near Me to select your state and city. All local FindMyBites food artisans and PimpMyParty event professionals appear immediately with their one-page product websites and instant quote request buttons.',
     },
     {
-      question: 'Can customers talk directly to bakers and event vendors on WhatsApp?',
+      question: 'How do customers request quotes from bakers and event vendors?',
       answer:
-        'Yes. Every vendor card and every product on a vendor’s one-page storefront includes a direct WhatsApp chat button so you can confirm flavors, customization, and delivery timings easily.',
+        'Tap Get quote on any vendor card or storefront product to share your date, area, and requirements. FindMyBites matches your request with suitable local vendors so they can reply with pricing and availability.',
     },
     {
       question: 'How much does it cost for bakers and event vendors to list their business?',
-      answer: `Start free forever on our Free Plan (₹0) with your free one-page storefront, bio-link, free printable QR poster, and direct WhatsApp chat. Upgrade anytime to the Business Plan at ₹299/month (Founding Vendor offer: ₹199/month for the first 50 vendors) or ₹2,990/year (2 months free) — including a 30-day free trial — for Online Ordering, UPI checkout, Live Order Board, Promo Codes, and top search ranking. ${commissionPolicyText}`,
+      answer: `Start free forever on our Free Plan (₹0) with your free one-page storefront, bio-link, free printable QR poster, and customer quote requests. Upgrade anytime to the Business Plan at ₹299/month (Founding Vendor offer: ₹199/month for the first 50 vendors) or ₹2,990/year (2 months free) — including a 30-day free trial — for Online Ordering, UPI checkout, Live Order Board, Promo Codes, and top search ranking. ${commissionPolicyText}`,
     },
     {
       question: 'Which cities does FindMyBites × PimpMyParty serve?',
@@ -369,7 +373,7 @@ function buildSeoFaqs(commissionPolicyText: string) {
     {
       question: 'How does Plan your Event work?',
       answer:
-        'Click Plan your Event to share your occasion, city, guest count, and budget — you will receive a structured budget split, menu, live counter and decor ideas, an action checklist, and matched local vendors with direct WhatsApp links.',
+        'Click Plan your Event to share your occasion, city, guest count, and budget — you will receive a structured budget split, menu, live counter and decor ideas, an action checklist, and matched local vendors you can request quotes from.',
     },
   ];
 }
@@ -381,10 +385,42 @@ const STORAGE_SAVED = 'fmb_saved_ids_v2';
 const STORAGE_BOOKINGS = 'fmb_bookings_v2';
 const STORAGE_CUSTOM_VENDORS = 'fmb_custom_vendors_v2';
 const STORAGE_ANALYTICS = 'fmb_vendor_analytics_v2';
+const STORAGE_ADMIN_LEAD_SOUND = 'fmb_admin_lead_sound_v1';
+
+function playNewLeadChime(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [587.33, 880]; // D5 -> A5 gentle chime
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + idx * 0.12 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.12 + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.12);
+      osc.stop(now + idx * 0.12 + 0.26);
+    });
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 650);
+  } catch {
+    // Ignore autoplay/WebAudio restrictions
+  }
+}
 
 const TRUST_ITEMS = [
   { icon: Navigation, label: 'Hyderabad First', desc: 'Kukatpally to Jubilee Hills' },
-  { icon: MessageCircle, label: 'Direct WhatsApp', desc: 'Chat straight with vendors' },
+  { icon: MessageCircle, label: 'Verified Quotes', desc: 'Matched with local bakers' },
   { icon: Globe2, label: 'Free Storefronts', desc: 'Free menu page & QR poster' },
   { icon: Crown, label: 'Paid On Top SaaS', desc: 'Monthly auto-pay priority' },
   { icon: Sparkles, label: 'AI Event Planner', desc: 'Chatbot builds your plan' },
@@ -404,8 +440,8 @@ const VENDOR_BENEFITS = [
   },
   {
     icon: MessageCircle,
-    title: 'Direct WhatsApp leads',
-    desc: 'Every product card includes a direct WhatsApp button so customers can enquire about custom orders quickly.',
+    title: 'Verified customer quote leads',
+    desc: 'Every product card lets customers send a structured quote request straight into your FindMyBites leads inbox.',
   },
   {
     icon: Sparkles,
@@ -434,16 +470,16 @@ const HOW_IT_WORKS_STEPS = [
   },
   {
     icon: MessageSquareHeart,
-    title: 'Open Vendor Website & WhatsApp',
+    title: 'Browse Storefronts & Request a Quote',
     description:
-      'Explore each vendor’s one-page storefront with full product catalogs and click WhatsApp to talk directly on FindMyBites.',
+      'Explore each vendor’s one-page storefront with full product catalogs and send a quote request on FindMyBites.',
     accent: 'from-rose-400 to-fuchsia-500',
   },
   {
     icon: PartyPopper,
     title: 'Celebrate & Review',
     description:
-      'Confirm dates directly with the vendor, host an unforgettable wedding, birthday or party, and leave a verified review.',
+      'Get matched with the right vendor, confirm your order details, host an unforgettable celebration, and leave a verified review.',
     accent: 'from-fuchsia-500 to-purple-600',
   },
 ];
@@ -609,6 +645,22 @@ export default function App() {
       : null
   );
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('overview');
+  const [adminPendingLeadCount, setAdminPendingLeadCount] = useState(0);
+  const [adminLeadSoundEnabled, setAdminLeadSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_ADMIN_LEAD_SOUND) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const pendingAdminDeepLinkRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('admin') === 'leads'
+  );
+  const prevPendingLeadCountRef = useRef<number | null>(null);
+  const adminLeadSoundEnabledRef = useRef<boolean>(adminLeadSoundEnabled);
+  adminLeadSoundEnabledRef.current = adminLeadSoundEnabled;
   const [claimModalOpen, setClaimModalOpen] = useState(false);
   const [claimModalTab, setClaimModalTab] = useState<ClaimModalInitialTab>('claim');
   const [claimHintSlug, setClaimHintSlug] = useState<string | null>(null);
@@ -796,25 +848,119 @@ export default function App() {
   }, [authReady, authUser]);
 
   const [isAdminUser, setIsAdminUser] = useState(false);
+  const [adminCheckDone, setAdminCheckDone] = useState(false);
 
   // Verify admin capability on the server via Firebase ID token (no admin email in client bundle)
   useEffect(() => {
     let active = true;
-    if (!authReady || !authUser) {
+    if (!authReady) return;
+    if (!authUser) {
       setIsAdminUser(false);
+      setAdminCheckDone(true);
       return;
     }
+    setAdminCheckDone(false);
     void fetchAuthMe(authUser)
       .then((status) => {
-        if (active) setIsAdminUser(Boolean(status.isAdmin));
+        if (active) {
+          setIsAdminUser(Boolean(status.isAdmin));
+          setAdminCheckDone(true);
+        }
       })
       .catch(() => {
-        if (active) setIsAdminUser(false);
+        if (active) {
+          setIsAdminUser(false);
+          setAdminCheckDone(true);
+        }
       });
     return () => {
       active = false;
     };
   }, [authReady, authUser]);
+
+  // Persist optional admin lead sound toggle (default OFF)
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_ADMIN_LEAD_SOUND, String(adminLeadSoundEnabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, [adminLeadSoundEnabled]);
+
+  // Deep link /?admin=leads opens Admin > Leads directly (for phone home-screen bookmark)
+  useEffect(() => {
+    if (!pendingAdminDeepLinkRef.current || !authReady) return;
+    if (!authUser) {
+      setClaimHintSlug(null);
+      setClaimModalTab('login');
+      setClaimModalOpen(true);
+      setNotice('Sign in with your admin account to open Admin > Leads.');
+      return;
+    }
+    if (!adminCheckDone) return;
+    pendingAdminDeepLinkRef.current = false;
+    if (isAdminUser) {
+      setAdminInitialTab('leads');
+      setAdminPanelOpen(true);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('admin');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      } catch {
+        // ignore history errors
+      }
+    } else {
+      setNotice('Admin access is required to view Admin > Leads.');
+    }
+  }, [authReady, authUser, adminCheckDone, isAdminUser]);
+
+  // Poll pending admin leads every 45 seconds while signed in as admin (zero paid services)
+  useEffect(() => {
+    if (!authReady || !authUser || !isAdminUser) {
+      setAdminPendingLeadCount(0);
+      prevPendingLeadCountRef.current = null;
+      return;
+    }
+    let active = true;
+    const poll = () => {
+      fetchAdminPendingLeadCount(authUser)
+        .then((res) => {
+          if (!active) return;
+          const next = res.pendingCount;
+          if (
+            prevPendingLeadCountRef.current !== null &&
+            next > prevPendingLeadCountRef.current &&
+            adminLeadSoundEnabledRef.current
+          ) {
+            playNewLeadChime();
+          }
+          prevPendingLeadCountRef.current = next;
+          setAdminPendingLeadCount(next);
+        })
+        .catch(() => {
+          // Non-fatal if temporarily offline
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, 45000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authReady, authUser, isAdminUser, adminPanelOpen]);
+
+  // Reflect pending lead count in the browser tab title while admin panel is open or leads wait
+  useEffect(() => {
+    if (!isAdminUser || (!adminPanelOpen && adminPendingLeadCount <= 0)) return;
+    const prevTitle = document.title;
+    document.title =
+      adminPendingLeadCount > 0
+        ? `(${adminPendingLeadCount}) FindMyBites Admin`
+        : 'FindMyBites Admin';
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [isAdminUser, adminPanelOpen, adminPendingLeadCount]);
 
   // Attach owner-scoped vendor & lead listeners only when needed (avoids duplicating active vendor reads)
   useEffect(() => {
@@ -2388,7 +2534,7 @@ export default function App() {
           },
         ]
       : []),
-    { label: 'Direct WhatsApp', value: 100, suffix: '%', icon: MessageCircle },
+    { label: 'Verified Quotes', value: 100, suffix: '%', icon: MessageCircle },
     {
       label: 'AI Plans Built',
       value: effectiveBookings.length,
@@ -2416,13 +2562,17 @@ export default function App() {
         pendingTransferCount={pendingTransferCount}
         pendingApprovalCount={pendingApprovalCount}
         openStoreReportsCount={openStoreReportsCount}
+        pendingLeadCount={adminPendingLeadCount}
         myVendorCount={dashboardVendors.length}
         newLeadCount={vendorNewLeadCount}
         onOpenSaved={() => setDrawerTab('saved')}
         onOpenBookings={() => setDrawerTab('bookings')}
         onOpenListBusiness={() => handleOpenListModal('free')}
         onOpenDashboard={() => setDashboardOpen(true)}
-        onOpenAdminPanel={() => setAdminPanelOpen(true)}
+        onOpenAdminPanel={() => {
+          setAdminInitialTab('overview');
+          setAdminPanelOpen(true);
+        }}
         onOpenClaimStore={() => {
           setClaimHintSlug(null);
           setClaimModalTab('claim');
@@ -2978,11 +3128,18 @@ export default function App() {
             openDinnerSignal={openDinnerSignal}
             canEditVendor={canEditVendor}
             recentlySharedVendorId={recentlySharedVendorId}
+            siteSettings={siteSettings}
             onSelectVendor={setActiveVendor}
             onEditVendor={handleEditStorefront}
             onShareVendor={setShareVendor}
             onOpenChristmasListModal={() => handleOpenListModal('free', true)}
             onTrackWhatsAppClick={trackWhatsAppClick}
+            onGetQuote={(v, prefillItem) =>
+              setLeadQuoteTarget({
+                vendor: v,
+                initialItem: prefillItem || `Christmas Pre-Order (${v.category})`,
+              })
+            }
             onNotify={setNotice}
           />
         </Suspense>
@@ -3258,7 +3415,7 @@ export default function App() {
                   </h2>
                   <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
                     Business Plan partners rank above Free listings with Online Ordering &amp; UPI
-                    checkout — open their storefront or chat on WhatsApp.
+                    checkout — open their storefront or request a quote.
                   </p>
                 </div>
                 {razorpayLive ? (
@@ -3325,7 +3482,7 @@ export default function App() {
                 </h2>
                 <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
                   Paid monthly SaaS partners appear first, followed by Free listings. Click any card
-                  to open the vendor&apos;s one-page website or message directly on WhatsApp.
+                  to open the vendor&apos;s one-page website or request a quote.
                 </p>
               </div>
 
@@ -3882,8 +4039,8 @@ export default function App() {
               </p>
               <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
                 {currency === 'INR'
-                  ? 'Start Free forever. Unlock Direct Online Ordering from ₹199/mo'
-                  : `Start Free forever. Unlock Direct Online Ordering from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo`}
+                  ? 'Start Free forever. Unlock Business Plan tools from ₹199/mo'
+                  : `Start Free forever. Unlock Business Plan tools from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo`}
               </h2>
               <p className="mt-2 text-muted-foreground">
                 {commissionPolicyText} Pay monthly with simple auto-pay or pay yearly for 10 months
@@ -4054,11 +4211,11 @@ export default function App() {
                     Built for Bakers, Caterers &amp; Event Pros
                   </span>
                   <h3 className="mt-4 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-                    Your website, online ordering &amp; WhatsApp leads in one place.
+                    Your website, online ordering &amp; customer leads in one place.
                   </h3>
                   <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                    Launch your free storefront and printable QR poster in 2 minutes, accept online
-                    &amp; WhatsApp orders, and manage every order live. {commissionPolicyText}
+                    Launch your free storefront and printable QR poster in 2 minutes, receive
+                    verified customer quote requests, and manage every order live. {commissionPolicyText}
                   </p>
                   <div className="mt-6 flex flex-wrap gap-3">
                     <button
@@ -4257,7 +4414,7 @@ export default function App() {
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 py-8 text-center sm:px-6 lg:flex-row lg:px-8 lg:text-left">
             <div>
               <h3 className="text-xl font-bold tracking-tight text-foreground">
-                Ready to get direct WhatsApp orders in your city?
+                Ready to get verified customer quote requests in your city?
               </h3>
               <p className="mt-1 text-sm text-muted-foreground">
                 Launch your one-page vendor storefront free or upgrade to monthly auto-pay to rank #1 on top.
@@ -4302,7 +4459,7 @@ export default function App() {
               </div>
               <p className="mt-4 max-w-xs text-sm text-muted-foreground">
                 The dual marketplace for bakers, live counters, catering, bars, snack boxes,
-                gifting &amp; event decor with one-page vendor websites, WhatsApp ordering &amp; AI
+                gifting &amp; event decor with one-page vendor websites, quote matching &amp; AI
                 event planning.
               </p>
             </div>
@@ -4901,6 +5058,7 @@ export default function App() {
           userLocationLabel={userCoords?.label}
           christmasDishes={activeChristmasDishes}
           boxBiteProducts={cloudBoxBiteCatalog.products}
+          siteSettings={siteSettings}
           onSelectVendor={setActiveVendor}
           onOpenBoxAndBite={() => openBoxAndBite('top')}
           onOpenListBusiness={() => handleOpenListModal('free')}
@@ -4908,6 +5066,13 @@ export default function App() {
             document.getElementById('christmas-special')?.scrollIntoView({ behavior: 'smooth' })
           }
           onTrackWhatsAppClick={trackWhatsAppClick}
+          onGetQuote={(v, prefillItem) =>
+            setLeadQuoteTarget({
+              vendor: v,
+              initialItem: prefillItem || v.category,
+            })
+          }
+          onOpenPrivacyPolicy={() => openLegalPolicy('privacy', PRIVACY_LEADS_SECTION_ID)}
           commissionPolicyText={commissionPolicyText}
           footerVisible={isFooterInView}
           user={authUser}
@@ -4945,6 +5110,7 @@ export default function App() {
             onTrackShare={trackShare}
             razorpayLive={false}
             leadModeActive={isVendorLeadModeActive(resolvedActiveVendor, siteSettings)}
+            allowDirectOrderingOnLeadMode={Boolean(siteSettings.allowDirectOrderingOnLeadMode)}
             onGetQuote={(v, prefillItem, productId) =>
               setLeadQuoteTarget({
                 vendor: v,
@@ -4973,6 +5139,7 @@ export default function App() {
             initialItem={leadQuoteTarget.initialItem}
             initialProductId={leadQuoteTarget.initialProductId}
             defaultLocality={locationQuery.trim() || userCoords?.label || undefined}
+            leadRoutingMode={siteSettings.leadRoutingMode}
             user={authUser}
             onClose={() => setLeadQuoteTarget(null)}
             onOpenPrivacyPolicy={() => openLegalPolicy('privacy', PRIVACY_LEADS_SECTION_ID)}
@@ -4984,6 +5151,13 @@ export default function App() {
             vendor={resolvedBioVendor}
             currency={currency}
             canEdit={canEditVendor(resolvedBioVendor)}
+            leadModeActive={isVendorLeadModeActive(resolvedBioVendor, siteSettings)}
+            onGetQuote={(v, prefillItem) =>
+              setLeadQuoteTarget({
+                vendor: v,
+                initialItem: prefillItem || v.category,
+              })
+            }
             onClose={() => setBioVendor(null)}
             onOpenStorefront={handleOpenStorefrontFromBio}
             onEditStorefront={handleEditStorefront}
@@ -5004,10 +5178,17 @@ export default function App() {
             savedVendors={savedVendors}
             bookings={effectiveBookings}
             currency={currency}
+            siteSettings={siteSettings}
             onSelectVendor={setActiveVendor}
             onToggleSave={toggleSave}
             onCancelBooking={handleCancelBooking}
             onTrackWhatsAppClick={trackWhatsAppClick}
+            onGetQuote={(v, prefillItem) =>
+              setLeadQuoteTarget({
+                vendor: v,
+                initialItem: prefillItem || v.category,
+              })
+            }
           />
         )}
 
@@ -5053,6 +5234,7 @@ export default function App() {
             openEventRequests={openEventRequests}
             currency={currency}
             razorpayLive={razorpayLive}
+            leadModeMasterEnabled={siteSettings.leadModeMasterEnabled !== false}
             businessPhone={siteSettings.contactPhone}
             commissionPolicyText={commissionPolicyText}
             initialEditVendorId={editVendorId}
@@ -5168,6 +5350,11 @@ export default function App() {
             }}
             onNavigateSeoPath={handleNavigateSeoPath}
             onToast={setNotice}
+            initialTab={adminInitialTab}
+            pendingLeadCount={adminPendingLeadCount}
+            leadSoundEnabled={adminLeadSoundEnabled}
+            onToggleLeadSound={setAdminLeadSoundEnabled}
+            onPendingLeadCountChange={setAdminPendingLeadCount}
           />
         )}
 
@@ -5284,6 +5471,7 @@ export default function App() {
           <PromoCardModal
             vendor={promoStoryVendor}
             currency={currency}
+            leadModeActive={isVendorLeadModeActive(promoStoryVendor, siteSettings)}
             onClose={() => setPromoStoryVendor(null)}
             onTrackShare={trackShare}
           />

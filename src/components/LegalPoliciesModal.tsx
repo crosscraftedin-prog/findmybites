@@ -408,18 +408,18 @@ export function LegalPoliciesModal({
                 6. Vendor responsibilities for leads
               </h3>
               <p>
-                When a customer sends a quote request (&quot;lead&quot;) on FindMyBites, the vendor
-                must reply within a reasonable time and accept or decline the request promptly.
-                Vendors must keep customer details confidential and use them only to respond to that
-                specific request. Vendors must not misuse leads, share customer contact details with
-                anyone else, add customers to marketing or broadcast lists without permission, or
-                submit false spam reports.
+                Once FindMyBites has passed a customer&apos;s quote request (&quot;lead&quot;) to a
+                vendor, the vendor must reply within a reasonable time and accept or decline the
+                request promptly. Vendors must keep customer details confidential and use them only
+                to respond to that specific request. Vendors must not misuse leads, share customer
+                contact details with anyone else, add customers to marketing or broadcast lists
+                without permission, or submit false spam reports.
               </p>
               <p>
-                For customers: FindMyBites passes your quote request to the vendor you chose (and,
-                if reassigned, up to two additional vendors). Each independent vendor is responsible
-                for the quotes, food, products, delivery, and services they provide, as stated
-                elsewhere in these Terms.
+                For customers: FindMyBites reviews each quote request and passes it to one or more
+                suitable vendors (at most three in total). A vendor sees your phone number only
+                after accepting. Each independent vendor is responsible for the quotes, food,
+                products, delivery, and services they provide, as stated elsewhere in these Terms.
               </p>
 
               <h3 className="font-bold text-foreground">
@@ -500,8 +500,10 @@ export function LegalPoliciesModal({
 
               <h3 className="font-bold text-foreground">5. Data Sharing &amp; Deletion</h3>
               <p>
-                We do not sell your personal data. Information is shared only with the vendor you
-                choose to contact or order from, delivery partners when needed for fulfilment, and
+                We do not sell your personal data. For direct orders, information is shared with the
+                vendor you order from and delivery partners when needed for fulfilment. For quote
+                requests, FindMyBites reviews each request and passes it to one or more suitable
+                vendors (at most three in total), as explained in Section 6 below. We also use
                 service providers that host and secure the platform. To request data deletion or
                 corrections, email{' '}
                 <a href={`mailto:${resolvedEmail}`} className="text-brand underline">
@@ -539,22 +541,22 @@ export function LegalPoliciesModal({
                 </p>
                 <p>
                   <strong className="text-foreground">Why we collect it:</strong> We use these
-                  details to send your request to the vendor so they can reply to you, to help us
-                  improve FindMyBites, and to prevent spam and abuse.
+                  details to review your request and pass it to one or more suitable vendors so they
+                  can reply to you, to improve FindMyBites, and to prevent spam and abuse.
                 </p>
                 <p>
-                  <strong className="text-foreground">Who sees your details:</strong> Your request
-                  is shared with the vendor you chose. If that vendor is unavailable or does not
-                  respond, we may reassign your request to up to two other vendors (at most three
-                  vendors in total). A vendor sees your phone number only after accepting your
-                  request; until then, your contact details stay masked. FindMyBites admins can view
-                  lead details when needed for support or safety, and each time an admin views full
-                  contact details, that access is logged.
+                  <strong className="text-foreground">Who sees your details:</strong> FindMyBites
+                  reviews each request and passes it to one or more suitable vendors (at most three
+                  in total); a vendor sees your phone number only after accepting; FindMyBites
+                  admins can see lead details to review and match requests, and each time an admin
+                  views full contact details that access is logged.
                 </p>
                 <p>
                   <strong className="text-foreground">Service providers:</strong> We store and
                   process this information with service providers that host and secure our service
-                  (for example, database and login providers). If a vendor replies through WhatsApp
+                  (for example, database and login providers). Our team may also receive limited,
+                  non-sensitive alerts (such as a reference number, item, date, and locality)
+                  through messaging or email services we use. If a vendor replies through WhatsApp
                   or a phone call, that service&apos;s own terms apply.
                 </p>
                 <p>

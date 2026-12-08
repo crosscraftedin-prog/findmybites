@@ -9,11 +9,18 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { CurrencyCode, Vendor, formatMoney, isPaidPlanTier } from '../data/vendors';
+import {
+  CurrencyCode,
+  Vendor,
+  formatMoney,
+  isPaidPlanTier,
+  isVendorLeadModeActive,
+} from '../data/vendors';
 
 interface PromoCardModalProps {
   vendor: Vendor | null;
   currency: CurrencyCode;
+  leadModeActive?: boolean;
   onClose: () => void;
   onTrackShare?: (vendorId: string) => void;
 }
@@ -48,6 +55,7 @@ function drawRoundedRect(
 export function PromoCardModal({
   vendor,
   currency,
+  leadModeActive,
   onClose,
   onTrackShare,
 }: PromoCardModalProps) {
@@ -85,6 +93,8 @@ export function PromoCardModal({
 
   if (!vendor) return null;
 
+  const hideVendorNumber =
+    (leadModeActive ?? isVendorLeadModeActive(vendor)) || !vendor.whatsappNumber?.trim();
   const isParty = vendor.marketplace === 'party';
   const primaryHex = isParty ? '#db2fb2' : '#ef6c22';
   const secondaryHex = isParty ? '#6d28d9' : '#be123c';
@@ -237,7 +247,9 @@ export function PromoCardModal({
       ctx.fillStyle = 'rgba(255,255,255,0.82)';
       ctx.font = '600 24px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillText(
-        `${vendor.products.length} Packages Available · Direct WhatsApp Booking`,
+        hideVendorNumber
+          ? `${vendor.products.length} Packages Available · Request a Quote on FindMyBites`
+          : `${vendor.products.length} Packages Available · Direct WhatsApp Booking`,
         540,
         cardY + 102
       );
@@ -256,21 +268,29 @@ export function PromoCardModal({
       ctx.textAlign = 'left';
       ctx.fillStyle = '#09090b';
       ctx.font = '800 38px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText('Scan to Order', 495, qrCardY + 118);
+      ctx.fillText(hideVendorNumber ? 'Scan for Menu' : 'Scan to Order', 495, qrCardY + 118);
 
       ctx.fillStyle = '#52525b';
       ctx.font = '500 26px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillText('View full menu, photos &', 495, qrCardY + 166);
-      ctx.fillText('message us on WhatsApp', 495, qrCardY + 202);
+      ctx.fillText(
+        hideVendorNumber ? 'request a quote online' : 'message us on WhatsApp',
+        495,
+        qrCardY + 202
+      );
 
-      // Green WhatsApp badge
+      // CTA badge (never prints vendor phone when lead mode is ON)
       drawRoundedRect(ctx, 495, qrCardY + 236, 430, 68, 18);
-      ctx.fillStyle = '#25D366';
+      ctx.fillStyle = hideVendorNumber ? primaryHex : '#25D366';
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 28px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.font = '800 26px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`WhatsApp +${vendor.whatsappNumber}`, 710, qrCardY + 280);
+      ctx.fillText(
+        hideVendorNumber ? 'Get a Quote on FindMyBites' : `WhatsApp +${vendor.whatsappNumber}`,
+        710,
+        qrCardY + 280
+      );
 
       // URL footer
       ctx.fillStyle = '#ffffff';
@@ -402,13 +422,23 @@ export function PromoCardModal({
                     />
                   )}
                   <div className="min-w-0">
-                    <p className="text-[11px] font-extrabold">Scan to Order</p>
-                    <p className="text-[9px] text-neutral-600">
-                      Full menu &amp; WhatsApp booking
+                    <p className="text-[11px] font-extrabold">
+                      {hideVendorNumber ? 'Scan for Menu' : 'Scan to Order'}
                     </p>
-                    <span className="mt-1 inline-block rounded-md bg-[#25D366] px-2 py-0.5 font-mono text-[9px] font-bold text-white">
-                      +{vendor.whatsappNumber}
-                    </span>
+                    <p className="text-[9px] text-neutral-600">
+                      {hideVendorNumber
+                        ? 'Full menu & quote requests'
+                        : 'Full menu & WhatsApp booking'}
+                    </p>
+                    {hideVendorNumber ? (
+                      <span className="mt-1 inline-block rounded-md bg-brand px-2 py-0.5 text-[9px] font-bold text-white">
+                        Get a Quote
+                      </span>
+                    ) : (
+                      <span className="mt-1 inline-block rounded-md bg-[#25D366] px-2 py-0.5 font-mono text-[9px] font-bold text-white">
+                        +{vendor.whatsappNumber}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

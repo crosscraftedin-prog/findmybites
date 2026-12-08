@@ -22,11 +22,13 @@ import { normalizeIndianMobile } from '../data/leads';
 import {
   CurrencyCode,
   LaunchCountry,
+  SiteSettings,
   Vendor,
   buildWhatsAppUrl,
   formatMoney,
   getVendorBioHandle,
   hasActiveBusinessPlan,
+  isVendorLeadModeActive,
 } from '../data/vendors';
 import { submitPlannerLead } from '../services/leadsService';
 import { trackEvent } from '../utils/analytics';
@@ -52,11 +54,14 @@ interface JoshPlannerDrawerProps {
   userLocationLabel?: string;
   christmasDishes?: CustomMenuDish[];
   boxBiteProducts?: CorporateBoxProduct[];
+  siteSettings?: SiteSettings;
   onSelectVendor: (vendor: Vendor) => void;
   onOpenBoxAndBite?: () => void;
   onOpenListBusiness?: () => void;
   onJumpToChristmas?: () => void;
   onTrackWhatsAppClick?: (vendorId: string) => void;
+  onGetQuote?: (vendor: Vendor, prefillItem?: string) => void;
+  onOpenPrivacyPolicy?: () => void;
   commissionPolicyText?: string;
   footerVisible?: boolean;
   user?: User | null;
@@ -160,11 +165,14 @@ export function JoshPlannerDrawer({
   userLocationLabel,
   christmasDishes = [],
   boxBiteProducts = [],
+  siteSettings,
   onSelectVendor,
   onOpenBoxAndBite,
   onOpenListBusiness,
   onJumpToChristmas,
   onTrackWhatsAppClick,
+  onGetQuote,
+  onOpenPrivacyPolicy,
   commissionPolicyText,
   footerVisible = false,
   user = null,
@@ -648,19 +656,38 @@ export function JoshPlannerDrawer({
                                 <Store className="size-3" aria-hidden="true" />
                                 View Menu
                               </button>
-                              <a
-                                href={buildWhatsAppUrl(
-                                  v,
-                                  `Hi ${v.name}! FindMyBites Event Planner recommended you for my celebration. Could you share availability & pricing?`
-                                )}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={() => onTrackWhatsAppClick?.(v.id)}
-                                className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#25D366] px-2.5 text-[11px] font-bold text-white hover:bg-[#1ebe5d]"
-                              >
-                                <MessageCircle className="size-3" aria-hidden="true" />
-                                WhatsApp
-                              </a>
+                              {isVendorLeadModeActive(v, siteSettings) || !v.whatsappNumber ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (onGetQuote) {
+                                      onOpenChange(false);
+                                      onGetQuote(v, v.category);
+                                    } else {
+                                      onSelectVendor(v);
+                                      onOpenChange(false);
+                                    }
+                                  }}
+                                  className="inline-flex h-8 cursor-pointer items-center justify-center gap-1 rounded-lg bg-brand px-2.5 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
+                                >
+                                  <MessageCircle className="size-3" aria-hidden="true" />
+                                  Get quote
+                                </button>
+                              ) : (
+                                <a
+                                  href={buildWhatsAppUrl(
+                                    v,
+                                    `Hi ${v.name}! FindMyBites Event Planner recommended you for my celebration. Could you share availability & pricing?`
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => onTrackWhatsAppClick?.(v.id)}
+                                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#25D366] px-2.5 text-[11px] font-bold text-white hover:bg-[#1ebe5d]"
+                                >
+                                  <MessageCircle className="size-3" aria-hidden="true" />
+                                  WhatsApp
+                                </a>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -777,10 +804,11 @@ export function JoshPlannerDrawer({
                     <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-foreground">
                       <div className="flex items-center gap-2 font-bold text-emerald-700 dark:text-emerald-300">
                         <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
-                        Request sent! Ref: {quoteSuccess.reference}
+                        Ref: {quoteSuccess.reference}
                       </div>
-                      <p className="mt-1 text-muted-foreground">
-                        Our team and verified local vendors will reach out on WhatsApp with custom quotes shortly.
+                      <p className="mt-1 font-medium text-foreground">
+                        Request received. We will match you with the right baker and they will reply
+                        to you soon.
                       </p>
                     </div>
                   ) : (
@@ -897,7 +925,27 @@ export function JoshPlannerDrawer({
                           className="mt-0.5 size-4 shrink-0 accent-brand"
                         />
                         <span>
-                          I agree to let FindMyBites share my event brief with matched local vendors so they can send quotes on WhatsApp.
+                          I agree to share these details with FindMyBites and the vendors it chooses
+                          to respond to my request.{' '}
+                          {onOpenPrivacyPolicy ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                onOpenPrivacyPolicy();
+                              }}
+                              className="cursor-pointer font-bold text-brand underline"
+                            >
+                              Privacy Policy (Quote requests)
+                            </button>
+                          ) : (
+                            <a
+                              href="/privacy#privacy-quote-requests"
+                              className="font-bold text-brand underline"
+                            >
+                              Privacy Policy (Quote requests)
+                            </a>
+                          )}
                         </span>
                       </label>
 

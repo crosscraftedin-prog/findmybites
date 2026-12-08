@@ -63,6 +63,7 @@ interface DirectOrderCheckoutModalProps {
   items: DirectCheckoutItem[];
   currency: CurrencyCode;
   razorpayLive?: boolean;
+  leadModeActive?: boolean;
   defaultCustomerName?: string;
   defaultCustomerContact?: string;
   onClose: () => void;
@@ -169,6 +170,7 @@ export function DirectOrderCheckoutModal({
   items,
   currency,
   razorpayLive = false,
+  leadModeActive = false,
   defaultCustomerName = '',
   defaultCustomerContact = '',
   onClose,
@@ -179,10 +181,11 @@ export function DirectOrderCheckoutModal({
   const isPaidVendor = Boolean(vendor && isPaidPlanTier(vendor.planTier));
   const deliveryAllowed = cfg?.deliveryEnabled !== false;
   const pickupAllowed = cfg?.pickupEnabled !== false;
-  const hasUpi = Boolean(cfg?.upiId && cfg.upiId.trim());
-  const safePaymentLink = cfg?.paymentLinkUrl
-    ? sanitizeSafeHttpUrl(cfg.paymentLinkUrl)
-    : null;
+  const hasUpi = !leadModeActive && Boolean(cfg?.upiId && cfg.upiId.trim());
+  const safePaymentLink =
+    !leadModeActive && cfg?.paymentLinkUrl
+      ? sanitizeSafeHttpUrl(cfg.paymentLinkUrl)
+      : null;
   const codAllowed = cfg?.codEnabled !== false || (!hasUpi && !safePaymentLink);
 
   const blockedDates = useMemo(
@@ -248,6 +251,7 @@ export function DirectOrderCheckoutModal({
   const [error, setError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<{
     order: BookingEnquiry;
+    vendorWhatsapp?: string;
     upiUri?: string;
     whatsappMessage: string;
     customerWhatsappMessage: string;
@@ -630,7 +634,7 @@ export function DirectOrderCheckoutModal({
       status: 'New Order',
     };
 
-    let savedOrder = draftOrder;
+    let savedOrder: BookingEnquiry & { postOrderVendorWhatsapp?: string } = draftOrder;
     try {
       savedOrder = await createDirectOrderInCloud(draftOrder, vendor.ownerId, {
         items: items.map((i) => ({
@@ -653,6 +657,9 @@ export function DirectOrderCheckoutModal({
       }
       // Fallback to local order receipt if demo vendor or offline
     }
+    const postOrderVendor = savedOrder.postOrderVendorWhatsapp
+      ? { ...vendor, whatsappNumber: savedOrder.postOrderVendorWhatsapp }
+      : vendor;
 
     const upiUri =
       paymentChoice === 'upi' && cfg?.upiId
@@ -742,6 +749,7 @@ export function DirectOrderCheckoutModal({
 
         const baseReceipt = {
           order: savedOrder,
+          vendorWhatsapp: postOrderVendor.whatsappNumber,
           whatsappMessage: buildWaMessage(`Razorpay Online Pending (${pgOrder.razorpayOrderId})`),
           customerWhatsappMessage: customerConfirmationText,
           customerWaHref,
@@ -866,6 +874,7 @@ export function DirectOrderCheckoutModal({
     const vendorWaMessage = buildWaMessage(paymentLabel);
     setConfirmedOrder({
       order: savedOrder,
+      vendorWhatsapp: postOrderVendor.whatsappNumber,
       upiUri,
       whatsappMessage: vendorWaMessage,
       customerWhatsappMessage: customerConfirmationText,
@@ -880,7 +889,7 @@ export function DirectOrderCheckoutModal({
 
     // PART 4: Pre-filled WhatsApp alert to vendor on order placement (for Business Plan direct orders)
     if (isPaidVendor && !upiUri) {
-      triggerExternalWhatsApp(buildWhatsAppUrl(vendor, vendorWaMessage));
+      triggerExternalWhatsApp(buildWhatsAppUrl(postOrderVendor, vendorWaMessage));
       onTrackWhatsAppClick?.(vendor.id);
     }
   };
@@ -1278,16 +1287,23 @@ export function DirectOrderCheckoutModal({
                 WhatsApp Order Alerts (Vendor &amp; Customer Confirmation)
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={buildWhatsAppUrl(vendor, confirmedOrder.whatsappMessage)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1ebe5d]"
-                >
-                  <MessageCircle className="size-4" aria-hidden="true" />
-                  Alert Vendor on WhatsApp
-                </a>
+                {!leadModeActive && (confirmedOrder.vendorWhatsapp || vendor.whatsappNumber) && (
+                  <a
+                    href={buildWhatsAppUrl(
+                      confirmedOrder.vendorWhatsapp
+                        ? { ...vendor, whatsappNumber: confirmedOrder.vendorWhatsapp }
+                        : vendor,
+                      confirmedOrder.whatsappMessage
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1ebe5d]"
+                  >
+                    <MessageCircle className="size-4" aria-hidden="true" />
+                    Alert Vendor on WhatsApp
+                  </a>
+                )}
                 <a
                   href={confirmedOrder.customerWaHref}
                   target="_blank"

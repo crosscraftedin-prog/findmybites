@@ -208,7 +208,7 @@ function InstallGuideModal({
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                    <span>Instant direct WhatsApp ordering · Lightweight (&lt;1 MB)</span>
+                    <span>Fast local quotes &amp; menu browsing · Lightweight (&lt;1 MB)</span>
                   </li>
                 </ul>
               </div>

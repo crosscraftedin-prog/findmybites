@@ -130,8 +130,8 @@ export function RazorpaySubscriptionModal({
   const annualSavingsInr = Math.max(0, monthlyInr * 12 - annualInr);
   const webhookUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/api/db/payments/razorpay/webhook`
-      : 'https://www.findmybites.com/api/db/payments/razorpay/webhook';
+      ? `${window.location.origin}/api/db/subscriptions/razorpay/webhook`
+      : 'https://www.findmybites.com/api/db/subscriptions/razorpay/webhook';
 
   const isAlreadyActive = Boolean(
     existingSub && ACTIVE_STATUSES.has(existingSub.status.toLowerCase())
@@ -408,7 +408,7 @@ export function RazorpaySubscriptionModal({
                       Add <code className="rounded bg-background px-1 py-0.5 font-mono">RAZORPAY_KEY_ID</code>,{' '}
                       <code className="rounded bg-background px-1 py-0.5 font-mono">RAZORPAY_KEY_SECRET</code>, and{' '}
                       <code className="rounded bg-background px-1 py-0.5 font-mono">RAZORPAY_WEBHOOK_SECRET</code> in{' '}
-                      <strong>Vercel / Server Environment Variables</strong> to activate live Razorpay Subscriptions &amp; Payment Gateway.
+                      <strong>Hostinger / Server Environment Variables</strong> to activate live Razorpay Subscriptions.
                     </p>
                     <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
                       <span className="truncate font-mono text-[11px] text-foreground">

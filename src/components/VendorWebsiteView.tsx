@@ -124,6 +124,7 @@ interface VendorWebsiteViewProps {
   onTrackShare?: (vendorId: string) => void;
   razorpayLive?: boolean;
   leadModeActive?: boolean;
+  allowDirectOrderingOnLeadMode?: boolean;
   onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
   onClaimStore?: (vendor: Vendor) => void;
 }
@@ -152,6 +153,7 @@ export function VendorWebsiteView({
   onTrackShare,
   razorpayLive = false,
   leadModeActive = false,
+  allowDirectOrderingOnLeadMode = false,
   onGetQuote,
   onClaimStore,
 }: VendorWebsiteViewProps) {
@@ -369,6 +371,8 @@ export function VendorWebsiteView({
 
   if (!vendor) return null;
 
+  const hideDirectWhatsApp = leadModeActive || !vendor.whatsappNumber?.trim();
+  const allowDirectOrder = !hideDirectWhatsApp || allowDirectOrderingOnLeadMode;
   const locationOptions = getVendorLocationSwitcherOptions(vendor);
   const effectiveLocationLabel = activeLocationLabel || vendor.city || vendor.state;
   const handleSelectStoreLocation = (nextValue: string) => {
@@ -508,6 +512,7 @@ export function VendorWebsiteView({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (hideDirectWhatsApp) return;
     if (!activeProduct || !customerName.trim() || !customerEmail.trim()) return;
 
     const packageSummary =
@@ -736,10 +741,10 @@ export function VendorWebsiteView({
               />
               <span className="hidden sm:inline">{isSaved ? 'Saved' : 'Save'}</span>
             </button>
-            {leadModeActive && onGetQuote ? (
+            {hideDirectWhatsApp ? (
               <button
                 type="button"
-                onClick={() => onGetQuote(vendor, vendor.category)}
+                onClick={() => onGetQuote?.(vendor, vendor.category)}
                 className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover whitespace-nowrap"
               >
                 <MessageCircle className="size-4" aria-hidden="true" />
@@ -824,7 +829,8 @@ export function VendorWebsiteView({
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {vendor.category} · {vendor.city} · Digital QR Menu &amp; Online Ordering
+                  {vendor.category} · {vendor.city} ·{' '}
+                  {allowDirectOrder ? 'Digital QR Menu & Online Ordering' : 'Digital QR Menu'}
                 </p>
               </div>
             </div>
@@ -1081,10 +1087,10 @@ export function VendorWebsiteView({
             </div>
 
             <div className="mt-7 flex flex-wrap gap-3">
-              {leadModeActive && onGetQuote ? (
+              {hideDirectWhatsApp ? (
                 <button
                   type="button"
-                  onClick={() => onGetQuote(vendor, vendor.category)}
+                  onClick={() => onGetQuote?.(vendor, vendor.category)}
                   className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-3 text-sm font-bold text-brand-foreground shadow-lg transition-transform hover:scale-[1.02] hover:bg-brand-hover"
                 >
                   <MessageCircle className="size-5" aria-hidden="true" />
@@ -1113,7 +1119,9 @@ export function VendorWebsiteView({
                   className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 py-3 text-sm font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20"
                 >
                   <ShoppingBag className="size-4" aria-hidden="true" />
-                  Build Order ({vendor.products.length} Items)
+                  {allowDirectOrder
+                    ? `Build Order (${vendor.products.length} Items)`
+                    : `View Menu (${vendor.products.length} Items)`}
                 </a>
               )}
               <button
@@ -1167,7 +1175,10 @@ export function VendorWebsiteView({
             <div className="flex items-center gap-2">
               <PauseCircle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
               <span>
-                <strong>Online orders are currently paused</strong> — {vendor.name} is temporarily not accepting new online checkout orders. You can still browse the menu or message on WhatsApp for future dates.
+                <strong>Online orders are currently paused</strong> — {vendor.name} is temporarily not accepting new online checkout orders.{' '}
+                {hideDirectWhatsApp
+                  ? 'You can still browse the menu or submit a quote request for future dates.'
+                  : 'You can still browse the menu or message on WhatsApp for future dates.'}
               </span>
             </div>
           </div>
@@ -1260,10 +1271,10 @@ export function VendorWebsiteView({
                       vendor.products.length > 0 ? 'grid-cols-2' : 'grid-cols-1'
                     }`}
                   >
-                    {leadModeActive && onGetQuote ? (
+                    {hideDirectWhatsApp ? (
                       <button
                         type="button"
-                        onClick={() => onGetQuote(vendor, vendor.category)}
+                        onClick={() => onGetQuote?.(vendor, vendor.category)}
                         className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2.5 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover"
                       >
                         <MessageCircle className="size-3.5" aria-hidden="true" />
@@ -1335,11 +1346,11 @@ export function VendorWebsiteView({
                 </div>
               )}
               <div className="mt-4 border-t border-border pt-4 text-xs text-muted-foreground">
-                {leadModeActive ? (
+                {hideDirectWhatsApp ? (
                   <>
                     <p className="font-semibold text-foreground">FindMyBites Quote Request</p>
                     <p className="mt-0.5 leading-relaxed">
-                      Use <strong>Get quote</strong> to share your date and requirement directly with {vendor.name}.
+                      Use <strong>Get quote</strong> to share your date and requirement through FindMyBites.
                     </p>
                   </>
                 ) : (
@@ -1500,7 +1511,8 @@ export function VendorWebsiteView({
                     </div>
                     <p className="text-xs font-medium text-muted-foreground">
                       Min {Math.max(1, vendor.customBuilderMinQty ?? builderModeConfig.defaultMinQty)}{' '}
-                      {builderModeConfig.unitPlural} · Direct WhatsApp order
+                      {builderModeConfig.unitPlural} ·{' '}
+                      {hideDirectWhatsApp ? 'Custom quote request' : 'Direct WhatsApp order'}
                     </p>
                   </div>
                 )}
@@ -1512,6 +1524,8 @@ export function VendorWebsiteView({
                     currency={currency}
                     shareUrl={shareUrl}
                     browsingLocation={effectiveLocationLabel}
+                    leadModeActive={hideDirectWhatsApp}
+                    onGetQuote={onGetQuote}
                     onTrackWhatsAppClick={(vendorId) => onTrackWhatsAppClick?.(vendorId)}
                   />
                 ) : (
@@ -1520,10 +1534,16 @@ export function VendorWebsiteView({
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wide text-brand">
                       {isPartyStore
-                        ? 'Event Packages, Services & WhatsApp Booking'
+                        ? hideDirectWhatsApp
+                          ? 'Event Packages, Services & Quote Requests'
+                          : 'Event Packages, Services & WhatsApp Booking'
                         : hasCustomBuilder && !showIndividualInPackages
                           ? 'Fixed Per-Plate Deals & Ready-Made Menus'
-                          : 'One-Page Product Catalog & WhatsApp Order Basket'}
+                          : hideDirectWhatsApp
+                            ? allowDirectOrder
+                              ? 'One-Page Product Catalog & Order Basket'
+                              : 'One-Page Product Catalog & Quote Requests'
+                            : 'One-Page Product Catalog & WhatsApp Order Basket'}
                     </p>
                     <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
                       {isPartyStore
@@ -1582,7 +1602,11 @@ export function VendorWebsiteView({
                     </div>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      Add items to order online with UPI/Pickup/Delivery or chat on WhatsApp.
+                      {hideDirectWhatsApp
+                        ? allowDirectOrder
+                          ? 'Add items to order online or request a quote through FindMyBites.'
+                          : 'Browse items and tap Get quote to request pricing through FindMyBites.'
+                        : 'Add items to order online with UPI/Pickup/Delivery or chat on WhatsApp.'}
                     </p>
                   )}
                 </div>
@@ -1639,14 +1663,18 @@ export function VendorWebsiteView({
                           : 'No products or menu items added yet'
                         : isPartyStore
                           ? 'Event Packages & Pricing on Request'
-                          : 'Menu & Custom Quotes on WhatsApp'}
+                          : hideDirectWhatsApp
+                            ? 'Menu & Custom Quotes on Request'
+                            : 'Menu & Custom Quotes on WhatsApp'}
                     </h3>
                     <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-muted-foreground sm:text-sm">
                       {canEdit
                         ? isPartyStore
                           ? 'Add your event packages, photos, and pricing anytime from Edit Storefront so customers can browse and enquire.'
                           : 'Add your cakes, catering menus, or packages anytime from Edit Storefront so customers can order online.'
-                        : `Chat directly with ${vendor.name} on WhatsApp for their latest ${isPartyStore ? 'event packages, availability, and custom quotes' : 'menu, photos, and custom order pricing'}.`}
+                        : hideDirectWhatsApp
+                          ? `Request a quote on FindMyBites for the latest ${isPartyStore ? 'event packages, availability, and custom quotes' : 'menu, photos, and custom order pricing'}.`
+                          : `Chat directly with ${vendor.name} on WhatsApp for their latest ${isPartyStore ? 'event packages, availability, and custom quotes' : 'menu, photos, and custom order pricing'}.`}
                     </p>
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                       {canEdit && onEditStorefront && (
@@ -1659,10 +1687,10 @@ export function VendorWebsiteView({
                           {isPartyStore ? 'Add Event Packages' : 'Add Products & Menu'}
                         </button>
                       )}
-                      {leadModeActive && onGetQuote ? (
+                      {hideDirectWhatsApp ? (
                         <button
                           type="button"
-                          onClick={() => onGetQuote(vendor, vendor.category)}
+                          onClick={() => onGetQuote?.(vendor, vendor.category)}
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
                         >
                           <MessageCircle className="size-3.5" aria-hidden="true" />
@@ -1691,12 +1719,16 @@ export function VendorWebsiteView({
                     <h3 className="mt-3 text-base font-extrabold text-foreground">
                       {canEdit
                         ? 'No Ready-Made Packages added yet'
-                        : `Build Your Own Custom ${builderModeConfig.unitSingular.charAt(0).toUpperCase() + builderModeConfig.unitSingular.slice(1)} or Enquire on WhatsApp`}
+                        : hideDirectWhatsApp
+                          ? `Build Your Own Custom ${builderModeConfig.unitSingular.charAt(0).toUpperCase() + builderModeConfig.unitSingular.slice(1)} or Request a Quote`
+                          : `Build Your Own Custom ${builderModeConfig.unitSingular.charAt(0).toUpperCase() + builderModeConfig.unitSingular.slice(1)} or Enquire on WhatsApp`}
                     </h3>
                     <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-muted-foreground sm:text-sm">
                       {canEdit
                         ? 'Add fixed per-plate deals (for example, "₹250 Classic Veg Plate" with the exact list of dishes included) from Edit Storefront → + Add Ready-Made Package.'
-                        : `${vendor.name} lets you customize your own ${builderModeConfig.unitSingular} dish-by-dish in the builder, or message directly on WhatsApp for fixed per-plate quotes.`}
+                        : hideDirectWhatsApp
+                          ? `${vendor.name} lets you customize your own ${builderModeConfig.unitSingular} dish-by-dish in the builder, or request a fixed per-plate quote on FindMyBites.`
+                          : `${vendor.name} lets you customize your own ${builderModeConfig.unitSingular} dish-by-dish in the builder, or message directly on WhatsApp for fixed per-plate quotes.`}
                     </p>
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                       {canEdit && onEditStorefront ? (
@@ -2051,6 +2083,15 @@ export function VendorWebsiteView({
                         >
                           Sold Out
                         </button>
+                      ) : !allowDirectOrder ? (
+                        <button
+                          type="button"
+                          onClick={() => onGetQuote?.(vendor, waItemName, product.id)}
+                          className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+                        >
+                          <MessageCircle className="size-3.5" aria-hidden="true" />
+                          Get quote
+                        </button>
                       ) : isOrderingPaused ? (
                         <button
                           type="button"
@@ -2173,27 +2214,28 @@ export function VendorWebsiteView({
                         <Share2 className="size-3.5" aria-hidden="true" />
                       </button>
 
-                      {leadModeActive && onGetQuote ? (
-                        <button
-                          type="button"
-                          onClick={() => onGetQuote(vendor, waItemName, product.id)}
-                          className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
-                        >
-                          <MessageCircle className="size-3.5" aria-hidden="true" />
-                          Get quote
-                        </button>
-                      ) : (
-                        <a
-                          href={buildWhatsAppUrl(vendor, productWaText)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
-                        >
-                          <MessageCircle className="size-3.5" aria-hidden="true" />
-                          Ask
-                        </a>
-                      )}
+                      {allowDirectOrder &&
+                        (hideDirectWhatsApp ? (
+                          <button
+                            type="button"
+                            onClick={() => onGetQuote?.(vendor, waItemName, product.id)}
+                            className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
+                          >
+                            <MessageCircle className="size-3.5" aria-hidden="true" />
+                            Get quote
+                          </button>
+                        ) : (
+                          <a
+                            href={buildWhatsAppUrl(vendor, productWaText)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+                          >
+                            <MessageCircle className="size-3.5" aria-hidden="true" />
+                            Ask
+                          </a>
+                        ))}
                     </div>
                         </div>
                       </div>
@@ -2216,6 +2258,49 @@ export function VendorWebsiteView({
           className="grid grid-cols-1 gap-8 border-t border-border pt-10 lg:grid-cols-12"
         >
           <div className="rounded-2xl border border-border bg-card p-6 lg:col-span-7">
+            {hideDirectWhatsApp ? (
+              <div className="flex h-full flex-col justify-between gap-5">
+                <div>
+                  <h2 className="text-xl font-extrabold text-foreground">
+                    Request a Quote
+                  </h2>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    Tell us your date, locality, and what you are looking for. FindMyBites will review
+                    your request and connect you with the right baker or event vendor.
+                  </p>
+                  {activeProduct && (
+                    <div className="mt-4 rounded-xl border border-border bg-muted/40 p-3.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Selected Item
+                      </p>
+                      <p className="mt-0.5 text-sm font-bold text-foreground">
+                        {activeProductLabel}{' '}
+                        <span className="font-mono font-semibold text-brand">
+                          ({formatMoney(activeProductPriceUsd, currency)})
+                        </span>
+                      </p>
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onGetQuote?.(
+                        vendor,
+                        activeProduct ? activeProductLabel : vendor.category,
+                        activeProduct?.id
+                      )
+                    }
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-3 text-sm font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
+                  >
+                    <MessageCircle className="size-4" aria-hidden="true" />
+                    Get quote
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
             <h2 className="text-xl font-extrabold text-foreground">
               Send a Direct Booking Request
             </h2>
@@ -2381,6 +2466,8 @@ export function VendorWebsiteView({
                   </a>
                 </div>
               </form>
+            )}
+              </>
             )}
           </div>
 
@@ -2582,8 +2669,8 @@ export function VendorWebsiteView({
                     More Local Vendors in {cityDisplay}
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Compare other {cityDisplay} bakers, caterers and party vendors with direct
-                    WhatsApp ordering.
+                    Compare other {cityDisplay} bakers, caterers and party vendors and request quotes
+                    on FindMyBites.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
@@ -2696,12 +2783,12 @@ export function VendorWebsiteView({
 
       {/* Sticky Bottom WhatsApp Bar + Expandable Multi-Item Order Basket */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-card/95 backdrop-blur-md">
-        {basketItems.length > 0 && basketExpanded && (
+        {allowDirectOrder && basketItems.length > 0 && basketExpanded && (
           <div className="border-b border-border bg-background/95">
             <div className="mx-auto max-w-6xl px-4 py-3 sm:px-6 lg:px-8">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                  Your WhatsApp Order Basket
+                  {hideDirectWhatsApp ? 'Your Order Basket' : 'Your WhatsApp Order Basket'}
                 </p>
                 <button
                   type="button"
@@ -2812,7 +2899,10 @@ export function VendorWebsiteView({
           )}
 
           <div className="flex shrink-0 items-center gap-2">
-            {basketItems.length > 0 && !isOrderingPaused && isPaidPlanTier(vendor.planTier) && (
+            {allowDirectOrder &&
+              basketItems.length > 0 &&
+              !isOrderingPaused &&
+              isPaidPlanTier(vendor.planTier) && (
               <button
                 type="button"
                 onClick={() => {
@@ -2825,21 +2915,27 @@ export function VendorWebsiteView({
                 Checkout &amp; Order
               </button>
             )}
-            {basketItems.length === 0 && leadModeActive && onGetQuote ? (
-              <button
-                type="button"
-                onClick={() =>
-                  onGetQuote(
-                    vendor,
-                    activeProduct ? activeProductLabel : vendor.category,
-                    activeProduct?.id
-                  )
-                }
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:text-sm"
-              >
-                <MessageCircle className="size-4" aria-hidden="true" />
-                Get quote
-              </button>
+            {hideDirectWhatsApp ? (
+              onGetQuote && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onGetQuote(
+                      vendor,
+                      basketItems.length > 0
+                        ? `${basketItems.map((i) => `${i.qty}x ${i.displayName}`).join(', ')} (Est. ${formatMoney(basketTotalUsd, currency)})`
+                        : activeProduct
+                          ? activeProductLabel
+                          : vendor.category,
+                      basketItems.length === 0 ? activeProduct?.id : undefined
+                    )
+                  }
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:text-sm"
+                >
+                  <MessageCircle className="size-4" aria-hidden="true" />
+                  {basketItems.length > 0 ? 'Get quote' : 'Get quote'}
+                </button>
+              )
             ) : (
               <a
                 href={buildWhatsAppUrl(
@@ -2864,10 +2960,11 @@ export function VendorWebsiteView({
       </div>
 
       <DirectOrderCheckoutModal
-        vendor={checkoutOpen ? vendor : null}
+        vendor={checkoutOpen && allowDirectOrder ? vendor : null}
         items={basketItems}
         currency={currency}
         razorpayLive={razorpayLive}
+        leadModeActive={hideDirectWhatsApp}
         defaultCustomerName={user?.displayName || customerName}
         defaultCustomerContact={user?.email || customerEmail}
         onClose={() => setCheckoutOpen(false)}
@@ -2877,10 +2974,15 @@ export function VendorWebsiteView({
         }}
         onTrackWhatsAppClick={onTrackWhatsAppClick}
       />
-      <QrPosterModal vendor={qrOpen ? vendor : null} onClose={() => setQrOpen(false)} />
+      <QrPosterModal
+        vendor={qrOpen ? vendor : null}
+        leadModeActive={hideDirectWhatsApp}
+        onClose={() => setQrOpen(false)}
+      />
       <PromoCardModal
         vendor={promoCardOpen ? vendor : null}
         currency={currency}
+        leadModeActive={hideDirectWhatsApp}
         onClose={() => setPromoCardOpen(false)}
         onTrackShare={onTrackShare}
       />

@@ -171,6 +171,7 @@ interface VendorRecord {
   lat: number;
   lng: number;
   whatsappNumber: string;
+  leadModeEnabled: boolean;
   priceTier: string;
   startingPriceUsd: number;
   rating: number;
@@ -216,6 +217,7 @@ interface SiteContactAndPayment {
   contactPhone: string;
   razorpayLive: boolean;
   commissionPolicyText: string;
+  leadModeMasterEnabled: boolean;
 }
 
 interface PublicMysteryBoxPackage {
@@ -466,6 +468,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
     lat: typeof row.lat === 'number' ? row.lat : 17.385,
     lng: typeof row.lng === 'number' ? row.lng : 78.4867,
     whatsappNumber: typeof row.whatsapp_number === 'string' ? row.whatsapp_number : '',
+    leadModeEnabled: extractVendorLeadMode(row.custom_links),
     priceTier: typeof row.price_tier === 'string' ? row.price_tier : '$$',
     startingPriceUsd,
     rating:
@@ -590,12 +593,26 @@ async function queryActiveVendors(options?: {
   return out;
 }
 
+function extractVendorLeadMode(rawCustomLinks: unknown): boolean {
+  if (!Array.isArray(rawCustomLinks)) return true;
+  for (const item of rawCustomLinks) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (obj.id === '__fmb_ordering_config__' && obj.config && typeof obj.config === 'object') {
+      const cfg = obj.config as Record<string, unknown>;
+      return cfg.leadModeEnabled !== false;
+    }
+  }
+  return true;
+}
+
 async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
   const defaults: SiteContactAndPayment = {
     contactEmail: DEFAULT_CONTACT_EMAIL,
     contactPhone: DEFAULT_CONTACT_PHONE,
     razorpayLive: false,
     commissionPolicyText: DEFAULT_COMMISSION_POLICY_TEXT,
+    leadModeMasterEnabled: true,
   };
   const env = getSupabaseEnv();
   if (!env) return defaults;
@@ -603,7 +620,7 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3000);
     const resp = await fetch(
-      `${env.supaUrl}/rest/v1/site_settings?select=id,promo_enabled,site_title,site_description&id=in.(contact_info,payment_controls,commission_controls)`,
+      `${env.supaUrl}/rest/v1/site_settings?select=id,promo_enabled,site_title,site_description&id=in.(contact_info,payment_controls,commission_controls,lead_controls)`,
       {
         headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
         signal: controller.signal,
@@ -615,6 +632,7 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     const contactRow = rows.find((r) => r.id === 'contact_info');
     const payRow = rows.find((r) => r.id === 'payment_controls');
     const commRow = rows.find((r) => r.id === 'commission_controls');
+    const leadRow = rows.find((r) => r.id === 'lead_controls');
     return {
       contactEmail:
         typeof contactRow?.site_title === 'string' && contactRow.site_title.trim()
@@ -629,6 +647,7 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
         typeof commRow?.site_description === 'string' && commRow.site_description.trim()
           ? commRow.site_description.trim()
           : DEFAULT_COMMISSION_POLICY_TEXT,
+      leadModeMasterEnabled: leadRow ? Boolean(leadRow.promo_enabled) : true,
     };
   } catch {
     return defaults;
@@ -1285,11 +1304,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       <section>
         <h2>Business Plan Features</h2>
         <ul>
-          <li>Direct online ordering with pickup or delivery choice, date/time slots, and cake messages</li>
+          <li>Direct online ordering and payments (launching with online checkout)</li>
           <li>Custom menu, box, and plate builder for bakers and caterers</li>
-          <li>UPI QR and payment link checkout (you confirm payment received) and advance payment options</li>
-          <li>Order board, one-tap WhatsApp order summaries, sold-out toggles, promo codes, daily order limits, and holiday dates</li>
-          <li>Unlimited products, clean QR menu, Featured badge, live store views and WhatsApp click stats, and AI product descriptions</li>
+          <li>Order board, sold-out toggles, promo codes, daily order limits, and holiday dates</li>
+          <li>Unlimited products, clean QR menu, Featured badge, live store views and click stats, and AI product descriptions</li>
         </ul>
         <p>${escapeHtml(pricingNote)}</p>
       </section>
@@ -2074,7 +2092,11 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         description: vendor.description || vendor.tagline || `${vendor.name} in ${placeLabel}`,
         url: canonical,
         image: ogImage,
-        ...(vendor.whatsappNumber ? { telephone: `+${vendor.whatsappNumber}` } : {}),
+        ...(!contact.leadModeMasterEnabled || !vendor.leadModeEnabled
+          ? vendor.whatsappNumber
+            ? { telephone: `+${vendor.whatsappNumber}` }
+            : {}
+          : {}),
         priceRange: formatPriceRangeForCountry(vendor.priceTier, vendor.country),
         ...(vendor.googleMapsUrl || vendor.instagramUrl
           ? { sameAs: [vendor.googleMapsUrl, vendor.instagramUrl].filter(Boolean) }

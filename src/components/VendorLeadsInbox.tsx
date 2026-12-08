@@ -45,6 +45,10 @@ interface VendorLeadsInboxProps {
 }
 
 const STATUS_BADGE_MAP: Record<LeadStatus, { label: string; cls: string }> = {
+  pending_review: {
+    label: 'Pending review',
+    cls: 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200',
+  },
   new: {
     label: 'New',
     cls: 'border-brand/40 bg-brand text-brand-foreground',
@@ -67,6 +71,10 @@ const STATUS_BADGE_MAP: Record<LeadStatus, { label: string; cls: string }> = {
   },
   lost: {
     label: 'Lost',
+    cls: 'border-border bg-muted text-muted-foreground',
+  },
+  rejected_spam: {
+    label: 'Rejected',
     cls: 'border-border bg-muted text-muted-foreground',
   },
 };
@@ -108,12 +116,14 @@ export function VendorLeadsInbox({
   const counts = useMemo(() => {
     const map: Record<'all' | LeadStatus, number> = {
       all: leads.length,
+      pending_review: 0,
       new: 0,
       seen: 0,
       accepted: 0,
       replied: 0,
       ordered: 0,
       lost: 0,
+      rejected_spam: 0,
     };
     for (const l of leads) {
       map[l.status] = (map[l.status] || 0) + 1;
@@ -295,6 +305,10 @@ export function VendorLeadsInbox({
 
   return (
     <div className="space-y-4">
+      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs font-semibold text-amber-950 dark:text-amber-200">
+        New requests are reviewed by FindMyBites before they reach you.
+      </div>
+
       {/* Header & Real Responsiveness Summary */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4">
         <div>

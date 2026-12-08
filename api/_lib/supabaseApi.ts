@@ -5,15 +5,23 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { registerMysteryBoxRoutes } from './mysteryBoxApi.ts';
 import { registerRazorpayRoutes } from './razorpayApi.ts';
 import {
+  DEFAULT_LEAD_AUTO_SEND_MINUTES,
   DEFAULT_LEAD_DASHBOARD_URL,
   DEFAULT_LEAD_REMINDER_TEMPLATE,
   DEFAULT_LEAD_RETENTION_DAYS,
+  DEFAULT_LEAD_ROUTING_MODE,
   isPlatformLeadRow,
   parseLeadSettingsRow,
   registerLeadsRoutes,
 } from './leadsApi.ts';
 import { checkServerlessRateLimit, extractClientIp, hashRateLimitKey } from './rateLimit.ts';
 import { sendAdminAlert } from './alerts.ts';
+import {
+  findPhoneOrContactMatch,
+  formatVendorContactBlockMessage,
+  isBlockedContactCustomLinkUrl,
+  validateVendorLeadModeContactText,
+} from './contactFilter.ts';
 import {
   inferProductItemType,
   isCateringOrLiveCounterVendor,
@@ -1994,18 +2002,69 @@ export function createSupabaseApiRouter(): MicroRouter {
   });
 
   // --- VENDORS ---
-  router.get('/vendors', async (_req, res) => {
+  router.get('/vendors', async (req, res) => {
     try {
       res.setHeader?.('Cache-Control', 'no-store');
       const supabase = getSupabase();
-      const { data, error } = await supabase
-        .from('vendors')
-        .select('*')
-        .eq('status', 'active')
-        .order('updated_at', { ascending: false })
-        .limit(250);
+
+      // Optional caller auth so store owners and admins still receive their whatsappNumber
+      let callerUid = '';
+      let callerIsAdmin = false;
+      try {
+        const rawHeader = req.headers.authorization;
+        const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+        if (header && header.startsWith('Bearer ')) {
+          const decoded = await verifyFirebaseIdToken(header.slice('Bearer '.length).trim());
+          callerUid = decoded.uid || '';
+          callerIsAdmin = isRootAdmin(decoded);
+        }
+      } catch {
+        callerUid = '';
+        callerIsAdmin = false;
+      }
+
+      const [{ data, error }, { data: leadSettingsRow }] = await Promise.all([
+        supabase
+          .from('vendors')
+          .select('*')
+          .eq('status', 'active')
+          .order('updated_at', { ascending: false })
+          .limit(250),
+        supabase
+          .from('site_settings')
+          .select('promo_enabled')
+          .eq('id', 'lead_controls')
+          .maybeSingle(),
+      ]);
       if (error) throw new Error(error.message);
-      res.json({ vendors: (data || []).map((r) => rowToVendor(r as Record<string, unknown>)) });
+
+      const leadModeMasterEnabled = leadSettingsRow ? Boolean(leadSettingsRow.promo_enabled) : true;
+      const vendors = (data || []).map((raw) => {
+        const r = raw as Record<string, unknown>;
+        const mapped = rowToVendor(r);
+        const storeLeadModeOn =
+          leadModeMasterEnabled && mapped.orderingConfig?.leadModeEnabled !== false;
+        const isOwner = Boolean(callerUid && String(r.owner_id || '') === callerUid);
+        if (storeLeadModeOn && !callerIsAdmin && !isOwner) {
+          let sanitizedOrderingConfig = mapped.orderingConfig;
+          if (sanitizedOrderingConfig) {
+            const { upiId: _u, upiPayeeName: _p, paymentLinkUrl: _l, ...safeOrdering } =
+              sanitizedOrderingConfig;
+            sanitizedOrderingConfig = safeOrdering;
+          }
+          const sanitizedCustomLinks = Array.isArray(mapped.customLinks)
+            ? mapped.customLinks.filter((link) => !isBlockedContactCustomLinkUrl(link?.url))
+            : mapped.customLinks;
+          return {
+            ...mapped,
+            whatsappNumber: '',
+            ...(sanitizedOrderingConfig ? { orderingConfig: sanitizedOrderingConfig } : {}),
+            ...(sanitizedCustomLinks !== undefined ? { customLinks: sanitizedCustomLinks } : {}),
+          };
+        }
+        return mapped;
+      });
+      res.json({ vendors });
     } catch (err) {
       handleApiError(res, err, 'Failed to load vendors.');
     }
@@ -2409,6 +2468,25 @@ export function createSupabaseApiRouter(): MicroRouter {
       assertCleanUserText(vendor.promoBanner, 'Promo banner');
       assertCleanUserText(vendor.christmasOffer, 'Seasonal offer');
 
+      const { data: postLeadCtrl } = await supabase
+        .from('site_settings')
+        .select('promo_enabled')
+        .eq('id', 'lead_controls')
+        .maybeSingle();
+      const postLeadMasterOn = postLeadCtrl ? Boolean(postLeadCtrl.promo_enabled) : true;
+      const postVendorOrderingCfg =
+        vendor.orderingConfig && typeof vendor.orderingConfig === 'object'
+          ? (vendor.orderingConfig as Record<string, unknown>)
+          : undefined;
+      const postStoreLeadModeOn =
+        postLeadMasterOn && postVendorOrderingCfg?.leadModeEnabled !== false;
+      if (postStoreLeadModeOn) {
+        const contactBlockErr = validateVendorLeadModeContactText(vendor);
+        if (contactBlockErr) {
+          return res.status(400).json({ error: contactBlockErr });
+        }
+      }
+
       const resolvedCountry = clampStr(vendor.country, 2, 60, 'India');
       const normalizedWhatsApp = validateAndNormalizePhone(vendor.whatsappNumber, resolvedCountry);
 
@@ -2683,6 +2761,28 @@ export function createSupabaseApiRouter(): MicroRouter {
       assertCleanUserText(updates.description, 'Description');
       assertCleanUserText(updates.promoBanner, 'Promo banner');
       assertCleanUserText(updates.christmasOffer, 'Seasonal offer');
+
+      const { data: patchLeadCtrl } = await supabase
+        .from('site_settings')
+        .select('promo_enabled')
+        .eq('id', 'lead_controls')
+        .maybeSingle();
+      const patchLeadMasterOn = patchLeadCtrl ? Boolean(patchLeadCtrl.promo_enabled) : true;
+      const existingOrderingCheck = extractGbpAndCustomLinks(existing.custom_links).orderingConfig;
+      const incomingOrderingCheck =
+        updates.orderingConfig && typeof updates.orderingConfig === 'object'
+          ? (updates.orderingConfig as Record<string, unknown>)
+          : undefined;
+      const effectiveStoreLeadFlag =
+        incomingOrderingCheck && typeof incomingOrderingCheck.leadModeEnabled === 'boolean'
+          ? incomingOrderingCheck.leadModeEnabled
+          : existingOrderingCheck?.leadModeEnabled !== false;
+      if (patchLeadMasterOn && effectiveStoreLeadFlag) {
+        const contactBlockErr = validateVendorLeadModeContactText(updates);
+        if (contactBlockErr) {
+          return res.status(400).json({ error: contactBlockErr });
+        }
+      }
 
       const patch: Record<string, unknown> = {
         updated_at: new Date().toISOString(),
@@ -3288,14 +3388,31 @@ export function createSupabaseApiRouter(): MicroRouter {
       const vendorId = sanitizeId(b.vendorId || 'vendor');
       let resolvedVendorOwnerId = 'platform';
       if (vendorId !== 'box-and-bite') {
-        const { data: vendorRow, error: vendorErr } = await supabase
-          .from('vendors')
-          .select('id, owner_id')
-          .eq('id', vendorId)
-          .maybeSingle();
+        const [{ data: vendorRow, error: vendorErr }, { data: leadCtrlRow }] = await Promise.all([
+          supabase
+            .from('vendors')
+            .select('id, owner_id, custom_links')
+            .eq('id', vendorId)
+            .maybeSingle(),
+          supabase
+            .from('site_settings')
+            .select('promo_enabled')
+            .eq('id', 'lead_controls')
+            .maybeSingle(),
+        ]);
         if (vendorErr) throw new Error(vendorErr.message);
         if (!vendorRow) {
           return res.status(404).json({ error: 'Storefront not found.' });
+        }
+        const leadModeMasterEnabled = leadCtrlRow ? Boolean(leadCtrlRow.promo_enabled) : true;
+        const extractedBookingVendor = extractGbpAndCustomLinks(vendorRow.custom_links);
+        const storeLeadModeOn =
+          leadModeMasterEnabled && extractedBookingVendor.orderingConfig?.leadModeEnabled !== false;
+        if (storeLeadModeOn && !isRootAdmin(user)) {
+          return res.status(403).json({
+            error:
+              'Direct booking enquiries are disabled for this store. Please use Get quote to submit your request.',
+          });
         }
         resolvedVendorOwnerId = String(vendorRow.owner_id || 'platform');
       }
@@ -3327,14 +3444,17 @@ export function createSupabaseApiRouter(): MicroRouter {
         kind: 'new_booking',
         title: `New Booking Enquiry (${row.reference}) — ${row.vendor_name}`,
         lines: [
-          `Vendor: ${row.vendor_name} (${row.vendor_city})`,
-          `Package: ${row.package_name}`,
-          `Event date: ${row.event_date} · Guests: ${row.guests}`,
-          `Customer: ${row.customer_name}`,
+          `Ref: ${row.reference}`,
+          `Vendor: ${row.vendor_name}`,
+          `City: ${row.vendor_city}`,
+          `Item: ${row.package_name}`,
+          `Date: ${row.event_date}`,
         ],
-        url: 'https://www.findmybites.com/',
+        url: 'https://www.findmybites.com/?admin=leads',
       });
-      res.status(201).json({ booking: rowToBooking(data as Record<string, unknown>) });
+      res.status(201).json({
+        booking: rowToBooking(data as Record<string, unknown>),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to create booking enquiry.');
     }
@@ -3434,17 +3554,36 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const b = (req.body?.order || req.body || {}) as Record<string, unknown>;
       const vendorId = sanitizeId(b.vendorId || 'vendor');
-      const { data: vendorRow } = await supabase
-        .from('vendors')
-        .select('id, owner_id, name, city, category, plan_tier, custom_links, products')
-        .eq('id', vendorId)
-        .maybeSingle();
+      const [{ data: vendorRow }, { data: leadCtrlRow }] = await Promise.all([
+        supabase
+          .from('vendors')
+          .select('id, owner_id, name, city, category, plan_tier, whatsapp_number, custom_links, products')
+          .eq('id', vendorId)
+          .maybeSingle(),
+        supabase
+          .from('site_settings')
+          .select('*')
+          .eq('id', 'lead_controls')
+          .maybeSingle(),
+      ]);
 
       const eventDate = clampStr(b.eventDate, 6, 30, new Date().toISOString().split('T')[0]);
       const normalizedDate = eventDate.slice(0, 10);
 
       const extracted = vendorRow ? extractGbpAndCustomLinks(vendorRow.custom_links) : {};
       const oc = extracted.orderingConfig;
+      const leadCfg = parseLeadSettingsRow(leadCtrlRow as Record<string, unknown> | null);
+      const storeLeadModeOn = Boolean(
+        vendorRow && leadCfg.leadModeMasterEnabled && oc?.leadModeEnabled !== false
+      );
+      if (storeLeadModeOn && !leadCfg.allowDirectOrderingOnLeadMode) {
+        res.status(403).json({
+          error:
+            'Direct online ordering is disabled for this store. Please use Get quote to submit your request.',
+        });
+        return;
+      }
+
       const vendorPlan = String(vendorRow?.plan_tier || 'free');
       const isBusinessVendor = Boolean(vendorRow && (vendorPlan === 'business' || vendorPlan === 'pro'));
 
@@ -3644,14 +3783,18 @@ export function createSupabaseApiRouter(): MicroRouter {
         kind: 'new_direct_order',
         title: `New Direct Order (${row.reference}) — ${row.vendor_name}`,
         lines: [
-          `Vendor: ${row.vendor_name} (${row.vendor_city})`,
-          `Items: ${row.package_name}`,
-          `Date: ${row.event_date} · Est: ₹${Math.round(row.estimated_usd * 84).toLocaleString('en-IN')}`,
-          `Customer: ${row.customer_name}`,
+          `Ref: ${row.reference}`,
+          `Vendor: ${row.vendor_name}`,
+          `City: ${row.vendor_city}`,
+          `Item: ${row.package_name}`,
+          `Date: ${row.event_date}`,
         ],
-        url: 'https://www.findmybites.com/',
+        url: 'https://www.findmybites.com/?admin=leads',
       });
-      res.status(201).json({ booking: rowToBooking(data as Record<string, unknown>) });
+      res.status(201).json({
+        booking: rowToBooking(data as Record<string, unknown>),
+        ...(storeLeadModeOn ? {} : { vendorWhatsapp: sanitizeDigits(vendorRow?.whatsapp_number) }),
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to place direct online order.');
     }
@@ -4062,13 +4205,15 @@ export function createSupabaseApiRouter(): MicroRouter {
       if (error) throw new Error(error.message);
       void sendAdminAlert({
         kind: 'new_event_request',
-        title: `New Event Request — ${row.occasion} (${row.city})`,
+        title: `New Event Request (${requestId}) — ${row.occasion}`,
         lines: [
-          `Occasion: ${row.occasion} · Categories: ${row.categories.join(', ')}`,
-          `City: ${row.city} · Date: ${row.event_date} · Guests: ${row.guests}`,
-          `Host: ${row.customer_name}`,
+          `Ref: ${requestId}`,
+          `Vendor: Event Board (${row.categories.join(', ')})`,
+          `City: ${row.city}`,
+          `Item: ${row.occasion}`,
+          `Date: ${row.event_date}`,
         ],
-        url: 'https://www.findmybites.com/',
+        url: 'https://www.findmybites.com/?admin=leads',
       });
       res.status(201).json({ id: requestId });
     } catch (err) {
@@ -4166,7 +4311,33 @@ export function createSupabaseApiRouter(): MicroRouter {
       }
       const { data, error } = await query;
       if (error) throw new Error(error.message);
-      res.json({ quotes: (data || []).map((r) => rowToEventQuote(r as Record<string, unknown>)) });
+      const rawQuotes = (data || []) as Array<Record<string, unknown>>;
+      const quoteVendorIds = Array.from(
+        new Set(rawQuotes.map((r) => String(r.vendor_id || '')).filter(Boolean))
+      );
+      let leadModeMasterEnabled = true;
+      const leadModeByVendorId = new Map<string, boolean>();
+      if (!admin && quoteVendorIds.length > 0) {
+        const [{ data: leadCtrl }, { data: vRows }] = await Promise.all([
+          supabase.from('site_settings').select('promo_enabled').eq('id', 'lead_controls').maybeSingle(),
+          supabase.from('vendors').select('id, owner_id, custom_links').in('id', quoteVendorIds),
+        ]);
+        leadModeMasterEnabled = leadCtrl ? Boolean(leadCtrl.promo_enabled) : true;
+        for (const vr of (vRows || []) as Array<Record<string, unknown>>) {
+          const ext = extractGbpAndCustomLinks(vr.custom_links);
+          const leadOn = leadModeMasterEnabled && ext.orderingConfig?.leadModeEnabled !== false;
+          leadModeByVendorId.set(String(vr.id), leadOn);
+        }
+      }
+      const quotes = rawQuotes.map((r) => {
+        const q = rowToEventQuote(r);
+        const isVendorOwner = String(r.vendor_owner_id || '') === user.uid;
+        if (!admin && !isVendorOwner && leadModeByVendorId.get(q.vendorId) === true) {
+          return { ...q, vendorWhatsapp: '' };
+        }
+        return q;
+      });
+      res.json({ quotes });
     } catch (err) {
       handleApiError(res, err, 'Failed to load quotes.');
     }
@@ -4220,11 +4391,18 @@ export function createSupabaseApiRouter(): MicroRouter {
         return res.status(400).json({ error: 'A valid vendorId is required to send a quote.' });
       }
 
-      const { data: vendorRow, error: vendorErr } = await supabase
-        .from('vendors')
-        .select('id, owner_id, name, slug, whatsapp_number')
-        .eq('id', vendorId)
-        .maybeSingle();
+      const [{ data: vendorRow, error: vendorErr }, { data: quoteLeadCtrl }] = await Promise.all([
+        supabase
+          .from('vendors')
+          .select('id, owner_id, name, slug, whatsapp_number, custom_links')
+          .eq('id', vendorId)
+          .maybeSingle(),
+        supabase
+          .from('site_settings')
+          .select('promo_enabled')
+          .eq('id', 'lead_controls')
+          .maybeSingle(),
+      ]);
       if (vendorErr) throw new Error(vendorErr.message);
       if (!vendorRow) {
         return res.status(404).json({ error: 'Storefront not found.' });
@@ -4235,6 +4413,18 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       if (typeof req.body?.message === 'string') {
         assertCleanUserText(req.body.message, 'Quote message');
+        const quoteLeadMasterOn = quoteLeadCtrl ? Boolean(quoteLeadCtrl.promo_enabled) : true;
+        const quoteVendorExtracted = extractGbpAndCustomLinks(vendorRow.custom_links);
+        const quoteStoreLeadModeOn =
+          quoteLeadMasterOn && quoteVendorExtracted.orderingConfig?.leadModeEnabled !== false;
+        if (quoteStoreLeadModeOn) {
+          const quoteHit = findPhoneOrContactMatch(req.body.message);
+          if (quoteHit) {
+            return res
+              .status(400)
+              .json({ error: formatVendorContactBlockMessage(quoteHit, 'Quote message') });
+          }
+        }
       }
 
       const storedVendorName = clampStr(vendorRow.name, 2, 100, 'Vendor');
@@ -4505,7 +4695,10 @@ export function createSupabaseApiRouter(): MicroRouter {
           ...(grievanceOfficerAddress ? { grievanceOfficerAddress } : {}),
           commissionPolicyText,
           leadModeMasterEnabled: leadCfg.leadModeMasterEnabled,
+          allowDirectOrderingOnLeadMode: leadCfg.allowDirectOrderingOnLeadMode,
           leadUnlockMode: leadCfg.leadUnlockMode,
+          leadRoutingMode: leadCfg.leadRoutingMode,
+          leadAutoSendMinutes: leadCfg.leadAutoSendMinutes,
           leadDashboardUrl: leadCfg.leadDashboardUrl,
           leadRetentionDays: leadCfg.leadRetentionDays,
           ...(isAdminCaller
@@ -4756,29 +4949,64 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const hasLeadPayload =
         typeof s.leadModeMasterEnabled === 'boolean' ||
+        typeof s.allowDirectOrderingOnLeadMode === 'boolean' ||
         typeof s.leadUnlockMode === 'string' ||
+        typeof s.leadRoutingMode === 'string' ||
+        s.leadAutoSendMinutes !== undefined ||
         typeof s.leadReminderTemplate === 'string' ||
         typeof s.leadDashboardUrl === 'string' ||
         s.leadRetentionDays !== undefined;
 
       if (hasLeadPayload) {
-        const rawUnlock = typeof s.leadUnlockMode === 'string' ? s.leadUnlockMode.trim() : 'free_for_all';
+        const { data: prevLeadRow } = await supabase
+          .from('site_settings')
+          .select('*')
+          .eq('id', 'lead_controls')
+          .maybeSingle();
+        const prevLeadCfg = parseLeadSettingsRow(prevLeadRow as Record<string, unknown> | null);
+
+        const rawUnlock = typeof s.leadUnlockMode === 'string' ? s.leadUnlockMode.trim() : prevLeadCfg.leadUnlockMode;
         const validUnlock =
           rawUnlock === 'business_only' || rawUnlock === 'paid' ? rawUnlock : 'free_for_all';
-        const retentionRaw = Math.round(Number(s.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS));
+        const rawRouting =
+          typeof s.leadRoutingMode === 'string' ? s.leadRoutingMode.trim() : prevLeadCfg.leadRoutingMode;
+        const validRouting =
+          rawRouting === 'direct_to_vendor' ||
+          rawRouting === 'admin_review' ||
+          rawRouting === 'admin_review_auto'
+            ? rawRouting
+            : DEFAULT_LEAD_ROUTING_MODE;
+        const autoSendRaw = Math.round(
+          Number(s.leadAutoSendMinutes ?? prevLeadCfg.leadAutoSendMinutes ?? DEFAULT_LEAD_AUTO_SEND_MINUTES)
+        );
+        if (!Number.isFinite(autoSendRaw) || autoSendRaw < 1 || autoSendRaw > 1440) {
+          return res.status(400).json({
+            error: 'Auto-send delay must be a whole number between 1 and 1440 minutes.',
+          });
+        }
+        const retentionRaw = Math.round(
+          Number(s.leadRetentionDays ?? prevLeadCfg.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS)
+        );
         if (!Number.isFinite(retentionRaw) || retentionRaw < 7 || retentionRaw > 3650) {
           return res.status(400).json({
             error: 'Lead data retention days must be a whole number between 7 and 3650.',
           });
         }
-        const safeDashUrl = sanitizeSafeHttpUrl(s.leadDashboardUrl) || DEFAULT_LEAD_DASHBOARD_URL;
+        const safeDashUrl = sanitizeSafeHttpUrl(s.leadDashboardUrl) || prevLeadCfg.leadDashboardUrl || DEFAULT_LEAD_DASHBOARD_URL;
         const safeReminder = clampStr(
-          s.leadReminderTemplate,
+          s.leadReminderTemplate ?? prevLeadCfg.leadReminderTemplate,
           10,
           600,
           DEFAULT_LEAD_REMINDER_TEMPLATE
         );
-        const masterOn = s.leadModeMasterEnabled !== false;
+        const masterOn =
+          typeof s.leadModeMasterEnabled === 'boolean'
+            ? s.leadModeMasterEnabled
+            : prevLeadCfg.leadModeMasterEnabled;
+        const allowDirectOnLead =
+          typeof s.allowDirectOrderingOnLeadMode === 'boolean'
+            ? s.allowDirectOrderingOnLeadMode
+            : prevLeadCfg.allowDirectOrderingOnLeadMode;
 
         const { error: leadErr } = await supabase.from('site_settings').upsert(
           {
@@ -4790,7 +5018,12 @@ export function createSupabaseApiRouter(): MicroRouter {
             promo_cta_label: '',
             site_title: validUnlock,
             site_description: safeReminder,
-            site_keywords: JSON.stringify({ leadRetentionDays: retentionRaw }),
+            site_keywords: JSON.stringify({
+              leadRetentionDays: retentionRaw,
+              leadRoutingMode: validRouting,
+              leadAutoSendMinutes: autoSendRaw,
+              allowDirectOrderingOnLeadMode: allowDirectOnLead,
+            }),
             updated_by: req.user!.uid,
             updated_at: nowIso,
           },
@@ -4798,12 +5031,25 @@ export function createSupabaseApiRouter(): MicroRouter {
         );
         if (leadErr) throw new Error(leadErr.message);
 
+        const routingDiff =
+          prevLeadCfg.leadRoutingMode !== validRouting
+            ? ` · routingMode=${prevLeadCfg.leadRoutingMode}->${validRouting}`
+            : ` · routingMode=${validRouting}`;
+        const timerDiff =
+          prevLeadCfg.leadAutoSendMinutes !== autoSendRaw
+            ? ` · autoSendMins=${prevLeadCfg.leadAutoSendMinutes}->${autoSendRaw}`
+            : ` · autoSendMins=${autoSendRaw}`;
+        const directOrderDiff =
+          prevLeadCfg.allowDirectOrderingOnLeadMode !== allowDirectOnLead
+            ? ` · allowDirectOnLead=${prevLeadCfg.allowDirectOrderingOnLeadMode}->${allowDirectOnLead}`
+            : ` · allowDirectOnLead=${allowDirectOnLead}`;
+
         await recordAdminAuditLog(supabase, req.user, {
           action: 'lead_settings_updated',
           targetType: 'site_settings',
           targetId: 'lead_controls',
           targetLabel: 'Lead Controls',
-          details: `master=${masterOn} · unlockMode=${validUnlock} · retentionDays=${retentionRaw}`,
+          details: `master=${masterOn} · unlockMode=${validUnlock}${routingDiff}${timerDiff}${directOrderDiff} · retentionDays=${retentionRaw}`,
         });
       }
 
@@ -5001,6 +5247,23 @@ export function createSupabaseApiRouter(): MicroRouter {
       assertCleanUserText(vendor.description, 'Description');
       assertCleanUserText(vendor.promoBanner, 'Promo banner');
       assertCleanUserText(vendor.christmasOffer, 'Seasonal offer');
+
+      const { data: conciergeLeadCtrl } = await supabase
+        .from('site_settings')
+        .select('promo_enabled')
+        .eq('id', 'lead_controls')
+        .maybeSingle();
+      const conciergeLeadMasterOn = conciergeLeadCtrl ? Boolean(conciergeLeadCtrl.promo_enabled) : true;
+      const conciergeOrderingCheck =
+        vendor.orderingConfig && typeof vendor.orderingConfig === 'object'
+          ? (vendor.orderingConfig as Record<string, unknown>)
+          : undefined;
+      if (conciergeLeadMasterOn && conciergeOrderingCheck?.leadModeEnabled !== false) {
+        const contactBlockErr = validateVendorLeadModeContactText(vendor);
+        if (contactBlockErr) {
+          return res.status(400).json({ error: contactBlockErr });
+        }
+      }
 
       const resolvedPlanTier: 'free' | 'business' | 'pro' =
         vendor.planTier === 'pro' || vendor.planTier === 'business' ? vendor.planTier : 'free';
@@ -5793,21 +6056,6 @@ export function createSupabaseApiRouter(): MicroRouter {
         targetId: vendorId,
         targetLabel: String(claim.vendor_name || updatedVendor?.name || 'Storefront'),
         details: `Claimed by user ${user.uid.slice(0, 12)}… (accepted Terms, Privacy & Lead Terms v${LEGAL_CONSENT_VERSION})`,
-      });
-
-      const claimedStoreName = String(claim.vendor_name || updatedVendor?.name || 'Storefront');
-      const claimedSlug = String(updatedVendor?.slug || claim.vendor_slug || '');
-      void sendAdminAlert({
-        kind: 'store_claimed',
-        title: `Store Claimed: ${claimedStoreName}`,
-        lines: [
-          `Vendor: ${claimedStoreName}`,
-          `Claimed by UID: ${user.uid.slice(0, 12)}…`,
-          `Terms & Lead Terms v${LEGAL_CONSENT_VERSION} accepted`,
-        ],
-        url: claimedSlug
-          ? `https://www.findmybites.com/v/${encodeURIComponent(claimedSlug)}`
-          : 'https://www.findmybites.com/',
       });
 
       res.json({

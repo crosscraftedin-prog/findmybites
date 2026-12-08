@@ -82,6 +82,7 @@ import {
 } from '../data/vendors';
 import { compressImageFile, parseCoordsFromMapsLink } from '../utils/imageUpload';
 import { requestBrowserGpsLocation, resolveRegionFromCoords } from '../utils/geolocation';
+import { validateVendorLeadModeContactText } from '../utils/contactFilter';
 import {
   FREE_PLAN_MAX_PRODUCTS,
   HYDERABAD_LOCALITIES,
@@ -635,7 +636,7 @@ export function ListBusinessModal({
     const cleanArea = sanitizePlainText(area, 100) || cleanCity;
     const cleanTagline =
       sanitizePlainText(tagline, 200) ||
-      `${category} in ${cleanArea}${cleanArea !== cleanCity ? `, ${cleanCity}` : ''} · Direct WhatsApp Orders`;
+      `${category} in ${cleanArea}${cleanArea !== cleanCity ? `, ${cleanCity}` : ''} · Request a Quote on FindMyBites`;
 
     if (cleanName.length < 2) {
       setSubmitError('Please enter your Business / Kitchen Name (at least 2 characters).');
@@ -647,6 +648,14 @@ export function ListBusinessModal({
     }
     if (hasDisallowedText(name) || hasDisallowedText(tagline)) {
       setSubmitError('Please use plain text without HTML or scripts in your business name and headline.');
+      return;
+    }
+    const contactErr = validateVendorLeadModeContactText({
+      tagline,
+      products,
+    });
+    if (contactErr) {
+      setSubmitError(contactErr);
       return;
     }
 
@@ -763,7 +772,7 @@ export function ListBusinessModal({
         priceUsd,
         description:
           sanitizePlainText(p.description, 400) ||
-          `Direct WhatsApp booking with ${cleanName} in ${cleanCity}, ${stateName}.`,
+          `Custom quote & order booking with ${cleanName} in ${cleanCity}, ${stateName}.`,
         image: p.image || coverImg,
         ...(idx === 0 ? { tag: isPaidPlan ? 'Featured' : 'Popular' } : {}),
       };
@@ -838,7 +847,7 @@ export function ListBusinessModal({
         : 'Replies within 30 mins on WhatsApp',
       verified: false,
       tagline: cleanTagline,
-      description: `${cleanTagline} Published directly on FindMyBites × PimpMyParty with a dedicated storefront and direct WhatsApp ordering across ${cleanArea}, ${cleanCity}, ${stateName}.`,
+      description: `${cleanTagline} Published on FindMyBites × PimpMyParty with a dedicated storefront and online quote requests across ${cleanArea}, ${cleanCity}, ${stateName}.`,
       christmasSpecial,
       christmasOffer: sanitizePlainText(christmasOffer, 160) || undefined,
       customBuilderEnabled: isPaidPlan && marketplace === 'food' && customBuilderEnabled,
@@ -868,7 +877,7 @@ export function ListBusinessModal({
       specialties: [
         category,
         ...extraCategories.filter((c) => c && c !== category),
-        'Direct WhatsApp Booking',
+        'Custom Quotes',
         'Custom Orders',
       ],
       image: coverImg,
@@ -1785,7 +1794,7 @@ export function ListBusinessModal({
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       {p.id === 'free'
                         ? 'Free storefront + Bio-Link + WhatsApp + Free QR Poster'
-                        : 'Online ordering, UPI QR + advance payments & SEO-optimised store page'}
+                        : 'Direct online ordering and payments (launching with online checkout) & SEO-optimised store page'}
                     </p>
                     <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
                       {commissionPolicyText}

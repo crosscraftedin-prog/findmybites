@@ -31,6 +31,8 @@ interface VendorCustomBoxBuilderProps {
   currency: CurrencyCode;
   shareUrl: string;
   browsingLocation?: string;
+  leadModeActive?: boolean;
+  onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
   onTrackWhatsAppClick: (vendorId: string) => void;
 }
 
@@ -39,8 +41,11 @@ export function VendorCustomBoxBuilder({
   currency,
   shareUrl,
   browsingLocation,
+  leadModeActive = false,
+  onGetQuote,
   onTrackWhatsAppClick,
 }: VendorCustomBoxBuilderProps) {
+  const hideDirectWhatsApp = leadModeActive || !vendor.whatsappNumber?.trim();
   const mode = vendor.customBuilderMode ?? suggestBuilderModeForCategory(vendor.category);
   const modeConfig = getCustomBuilderModeConfig(mode);
   const minQty = Math.max(1, vendor.customBuilderMinQty ?? modeConfig.defaultMinQty);
@@ -846,7 +851,36 @@ export function VendorCustomBoxBuilder({
           </div>
 
           <div className="mt-5">
-            {canOrder ? (
+            {hideDirectWhatsApp ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!canOrder) {
+                    setFormHint(
+                      `Please add at least 1 item to build your custom ${modeConfig.unitSingular}.`
+                    );
+                    return;
+                  }
+                  setFormHint(null);
+                  const unitCap =
+                    modeConfig.unitSingular.charAt(0).toUpperCase() +
+                    modeConfig.unitSingular.slice(1);
+                  const summaryItems = selectedEntries
+                    .map(({ product, qty }) => `${qty > 1 ? `${qty}x ` : ''}${product.name}`)
+                    .join(', ');
+                  const prefill = `Custom ${unitCap} (${effectiveOrderQty} ${modeConfig.unitPlural}, est. ${formatMoney(grandTotalUsd, currency)}): ${summaryItems}`;
+                  onGetQuote?.(vendor, prefill);
+                }}
+                className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-sm font-extrabold text-brand-foreground shadow-lg transition-colors ${
+                  canOrder ? 'bg-brand hover:bg-brand-hover' : 'bg-brand/60 hover:bg-brand/75'
+                }`}
+              >
+                <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
+                Request Custom{' '}
+                {modeConfig.unitSingular.charAt(0).toUpperCase() + modeConfig.unitSingular.slice(1)}{' '}
+                Quote
+              </button>
+            ) : canOrder ? (
               <a
                 href={whatsappUrl}
                 target="_blank"
@@ -879,7 +913,9 @@ export function VendorCustomBoxBuilder({
               </button>
             )}
             <p className="mt-2 text-center text-[11px] text-muted-foreground">
-              Sends your itemized {modeConfig.unitSingular} straight to {vendor.name} on WhatsApp
+              {hideDirectWhatsApp
+                ? `Sends your itemized ${modeConfig.unitSingular} quote request via FindMyBites`
+                : `Sends your itemized ${modeConfig.unitSingular} straight to ${vendor.name} on WhatsApp`}
             </p>
           </div>
         </div>

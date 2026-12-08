@@ -126,6 +126,11 @@ import {
   isValidUpiId,
   normalizeWhatsAppNumber,
 } from '../utils/vendorValidation';
+import {
+  findPhoneOrContactMatch,
+  formatVendorContactBlockMessage,
+  validateVendorLeadModeContactText,
+} from '../utils/contactFilter';
 import { RazorpaySubscriptionModal } from './RazorpaySubscriptionModal';
 import { FoodTypeBadge, FoodTypeIcon } from './FoodTypeBadge';
 import { PromoCardModal } from './PromoCardModal';
@@ -146,6 +151,7 @@ interface VendorDashboardModalProps {
   openEventRequests: EventRequest[];
   currency: CurrencyCode;
   razorpayLive?: boolean;
+  leadModeMasterEnabled?: boolean;
   businessPhone?: string;
   commissionPolicyText?: string;
   initialEditVendorId?: string | null;
@@ -469,6 +475,7 @@ export function VendorDashboardModal({
   openEventRequests,
   currency,
   razorpayLive = false,
+  leadModeMasterEnabled = true,
   businessPhone,
   commissionPolicyText = DEFAULT_COMMISSION_POLICY_TEXT,
   initialEditVendorId,
@@ -1076,6 +1083,20 @@ export function VendorDashboardModal({
         setBusyId(null);
         return;
       }
+      if (leadModeMasterEnabled && editLeadModeEnabled) {
+        const contactErr = validateVendorLeadModeContactText({
+          tagline: editTagline,
+          description: editDescription,
+          promoBanner: editPromoBanner,
+          customLinks: editCustomLinks,
+        });
+        if (contactErr) {
+          setEditSaveError(contactErr);
+          onNotify(contactErr);
+          setBusyId(null);
+          return;
+        }
+      }
       const cleanedBlockedDates = Array.from(
         new Set(editOrderBlockedDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))
       )
@@ -1328,7 +1349,7 @@ export function VendorDashboardModal({
         monthlyAutoPay: nextPlan !== 'free',
       });
       onNotify(
-        `${vendor.name} updated to ${nextPlan === 'free' ? 'Free Plan' : 'Business Plan (Direct Online Ordering unlocked)'}!`
+        `${vendor.name} updated to ${nextPlan === 'free' ? 'Free Plan' : 'Business Plan'}!`
       );
     } finally {
       setBusyId(null);
@@ -1750,6 +1771,13 @@ export function VendorDashboardModal({
       );
       return;
     }
+    if (leadModeMasterEnabled && vendor.orderingConfig?.leadModeEnabled !== false) {
+      const prodHit = findPhoneOrContactMatch(prodDesc);
+      if (prodHit) {
+        onNotify(formatVendorContactBlockMessage(prodHit, 'Product description'));
+        return;
+      }
+    }
     setBusyId(vendor.id);
     try {
       const cleanedVariants: VendorProductVariant[] = prodVariants
@@ -1926,7 +1954,7 @@ export function VendorDashboardModal({
             ? 'Could not save product — permission denied. Please refresh or sign in again.'
             : lower.includes('exceeds the maximum') || lower.includes('too large')
               ? 'Storefront photo data is too large. Try using smaller or fewer product photos.'
-              : 'Could not save product right now. Please try again.'
+              : msg || 'Could not save product right now. Please try again.'
       );
     } finally {
       setBusyId(null);
@@ -2005,6 +2033,13 @@ export function VendorDashboardModal({
       return;
     }
     if (quoteMessage.trim().length < 5) return;
+    if (leadModeMasterEnabled && chosenVendor.orderingConfig?.leadModeEnabled !== false) {
+      const quoteHit = findPhoneOrContactMatch(quoteMessage);
+      if (quoteHit) {
+        onNotify(formatVendorContactBlockMessage(quoteHit, 'Quote message'));
+        return;
+      }
+    }
 
     setBusyId(req.id);
     try {
@@ -2018,6 +2053,9 @@ export function VendorDashboardModal({
       setQuotingRequestId(null);
       setQuoteMessage('');
       onNotify(`Quote sent to ${req.customerName} for ${req.occasion} in ${req.city}!`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      onNotify(msg || 'Could not send quote right now. Please try again.');
     } finally {
       setBusyId(null);
     }

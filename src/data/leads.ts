@@ -1,9 +1,26 @@
-export type LeadStatus = 'new' | 'seen' | 'accepted' | 'replied' | 'ordered' | 'lost';
+export type LeadStatus =
+  | 'pending_review'
+  | 'new'
+  | 'seen'
+  | 'accepted'
+  | 'replied'
+  | 'ordered'
+  | 'lost'
+  | 'rejected_spam';
 
 export type LeadUnlockMode = 'free_for_all' | 'business_only' | 'paid';
 
-export const LEAD_POLICY_VERSION = '2026-12-05';
-export const LEAD_POLICY_EFFECTIVE_DATE = '5 December 2026';
+export type LeadRoutingMode = 'direct_to_vendor' | 'admin_review' | 'admin_review_auto';
+
+export const DEFAULT_LEAD_ROUTING_MODE: LeadRoutingMode = 'admin_review';
+export const DEFAULT_LEAD_AUTO_SEND_MINUTES = 45;
+
+export function isAdminReviewRoutingMode(mode?: LeadRoutingMode | null): boolean {
+  return (mode || DEFAULT_LEAD_ROUTING_MODE) !== 'direct_to_vendor';
+}
+
+export const LEAD_POLICY_VERSION = '2026-12-07';
+export const LEAD_POLICY_EFFECTIVE_DATE = '7 December 2026';
 
 export const DEFAULT_LEAD_REMINDER_TEMPLATE =
   'Hi {vendor}, you have a new enquiry on FindMyBites for {item}, needed on {date}. Please open your dashboard and reply today: {dashboard link}. If you are not available, reply NO and we will offer it to another baker.';
@@ -24,7 +41,15 @@ export interface PlatformLead {
   vendorCategory: string;
   vendorPlanTier?: string;
   vendorWhatsapp?: string;
+  chosenVendorId?: string;
+  chosenVendorName?: string;
   status: LeadStatus;
+  routingModeAtCreate?: LeadRoutingMode;
+  sentToVendorAtIso?: string;
+  sentBy?: 'admin' | 'auto' | 'direct';
+  adminNote?: string;
+  rejectedAtIso?: string;
+  rejectedReason?: string;
   isContactUnlocked: boolean;
   customerNameMasked: string;
   customerPhoneMasked: string;
@@ -80,6 +105,9 @@ export interface LeadFunnelStats {
 export interface LeadAdminSettingsSnapshot {
   leadModeMasterEnabled: boolean;
   leadUnlockMode: LeadUnlockMode;
+  leadRoutingMode: LeadRoutingMode;
+  leadAutoSendMinutes: number;
+  allowDirectOrderingOnLeadMode?: boolean;
   leadReminderTemplate: string;
   leadDashboardUrl: string;
   leadRetentionDays: number;
