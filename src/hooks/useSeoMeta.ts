@@ -22,6 +22,15 @@ import {
   buildShopProductSlug,
   getProductShopEligibility,
 } from '../utils/shopVisibility';
+import {
+  DEFAULT_BUSINESS_NAME,
+  DEFAULT_SUPPORT_EMAIL,
+  DEFAULT_SUPPORT_PHONE,
+  buildHomepageFaqs,
+  buildOrganizationAlternateNames,
+  buildOrganizationSameAs,
+  normalizePhoneForSchema,
+} from '../utils/discoverySettings';
 
 export type ActiveStandaloneSeoView =
   | 'home'
@@ -130,6 +139,22 @@ function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
     document.head.appendChild(el);
   }
   el.setAttribute('content', content);
+}
+
+function removeMeta(attr: 'name' | 'property', key: string) {
+  const el = document.head.querySelector(`meta[${attr}="${key}"]`);
+  if (el && el.getAttribute('data-static-verification') !== 'true') {
+    el.remove();
+  }
+}
+
+function upsertOptionalMeta(attr: 'name' | 'property', key: string, content?: string) {
+  const trimmed = (content || '').trim();
+  if (trimmed) {
+    upsertMeta(attr, key, trimmed);
+  } else {
+    removeMeta(attr, key);
+  }
 }
 
 function upsertCanonical(href: string) {
@@ -461,6 +486,64 @@ export function useSeoMeta({
     upsertMeta('name', 'twitter:image:alt', ogImageAlt);
     upsertCanonical(canonical);
 
+    // Emit webmaster verification meta tags on the home page only when filled in
+    const isHomePage = !activeVendor && !seoDirectoryRoute && activeView === 'home';
+    if (isHomePage) {
+      upsertOptionalMeta('name', 'google-site-verification', siteSettings.googleSiteVerification);
+      upsertOptionalMeta('name', 'msvalidate.01', siteSettings.bingSiteVerification);
+      upsertOptionalMeta('name', 'apple-domain-verification', siteSettings.appleDomainVerification);
+    } else {
+      removeMeta('name', 'google-site-verification');
+      removeMeta('name', 'msvalidate.01');
+      removeMeta('name', 'apple-domain-verification');
+    }
+
+    // Keep base Organization & WebSite JSON-LD synced with siteSettings (omit sameAs when empty)
+    const baseSchemaEl = document.getElementById('fmb-base-schema') as HTMLScriptElement | null;
+    if (baseSchemaEl && baseSchemaEl.textContent) {
+      try {
+        const parsedBase = JSON.parse(baseSchemaEl.textContent) as {
+          '@context'?: string;
+          '@graph'?: Array<Record<string, unknown>>;
+        };
+        if (Array.isArray(parsedBase['@graph'])) {
+          const resolvedName = (siteSettings.businessName || '').trim() || DEFAULT_BUSINESS_NAME;
+          const resolvedEmail = (siteSettings.contactEmail || '').trim() || DEFAULT_SUPPORT_EMAIL;
+          const resolvedPhone = (siteSettings.contactPhone || '').trim() || DEFAULT_SUPPORT_PHONE;
+          const schemaPhone = normalizePhoneForSchema(resolvedPhone);
+          const sameAs = buildOrganizationSameAs(siteSettings);
+
+          for (const node of parsedBase['@graph']) {
+            if (node['@type'] === 'Organization') {
+              node.name = resolvedName;
+              node.alternateName = buildOrganizationAlternateNames(resolvedName);
+              node.email = resolvedEmail;
+              node.telephone = schemaPhone;
+              node.contactPoint = [
+                {
+                  '@type': 'ContactPoint',
+                  telephone: schemaPhone,
+                  email: resolvedEmail,
+                  contactType: 'customer support',
+                  areaServed: 'IN',
+                },
+              ];
+              if (sameAs.length > 0) {
+                node.sameAs = sameAs;
+              } else {
+                delete node.sameAs;
+              }
+            } else if (node['@type'] === 'WebSite') {
+              node.name = resolvedName;
+            }
+          }
+          baseSchemaEl.textContent = JSON.stringify(parsedBase);
+        }
+      } catch {
+        // leave base schema untouched if malformed
+      }
+    }
+
     // 1. Vendor Bakery / LocalBusiness + Product Offers (INR) + BreadcrumbList JSON-LD
     if (activeVendor) {
       const isParty = activeVendor.marketplace === 'party';
@@ -697,7 +780,23 @@ export function useSeoMeta({
     } else {
       upsertJsonLd('dynamic-vendor-jsonld', null);
       upsertJsonLd('dynamic-directory-jsonld', null);
-      upsertJsonLd('dynamic-faq-jsonld', null);
+      if (isHomePage) {
+        const homeFaqs = buildHomepageFaqs(siteSettings);
+        upsertJsonLd('dynamic-faq-jsonld', {
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: homeFaqs.map((f) => ({
+            '@type': 'Question',
+            name: f.question,
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: f.answer,
+            },
+          })),
+        });
+      } else {
+        upsertJsonLd('dynamic-faq-jsonld', null);
+      }
     }
   }, [
     activeVendor,

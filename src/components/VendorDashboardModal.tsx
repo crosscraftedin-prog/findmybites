@@ -186,14 +186,35 @@ function StoreOnboardingChecklist({
   onShared: (vendorId: string) => void;
 }) {
   const storageKey = `fmb_store_shared_${vendor.id}`;
-  const [sharedDone, setSharedDone] = useState<boolean>(() => {
+  const igBioKey = `fmb_opt_ig_bio_${vendor.id}`;
+  const gbpKey = `fmb_opt_gbp_${vendor.id}`;
+  const hideOptionalKey = `fmb_opt_checklist_hidden_${vendor.id}`;
+
+  const readFlag = (key: string): boolean => {
     try {
-      return typeof window !== 'undefined' && window.localStorage.getItem(storageKey) === '1';
+      return typeof window !== 'undefined' && window.localStorage.getItem(key) === '1';
     } catch {
       return false;
     }
-  });
+  };
+  const writeFlag = (key: string, val: boolean) => {
+    try {
+      if (val) window.localStorage.setItem(key, '1');
+      else window.localStorage.removeItem(key);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const [sharedDone, setSharedDone] = useState<boolean>(() => readFlag(storageKey));
+  const [igBioDone, setIgBioDone] = useState<boolean>(() => readFlag(igBioKey));
+  const [gbpDone, setGbpDone] = useState<boolean>(() => readFlag(gbpKey));
+  const [optionalDismissed, setOptionalDismissed] = useState<boolean>(() =>
+    readFlag(hideOptionalKey)
+  );
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedBioLink, setCopiedBioLink] = useState(false);
+  const [copiedGbpLink, setCopiedGbpLink] = useState(false);
 
   const hasCustomPhoto = Boolean(
     vendor.image &&
@@ -208,26 +229,41 @@ function StoreOnboardingChecklist({
     (hasThreeProducts ? 1 : 0) +
     (hasValidWhatsApp ? 1 : 0) +
     (sharedDone ? 1 : 0);
+  const optionalDoneCount = (igBioDone ? 1 : 0) + (gbpDone ? 1 : 0);
 
-  if (completedCount === 4) return null;
+  if (completedCount === 4 && (optionalDoneCount === 2 || optionalDismissed)) return null;
 
   const origin =
     typeof window !== 'undefined' && window.location.origin.startsWith('http')
       ? window.location.origin
-      : 'https://findmybites.com';
+      : 'https://www.findmybites.com';
   const liveUrl = `${origin}/v/${vendor.slug}`;
+  const bioLinkUrl = vendor.bioHandle ? `${origin}/@${vendor.bioHandle}` : liveUrl;
   const waShareHref = `https://wa.me/?text=${encodeURIComponent(
     `Hi! Order fresh from ${vendor.name} (${vendor.area || vendor.city}) on FindMyBites!\n${liveUrl}`
   )}`;
 
   const markShared = () => {
     setSharedDone(true);
-    try {
-      window.localStorage.setItem(storageKey, '1');
-    } catch {
-      // ignore storage errors
-    }
+    writeFlag(storageKey, true);
     onShared(vendor.id);
+  };
+
+  const toggleIgBio = () => {
+    const next = !igBioDone;
+    setIgBioDone(next);
+    writeFlag(igBioKey, next);
+  };
+
+  const toggleGbp = () => {
+    const next = !gbpDone;
+    setGbpDone(next);
+    writeFlag(gbpKey, next);
+  };
+
+  const dismissOptional = () => {
+    setOptionalDismissed(true);
+    writeFlag(hideOptionalKey, true);
   };
 
   return (
@@ -238,111 +274,198 @@ function StoreOnboardingChecklist({
             Store Setup Checklist · {completedCount}/4 done
           </p>
           <p className="text-[11px] text-muted-foreground">
-            Complete these 4 quick steps so Hyderabad customers trust &amp; order from your page faster.
+            {completedCount < 4
+              ? 'Complete these 4 quick steps so Hyderabad customers trust & order from your page faster.'
+              : 'Core setup complete! Try these optional steps to bring more customers from Instagram & Google.'}
           </p>
         </div>
-        <div className="h-2 w-28 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-brand transition-all"
-            style={{ width: `${(completedCount / 4) * 100}%` }}
-          />
+        <div className="flex items-center gap-2">
+          <div className="h-2 w-28 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-brand transition-all"
+              style={{ width: `${(completedCount / 4) * 100}%` }}
+            />
+          </div>
+          {completedCount === 4 && (
+            <button
+              type="button"
+              onClick={dismissOptional}
+              className="cursor-pointer text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+            >
+              Hide
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
-          <span className="flex items-center gap-2 font-semibold text-foreground">
-            <CheckCircle2
-              className={`size-4 shrink-0 ${hasCustomPhoto ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
-            />
-            Add your own cover photo
-          </span>
-          {!hasCustomPhoto && (
+      {completedCount < 4 && (
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+            <span className="flex items-center gap-2 font-semibold text-foreground">
+              <CheckCircle2
+                className={`size-4 shrink-0 ${hasCustomPhoto ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
+              />
+              Add your own cover photo
+            </span>
+            {!hasCustomPhoto && (
+              <button
+                type="button"
+                onClick={onEditStore}
+                className="shrink-0 cursor-pointer rounded-md bg-brand-soft px-2 py-1 text-[11px] font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+              >
+                Upload
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+            <span className="flex items-center gap-2 font-semibold text-foreground">
+              <CheckCircle2
+                className={`size-4 shrink-0 ${hasThreeProducts ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
+              />
+              Add 3+ products ({Math.min(vendor.products.length, 3)}/3)
+            </span>
+            {!hasThreeProducts && (
+              <button
+                type="button"
+                onClick={onAddProduct}
+                className="shrink-0 cursor-pointer rounded-md bg-brand-soft px-2 py-1 text-[11px] font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+              >
+                + Add
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+            <span className="flex items-center gap-2 font-semibold text-foreground">
+              <CheckCircle2
+                className={`size-4 shrink-0 ${hasValidWhatsApp ? 'text-emerald-500' : 'text-amber-500'}`}
+              />
+              Confirm WhatsApp number
+            </span>
+            {!hasValidWhatsApp && (
+              <button
+                type="button"
+                onClick={onEditStore}
+                className="shrink-0 cursor-pointer rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-500 hover:text-white dark:text-amber-300"
+              >
+                Fix
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+            <span className="flex items-center gap-2 font-semibold text-foreground">
+              <CheckCircle2
+                className={`size-4 shrink-0 ${sharedDone ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
+              />
+              Share link &amp; QR poster
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(liveUrl);
+                  setCopiedLink(true);
+                  markShared();
+                  window.setTimeout(() => setCopiedLink(false), 2000);
+                }}
+                className="cursor-pointer rounded-md border border-border px-2 py-1 text-[10px] font-bold text-foreground hover:border-brand"
+              >
+                {copiedLink ? 'Copied' : 'Copy'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  markShared();
+                  onOpenQr();
+                }}
+                className="cursor-pointer rounded-md border border-border px-2 py-1 text-[10px] font-bold text-foreground hover:border-brand"
+              >
+                QR
+              </button>
+              <a
+                href={waShareHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={markShared}
+                className="rounded-md bg-[#25D366] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#1ebe5d]"
+              >
+                WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Optional Discovery Steps */}
+      <div className="mt-3 border-t border-border/60 pt-2.5">
+        <p className="mb-2 text-[11px] font-bold text-muted-foreground">
+          Optional growth steps ({optionalDoneCount}/2)
+        </p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-card px-3 py-2 text-xs">
             <button
               type="button"
-              onClick={onEditStore}
-              className="shrink-0 cursor-pointer rounded-md bg-brand-soft px-2 py-1 text-[11px] font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+              onClick={toggleIgBio}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left font-semibold text-foreground"
             >
-              Upload
+              <CheckCircle2
+                className={`size-4 shrink-0 ${igBioDone ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
+              />
+              <span>
+                Add your FindMyBites link to your Instagram bio{' '}
+                <span className="font-normal text-muted-foreground">(Optional)</span>
+              </span>
             </button>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
-          <span className="flex items-center gap-2 font-semibold text-foreground">
-            <CheckCircle2
-              className={`size-4 shrink-0 ${hasThreeProducts ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
-            />
-            Add 3+ products ({Math.min(vendor.products.length, 3)}/3)
-          </span>
-          {!hasThreeProducts && (
-            <button
-              type="button"
-              onClick={onAddProduct}
-              className="shrink-0 cursor-pointer rounded-md bg-brand-soft px-2 py-1 text-[11px] font-bold text-brand hover:bg-brand hover:text-brand-foreground"
-            >
-              + Add
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
-          <span className="flex items-center gap-2 font-semibold text-foreground">
-            <CheckCircle2
-              className={`size-4 shrink-0 ${hasValidWhatsApp ? 'text-emerald-500' : 'text-amber-500'}`}
-            />
-            Confirm WhatsApp number
-          </span>
-          {!hasValidWhatsApp && (
-            <button
-              type="button"
-              onClick={onEditStore}
-              className="shrink-0 cursor-pointer rounded-md bg-amber-500/15 px-2 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-500 hover:text-white dark:text-amber-300"
-            >
-              Fix
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs">
-          <span className="flex items-center gap-2 font-semibold text-foreground">
-            <CheckCircle2
-              className={`size-4 shrink-0 ${sharedDone ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
-            />
-            Share link &amp; QR poster
-          </span>
-          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard?.writeText(liveUrl);
-                setCopiedLink(true);
-                markShared();
-                window.setTimeout(() => setCopiedLink(false), 2000);
+                void navigator.clipboard?.writeText(bioLinkUrl);
+                setCopiedBioLink(true);
+                window.setTimeout(() => setCopiedBioLink(false), 2000);
               }}
-              className="cursor-pointer rounded-md border border-border px-2 py-1 text-[10px] font-bold text-foreground hover:border-brand"
+              className="shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 text-[10px] font-bold text-foreground hover:border-brand"
             >
-              {copiedLink ? 'Copied' : 'Copy'}
+              {copiedBioLink ? 'Copied' : 'Copy link'}
             </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-card px-3 py-2 text-xs">
             <button
               type="button"
-              onClick={() => {
-                markShared();
-                onOpenQr();
-              }}
-              className="cursor-pointer rounded-md border border-border px-2 py-1 text-[10px] font-bold text-foreground hover:border-brand"
+              onClick={toggleGbp}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left font-semibold text-foreground"
             >
-              QR
+              <CheckCircle2
+                className={`size-4 shrink-0 ${gbpDone ? 'text-emerald-500' : 'text-muted-foreground/40'}`}
+              />
+              <span>
+                Create your own Google Business Profile and use your FindMyBites page as the website{' '}
+                <span className="font-normal text-muted-foreground">(Optional)</span>
+              </span>
             </button>
-            <a
-              href={waShareHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={markShared}
-              className="rounded-md bg-[#25D366] px-2 py-1 text-[10px] font-bold text-white hover:bg-[#1ebe5d]"
-            >
-              WhatsApp
-            </a>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(liveUrl);
+                  setCopiedGbpLink(true);
+                  window.setTimeout(() => setCopiedGbpLink(false), 2000);
+                }}
+                className="cursor-pointer rounded-md border border-border px-2 py-1 text-[10px] font-bold text-foreground hover:border-brand"
+              >
+                {copiedGbpLink ? 'Copied' : 'Copy URL'}
+              </button>
+              <a
+                href="https://business.google.com/create"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md bg-brand-soft px-2 py-1 text-[10px] font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+              >
+                Open
+              </a>
+            </div>
           </div>
         </div>
       </div>

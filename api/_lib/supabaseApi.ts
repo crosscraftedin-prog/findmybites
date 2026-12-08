@@ -29,6 +29,15 @@ import {
   isValidShopItemType,
   isValidVendorShopVisibility,
 } from '../../src/utils/shopVisibility.ts';
+import {
+  DEFAULT_BUSINESS_NAME,
+  parseDiscoverySettingsJson,
+  sanitizeVerificationMetaContent,
+  validateGoogleBusinessProfileUrl,
+  validateGoogleReviewUrl,
+  validateHttpsUrl,
+  validateSupportWhatsAppBusinessUrl,
+} from '../../src/utils/discoverySettings.ts';
 
 const FALLBACK_ADMIN_EMAIL = 'crosscraftedin@gmail.com';
 let warnedMissingAdminEmailsEnv = false;
@@ -4624,16 +4633,27 @@ export function createSupabaseApiRouter(): MicroRouter {
       const { data: rows } = await supabase
         .from('site_settings')
         .select('*')
-        .in('id', ['global', 'contact_info', 'payment_controls', 'commission_controls', 'lead_controls']);
+        .in('id', [
+          'global',
+          'contact_info',
+          'payment_controls',
+          'commission_controls',
+          'lead_controls',
+          'discovery_controls',
+        ]);
       const list = (rows || []) as Array<Record<string, unknown>>;
       const data = list.find((r) => r.id === 'global');
       const contactRow = list.find((r) => r.id === 'contact_info');
       const paymentRow = list.find((r) => r.id === 'payment_controls');
       const commissionRow = list.find((r) => r.id === 'commission_controls');
       const leadRow = list.find((r) => r.id === 'lead_controls');
-      if (!data && !contactRow && !paymentRow && !commissionRow && !leadRow) return res.json({ settings: null });
+      const discoveryRow = list.find((r) => r.id === 'discovery_controls');
+      if (!data && !contactRow && !paymentRow && !commissionRow && !leadRow && !discoveryRow) {
+        return res.json({ settings: null });
+      }
       const commissionNums = parseCommissionNumericRow(commissionRow?.site_keywords);
       const leadCfg = parseLeadSettingsRow(leadRow);
+      const discoveryCfg = parseDiscoverySettingsJson(discoveryRow?.site_keywords);
       const commissionPolicyText =
         commissionRow &&
         typeof commissionRow.site_description === 'string' &&
@@ -4683,6 +4703,7 @@ export function createSupabaseApiRouter(): MicroRouter {
           ...(paymentRow && typeof paymentRow.promo_text === 'string' && paymentRow.promo_text.trim()
             ? { manualUpiQrUrl: paymentRow.promo_text.trim() }
             : { manualUpiQrUrl: '' }),
+          businessName: discoveryCfg.businessName || DEFAULT_BUSINESS_NAME,
           ...(contactRow && typeof contactRow.site_title === 'string' && contactRow.site_title.trim()
             ? { contactEmail: contactRow.site_title.trim() }
             : {}),
@@ -4693,6 +4714,16 @@ export function createSupabaseApiRouter(): MicroRouter {
             : {}),
           ...(grievanceOfficerName ? { grievanceOfficerName } : {}),
           ...(grievanceOfficerAddress ? { grievanceOfficerAddress } : {}),
+          googleBusinessProfileUrl: discoveryCfg.googleBusinessProfileUrl,
+          googleReviewUrl: discoveryCfg.googleReviewUrl,
+          instagramUrl: discoveryCfg.instagramUrl,
+          facebookUrl: discoveryCfg.facebookUrl,
+          youtubeUrl: discoveryCfg.youtubeUrl,
+          linkedinUrl: discoveryCfg.linkedinUrl,
+          whatsappBusinessUrl: discoveryCfg.whatsappBusinessUrl,
+          googleSiteVerification: discoveryCfg.googleSiteVerification,
+          bingSiteVerification: discoveryCfg.bingSiteVerification,
+          appleDomainVerification: discoveryCfg.appleDomainVerification,
           commissionPolicyText,
           leadModeMasterEnabled: leadCfg.leadModeMasterEnabled,
           allowDirectOrderingOnLeadMode: leadCfg.allowDirectOrderingOnLeadMode,
@@ -4787,6 +4818,88 @@ export function createSupabaseApiRouter(): MicroRouter {
           DEFAULT_COMMISSION_POLICY
         );
         validatedCommissionMode = Boolean(s.onlineCheckoutCommissionMode);
+      }
+
+      // Validate discovery settings (https-only URLs, support-number wa.me link, public Google profile/review URLs, verification meta content)
+      const hasDiscoveryPayload =
+        typeof s.businessName === 'string' ||
+        typeof s.googleBusinessProfileUrl === 'string' ||
+        typeof s.googleReviewUrl === 'string' ||
+        typeof s.instagramUrl === 'string' ||
+        typeof s.facebookUrl === 'string' ||
+        typeof s.youtubeUrl === 'string' ||
+        typeof s.linkedinUrl === 'string' ||
+        typeof s.whatsappBusinessUrl === 'string' ||
+        typeof s.googleSiteVerification === 'string' ||
+        typeof s.bingSiteVerification === 'string' ||
+        typeof s.appleDomainVerification === 'string';
+
+      let validatedDiscovery = {
+        businessName: DEFAULT_BUSINESS_NAME,
+        googleBusinessProfileUrl: '',
+        googleReviewUrl: '',
+        instagramUrl: '',
+        facebookUrl: '',
+        youtubeUrl: '',
+        linkedinUrl: '',
+        whatsappBusinessUrl: '',
+        googleSiteVerification: '',
+        bingSiteVerification: '',
+        appleDomainVerification: '',
+      };
+
+      if (hasDiscoveryPayload) {
+        const effectiveContactPhone =
+          typeof s.contactPhone === 'string' && s.contactPhone.trim()
+            ? s.contactPhone.trim()
+            : '+91 90526 81374';
+        const gbpCheck = validateGoogleBusinessProfileUrl(s.googleBusinessProfileUrl);
+        if (!gbpCheck.ok) return res.status(400).json({ error: gbpCheck.error });
+        const reviewCheck = validateGoogleReviewUrl(s.googleReviewUrl);
+        if (!reviewCheck.ok) return res.status(400).json({ error: reviewCheck.error });
+        const igCheck = validateHttpsUrl(s.instagramUrl, 'Instagram URL');
+        if (!igCheck.ok) return res.status(400).json({ error: igCheck.error });
+        const fbCheck = validateHttpsUrl(s.facebookUrl, 'Facebook Page URL');
+        if (!fbCheck.ok) return res.status(400).json({ error: fbCheck.error });
+        const ytCheck = validateHttpsUrl(s.youtubeUrl, 'YouTube URL');
+        if (!ytCheck.ok) return res.status(400).json({ error: ytCheck.error });
+        const liCheck = validateHttpsUrl(s.linkedinUrl, 'LinkedIn URL');
+        if (!liCheck.ok) return res.status(400).json({ error: liCheck.error });
+        const waCheck = validateSupportWhatsAppBusinessUrl(
+          s.whatsappBusinessUrl,
+          effectiveContactPhone
+        );
+        if (!waCheck.ok) return res.status(400).json({ error: waCheck.error });
+
+        const googleVerCheck = sanitizeVerificationMetaContent(
+          s.googleSiteVerification,
+          'Google Search Console meta tag content'
+        );
+        if (!googleVerCheck.ok) return res.status(400).json({ error: googleVerCheck.error });
+        const bingVerCheck = sanitizeVerificationMetaContent(
+          s.bingSiteVerification,
+          'Bing Webmaster meta tag content'
+        );
+        if (!bingVerCheck.ok) return res.status(400).json({ error: bingVerCheck.error });
+        const appleVerCheck = sanitizeVerificationMetaContent(
+          s.appleDomainVerification,
+          'Apple domain verification'
+        );
+        if (!appleVerCheck.ok) return res.status(400).json({ error: appleVerCheck.error });
+
+        validatedDiscovery = {
+          businessName: clampStr(s.businessName, 2, 80, DEFAULT_BUSINESS_NAME),
+          googleBusinessProfileUrl: gbpCheck.value,
+          googleReviewUrl: reviewCheck.value,
+          instagramUrl: igCheck.value,
+          facebookUrl: fbCheck.value,
+          youtubeUrl: ytCheck.value,
+          linkedinUrl: liCheck.value,
+          whatsappBusinessUrl: waCheck.value,
+          googleSiteVerification: googleVerCheck.value,
+          bingSiteVerification: bingVerCheck.value,
+          appleDomainVerification: appleVerCheck.value,
+        };
       }
 
       const row = {
@@ -5051,6 +5164,96 @@ export function createSupabaseApiRouter(): MicroRouter {
           targetLabel: 'Lead Controls',
           details: `master=${masterOn} · unlockMode=${validUnlock}${routingDiff}${timerDiff}${directOrderDiff} · retentionDays=${retentionRaw}`,
         });
+      }
+
+      if (hasDiscoveryPayload) {
+        const { data: prevDiscoveryRow } = await supabase
+          .from('site_settings')
+          .select('site_keywords')
+          .eq('id', 'discovery_controls')
+          .maybeSingle();
+        const prevDiscovery = parseDiscoverySettingsJson(prevDiscoveryRow?.site_keywords);
+
+        const nextDiscovery = {
+          businessName:
+            typeof s.businessName === 'string'
+              ? validatedDiscovery.businessName
+              : prevDiscovery.businessName || DEFAULT_BUSINESS_NAME,
+          googleBusinessProfileUrl:
+            typeof s.googleBusinessProfileUrl === 'string'
+              ? validatedDiscovery.googleBusinessProfileUrl
+              : prevDiscovery.googleBusinessProfileUrl,
+          googleReviewUrl:
+            typeof s.googleReviewUrl === 'string'
+              ? validatedDiscovery.googleReviewUrl
+              : prevDiscovery.googleReviewUrl,
+          instagramUrl:
+            typeof s.instagramUrl === 'string'
+              ? validatedDiscovery.instagramUrl
+              : prevDiscovery.instagramUrl,
+          facebookUrl:
+            typeof s.facebookUrl === 'string'
+              ? validatedDiscovery.facebookUrl
+              : prevDiscovery.facebookUrl,
+          youtubeUrl:
+            typeof s.youtubeUrl === 'string'
+              ? validatedDiscovery.youtubeUrl
+              : prevDiscovery.youtubeUrl,
+          linkedinUrl:
+            typeof s.linkedinUrl === 'string'
+              ? validatedDiscovery.linkedinUrl
+              : prevDiscovery.linkedinUrl,
+          whatsappBusinessUrl:
+            typeof s.whatsappBusinessUrl === 'string'
+              ? validatedDiscovery.whatsappBusinessUrl
+              : prevDiscovery.whatsappBusinessUrl,
+          googleSiteVerification:
+            typeof s.googleSiteVerification === 'string'
+              ? validatedDiscovery.googleSiteVerification
+              : prevDiscovery.googleSiteVerification,
+          bingSiteVerification:
+            typeof s.bingSiteVerification === 'string'
+              ? validatedDiscovery.bingSiteVerification
+              : prevDiscovery.bingSiteVerification,
+          appleDomainVerification:
+            typeof s.appleDomainVerification === 'string'
+              ? validatedDiscovery.appleDomainVerification
+              : prevDiscovery.appleDomainVerification,
+        };
+
+        const { error: discErr } = await supabase.from('site_settings').upsert(
+          {
+            id: 'discovery_controls',
+            require_vendor_approval: false,
+            snowfall_enabled: false,
+            promo_enabled: false,
+            promo_text: '',
+            promo_cta_label: '',
+            site_title: nextDiscovery.businessName,
+            site_description: 'Discovery, social profiles & verification settings',
+            site_keywords: JSON.stringify(nextDiscovery),
+            updated_by: req.user!.uid,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+        if (discErr) throw new Error(discErr.message);
+
+        const changedKeys = (Object.keys(nextDiscovery) as Array<keyof typeof nextDiscovery>).filter(
+          (k) => (prevDiscovery[k] || '') !== (nextDiscovery[k] || '')
+        );
+        if (changedKeys.length > 0 || !prevDiscoveryRow) {
+          await recordAdminAuditLog(supabase, req.user, {
+            action: 'discovery_settings_updated',
+            targetType: 'site_settings',
+            targetId: 'discovery_controls',
+            targetLabel: 'Discovery & Verification Settings',
+            details:
+              changedKeys.length > 0
+                ? `updated=${changedKeys.join(',')}`
+                : 'initialized discovery settings',
+          });
+        }
       }
 
       await recordAdminAuditLog(supabase, req.user, {

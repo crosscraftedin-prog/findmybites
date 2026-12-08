@@ -1079,10 +1079,21 @@ export interface SiteSettings {
   manualUpiId?: string;
   manualUpiMerchantName?: string;
   manualUpiQrUrl?: string;
+  businessName?: string;
   contactEmail?: string;
   contactPhone?: string;
   grievanceOfficerName?: string;
   grievanceOfficerAddress?: string;
+  googleBusinessProfileUrl?: string;
+  googleReviewUrl?: string;
+  instagramUrl?: string;
+  facebookUrl?: string;
+  youtubeUrl?: string;
+  linkedinUrl?: string;
+  whatsappBusinessUrl?: string;
+  googleSiteVerification?: string;
+  bingSiteVerification?: string;
+  appleDomainVerification?: string;
   commissionPolicyText?: string;
   freeCommissionPercent?: number;
   businessCommissionPercent?: number;
@@ -1130,10 +1141,21 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   manualUpiId: 'findmybites@upi',
   manualUpiMerchantName: 'FindMyBites',
   manualUpiQrUrl: '',
+  businessName: 'FindMyBites',
   contactEmail: 'hello@findmybites.com',
   contactPhone: '+91 90526 81374',
   grievanceOfficerName: '',
   grievanceOfficerAddress: '',
+  googleBusinessProfileUrl: '',
+  googleReviewUrl: '',
+  instagramUrl: '',
+  facebookUrl: '',
+  youtubeUrl: '',
+  linkedinUrl: '',
+  whatsappBusinessUrl: '',
+  googleSiteVerification: '',
+  bingSiteVerification: '',
+  appleDomainVerification: '',
   commissionPolicyText: DEFAULT_COMMISSION_POLICY_TEXT,
   freeCommissionPercent: 0,
   businessCommissionPercent: 0,

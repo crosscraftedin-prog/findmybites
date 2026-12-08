@@ -27,6 +27,18 @@
       "destination": "/api/sitemap"
     },
     {
+      "source": "/llms.txt",
+      "destination": "/api/seo?path=/llms.txt"
+    },
+    {
+      "source": "/BingSiteAuth.xml",
+      "destination": "/api/seo?path=/BingSiteAuth.xml"
+    },
+    {
+      "source": "/bingsiteauth.xml",
+      "destination": "/api/seo?path=/BingSiteAuth.xml"
+    },
+    {
       "source": "/api/db/:path*",
       "destination": "/api/db?path=:path*"
     },
@@ -36,7 +48,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
+          "value": ".*([Gg]oogle[Bb]ot|[Gg]oogle-[Ii]nspection[Tt]ool|[Gg]oogle-[Ss]ite-[Vv]erification|[Aa]ds[Bb]ot-[Gg]oogle|[Mm]edia[Pp]artners-[Gg]oogle|[Gg]oogle[Oo]ther|[Ss]tore[Bb]ot-[Gg]oogle|[Bb]ing[Bb]ot|[Bb]ing[Pp]review|[Bb]ing[Ww]ebmaster|adidxbot|msnbot|[Yy]andex|[Bb]aidu[Ss]pider|[Dd]uck[Dd]uck[Bb]ot|[Ss]lurp|[Ff]acebook[Ee]xternal[Hh]it|[Ff]ace[Bb]ot|[Mm]eta-[Ee]xternal[Aa]gent|[Ww]hats[Aa]pp|[Tt]witter[Bb]ot|[Ll]inked[Ii]n[Bb]ot|[Tt]elegram[Bb]ot|[Ss]lack[Bb]ot|[Dd]iscord[Bb]ot|[Pp]interest|[Aa]pple[Bb]ot|[Ee]mbedly|[Qq]uora|[Oo]utbrain|[Rr]oger[Bb]ot|[Gg][Pp][Tt][Bb]ot|[Oo][Aa][Ii]-[Ss]earch[Bb]ot|[Cc]hat[Gg][Pp][Tt]-[Uu]ser|[Cc]laude[Bb]ot|[Pp]erplexity[Bb]ot).*"
         }
       ],
       "destination": "/api/seo?path=/"

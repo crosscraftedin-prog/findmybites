@@ -44,6 +44,11 @@ import {
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { trackEvent } from './utils/analytics';
 import {
+  buildHomepageFaqs,
+  validateGoogleBusinessProfileUrl,
+  validateGoogleReviewUrl,
+} from './utils/discoverySettings';
+import {
   DEFAULT_MARKETING_CONFIG,
   DEFAULT_MYSTERY_BOX_PACKAGES,
   type MysteryBoxMarketingConfig,
@@ -4405,6 +4410,44 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* Visible Homepage Frequently Asked Questions — 1:1 parity with FAQPage JSON-LD & crawler HTML */}
+        {!seoDirectoryRoute && (
+          <section
+            aria-labelledby="homepage-faq-heading"
+            className="mx-auto max-w-5xl px-4 pb-12 sm:px-6 lg:px-8"
+          >
+            <div className="rounded-2xl border border-border bg-card/70 p-6 sm:p-8">
+              <div className="mb-5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-brand">
+                  Hyderabad Ordering &amp; Vendor Guide
+                </p>
+                <h2
+                  id="homepage-faq-heading"
+                  className="mt-1 text-xl font-extrabold tracking-tight text-foreground sm:text-2xl"
+                >
+                  Frequently Asked Questions
+                </h2>
+              </div>
+              <div className="divide-y divide-border">
+                {buildHomepageFaqs(siteSettings).map((item, idx) => (
+                  <details key={item.question} open={idx === 0} className="group py-3.5 first:pt-0 last:pb-0">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-bold text-foreground hover:text-brand">
+                      <span>{item.question}</span>
+                      <ChevronDown
+                        className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+                        aria-hidden="true"
+                      />
+                    </summary>
+                    <p className="mt-2 text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                      {item.answer}
+                    </p>
+                  </details>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
       </main>
       )}
 
@@ -4839,7 +4882,7 @@ export default function App() {
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="space-y-1 text-xs text-muted-foreground">
                 <p>
-                  © 2026 FindMyBites. Operated by{' '}
+                  © 2026 {siteSettings.businessName?.trim() || DEFAULT_SITE_SETTINGS.businessName || 'FindMyBites'}. Operated by{' '}
                   <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> ({LEGAL_ENTITY_INFO.location}).
                 </p>
                 {(() => {
@@ -4852,6 +4895,10 @@ export default function App() {
                     DEFAULT_SITE_SETTINGS.contactPhone ||
                     '+91 90526 81374';
                   const footerPhoneDigits = footerPhone.replace(/[^\d+]/g, '');
+                  const gbpFooterCheck = validateGoogleBusinessProfileUrl(
+                    siteSettings.googleBusinessProfileUrl
+                  );
+                  const reviewFooterCheck = validateGoogleReviewUrl(siteSettings.googleReviewUrl);
                   return (
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                       <a
@@ -4868,6 +4915,28 @@ export default function App() {
                         <Phone className="size-3.5" aria-hidden="true" />
                         {footerPhone}
                       </a>
+                      {gbpFooterCheck.ok && gbpFooterCheck.value && (
+                        <a
+                          href={gbpFooterCheck.value}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold hover:text-brand hover:underline"
+                        >
+                          Google Profile
+                          <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                        </a>
+                      )}
+                      {reviewFooterCheck.ok && reviewFooterCheck.value && (
+                        <a
+                          href={reviewFooterCheck.value}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold hover:text-brand hover:underline"
+                        >
+                          Leave a Google Review
+                          <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                        </a>
+                      )}
                     </div>
                   );
                 })()}
@@ -5292,8 +5361,11 @@ export default function App() {
           <LegalPoliciesModal
             activeTab={legalPolicyTab}
             sectionAnchor={legalPolicySection}
+            businessName={siteSettings.businessName}
             contactEmail={siteSettings.contactEmail}
             contactPhone={siteSettings.contactPhone}
+            googleBusinessProfileUrl={siteSettings.googleBusinessProfileUrl}
+            googleReviewUrl={siteSettings.googleReviewUrl}
             grievanceOfficerName={siteSettings.grievanceOfficerName}
             grievanceOfficerAddress={siteSettings.grievanceOfficerAddress}
             leadRetentionDays={siteSettings.leadRetentionDays}

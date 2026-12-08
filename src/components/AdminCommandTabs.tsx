@@ -100,6 +100,16 @@ import {
   buildRemoveContactInfoWhatsAppMessage,
   scanVendorForContactInfo,
 } from '../utils/contactFilter';
+import {
+  DEFAULT_BUSINESS_NAME,
+  buildOrganizationSameAs,
+  normalizeSupportPhoneDigits,
+  sanitizeVerificationMetaContent,
+  validateGoogleBusinessProfileUrl,
+  validateGoogleReviewUrl,
+  validateHttpsUrl,
+  validateSupportWhatsAppBusinessUrl,
+} from '../utils/discoverySettings';
 import { StateCoveragePicker } from './StateCoveragePicker';
 
 function getSiteOrigin(): string {
@@ -2618,6 +2628,9 @@ export function AdminCampaignsTab({
   const [promoEnabled, setPromoEnabled] = useState(siteSettings.promoEnabled);
   const [promoText, setPromoText] = useState(siteSettings.promoText);
   const [promoCtaLabel, setPromoCtaLabel] = useState(siteSettings.promoCtaLabel);
+  const [businessName, setBusinessName] = useState(
+    siteSettings.businessName || DEFAULT_BUSINESS_NAME
+  );
   const [contactEmail, setContactEmail] = useState(
     siteSettings.contactEmail || 'hello@findmybites.com'
   );
@@ -2629,6 +2642,26 @@ export function AdminCampaignsTab({
   );
   const [grievanceOfficerAddress, setGrievanceOfficerAddress] = useState(
     siteSettings.grievanceOfficerAddress || ''
+  );
+  const [googleBusinessProfileUrl, setGoogleBusinessProfileUrl] = useState(
+    siteSettings.googleBusinessProfileUrl || ''
+  );
+  const [googleReviewUrl, setGoogleReviewUrl] = useState(siteSettings.googleReviewUrl || '');
+  const [instagramUrl, setInstagramUrl] = useState(siteSettings.instagramUrl || '');
+  const [facebookUrl, setFacebookUrl] = useState(siteSettings.facebookUrl || '');
+  const [youtubeUrl, setYoutubeUrl] = useState(siteSettings.youtubeUrl || '');
+  const [linkedinUrl, setLinkedinUrl] = useState(siteSettings.linkedinUrl || '');
+  const [whatsappBusinessUrl, setWhatsappBusinessUrl] = useState(
+    siteSettings.whatsappBusinessUrl || ''
+  );
+  const [googleSiteVerification, setGoogleSiteVerification] = useState(
+    siteSettings.googleSiteVerification || ''
+  );
+  const [bingSiteVerification, setBingSiteVerification] = useState(
+    siteSettings.bingSiteVerification || ''
+  );
+  const [appleDomainVerification, setAppleDomainVerification] = useState(
+    siteSettings.appleDomainVerification || ''
   );
   const [commissionPolicyText, setCommissionPolicyText] = useState(
     siteSettings.commissionPolicyText || DEFAULT_COMMISSION_POLICY_TEXT
@@ -2684,10 +2717,21 @@ export function AdminCampaignsTab({
     setPromoEnabled(siteSettings.promoEnabled);
     setPromoText(siteSettings.promoText);
     setPromoCtaLabel(siteSettings.promoCtaLabel);
+    setBusinessName(siteSettings.businessName || DEFAULT_BUSINESS_NAME);
     setContactEmail(siteSettings.contactEmail || 'hello@findmybites.com');
     setContactPhone(siteSettings.contactPhone || '+91 90526 81374');
     setGrievanceOfficerName(siteSettings.grievanceOfficerName || '');
     setGrievanceOfficerAddress(siteSettings.grievanceOfficerAddress || '');
+    setGoogleBusinessProfileUrl(siteSettings.googleBusinessProfileUrl || '');
+    setGoogleReviewUrl(siteSettings.googleReviewUrl || '');
+    setInstagramUrl(siteSettings.instagramUrl || '');
+    setFacebookUrl(siteSettings.facebookUrl || '');
+    setYoutubeUrl(siteSettings.youtubeUrl || '');
+    setLinkedinUrl(siteSettings.linkedinUrl || '');
+    setWhatsappBusinessUrl(siteSettings.whatsappBusinessUrl || '');
+    setGoogleSiteVerification(siteSettings.googleSiteVerification || '');
+    setBingSiteVerification(siteSettings.bingSiteVerification || '');
+    setAppleDomainVerification(siteSettings.appleDomainVerification || '');
     setCommissionPolicyText(
       siteSettings.commissionPolicyText || DEFAULT_COMMISSION_POLICY_TEXT
     );
@@ -2820,6 +2864,68 @@ export function AdminCampaignsTab({
       return;
     }
 
+    const trimmedBusinessName = businessName.trim() || DEFAULT_BUSINESS_NAME;
+    const trimmedPhone = contactPhone.trim() || '+91 90526 81374';
+    const gbpCheck = validateGoogleBusinessProfileUrl(googleBusinessProfileUrl);
+    if (!gbpCheck.ok) {
+      setValidationError(gbpCheck.error);
+      return;
+    }
+    const reviewCheck = validateGoogleReviewUrl(googleReviewUrl);
+    if (!reviewCheck.ok) {
+      setValidationError(reviewCheck.error);
+      return;
+    }
+    const igCheck = validateHttpsUrl(instagramUrl, 'Instagram URL');
+    if (!igCheck.ok) {
+      setValidationError(igCheck.error);
+      return;
+    }
+    const fbCheck = validateHttpsUrl(facebookUrl, 'Facebook Page URL');
+    if (!fbCheck.ok) {
+      setValidationError(fbCheck.error);
+      return;
+    }
+    const ytCheck = validateHttpsUrl(youtubeUrl, 'YouTube URL');
+    if (!ytCheck.ok) {
+      setValidationError(ytCheck.error);
+      return;
+    }
+    const liCheck = validateHttpsUrl(linkedinUrl, 'LinkedIn URL');
+    if (!liCheck.ok) {
+      setValidationError(liCheck.error);
+      return;
+    }
+    const waBizCheck = validateSupportWhatsAppBusinessUrl(whatsappBusinessUrl, trimmedPhone);
+    if (!waBizCheck.ok) {
+      setValidationError(waBizCheck.error);
+      return;
+    }
+    const googleVerCheck = sanitizeVerificationMetaContent(
+      googleSiteVerification,
+      'Google Search Console meta tag content'
+    );
+    if (!googleVerCheck.ok) {
+      setValidationError(googleVerCheck.error);
+      return;
+    }
+    const bingVerCheck = sanitizeVerificationMetaContent(
+      bingSiteVerification,
+      'Bing Webmaster meta tag content'
+    );
+    if (!bingVerCheck.ok) {
+      setValidationError(bingVerCheck.error);
+      return;
+    }
+    const appleVerCheck = sanitizeVerificationMetaContent(
+      appleDomainVerification,
+      'Apple domain verification'
+    );
+    if (!appleVerCheck.ok) {
+      setValidationError(appleVerCheck.error);
+      return;
+    }
+
     setSaving(true);
     try {
       await saveSiteSettingsInCloud(
@@ -2834,10 +2940,21 @@ export function AdminCampaignsTab({
           promoEnabled,
           promoText,
           promoCtaLabel,
+          businessName: trimmedBusinessName,
           contactEmail: trimmedEmail,
-          contactPhone: contactPhone.trim() || '+91 90526 81374',
+          contactPhone: trimmedPhone,
           grievanceOfficerName: grievanceOfficerName.trim(),
           grievanceOfficerAddress: grievanceOfficerAddress.trim(),
+          googleBusinessProfileUrl: gbpCheck.value,
+          googleReviewUrl: reviewCheck.value,
+          instagramUrl: igCheck.value,
+          facebookUrl: fbCheck.value,
+          youtubeUrl: ytCheck.value,
+          linkedinUrl: liCheck.value,
+          whatsappBusinessUrl: waBizCheck.value,
+          googleSiteVerification: googleVerCheck.value,
+          bingSiteVerification: bingVerCheck.value,
+          appleDomainVerification: appleVerCheck.value,
           commissionPolicyText: trimmedPolicy,
           freeCommissionPercent: freeCheck.value,
           businessCommissionPercent: bizCheck.value,
@@ -3438,17 +3555,29 @@ export function AdminCampaignsTab({
         </div>
       </div>
 
-      {/* Footer Business Contact Details */}
+      {/* Business Identity & Contact Details */}
       <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
         <div>
           <h3 className="text-sm font-extrabold text-foreground">
-            Footer Business Contact Details
+            Business Identity &amp; Footer Contact Details
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            Shown as the single official business email and phone number in the website footer.
+            Single source of truth for your business name, email, and phone across the website
+            footer, About page, Organization JSON-LD, and <code className="font-mono">/llms.txt</code>.
           </p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-bold">Business Name</label>
+            <input
+              type="text"
+              maxLength={80}
+              value={businessName}
+              onChange={(e) => setBusinessName(e.target.value)}
+              placeholder="FindMyBites"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+          </div>
           <div>
             <label className="mb-1 block text-xs font-bold">Business Email</label>
             <input
@@ -3500,6 +3629,246 @@ export function AdminCampaignsTab({
                 onChange={(e) => setGrievanceOfficerAddress(e.target.value)}
                 placeholder="Optional — office / correspondence address"
                 className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Discovery: Official Social Profiles & Search Engine Verification */}
+      <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+        <div className="flex items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/15 text-brand">
+            <Globe2 className="size-5" />
+          </span>
+          <div>
+            <h3 className="text-sm font-extrabold text-foreground">
+              Discovery, Official Profiles &amp; Site Verification
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Optional <code className="font-mono">https://</code> Google Business Profile and
+              social URLs populate Organization <code className="font-mono">sameAs</code> (omitted
+              when all are blank). Verification meta tags are emitted in the homepage &amp; crawler{' '}
+              <code className="font-mono">&lt;head&gt;</code> only when filled in.
+            </p>
+          </div>
+        </div>
+
+        {/* Live Discovery Readiness Summary */}
+        {(() => {
+          const activeSameAsCount = buildOrganizationSameAs({
+            googleBusinessProfileUrl,
+            instagramUrl,
+            facebookUrl,
+            youtubeUrl,
+            linkedinUrl,
+            whatsappBusinessUrl,
+            contactPhone,
+          }).length;
+          const activeVerifications = [
+            googleSiteVerification.trim() ? 'Google' : '',
+            bingSiteVerification.trim() ? 'Bing' : '',
+            appleDomainVerification.trim() ? 'Apple' : '',
+          ].filter(Boolean);
+          const hasGbp = validateGoogleBusinessProfileUrl(googleBusinessProfileUrl).ok && Boolean(googleBusinessProfileUrl.trim());
+          const hasReview = validateGoogleReviewUrl(googleReviewUrl).ok && Boolean(googleReviewUrl.trim());
+          return (
+            <div className="grid gap-2 rounded-xl border border-border/80 bg-muted/30 p-3 text-[11px] sm:grid-cols-4">
+              <div>
+                <p className="font-bold text-muted-foreground">Entity &amp; NAP</p>
+                <p className="mt-0.5 font-semibold text-foreground">
+                  {businessName.trim() || DEFAULT_BUSINESS_NAME} · synced
+                </p>
+              </div>
+              <div>
+                <p className="font-bold text-muted-foreground">Google Profile</p>
+                <p className={`mt-0.5 font-semibold ${hasGbp ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>
+                  {hasGbp ? 'Connected' : 'Not set'}{hasReview ? ' + Review link' : ''}
+                </p>
+              </div>
+              <div>
+                <p className="font-bold text-muted-foreground">Organization sameAs</p>
+                <p className={`mt-0.5 font-semibold ${activeSameAsCount > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>
+                  {activeSameAsCount > 0 ? `${activeSameAsCount} valid URL${activeSameAsCount === 1 ? '' : 's'}` : 'Omitted (empty)'}
+                </p>
+              </div>
+              <div>
+                <p className="font-bold text-muted-foreground">Verification tags</p>
+                <p className={`mt-0.5 font-semibold ${activeVerifications.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>
+                  {activeVerifications.length > 0 ? activeVerifications.join(', ') : 'None set'}
+                </p>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Google Business Profile & Review Links */}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              Google Business Profile URL (optional)
+            </label>
+            <input
+              type="url"
+              maxLength={300}
+              value={googleBusinessProfileUrl}
+              onChange={(e) => setGoogleBusinessProfileUrl(e.target.value)}
+              placeholder="https://share.google/... or https://maps.app.goo.gl/..."
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Use the public <strong>Share</strong> link from Google Business Profile (not a search
+              URL with <code className="font-mono">authuser=0</code>). Added to Organization{' '}
+              <code className="font-mono">sameAs</code>, footer, Contact page &amp;{' '}
+              <code className="font-mono">/llms.txt</code>.
+            </p>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">
+              Google Review Link (optional)
+            </label>
+            <input
+              type="url"
+              maxLength={300}
+              value={googleReviewUrl}
+              onChange={(e) => setGoogleReviewUrl(e.target.value)}
+              placeholder="https://g.page/r/.../review"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Paste your GBP <strong>Ask for reviews</strong> link to display a &ldquo;Leave a
+              Google Review&rdquo; link in the footer &amp; Contact page.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-bold">Instagram URL (optional)</label>
+            <input
+              type="url"
+              maxLength={300}
+              value={instagramUrl}
+              onChange={(e) => setInstagramUrl(e.target.value)}
+              placeholder="https://www.instagram.com/findmybites"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">Facebook Page URL (optional)</label>
+            <input
+              type="url"
+              maxLength={300}
+              value={facebookUrl}
+              onChange={(e) => setFacebookUrl(e.target.value)}
+              placeholder="https://www.facebook.com/findmybites"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">YouTube URL (optional)</label>
+            <input
+              type="url"
+              maxLength={300}
+              value={youtubeUrl}
+              onChange={(e) => setYoutubeUrl(e.target.value)}
+              placeholder="https://www.youtube.com/@findmybites"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold">LinkedIn URL (optional)</label>
+            <input
+              type="url"
+              maxLength={300}
+              value={linkedinUrl}
+              onChange={(e) => setLinkedinUrl(e.target.value)}
+              placeholder="https://www.linkedin.com/company/findmybites"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-bold">
+              WhatsApp Business link (optional · support number only)
+            </label>
+            <button
+              type="button"
+              onClick={() =>
+                setWhatsappBusinessUrl(
+                  `https://wa.me/${normalizeSupportPhoneDigits(contactPhone)}`
+                )
+              }
+              className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+            >
+              Use support number (wa.me/{normalizeSupportPhoneDigits(contactPhone)})
+            </button>
+          </div>
+          <input
+            type="url"
+            maxLength={300}
+            value={whatsappBusinessUrl}
+            onChange={(e) => setWhatsappBusinessUrl(e.target.value)}
+            placeholder={`https://wa.me/${normalizeSupportPhoneDigits(contactPhone)}`}
+            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+          />
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Only <code className="font-mono">https://wa.me/{normalizeSupportPhoneDigits(contactPhone)}</code>{' '}
+            matching your Business Phone above is accepted.
+          </p>
+        </div>
+
+        <div className="border-t border-border/70 pt-3 space-y-3">
+          <div>
+            <p className="text-xs font-bold text-foreground">
+              Search Engine &amp; Domain Verification Meta Tags (optional)
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Paste only the <code className="font-mono">content</code> token (if you paste the
+              full <code className="font-mono">&lt;meta&gt;</code> tag, the token is extracted
+              automatically).
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-bold">
+                Google Search Console (<code className="font-mono text-[11px]">google-site-verification</code>)
+              </label>
+              <input
+                type="text"
+                maxLength={256}
+                value={googleSiteVerification}
+                onChange={(e) => setGoogleSiteVerification(e.target.value)}
+                placeholder="Paste Google content value"
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">
+                Bing Webmaster (<code className="font-mono text-[11px]">msvalidate.01</code>)
+              </label>
+              <input
+                type="text"
+                maxLength={256}
+                value={bingSiteVerification}
+                onChange={(e) => setBingSiteVerification(e.target.value)}
+                placeholder="Paste Bing content value"
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">
+                Apple domain verification (optional)
+              </label>
+              <input
+                type="text"
+                maxLength={256}
+                value={appleDomainVerification}
+                onChange={(e) => setAppleDomainVerification(e.target.value)}
+                placeholder="Paste Apple content value"
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
               />
             </div>
           </div>

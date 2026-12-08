@@ -9,6 +9,17 @@ import {
   type ShopItemType,
   type VendorShopVisibility,
 } from '../src/utils/shopVisibility.ts';
+import {
+  DEFAULT_BUSINESS_NAME,
+  buildHomepageFaqs,
+  buildLlmsMarkdownFromSettings,
+  buildOrganizationAlternateNames,
+  buildOrganizationSameAs,
+  normalizePhoneForSchema,
+  parseDiscoverySettingsJson,
+  validateGoogleBusinessProfileUrl,
+  validateGoogleReviewUrl,
+} from '../src/utils/discoverySettings.ts';
 
 const SITE_ORIGIN = 'https://www.findmybites.com';
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-cover.png`;
@@ -213,11 +224,22 @@ const DEFAULT_COMMISSION_POLICY_TEXT =
   'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
 
 interface SiteContactAndPayment {
+  businessName: string;
   contactEmail: string;
   contactPhone: string;
   razorpayLive: boolean;
   commissionPolicyText: string;
   leadModeMasterEnabled: boolean;
+  googleBusinessProfileUrl: string;
+  googleReviewUrl: string;
+  instagramUrl: string;
+  facebookUrl: string;
+  youtubeUrl: string;
+  linkedinUrl: string;
+  whatsappBusinessUrl: string;
+  googleSiteVerification: string;
+  bingSiteVerification: string;
+  appleDomainVerification: string;
 }
 
 interface PublicMysteryBoxPackage {
@@ -608,11 +630,22 @@ function extractVendorLeadMode(rawCustomLinks: unknown): boolean {
 
 async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
   const defaults: SiteContactAndPayment = {
+    businessName: DEFAULT_BUSINESS_NAME,
     contactEmail: DEFAULT_CONTACT_EMAIL,
     contactPhone: DEFAULT_CONTACT_PHONE,
     razorpayLive: false,
     commissionPolicyText: DEFAULT_COMMISSION_POLICY_TEXT,
     leadModeMasterEnabled: true,
+    googleBusinessProfileUrl: '',
+    googleReviewUrl: '',
+    instagramUrl: '',
+    facebookUrl: '',
+    youtubeUrl: '',
+    linkedinUrl: '',
+    whatsappBusinessUrl: '',
+    googleSiteVerification: '',
+    bingSiteVerification: '',
+    appleDomainVerification: '',
   };
   const env = getSupabaseEnv();
   if (!env) return defaults;
@@ -620,7 +653,7 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3000);
     const resp = await fetch(
-      `${env.supaUrl}/rest/v1/site_settings?select=id,promo_enabled,site_title,site_description&id=in.(contact_info,payment_controls,commission_controls,lead_controls)`,
+      `${env.supaUrl}/rest/v1/site_settings?select=id,promo_enabled,site_title,site_description,site_keywords&id=in.(contact_info,payment_controls,commission_controls,lead_controls,discovery_controls)`,
       {
         headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
         signal: controller.signal,
@@ -633,7 +666,10 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     const payRow = rows.find((r) => r.id === 'payment_controls');
     const commRow = rows.find((r) => r.id === 'commission_controls');
     const leadRow = rows.find((r) => r.id === 'lead_controls');
+    const discoveryRow = rows.find((r) => r.id === 'discovery_controls');
+    const discovery = parseDiscoverySettingsJson(discoveryRow?.site_keywords);
     return {
+      businessName: discovery.businessName || DEFAULT_BUSINESS_NAME,
       contactEmail:
         typeof contactRow?.site_title === 'string' && contactRow.site_title.trim()
           ? contactRow.site_title.trim()
@@ -648,6 +684,16 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
           ? commRow.site_description.trim()
           : DEFAULT_COMMISSION_POLICY_TEXT,
       leadModeMasterEnabled: leadRow ? Boolean(leadRow.promo_enabled) : true,
+      googleBusinessProfileUrl: discovery.googleBusinessProfileUrl,
+      googleReviewUrl: discovery.googleReviewUrl,
+      instagramUrl: discovery.instagramUrl,
+      facebookUrl: discovery.facebookUrl,
+      youtubeUrl: discovery.youtubeUrl,
+      linkedinUrl: discovery.linkedinUrl,
+      whatsappBusinessUrl: discovery.whatsappBusinessUrl,
+      googleSiteVerification: discovery.googleSiteVerification,
+      bingSiteVerification: discovery.bingSiteVerification,
+      appleDomainVerification: discovery.appleDomainVerification,
     };
   } catch {
     return defaults;
@@ -871,13 +917,28 @@ function buildActiveFooterHtml(
     )
     .join(' · ');
 
+  const brandName = contact.businessName || DEFAULT_BUSINESS_NAME;
   const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
+  const gbpUrlCheck = validateGoogleBusinessProfileUrl(contact.googleBusinessProfileUrl);
+  const reviewUrlCheck = validateGoogleReviewUrl(contact.googleReviewUrl);
+  const googleFooterParts: string[] = [];
+  if (gbpUrlCheck.ok && gbpUrlCheck.value) {
+    googleFooterParts.push(
+      `<a href="${escapeHtml(gbpUrlCheck.value)}" rel="noopener noreferrer">Google Profile</a>`
+    );
+  }
+  if (reviewUrlCheck.ok && reviewUrlCheck.value) {
+    googleFooterParts.push(
+      `<a href="${escapeHtml(reviewUrlCheck.value)}" rel="noopener noreferrer">Leave a Google Review</a>`
+    );
+  }
+  const googleFooterSuffix = googleFooterParts.length ? ` · ${googleFooterParts.join(' · ')}` : '';
 
   return `<footer style="margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:13px;color:#555;">
     <nav aria-label="Active Hyderabad Categories and Pages">
       ${cityLinks ? `<p><strong>Active Cities:</strong> ${cityLinks}</p>` : ''}
       ${hydCatLinks ? `<p><strong>Hyderabad Categories:</strong> ${hydCatLinks}</p>` : ''}
-      <p><strong>Explore FindMyBites:</strong>
+      <p><strong>Explore ${escapeHtml(brandName)}:</strong>
         <a href="${SITE_ORIGIN}/shop">Shop Products &amp; Packages</a> ·
         <a href="${SITE_ORIGIN}/mystery-boxes">Mystery Gift Boxes</a> ·
         <a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting</a> ·
@@ -892,7 +953,7 @@ function buildActiveFooterHtml(
         <a href="${SITE_ORIGIN}/shipping-policy">Shipping &amp; Delivery Policy</a>
       </p>
     </nav>
-    <p><strong>${isParty ? 'PimpMyParty by FindMyBites' : 'FindMyBites'}</strong> · Operated by ${escapeHtml(LEGAL_ENTITY_NAME)} (Hyderabad, Telangana, India) · <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a></p>
+    <p><strong>${isParty ? `PimpMyParty by ${escapeHtml(brandName)}` : escapeHtml(brandName)}</strong> · Operated by ${escapeHtml(LEGAL_ENTITY_NAME)} (Hyderabad, Telangana, India) · <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a>${googleFooterSuffix}</p>
   </footer>`;
 }
 
@@ -912,6 +973,7 @@ function renderHtml(params: {
   isParty?: boolean;
   noIndex?: boolean;
   robotsContent?: string;
+  siteContact?: SiteContactAndPayment;
 }): string {
   const jsonLdTags = params.jsonLdList
     .map((schema) => `<script type="application/ld+json">${safeJsonLd(schema)}</script>`)
@@ -920,16 +982,39 @@ function renderHtml(params: {
   const robotsContent =
     params.robotsContent ||
     (params.noIndex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large');
-  const siteName = isParty ? 'PimpMyParty by FindMyBites' : 'FindMyBites';
+  const brandName = params.siteContact?.businessName || DEFAULT_BUSINESS_NAME;
+  const siteName = isParty ? `PimpMyParty by ${brandName}` : brandName;
   const brandColor = isParty ? '#db2777' : '#d95b16';
   const headerText = isParty
-    ? 'PimpMyParty by FindMyBites — Hyderabad Event & Party Vendors'
-    : 'FindMyBites Hyderabad — Home Bakers, Catering & Party Vendors';
+    ? `PimpMyParty by ${brandName} — Hyderabad Event & Party Vendors`
+    : `${brandName} Hyderabad — Home Bakers, Catering & Party Vendors`;
   const resolvedOgImage = params.ogImage || DEFAULT_OG_IMAGE;
   const resolvedOgImageAlt =
     params.ogImageAlt && resolvedOgImage !== DEFAULT_OG_IMAGE
       ? params.ogImageAlt
       : DEFAULT_OG_IMAGE_ALT;
+
+  const verificationMetaLines: string[] = [];
+  if (params.siteContact?.googleSiteVerification) {
+    verificationMetaLines.push(
+      `<meta name="google-site-verification" content="${escapeHtml(params.siteContact.googleSiteVerification)}" />`
+    );
+  }
+  const resolvedBingVerification =
+    params.siteContact?.bingSiteVerification || '734C7DC88DCCD9D5ED2E45C791F2F85E';
+  if (resolvedBingVerification) {
+    verificationMetaLines.push(
+      `<meta name="msvalidate.01" content="${escapeHtml(resolvedBingVerification)}" />`
+    );
+  }
+  if (params.siteContact?.appleDomainVerification) {
+    verificationMetaLines.push(
+      `<meta name="apple-domain-verification" content="${escapeHtml(params.siteContact.appleDomainVerification)}" />`
+    );
+  }
+  const verificationBlock = verificationMetaLines.length
+    ? `\n  ${verificationMetaLines.join('\n  ')}`
+    : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -939,7 +1024,7 @@ function renderHtml(params: {
   <title>${escapeHtml(params.title)}</title>
   <meta name="description" content="${escapeHtml(params.description)}" />
   <meta name="keywords" content="${escapeHtml(params.keywords)}" />
-  <meta name="robots" content="${robotsContent}" />
+  <meta name="robots" content="${robotsContent}" />${verificationBlock}
   <link rel="canonical" href="${escapeHtml(params.canonical)}" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="${escapeHtml(siteName)}" />
@@ -1012,6 +1097,24 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   const cleanPath = rawPath.replace(/^\/+|\/+$/g, '').slice(0, 180);
   const segments = cleanPath ? cleanPath.split('/').map(safeDecodeSegment) : [];
 
+  if (cleanPath.toLowerCase() === 'llms.txt') {
+    const contact = await fetchSiteContactAndPayment();
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=3600');
+    res.status(200).send(buildLlmsMarkdownFromSettings(contact));
+    return;
+  }
+
+  if (cleanPath.toLowerCase() === 'bingsiteauth.xml') {
+    const contact = await fetchSiteContactAndPayment();
+    const bingKey = (contact.bingSiteVerification || '734C7DC88DCCD9D5ED2E45C791F2F85E').trim();
+    const xml = `<?xml version="1.0"?>\n<users>\n\t<user>${escapeHtml(bingKey)}</user>\n</users>\n`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60');
+    res.status(200).send(xml);
+    return;
+  }
+
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=3600');
 
@@ -1051,20 +1154,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       }
     }
 
-    const homepageFaqs = [
-      {
-        question: 'How does ordering on FindMyBites Hyderabad work?',
-        answer: `Browse local home bakers, caterers, snack box kitchens, and event vendors in Hyderabad, view their menus and photos, and enquire or order on FindMyBites. ${contact.commissionPolicyText}`,
-      },
-      {
-        question: 'How do fees and commissions work on FindMyBites?',
-        answer: contact.commissionPolicyText,
-      },
-      {
-        question: 'Can Hyderabad home bakers and party decorators list their business for free?',
-        answer: `Yes. Any Hyderabad home baker, caterer, or decorator can create a free storefront with a bio-link, free QR poster, and up to 10 products. ${contact.commissionPolicyText}`,
-      },
-    ];
+    const homepageFaqs = buildHomepageFaqs(contact);
 
     const vendorsHtml = hydVendors.length
       ? `<section><h2>Active Hyderabad Bakers, Caterers &amp; Party Vendors</h2><ul style="padding-left:18px;">${hydVendors
@@ -1097,22 +1187,55 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const coreLinksHtml = `<section><h2>Gifting &amp; For Vendors</h2><ul style="padding-left:18px;">
       <li><a href="${SITE_ORIGIN}/mystery-boxes">Curated Mystery Gift Boxes in Hyderabad</a></li>
       <li><a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting &amp; Snack Boxes</a></li>
-      <li><a href="${SITE_ORIGIN}/for-bakers">Free Website &amp; WhatsApp Ordering for Bakers and Decorators</a></li>
+      <li><a href="${SITE_ORIGIN}/for-bakers">Free Website, QR Poster &amp; Quote Inbox for Bakers and Decorators</a></li>
     </ul></section>`;
 
     const faqHtml = `<section style="margin-top:24px;"><h2>Frequently Asked Questions</h2>${homepageFaqs
       .map((f) => `<h3 style="margin-bottom:4px;">${escapeHtml(f.question)}</h3><p style="margin-top:0;">${escapeHtml(f.answer)}</p>`)
       .join('')}</section>`;
 
-    const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
+    const schemaPhone = normalizePhoneForSchema(contact.contactPhone);
+    const sameAs = buildOrganizationSameAs(contact);
+    const brandName = contact.businessName || DEFAULT_BUSINESS_NAME;
+
+    const orgSchema: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      name: brandName,
+      alternateName: buildOrganizationAlternateNames(brandName),
+      legalName: LEGAL_ENTITY_NAME,
+      url: `${SITE_ORIGIN}/`,
+      logo: `${SITE_ORIGIN}/pwa-512x512.png`,
+      email: contact.contactEmail,
+      telephone: schemaPhone,
+      contactPoint: [
+        {
+          '@type': 'ContactPoint',
+          telephone: schemaPhone,
+          email: contact.contactEmail,
+          contactType: 'customer support',
+          areaServed: 'IN',
+        },
+      ],
+      address: {
+        '@type': 'PostalAddress',
+        addressLocality: 'Hyderabad',
+        addressRegion: 'Telangana',
+        addressCountry: 'IN',
+      },
+      areaServed: { '@type': 'City', name: 'Hyderabad' },
+    };
+    if (sameAs.length > 0) {
+      orgSchema.sameAs = sameAs;
+    }
 
     const html = renderHtml({
-      title: 'FindMyBites Hyderabad | Custom Cakes, Catering & Decor',
+      title: `${brandName} Hyderabad | Custom Cakes, Catering & Decor`,
       description: buildSafeDescription(
         `Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. ${contact.commissionPolicyText}`
       ),
       keywords:
-        'custom cakes Hyderabad, home bakers Hyderabad, party catering Hyderabad, Christmas cakes Hyderabad, FindMyBites',
+        `custom cakes Hyderabad, home bakers Hyderabad, party catering Hyderabad, Christmas cakes Hyderabad, ${brandName}`,
       canonical: `${SITE_ORIGIN}/`,
       ogImage: DEFAULT_OG_IMAGE,
       breadcrumbsHtml: '',
@@ -1120,29 +1243,13 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       introParagraph: `Order from local home bakers, caterers, snack box kitchens, and celebration vendors in Hyderabad & Secunderabad. ${contact.commissionPolicyText}`,
       bodyHtml: `${vendorsHtml}${categoriesHtml}${localitiesHtml}${coreLinksHtml}${faqHtml}`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
+      siteContact: contact,
       jsonLdList: [
-        {
-          '@context': 'https://schema.org',
-          '@type': 'Organization',
-          name: 'FindMyBites',
-          legalName: LEGAL_ENTITY_NAME,
-          url: `${SITE_ORIGIN}/`,
-          logo: `${SITE_ORIGIN}/pwa-512x512.png`,
-          email: contact.contactEmail,
-          telephone: phoneDigits,
-          address: {
-            '@type': 'PostalAddress',
-            addressLocality: 'Hyderabad',
-            addressRegion: 'Telangana',
-            addressCountry: 'IN',
-          },
-          areaServed: { '@type': 'City', name: 'Hyderabad' },
-          sameAs: [`https://wa.me/${phoneDigits.replace(/[^\d]/g, '')}`],
-        },
+        orgSchema,
         {
           '@context': 'https://schema.org',
           '@type': 'WebSite',
-          name: 'FindMyBites',
+          name: brandName,
           url: `${SITE_ORIGIN}/`,
           potentialAction: {
             '@type': 'SearchAction',
@@ -1209,6 +1316,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         'Unwrap curated mystery dessert and gift boxes in Hyderabad packed with freshly made bakes and festive treats from local kitchens.',
       bodyHtml: pkgHtml,
       footerHtml: buildActiveFooterHtml(indexable, contact),
+      siteContact: contact,
       jsonLdList: [
         {
           '@context': 'https://schema.org',
@@ -1260,6 +1368,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         'Curated corporate gifting hampers, team celebration boxes, and snack boxes for offices and events across Hyderabad.',
       bodyHtml: `${catalogHtml}<p><a href="${SITE_ORIGIN}/contact">Contact our Hyderabad corporate gifting team</a></p>`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
+      siteContact: contact,
       jsonLdList: [
         {
           '@context': 'https://schema.org',
@@ -1330,6 +1439,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       introParagraph: `Publish your home bakery, catering kitchen, or party decor storefront in minutes with a shareable link and free QR poster. ${contact.commissionPolicyText}`,
       bodyHtml,
       footerHtml: buildActiveFooterHtml(indexable, contact),
+      siteContact: contact,
       jsonLdList: [
         {
           '@context': 'https://schema.org',
@@ -1353,31 +1463,46 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const indexable = allActive.filter(isIndexableVendor);
     const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
     const canonical = `${SITE_ORIGIN}/${singlePageSlug}`;
+    const brandName = contact.businessName || DEFAULT_BUSINESS_NAME;
     const pageTitle =
       singlePageSlug === 'contact-us'
-        ? 'Contact Us — FindMyBites Hyderabad'
-        : 'Contact FindMyBites Hyderabad';
+        ? `Contact Us — ${brandName} Hyderabad`
+        : `Contact ${brandName} Hyderabad`;
+    const gbpUrlCheck = validateGoogleBusinessProfileUrl(contact.googleBusinessProfileUrl);
+    const reviewUrlCheck = validateGoogleReviewUrl(contact.googleReviewUrl);
+    const googleContactHtml = [
+      gbpUrlCheck.ok && gbpUrlCheck.value
+        ? `<p><strong>Google Business Profile:</strong> <a href="${escapeHtml(gbpUrlCheck.value)}" rel="noopener noreferrer">View ${escapeHtml(brandName)} on Google</a></p>`
+        : '',
+      reviewUrlCheck.ok && reviewUrlCheck.value
+        ? `<p><strong>Customer Reviews:</strong> <a href="${escapeHtml(reviewUrlCheck.value)}" rel="noopener noreferrer">Leave a Google Review</a></p>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n        ');
     const html = renderHtml({
-      title: buildSafeTitle(pageTitle),
+      title: buildSafeTitle(pageTitle, brandName),
       description: buildSafeDescription(
-        `Contact FindMyBites in Hyderabad for custom bakery orders, corporate gifting, vendor listings, or support. Email ${contact.contactEmail} or call ${contact.contactPhone}.`
+        `Contact ${brandName} in Hyderabad for custom bakery orders, corporate gifting, vendor listings, or support. Email ${contact.contactEmail} or call ${contact.contactPhone}.`
       ),
-      keywords: 'contact FindMyBites, FindMyBites Hyderabad phone, FindMyBites support email',
+      keywords: `contact ${brandName}, ${brandName} Hyderabad phone, ${brandName} support email`,
       canonical,
       ogImage: DEFAULT_OG_IMAGE,
       breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Contact Us</span></nav>`,
       h1: pageTitle,
       introParagraph:
-        'Reach our Hyderabad team for help with custom cake orders, Mystery Boxes, BOX & BITE corporate gifting, or listing your business on FindMyBites.',
+        `Reach our Hyderabad team for help with custom cake orders, Mystery Boxes, BOX & BITE corporate gifting, or listing your business on ${brandName}.`,
       bodyHtml: `<section>
         <h2>Business Details</h2>
-        <p><strong>Brand:</strong> FindMyBites &amp; PimpMyParty</p>
+        <p><strong>Brand:</strong> ${escapeHtml(brandName)} &amp; PimpMyParty</p>
         <p><strong>Operator:</strong> ${escapeHtml(LEGAL_ENTITY_NAME)}</p>
         <p><strong>Location:</strong> Hyderabad, Telangana, India</p>
         <p><strong>Email:</strong> <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a></p>
         <p><strong>Phone / WhatsApp:</strong> <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a></p>
+        ${googleContactHtml}
       </section>`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
+      siteContact: contact,
       jsonLdList: [
         {
           '@context': 'https://schema.org',
@@ -1449,29 +1574,34 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       fetchSiteContactAndPayment(),
     ]);
     const indexable = allActive.filter(isIndexableVendor);
+    const brandName = contact.businessName || DEFAULT_BUSINESS_NAME;
+    const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
     const canonical = `${SITE_ORIGIN}/${singlePageSlug}`;
-    const renderedBody = page.body.replace(
-      '__COMMISSION_POLICY__',
-      escapeHtml(contact.commissionPolicyText)
-    );
+    const resolvedTitle = page.title.replace(/FindMyBites/g, brandName);
+    const resolvedH1 = page.h1.replace(/FindMyBites/g, brandName);
+    const resolvedDesc = page.desc.replace(/FindMyBites/g, brandName);
+    const renderedBody = page.body
+      .replace(/FindMyBites/g, escapeHtml(brandName))
+      .replace('__COMMISSION_POLICY__', escapeHtml(contact.commissionPolicyText));
     const html = renderHtml({
-      title: buildSafeTitle(page.title),
-      description: buildSafeDescription(page.desc),
-      keywords: `${page.title}, FindMyBites Hyderabad`,
+      title: buildSafeTitle(resolvedTitle, brandName),
+      description: buildSafeDescription(resolvedDesc),
+      keywords: `${resolvedTitle}, ${brandName} Hyderabad`,
       canonical,
       ogImage: DEFAULT_OG_IMAGE,
-      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>${escapeHtml(page.title)}</span></nav>`,
-      h1: page.h1,
-      introParagraph: page.desc,
-      bodyHtml: `<section>${renderedBody}<p>Support: <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="${SITE_ORIGIN}/contact">Contact Us</a></p></section>`,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>${escapeHtml(resolvedTitle)}</span></nav>`,
+      h1: resolvedH1,
+      introParagraph: resolvedDesc,
+      bodyHtml: `<section>${renderedBody}<p>Support: <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a> · <a href="${SITE_ORIGIN}/contact">Contact Us</a></p></section>`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
+      siteContact: contact,
       jsonLdList: [
         {
           '@context': 'https://schema.org',
           '@type': 'BreadcrumbList',
           itemListElement: [
             { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
-            { '@type': 'ListItem', position: 2, name: page.title, item: canonical },
+            { '@type': 'ListItem', position: 2, name: resolvedTitle, item: canonical },
           ],
         },
       ],
@@ -1516,6 +1646,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           introParagraph: 'The Shop item you requested is not available.',
           bodyHtml: `<p><a href="${SITE_ORIGIN}/shop">Browse available items in the FindMyBites Shop</a></p>`,
           footerHtml: buildActiveFooterHtml(indexableAll, contact),
+          siteContact: contact,
           jsonLdList: [],
           noIndex: true,
         });
@@ -1551,6 +1682,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           introParagraph: `This item is not listed in the Shop. Visit ${vendor.name}'s store page to view their full menu.`,
           bodyHtml: `<p><a href="${vendorUrl}">Continue to ${escapeHtml(vendor.name)}</a></p>`,
           footerHtml: buildActiveFooterHtml(indexableAll, contact),
+          siteContact: contact,
           jsonLdList: [],
           noIndex: true,
         });
@@ -1597,6 +1729,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           <p><a href="${vendorUrl}">More from ${escapeHtml(vendor.name)}</a> · <a href="${catUrl}">Browse ${escapeHtml(vendor.category)} in Shop</a></p>
         </section>`,
         footerHtml: buildActiveFooterHtml(indexableAll, contact, vendor.marketplace === 'party'),
+        siteContact: contact,
         isParty: vendor.marketplace === 'party',
         jsonLdList: [
           {
@@ -1702,6 +1835,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           : `Browse ${catMatches.length} available ${catLabel.toLowerCase()} items from verified local stores.`,
         bodyHtml: itemsHtml,
         footerHtml: buildActiveFooterHtml(indexableAll, contact),
+        siteContact: contact,
         robotsContent: isEmptyCat ? 'noindex, follow' : undefined,
         jsonLdList: isEmptyCat
           ? []
@@ -1784,6 +1918,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         introParagraph: `Explore ${shownEntries.length} products and packages from ${storeCount} local stores in Hyderabad with real photos and transparent INR pricing.`,
         bodyHtml: `${catNavHtml}${productListHtml}`,
         footerHtml: buildActiveFooterHtml(indexableAll, contact),
+        siteContact: contact,
         robotsContent: isEmptyShop ? 'noindex, follow' : undefined,
         jsonLdList: isEmptyShop
           ? []
@@ -1866,6 +2001,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         ? `<p><a href="${SITE_ORIGIN}/v/${encodeURIComponent(matchedVendor.slug)}">Preview ${escapeHtml(matchedVendor.name)} storefront</a></p>`
         : `<p><a href="${SITE_ORIGIN}/">Visit FindMyBites</a></p>`,
       footerHtml: buildActiveFooterHtml(indexableAll, contact, isParty),
+      siteContact: contact,
       isParty,
       noIndex: true,
       robotsContent: 'noindex, nofollow',
@@ -1906,6 +2042,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           'This page is an internal demo preview and is not listed for public customers.',
         bodyHtml: `<p><a href="${SITE_ORIGIN}/">Browse active Hyderabad vendors on FindMyBites</a></p>`,
         footerHtml: buildActiveFooterHtml(indexableAll, contact),
+        siteContact: contact,
         jsonLdList: [],
         noIndex: true,
       });
@@ -2157,6 +2294,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
             : 'View menu and order on FindMyBites'
         }</a></p>${relatedHtml}`,
         footerHtml: buildActiveFooterHtml(indexableAll, contact, isParty),
+        siteContact: contact,
         isParty,
         noIndex: Boolean(vendor.isDemo),
         robotsContent: vendor.isDemo
@@ -2206,6 +2344,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       introParagraph: 'The URL you requested does not exist on FindMyBites.',
       bodyHtml: `<p><a href="${SITE_ORIGIN}/">Return to FindMyBites Hyderabad homepage</a> or explore <a href="${SITE_ORIGIN}/city/hyderabad">Hyderabad vendors</a>.</p>`,
       footerHtml: buildActiveFooterHtml(indexableAll, contact),
+      siteContact: contact,
       jsonLdList: [],
       noIndex: true,
     });
@@ -2445,6 +2584,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     introParagraph,
     bodyHtml: `${listHtml}${faqHtml}`,
     footerHtml: buildActiveFooterHtml(indexableAll, contact, isPartyCategory),
+    siteContact: contact,
     isParty: isPartyCategory,
     robotsContent: isNoIndexDirectory ? 'noindex, follow' : undefined,
     jsonLdList,

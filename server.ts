@@ -31,7 +31,7 @@ app.all('/api/cron/purge-leads', (req, res) => {
 });
 
 const CRAWLER_UA_RE =
-  /(googlebot|google-inspectiontool|bingbot|yandex|baiduspider|duckduckbot|slurp|facebookexternalhit|facebot|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot)/i;
+  /(googlebot|google-inspectiontool|google-site-verification|bingbot|bingpreview|bingwebmaster|adidxbot|msnbot|yandex|baiduspider|duckduckbot|slurp|facebookexternalhit|facebot|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot)/i;
 
 function resolveBaseUrl(req: express.Request): string {
   if (process.env.APP_URL && !process.env.APP_URL.includes('MY_APP_URL')) {
@@ -157,9 +157,24 @@ app.get('/robots.txt', (req, res) => {
   );
 });
 
-app.get('/llms.txt', (_req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=3600');
-  res.type('text/markdown; charset=utf-8').send(loadLlmsMarkdown());
+app.get('/llms.txt', async (_req, res) => {
+  try {
+    await seoCrawlerHandler({ query: { path: '/llms.txt' } }, res);
+  } catch {
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.type('text/markdown; charset=utf-8').send(loadLlmsMarkdown());
+  }
+});
+
+app.get(['/BingSiteAuth.xml', '/bingsiteauth.xml'], async (_req, res) => {
+  try {
+    await seoCrawlerHandler({ query: { path: '/BingSiteAuth.xml' } }, res);
+  } catch {
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res
+      .type('application/xml; charset=utf-8')
+      .send('<?xml version="1.0"?>\n<users>\n\t<user>734C7DC88DCCD9D5ED2E45C791F2F85E</user>\n</users>\n');
+  }
 });
 
 app.get('/sitemap.xml', async (req, res) => {

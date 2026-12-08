@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import {
+  ExternalLink,
   FileText,
   Info,
   Mail,
@@ -15,6 +16,10 @@ import {
   LEAD_POLICY_EFFECTIVE_DATE,
   LEAD_POLICY_VERSION,
 } from '../data/leads';
+import {
+  validateGoogleBusinessProfileUrl,
+  validateGoogleReviewUrl,
+} from '../utils/discoverySettings';
 
 export const PRIVACY_LEADS_SECTION_ID = 'privacy-quote-requests';
 
@@ -60,8 +65,11 @@ export function resolveLegalTabFromPath(pathname: string): LegalPolicyTab | null
 interface LegalPoliciesModalProps {
   activeTab: LegalPolicyTab | null;
   sectionAnchor?: string | null;
+  businessName?: string;
   contactEmail?: string;
   contactPhone?: string;
+  googleBusinessProfileUrl?: string;
+  googleReviewUrl?: string;
   grievanceOfficerName?: string;
   grievanceOfficerAddress?: string;
   leadRetentionDays?: number;
@@ -81,8 +89,11 @@ const TABS: Array<{ id: LegalPolicyTab; label: string; icon: typeof FileText }> 
 export function LegalPoliciesModal({
   activeTab,
   sectionAnchor = null,
+  businessName,
   contactEmail,
   contactPhone,
+  googleBusinessProfileUrl,
+  googleReviewUrl,
   grievanceOfficerName,
   grievanceOfficerAddress,
   leadRetentionDays,
@@ -122,8 +133,13 @@ export function LegalPoliciesModal({
       ? Math.round(leadRetentionDays)
       : DEFAULT_LEAD_RETENTION_DAYS;
 
+  const resolvedBrandName = (businessName || '').trim() || LEGAL_ENTITY_INFO.brandName;
   const resolvedEmail = (contactEmail || '').trim() || LEGAL_ENTITY_INFO.email;
   const resolvedPhoneDisplay = (contactPhone || '').trim() || LEGAL_ENTITY_INFO.phoneDisplay;
+  const gbpCheck = validateGoogleBusinessProfileUrl(googleBusinessProfileUrl);
+  const resolvedGbpUrl = gbpCheck.ok ? gbpCheck.value : '';
+  const reviewCheck = validateGoogleReviewUrl(googleReviewUrl);
+  const resolvedGoogleReviewUrl = reviewCheck.ok ? reviewCheck.value : '';
   const resolvedGrievanceName = (grievanceOfficerName || '').trim();
   const resolvedGrievanceAddress = (grievanceOfficerAddress || '').trim();
   const hasGrievanceOfficer = Boolean(resolvedGrievanceName || resolvedGrievanceAddress);
@@ -148,7 +164,7 @@ export function LegalPoliciesModal({
         <div className="flex items-start justify-between gap-3 border-b border-border bg-background px-5 py-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-brand">
-              FindMyBites Legal &amp; Support
+              {resolvedBrandName} Legal &amp; Support
             </p>
             <h2 id="legal-policy-title" className="mt-0.5 text-lg font-extrabold text-foreground">
               {TABS.find((t) => t.id === activeTab)?.label}
@@ -192,7 +208,7 @@ export function LegalPoliciesModal({
           {activeTab === 'about' && (
             <div className="space-y-4">
               <p className="text-foreground">
-                <strong className="text-foreground">{LEGAL_ENTITY_INFO.brandName}</strong> (together
+                <strong className="text-foreground">{resolvedBrandName}</strong> (together
                 with <strong className="text-foreground">{LEGAL_ENTITY_INFO.sisterBrandName}</strong>{' '}
                 and curated gifting label <strong className="text-foreground">BOX &amp; BITE</strong>)
                 is a local discovery and storefront platform based in{' '}
@@ -200,9 +216,9 @@ export function LegalPoliciesModal({
               </p>
 
               <div className="space-y-2.5">
-                <h3 className="font-bold text-foreground">Who runs FindMyBites</h3>
+                <h3 className="font-bold text-foreground">Who runs {resolvedBrandName}</h3>
                 <p>
-                  FindMyBites and PimpMyParty are owned and operated by{' '}
+                  {resolvedBrandName} and {LEGAL_ENTITY_INFO.sisterBrandName} are owned and operated by{' '}
                   <strong className="text-foreground">{LEGAL_ENTITY_INFO.legalName}</strong> from{' '}
                   {LEGAL_ENTITY_INFO.location}.
                 </p>
@@ -211,7 +227,7 @@ export function LegalPoliciesModal({
                 <p>
                   We help customers discover and request quotes from independent home bakers, custom
                   cake makers, caterers, live food counters, decorators, and party vendors. For local
-                  vendors, FindMyBites provides a simple one-page online storefront, shareable
+                  vendors, {resolvedBrandName} provides a simple one-page online storefront, shareable
                   bio-link, printable QR menu poster, and lead inbox so customers can reach them
                   easily.
                 </p>
@@ -257,7 +273,7 @@ export function LegalPoliciesModal({
                     {LEGAL_ENTITY_INFO.legalName}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Brands: {LEGAL_ENTITY_INFO.brandName} &amp; {LEGAL_ENTITY_INFO.sisterBrandName}
+                    Brands: {resolvedBrandName} &amp; {LEGAL_ENTITY_INFO.sisterBrandName}
                   </p>
                 </div>
 
@@ -304,6 +320,43 @@ export function LegalPoliciesModal({
                   </div>
                 </div>
               </div>
+
+              {(resolvedGbpUrl || resolvedGoogleReviewUrl) && (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-background p-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                      Google Business Profile
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Find our official listing on Google or share feedback about your experience.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {resolvedGbpUrl && (
+                      <a
+                        href={resolvedGbpUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand hover:text-brand"
+                      >
+                        View on Google
+                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                      </a>
+                    )}
+                    {resolvedGoogleReviewUrl && (
+                      <a
+                        href={resolvedGoogleReviewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+                      >
+                        Leave a Google Review
+                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {hasGrievanceOfficer && (
                 <div className="rounded-xl border border-border bg-background p-4">
