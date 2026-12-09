@@ -362,8 +362,24 @@ async function startServer() {
   const distDir = path.resolve(__dirname, 'dist');
   const httpServer = http.createServer(app);
 
+  const srcImagesDir = path.resolve(__dirname, 'src/assets/images');
+  if (fs.existsSync(srcImagesDir)) {
+    app.use('/src/assets/images', (req, _res, next) => {
+      if (/\.jpe?g$/i.test(req.path)) {
+        const requestedFile = path.basename(req.path);
+        const webpFile = requestedFile.replace(/\.jpe?g$/i, '.webp');
+        if (
+          !fs.existsSync(path.join(srcImagesDir, requestedFile)) &&
+          fs.existsSync(path.join(srcImagesDir, webpFile))
+        ) {
+          req.url = req.url.replace(/\.jpe?g(\?|$)/i, '.webp$1');
+        }
+      }
+      next();
+    });
+  }
+
   if (isProd && fs.existsSync(distDir)) {
-    const srcImagesDir = path.resolve(__dirname, 'src/assets/images');
     if (fs.existsSync(srcImagesDir)) {
       app.use('/src/assets/images', express.static(srcImagesDir, { maxAge: '7d' }));
     }

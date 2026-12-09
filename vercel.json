@@ -23,6 +23,14 @@
   ],
   "rewrites": [
     {
+      "source": "/src/assets/images/:file.jpg",
+      "destination": "/src/assets/images/:file.webp"
+    },
+    {
+      "source": "/src/assets/images/:file.jpeg",
+      "destination": "/src/assets/images/:file.webp"
+    },
+    {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
     },

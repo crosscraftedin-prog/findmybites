@@ -297,6 +297,13 @@ function isDemoVendorKey(raw: string): boolean {
   return Boolean(clean && DEMO_VENDOR_SLUGS.has(clean));
 }
 
+function normalizeLocalAssetImageUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/^(\/src\/assets\/images\/[^?#]+?)\.jpe?g([?#].*)?$/i, '$1.webp$2');
+}
+
 const PARTY_CATEGORY_SLUGS = new Set([
   'wedding-and-party-decor',
   'balloon-and-theme-birthday-decor',
@@ -427,7 +434,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       unitType: typeof p.unitType === 'string' && p.unitType.trim() ? p.unitType.trim() : undefined,
       variants: variants && variants.length > 0 ? variants : undefined,
       inStock: p.inStock === false ? false : true,
-      image: typeof p.image === 'string' && p.image.trim() ? p.image.trim() : undefined,
+      image: normalizeLocalAssetImageUrl(p.image) || undefined,
       menuSection: typeof p.menuSection === 'string' && p.menuSection.trim() ? p.menuSection.trim() : undefined,
       builderSection: typeof p.builderSection === 'string' && p.builderSection.trim() ? p.builderSection.trim() : undefined,
       isPackage: p.isPackage === true ? true : undefined,
@@ -502,7 +509,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
     verified: row.verified === true,
     tagline: typeof row.tagline === 'string' ? row.tagline.trim() : '',
     description: typeof row.description === 'string' ? row.description.trim() : '',
-    image: typeof row.image === 'string' ? row.image.trim() : '',
+    image: normalizeLocalAssetImageUrl(row.image),
     seoTitle:
       typeof row.seo_title === 'string' && row.seo_title.trim() ? row.seo_title.trim() : undefined,
     seoDescription:

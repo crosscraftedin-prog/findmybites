@@ -56,16 +56,50 @@ export async function guardEventPlannerRequest(
   }
 
   const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as JoshPlannerRequest;
+  const mode = body.mode === 'full_event' ? 'full_event' : 'chat';
+  const rawBrief =
+    body.eventBrief && typeof body.eventBrief === 'object' ? body.eventBrief : undefined;
+
+  const sanitizedBrief = rawBrief
+    ? {
+        occasion: String(rawBrief.occasion || '').trim().slice(0, 80),
+        eventDate: String(rawBrief.eventDate || '').trim().slice(0, 20),
+        timeSlot: String(rawBrief.timeSlot || '').trim().slice(0, 40),
+        locality: String(rawBrief.locality || '').trim().slice(0, 100),
+        guestCount: Math.max(1, Math.min(10_000, Math.round(Number(rawBrief.guestCount) || 30))),
+        budgetInr: Math.max(500, Math.min(10_000_000, Math.round(Number(rawBrief.budgetInr) || 15_000))),
+        dietary: String(rawBrief.dietary || '').trim().slice(0, 60),
+        venueType: String(rawBrief.venueType || '').trim().slice(0, 60),
+        services: Array.isArray(rawBrief.services)
+          ? rawBrief.services
+              .map((s) => String(s || '').trim().slice(0, 60))
+              .filter(Boolean)
+              .slice(0, 10)
+          : [],
+        themeNotes: String(rawBrief.themeNotes || '').trim().slice(0, 400),
+      }
+    : undefined;
+
   const trimmedMessage = typeof body.message === 'string' ? body.message.trim() : '';
-  if (!trimmedMessage) {
-    return { ok: false, status: 400, error: 'Message is required.' };
-  }
-  if (trimmedMessage.length > 1500) {
-    return {
-      ok: false,
-      status: 400,
-      error: 'Message is too long (maximum 1,500 characters).',
-    };
+  if (mode === 'full_event') {
+    if (!sanitizedBrief || !sanitizedBrief.occasion || sanitizedBrief.services.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Please pick an occasion and at least one service to plan your event.',
+      };
+    }
+  } else {
+    if (!trimmedMessage) {
+      return { ok: false, status: 400, error: 'Message is required.' };
+    }
+    if (trimmedMessage.length > 1500) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Message is too long (maximum 1,500 characters).',
+      };
+    }
   }
 
   const ip = extractClientIp(headers, fallbackIp);
@@ -101,7 +135,13 @@ export async function guardEventPlannerRequest(
     ok: true,
     data: {
       ...body,
-      message: trimmedMessage,
+      mode,
+      eventBrief: sanitizedBrief,
+      message:
+        trimmedMessage ||
+        (sanitizedBrief
+          ? `Plan my complete ${sanitizedBrief.occasion} for ${sanitizedBrief.guestCount} guests in ${sanitizedBrief.locality || 'Hyderabad'}`
+          : ''),
       history: sanitizedHistory,
       vendors: Array.isArray(body.vendors) ? body.vendors.slice(0, 120) : [],
       christmasDishes: Array.isArray(body.christmasDishes)

@@ -68,6 +68,41 @@ function getPrimaryAdminEmail(): string {
 
 const MEDIA_BUCKET = 'marketplace-media';
 const DEFAULT_FALLBACK_IMAGE = '/src/assets/images/vendor_wedding_cake_1795190931172.webp';
+const LOCAL_ASSET_JPG_RE = /^(\/src\/assets\/images\/[^?#]+?)\.jpe?g([?#].*)?$/i;
+
+function normalizeLocalAssetImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed === '/src/assets/images/cat-bakers.png') return DEFAULT_FALLBACK_IMAGE;
+  return trimmed.replace(LOCAL_ASSET_JPG_RE, '$1.webp$2');
+}
+
+function normalizeVendorProducts(rawProducts: unknown): unknown[] {
+  if (!Array.isArray(rawProducts)) return [];
+  return rawProducts.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const prod = item as Record<string, unknown>;
+    const nextImage =
+      typeof prod.image === 'string' ? normalizeLocalAssetImageUrl(prod.image) : undefined;
+    const rawGallery = Array.isArray(prod.gallery) ? prod.gallery : null;
+    const nextGallery = rawGallery
+      ? rawGallery.map((g) => (typeof g === 'string' ? normalizeLocalAssetImageUrl(g) || g : g))
+      : undefined;
+    const imageChanged = typeof prod.image === 'string' && nextImage !== prod.image;
+    const galleryChanged =
+      rawGallery !== null &&
+      nextGallery !== undefined &&
+      nextGallery.some((val, idx) => val !== rawGallery[idx]);
+    if (!imageChanged && !galleryChanged) return item;
+    return {
+      ...prod,
+      ...(imageChanged ? { image: nextImage } : {}),
+      ...(galleryChanged ? { gallery: nextGallery } : {}),
+    };
+  });
+}
+
 const FIREBASE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
@@ -1522,15 +1557,12 @@ function rowToVendor(
     allStatesCoverage: Boolean(row.all_states_coverage),
     serviceStates: Array.isArray(row.service_states) ? row.service_states : undefined,
     specialties: Array.isArray(row.specialties) ? row.specialties : [],
-    image:
-      typeof row.image === 'string' &&
-      row.image.trim() &&
-      row.image.trim() !== '/src/assets/images/cat-bakers.png'
-        ? row.image
-        : DEFAULT_FALLBACK_IMAGE,
-    logo: typeof row.logo === 'string' && row.logo.trim() ? row.logo : undefined,
-    gallery: Array.isArray(row.gallery) ? row.gallery : undefined,
-    products: Array.isArray(row.products) ? row.products : [],
+    image: normalizeLocalAssetImageUrl(row.image) || DEFAULT_FALLBACK_IMAGE,
+    logo: normalizeLocalAssetImageUrl(row.logo),
+    gallery: Array.isArray(row.gallery)
+      ? row.gallery.map((g) => (typeof g === 'string' ? normalizeLocalAssetImageUrl(g) || g : g))
+      : undefined,
+    products: normalizeVendorProducts(row.products),
     customBuilderEnabled:
       Boolean(row.custom_builder_enabled) &&
       (row.plan_tier === 'business' || row.plan_tier === 'pro'),
@@ -1665,7 +1697,7 @@ function rowToChristmasDish(row: Record<string, unknown>) {
       typeof row.price_inr_per_guest === 'number' ? row.price_inr_per_guest : 99,
     portion: String(row.portion || '1 serving'),
     description: String(row.description || ''),
-    image: typeof row.image === 'string' && row.image.trim() ? row.image.trim() : undefined,
+    image: normalizeLocalAssetImageUrl(row.image),
     popular: Boolean(row.popular),
     presets: Array.isArray(row.presets) ? row.presets : undefined,
     active: row.active !== false,

@@ -204,9 +204,12 @@ function getAllPhoneHashVariants(normalizedPhone: string): string[] {
 }
 
 function bookingStatusForLead(status: LeadStatus): string {
-  if (status === 'pending_review') return 'Pending Admin Review';
-  if (status === 'rejected_spam') return 'Rejected Spam';
-  if (status === 'new' || status === 'seen') return 'Awaiting Vendor Reply';
+  // Must stay strictly within bookings_status_check:
+  // ('Confirmed Enquiry', 'Awaiting Vendor Reply', 'Completed', 'Cancelled')
+  // Granular lead status ('pending_review', 'rejected_spam', etc.) is stored in bookings.notes JSON envelope.
+  if (status === 'pending_review' || status === 'new' || status === 'seen') {
+    return 'Awaiting Vendor Reply';
+  }
   if (status === 'accepted' || status === 'replied') return 'Confirmed Enquiry';
   if (status === 'ordered') return 'Completed';
   return 'Cancelled';
@@ -616,7 +619,7 @@ export async function runAutoSendPendingLeads(
     .from('bookings')
     .select('*')
     .like('id', 'lead-%')
-    .eq('status', 'Pending Admin Review')
+    .like('notes', '%"status":"pending_review"%')
     .lte('created_at', cutoffIso)
     .order('created_at', { ascending: true })
     .limit(100);
@@ -653,7 +656,7 @@ export async function runAutoSendPendingLeads(
         updated_at: nowIso,
       })
       .eq('id', rowId)
-      .eq('status', 'Pending Admin Review')
+      .like('notes', '%"status":"pending_review"%')
       .select('id');
 
     if (!updErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
@@ -1829,7 +1832,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
           .from('bookings')
           .select('id, created_at, notes')
           .like('id', 'lead-%')
-          .eq('status', 'Pending Admin Review')
+          .like('notes', '%"status":"pending_review"%')
           .order('created_at', { ascending: false })
           .limit(200),
       ]);
@@ -1914,7 +1917,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
             updated_at: nowIso,
           })
           .eq('id', leadId)
-          .eq('status', 'Pending Admin Review')
+          .like('notes', '%"status":"pending_review"%')
           .select('*');
         if (updErr) throw new Error(updErr.message);
         if (!updatedRows || updatedRows.length === 0) {
@@ -1999,7 +2002,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
           updated_at: nowIso,
         })
         .eq('id', leadId)
-        .eq('status', 'Pending Admin Review')
+        .like('notes', '%"status":"pending_review"%')
         .select('*');
       if (updErr) throw new Error(updErr.message);
       if (!updatedPrimaryRows || updatedPrimaryRows.length === 0) {
@@ -2128,7 +2131,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         .from('bookings')
         .select('*')
         .in('id', leadIds)
-        .eq('status', 'Pending Admin Review');
+        .like('notes', '%"status":"pending_review"%');
       if (error) throw new Error(error.message);
 
       const nowIso = new Date().toISOString();
@@ -2157,7 +2160,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
             updated_at: nowIso,
           })
           .eq('id', rid)
-          .eq('status', 'Pending Admin Review')
+          .like('notes', '%"status":"pending_review"%')
           .select('id');
         if (!updErr && Array.isArray(updated) && updated.length > 0) {
           sentCount += 1;

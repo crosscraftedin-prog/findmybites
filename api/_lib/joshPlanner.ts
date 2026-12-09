@@ -50,7 +50,46 @@ export interface JoshBoxBiteContext {
   tagline?: string;
 }
 
+export interface WholeEventBrief {
+  occasion: string;
+  eventDate: string;
+  timeSlot: string;
+  locality: string;
+  guestCount: number;
+  budgetInr: number;
+  dietary: string;
+  venueType: string;
+  services: string[];
+  themeNotes?: string;
+}
+
+export interface EventBudgetAllocationItem {
+  service: string;
+  estimatedInr: number;
+  sharePercent: number;
+  recommendation: string;
+  matchedVendorIds: string[];
+}
+
+export interface EventTimelineStep {
+  timing: string;
+  title: string;
+  detail: string;
+}
+
+export interface WholeEventBlueprint {
+  headline: string;
+  styleDirection: string;
+  foodAndCakeGuide: string;
+  totalEstimatedInr: number;
+  budgetBreakdown: EventBudgetAllocationItem[];
+  timeline: EventTimelineStep[];
+  moneySavingTips: string[];
+}
+
 export interface JoshPlannerRequest {
+  mode?: 'chat' | 'full_event';
+  eventBrief?: WholeEventBrief;
   message?: string;
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;
   vendors?: JoshVendorContext[];
@@ -72,6 +111,7 @@ export interface JoshPlannerResult {
   estimatedBudget: string;
   checklist: string[];
   suggestedAction?: 'none' | 'box_and_bite' | 'list_business' | 'christmas_menu';
+  eventBlueprint?: WholeEventBlueprint;
   model?: string;
   fallback?: boolean;
 }
@@ -103,7 +143,7 @@ function detectMentionedCountry(text: string): string | null {
     return 'Bangladesh';
   }
   if (
-    /\b(india|mumbai|delhi|bengaluru|bangalore|hyderabad|chennai|kolkata|pune|kochi|jaipur|ahmedabad|goa|chandigarh|lucknow|indore|surat|coimbatore|vizag|visakhapatnam|secunderabad|telangana|kerala|maharashtra|karnataka|tamil nadu)\b/.test(
+    /\b(india|mumbai|delhi|bengaluru|bangalore|hyderabad|chennai|kolkata|pune|kochi|jaipur|ahmedabad|goa|chandigarh|lucknow|indore|surat|coimbatore|vizag|visakhapatnam|secunderabad|telangana|kerala|maharashtra|karnataka|tamil nadu|kukatpally|kphb|madhapur|gachibowli|kondapur|jubilee hills|banjara hills|miyapur|kompally)\b/.test(
       lower
     )
   ) {
@@ -125,7 +165,6 @@ function rankAndTrimVendors(
 
   const scored = vendors.map((v) => {
     let score = 0;
-    // Strongest boost: same country
     if (targetCountry && targetCountry !== 'All') {
       if (v.country.toLowerCase() === targetCountry.toLowerCase()) {
         score += 120;
@@ -133,7 +172,6 @@ function rankAndTrimVendors(
         score -= 80;
       }
     }
-    // Paid & cloud vendor priority (map legacy 'pro' to Business Plan)
     if (v.planTier === 'business' || v.planTier === 'pro') score += 20;
 
     const hay = [
@@ -170,8 +208,6 @@ function rankAndTrimVendors(
 
   scored.sort((a, b) => b.score - a.score);
 
-  // If a target country is active/mentioned, keep primarily that country (up to 75)
-  // plus a small fallback sample only if very few exist in that country
   const sameCountry =
     targetCountry && targetCountry !== 'All'
       ? scored.filter((item) => item.v.country.toLowerCase() === targetCountry.toLowerCase())
@@ -242,82 +278,313 @@ function stripJsonFences(raw: string): string {
   return trimmed;
 }
 
-function buildSmartLocalFallback(
-  message: string,
-  rankedVendors: JoshVendorContext[],
-  targetCountry: string | null,
-  currency: string,
-  commissionPolicy: string = DEFAULT_COMMISSION_POLICY_TEXT
-): JoshPlannerResult {
-  const lower = message.toLowerCase();
-  const isCorporate = /corporate|office|bulk|hamper|box\s*&?\s*bite|client gift|diwali|employee/.test(lower);
-  const isListBusiness = /list my|sell cake|join findmybites|baker plan|pricing plan|subscription|how to list/.test(lower);
-  const isChristmas = /christmas|xmas|plum cake|yule log|feast|turkey|roast|nye|new year/.test(lower);
+function createGeminiClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
 
-  const localMatches = rankedVendors
-    .filter((v) => !targetCountry || targetCountry === 'All' || v.country === targetCountry)
+function resolveModelId(): string {
+  return (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim() || 'gemini-4-hydrogen';
+}
+
+function filterValidVendorIds(
+  ids: unknown,
+  validVendorIds: Set<string>,
+  vendors: JoshVendorContext[],
+  effectiveCountry: string | null,
+  maxCount: number
+): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of ids) {
+    if (typeof id !== 'string' || !validVendorIds.has(id) || seen.has(id)) continue;
+    if (effectiveCountry && effectiveCountry !== 'All') {
+      const found = vendors.find((v) => v.id === id);
+      if (found && found.country.toLowerCase() !== effectiveCountry.toLowerCase()) continue;
+    }
+    seen.add(id);
+    out.push(id);
+    if (out.length >= maxCount) break;
+  }
+  return out;
+}
+
+function buildPlatformSystemHeader(params: {
+  commissionPolicy: string;
+  boxBiteContext: string;
+  christmasContext: string;
+  userLocation: string;
+  effectiveCountry: string | null;
+  userState: string;
+  currency: string;
+  vendorContext: string;
+  vendorCount: number;
+}): string {
+  return `You are the **Plan your Event** Concierge for **FindMyBites × PimpMyParty** (www.findmybites.com).
+
+## PLATFORM KNOWLEDGE:
+1. **FindMyBites (Food Marketplace)**: Verified Home Bakers, Custom Birthday/Wedding Cakes, Eggless & Sugar-Free Cakes, Brownies, Cupcakes, Cheesecakes, Cloud Kitchens, Catering, Live Food Counters, Mocktail & Bartending Bars, Snack Boxes, Mithai & Gifting Hampers.
+2. **PimpMyParty (Events Marketplace)**: Birthday & Wedding Decor, Balloon Stylists, Photography & Videography, DJs & Live Bands, Anchors/MCs, Magicians, Kids Entertainment, Return Gifts, Party Planners.
+3. **Pricing & Commission Policy**: ${params.commissionPolicy} Never promise "0% commission" or "zero commission". Every vendor gets a free one-page storefront and a free printable QR menu poster.
+4. **Service Area**: Launching in Hyderabad first, with more cities soon.
+5. **BOX & BITE (Corporate Gifting Sub-Brand)**: Custom branded corporate food & dessert gift boxes with custom logo sleeves, Build-Your-Own-Box builder, GST invoicing, bulk employee & client gifting.
+   Live BOX & BITE Catalog: ${params.boxBiteContext}
+6. **Christmas & NYE Specials**: Plum cakes, Yule logs, festive gift hampers, NYE bars & decor — plus a dedicated Hyderabad Christmas Dinner & Lunch Custom Menu Builder.
+   Live Christmas Menu Highlights: ${params.christmasContext}
+7. **For Vendors / Bakers**: Anyone can list their store in 2 minutes (Free Plan to start; Business Plan for top search ranking, unlimited products, custom menu builders, promo banners, and direct online ordering and payments — launching with online checkout). Every vendor gets a live storefront (/v/slug), an Instagram Bio-Link (/@handle), Google Business Profile linking toolkit, Cake Pricing Kit calculator, and Growth Hub.
+8. **LEAD-MODE PRIVACY RULE**: Never promise "direct WhatsApp ordering with the vendor" and never invent or share vendor phone numbers. Direct customers to open a vendor's storefront on FindMyBites and click **Get quote** (or submit their full event brief to FindMyBites Concierge) so their enquiry is routed cleanly through FindMyBites.
+
+## CRITICAL GEOGRAPHY & ISOLATION RULES:
+- Customer's detected location: ${params.userLocation || 'Not shared yet'}
+- Customer's active country: ${params.effectiveCountry || 'India'}
+- Customer's active state: ${params.userState || 'Not specified'}
+- Customer's preferred currency: ${params.currency}
+- **STRICT LOCATION RULE**: Never recommend a vendor from outside the customer's country or far outside their requested city/region. Never invent fake vendors or fake ratings. If no live vendor matches a requested category in that city, leave \`matchedVendorIds\` empty for that service and note that FindMyBites Concierge will source verified local quotes.
+
+## LIVE VENDOR CATALOG (${params.vendorCount} relevant verified stores):
+${params.vendorContext || 'No vendors loaded for this region yet.'}`;
+}
+
+async function runWholeEventBlueprint(params: {
+  apiKey: string;
+  brief: WholeEventBrief;
+  rankedVendors: JoshVendorContext[];
+  allVendors: JoshVendorContext[];
+  validVendorIds: Set<string>;
+  effectiveCountry: string | null;
+  currency: string;
+  platformHeader: string;
+}): Promise<JoshPlannerResult> {
+  const {
+    apiKey,
+    brief,
+    allVendors,
+    validVendorIds,
+    effectiveCountry,
+    currency,
+    platformHeader,
+  } = params;
+
+  const systemInstruction = `${platformHeader}
+
+## WHOLE-EVENT PLANNER MISSION:
+Act like a seasoned Hyderabad event & celebration planner (similar to an end-to-end event planning concierge). Design a complete, realistic, ready-to-execute blueprint for the customer's ENTIRE event:
+- Allocate the customer's total budget (₹${brief.budgetInr.toLocaleString('en-IN')}) across EVERY selected service so the sum of \`estimatedInr\` stays close to the target budget and \`sharePercent\` sums to ~100.
+- For each selected service, give concrete, practical advice tailored to the guest count (${brief.guestCount}), dietary preference (${brief.dietary}), venue (${brief.venueType}), and locality (${brief.locality || 'Hyderabad'}).
+- Match ONLY exact vendor IDs from the Live Vendor Catalog above that genuinely fit that specific service and region (0 to 2 vendor IDs per service). Never force-fit an unrelated vendor (e.g. do not assign a cake baker to DJ/Sound).
+- Provide exact food & cake portion recommendations (e.g., cake weight in kg for ${brief.guestCount} guests, number of starters/mains/return boxes).
+- Provide a crisp 4–6 step timeline from booking milestones down to Event Day run-of-show.
+- Provide 2–3 practical local money-saving or coordination tips.
+- Set \`suggestedAction\` to "box_and_bite" for Corporate Events or Return Gifts bulk hampers, "christmas_menu" for Festive / Christmas events, otherwise "none".`;
+
+  const userPrompt = `Build a complete whole-event blueprint for this customer brief:
+- Occasion: ${brief.occasion}
+- Event Date: ${brief.eventDate || 'Upcoming'} (${brief.timeSlot || 'Evening'})
+- Location / Area: ${brief.locality || 'Hyderabad'}
+- Guest Count: ${brief.guestCount} guests
+- Target Total Budget: ₹${brief.budgetInr.toLocaleString('en-IN')} (${currency})
+- Dietary Preference: ${brief.dietary || 'Flexible'}
+- Venue / Setting: ${brief.venueType || 'At Home / Apartment'}
+- Selected Services Needed: ${brief.services.join(', ')}
+${brief.themeNotes ? `- Theme & Special Notes: ${brief.themeNotes}` : ''}`;
+
+  const modelId = resolveModelId();
+  const supportsThinkingLevel = /^gemini-(3|4)/i.test(modelId);
+  const ai = createGeminiClient(apiKey);
+
+  const response = await ai.models.generateContent({
+    model: modelId,
+    contents: userPrompt,
+    config: {
+      systemInstruction,
+      ...(supportsThinkingLevel ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          headline: {
+            type: Type.STRING,
+            description: 'Crisp title for the event plan, e.g. "Pastel Birthday Plan for 40 Guests in Kukatpally".',
+          },
+          reply: {
+            type: Type.STRING,
+            description: 'Short 2-sentence warm concierge overview of how the whole event comes together.',
+          },
+          styleDirection: {
+            type: Type.STRING,
+            description: '2–3 practical sentences describing the event vibe, decor flow, and guest experience.',
+          },
+          foodAndCakeGuide: {
+            type: Type.STRING,
+            description: 'Exact practical cake weight, menu item count, and portion guidance for the guest count and dietary preference.',
+          },
+          budgetBreakdown: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                service: { type: Type.STRING, description: 'Name of the selected service.' },
+                estimatedInr: { type: Type.INTEGER, description: 'Allocated INR amount for this service.' },
+                sharePercent: { type: Type.INTEGER, description: 'Percentage of total budget (1–100).' },
+                recommendation: {
+                  type: Type.STRING,
+                  description: 'Specific what-to-book recommendation for this service (1–2 crisp sentences).',
+                },
+                matchedVendorIds: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description: '0 to 2 exact matching vendor IDs from the live catalog for this service only.',
+                },
+              },
+              required: ['service', 'estimatedInr', 'sharePercent', 'recommendation', 'matchedVendorIds'],
+            },
+          },
+          timeline: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                timing: { type: Type.STRING, description: 'Milestone timing, e.g. "14 Days Before" or "Event Day · 4:00 PM".' },
+                title: { type: Type.STRING, description: 'Short milestone title.' },
+                detail: { type: Type.STRING, description: 'Specific action to complete at this milestone.' },
+              },
+              required: ['timing', 'title', 'detail'],
+            },
+          },
+          moneySavingTips: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: '2 to 3 concise, practical ways to save money or avoid last-minute stress.',
+          },
+          checklist: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: '4 to 6 crisp, actionable tasks the customer can tick off.',
+          },
+          suggestedAction: {
+            type: Type.STRING,
+            description: 'One of: none, box_and_bite, list_business, christmas_menu',
+          },
+        },
+        required: [
+          'headline',
+          'reply',
+          'styleDirection',
+          'foodAndCakeGuide',
+          'budgetBreakdown',
+          'timeline',
+          'moneySavingTips',
+          'checklist',
+        ],
+      },
+    },
+  });
+
+  const rawText = stripJsonFences(response.text || '{}');
+  const parsed = JSON.parse(rawText) as {
+    headline?: string;
+    reply?: string;
+    styleDirection?: string;
+    foodAndCakeGuide?: string;
+    budgetBreakdown?: Array<Partial<EventBudgetAllocationItem>>;
+    timeline?: Array<Partial<EventTimelineStep>>;
+    moneySavingTips?: string[];
+    checklist?: string[];
+    suggestedAction?: string;
+  };
+
+  const rawBreakdown = Array.isArray(parsed.budgetBreakdown) ? parsed.budgetBreakdown : [];
+  const budgetBreakdown: EventBudgetAllocationItem[] = rawBreakdown
+    .filter((item) => item && typeof item.service === 'string' && item.service.trim())
+    .slice(0, 10)
+    .map((item) => ({
+      service: String(item.service).trim(),
+      estimatedInr: Math.max(0, Math.round(Number(item.estimatedInr) || 0)),
+      sharePercent: Math.max(1, Math.min(100, Math.round(Number(item.sharePercent) || 0))),
+      recommendation: String(item.recommendation || '').trim(),
+      matchedVendorIds: filterValidVendorIds(
+        item.matchedVendorIds,
+        validVendorIds,
+        allVendors,
+        effectiveCountry,
+        2
+      ),
+    }));
+
+  const totalEstimatedInr =
+    budgetBreakdown.reduce((sum, b) => sum + b.estimatedInr, 0) || brief.budgetInr;
+
+  const allMatchedIds = Array.from(
+    new Set(budgetBreakdown.flatMap((b) => b.matchedVendorIds))
+  ).slice(0, 6);
+
+  const timeline: EventTimelineStep[] = (Array.isArray(parsed.timeline) ? parsed.timeline : [])
+    .filter((t) => t && typeof t.timing === 'string' && typeof t.title === 'string')
+    .slice(0, 6)
+    .map((t) => ({
+      timing: String(t.timing).trim(),
+      title: String(t.title).trim(),
+      detail: String(t.detail || '').trim(),
+    }));
+
+  const moneySavingTips = (Array.isArray(parsed.moneySavingTips) ? parsed.moneySavingTips : [])
+    .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
     .slice(0, 4);
 
-  const recommendedIds = localMatches.map((v) => v.id);
-  const countryLabel = targetCountry && targetCountry !== 'All' ? targetCountry : 'your area';
+  const checklist = (Array.isArray(parsed.checklist) ? parsed.checklist : [])
+    .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+    .slice(0, 6);
 
-  if (isCorporate) {
-    return {
-      reply: `For corporate gifting & bulk branded food hampers, check out **BOX & BITE by FindMyBites** — customizable dessert & snack boxes with your company logo sleeves, GST invoicing, and dispatch across India (MOQ starting from 15–25 boxes). I've also pulled our top local hamper & bake studios in ${countryLabel} below so you can browse menus and enquire easily!`,
-      recommendedVendorIds: recommendedIds,
-      estimatedBudget: `Varies by box count (custom bulk quotes in ${currency})`,
-      checklist: [
-        'Confirm total box quantity & delivery pincode(s)',
-        'Pick Veg / Eggless / Sugar-Free or Assorted selection',
-        'Share company logo for custom sleeve branding',
-        'Lock dispatch date at least 4–7 days in advance',
-      ],
-      suggestedAction: 'box_and_bite',
-      fallback: true,
-    };
-  }
+  const validActions = new Set(['none', 'box_and_bite', 'list_business', 'christmas_menu']);
+  const suggestedAction =
+    typeof parsed.suggestedAction === 'string' && validActions.has(parsed.suggestedAction)
+      ? (parsed.suggestedAction as JoshPlannerResult['suggestedAction'])
+      : 'none';
 
-  if (isListBusiness) {
-    return {
-      reply: `You can list your bakery, kitchen, catering, or event brand on **FindMyBites × PimpMyParty** in under 2 minutes with a free storefront and free QR poster! ${commissionPolicy} Every store gets a shareable storefront link (\`findmybites.com/v/your-store\`), an Instagram Bio-Link (\`findmybites.com/fmb/your-handle\`), WhatsApp enquiry buttons, and access to our Baker Growth Hub & Cake Pricing Kit. Start on the Free Plan right away, or upgrade to the Business Plan for online ordering tools and top search ranking!`,
-      recommendedVendorIds: [],
-      estimatedBudget: `Free Plan to start · Business Plan available in ${currency}`,
-      checklist: [
-        'Click "List your business" and select your Country, State & Area',
-        'Upload 3–6 crisp photos of your best cakes or packages with prices',
-        'Add your WhatsApp number & Google Maps link for instant customer trust',
-        'Share your new /fmb/ Bio-Link in your Instagram bio',
-      ],
-      suggestedAction: 'list_business',
-      fallback: true,
-    };
-  }
-
-  const vendorNames =
-    localMatches.length > 0
-      ? localMatches.map((v) => `**${v.name}** (${v.city})`).join(', ')
-      : '';
+  const eventBlueprint: WholeEventBlueprint = {
+    headline:
+      typeof parsed.headline === 'string' && parsed.headline.trim()
+        ? parsed.headline.trim()
+        : `${brief.occasion} Plan for ${brief.guestCount} Guests in ${brief.locality || 'Hyderabad'}`,
+    styleDirection:
+      typeof parsed.styleDirection === 'string' && parsed.styleDirection.trim()
+        ? parsed.styleDirection.trim()
+        : `A well-paced ${brief.occasion.toLowerCase()} plan tailored for ${brief.guestCount} guests at your ${brief.venueType.toLowerCase()}.`,
+    foodAndCakeGuide:
+      typeof parsed.foodAndCakeGuide === 'string' && parsed.foodAndCakeGuide.trim()
+        ? parsed.foodAndCakeGuide.trim()
+        : `Plan portions for ${brief.guestCount} guests (${brief.dietary}).`,
+    totalEstimatedInr,
+    budgetBreakdown,
+    timeline,
+    moneySavingTips,
+  };
 
   return {
     reply:
-      localMatches.length > 0
-        ? `I found ${localMatches.length} verified ${isChristmas ? 'festive ' : ''}vendors in **${countryLabel}** matching your request: ${vendorNames}. Tap any card below to view their full menu, eggless/dietary tags, and enquire or order on FindMyBites. Want me to narrow down by exact area, guest count, or budget?`
-        : `I'm here to help plan your cakes, desserts, catering, or party in **${countryLabel}**! Tell me your **city/area, guest count, occasion, and budget** (plus any preferences like Eggless, Sugar-Free, or Veg), and I'll match you with the best local vendors and a step-by-step plan.`,
-    recommendedVendorIds: recommendedIds,
-    estimatedBudget: `Direct vendor menu prices in ${currency}`,
-    checklist: [
-      'Share your event date, city/neighbourhood, and guest count',
-      'Confirm dietary preferences (Eggless, Pure Veg, Sugar-Free, Gluten-Free)',
-      'Tap any recommended vendor to browse real menu prices & photos',
-      'Confirm availability & delivery slot with your chosen vendor',
-    ],
-    suggestedAction: isChristmas ? 'christmas_menu' : 'none',
-    fallback: true,
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : `Here is your complete ${brief.occasion} blueprint for ${brief.guestCount} guests in ${brief.locality || 'Hyderabad'}.`,
+    recommendedVendorIds: allMatchedIds,
+    estimatedBudget: `₹${totalEstimatedInr.toLocaleString('en-IN')}`,
+    checklist,
+    suggestedAction,
+    eventBlueprint,
+    model: modelId,
   };
 }
 
 export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<JoshPlannerResult> {
   const {
+    mode = 'chat',
+    eventBrief,
     message = '',
     history = [],
     vendors = [],
@@ -334,14 +601,23 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
     String(commissionPolicyText || '').trim() || DEFAULT_COMMISSION_POLICY_TEXT;
 
   const trimmedMessage = String(message).trim();
-  if (!trimmedMessage) {
+  if (mode !== 'full_event' && !trimmedMessage) {
     throw new Error('Message is required');
   }
 
-  // Combine latest message + recent user history to accurately detect country intent
   const combinedUserText = [
     ...history.filter((h) => h.role === 'user').slice(-3).map((h) => h.text),
     trimmedMessage,
+    eventBrief
+      ? [
+          eventBrief.occasion,
+          eventBrief.locality,
+          eventBrief.dietary,
+          eventBrief.venueType,
+          eventBrief.themeNotes || '',
+          ...eventBrief.services,
+        ].join(' ')
+      : '',
   ].join(' ');
 
   const mentionedCountry = detectMentionedCountry(combinedUserText);
@@ -356,12 +632,8 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return buildSmartLocalFallback(
-      trimmedMessage,
-      rankedVendors,
-      effectiveCountry,
-      currency,
-      commissionPolicy
+    throw new Error(
+      'AI Event Planner is temporarily unavailable because GEMINI_API_KEY is not configured.'
     );
   }
 
@@ -389,28 +661,32 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
           .join(' | ')
       : 'BOX & BITE Corporate Food Gifting: Custom branded dessert boxes, brownie hampers, healthy dry-fruit & artisan treat boxes with company logo sleeves, GST billing, pan-India dispatch.';
 
-  const systemInstruction = `You are the super-helpful **Plan your Event** Concierge for **FindMyBites × PimpMyParty** (www.findmybites.com).
+  const platformHeader = buildPlatformSystemHeader({
+    commissionPolicy,
+    boxBiteContext,
+    christmasContext,
+    userLocation,
+    effectiveCountry,
+    userState,
+    currency,
+    vendorContext,
+    vendorCount: rankedVendors.length,
+  });
 
-## PLATFORM KNOWLEDGE (YOU KNOW EVERYTHING ABOUT FINDMYBITES × PIMPMYPARTY):
-1. **FindMyBites (Food Marketplace)**: Verified Home Bakers, Custom Birthday/Wedding Cakes, Eggless & Sugar-Free Cakes, Brownies, Cupcakes, Cheesecakes, Cloud Kitchens, Catering, Live Food Counters, Mocktail & Bartending Bars, Snack Boxes, Mithai & Gifting Hampers.
-2. **PimpMyParty (Events Marketplace)**: Birthday & Wedding Decor, Balloon Stylists, Photography & Videography, DJs & Live Bands, Anchors/MCs, Magicians, Kids Entertainment, Return Gifts, Party Planners.
-3. **Pricing & Commission Policy**: ${commissionPolicy} Never promise "0% commission" or "zero commission". Every vendor gets a free one-page storefront and a free printable QR menu poster.
-4. **Service Area**: Launching in Hyderabad first, with more cities soon.
-5. **BOX & BITE (Corporate Gifting Sub-Brand)**: Custom branded corporate food & dessert gift boxes with custom logo sleeves, Build-Your-Own-Box builder, GST invoicing, bulk employee & client gifting.
-   Live BOX & BITE Catalog: ${boxBiteContext}
-6. **Christmas & NYE 2026 Specials**: Plum cakes, Yule logs, festive gift hampers, NYE bars & decor — plus a dedicated **Hyderabad Christmas Dinner & Lunch Custom Menu Builder**.
-   Live Christmas Menu Highlights: ${christmasContext}
-7. **For Vendors / Bakers**: Anyone can list their store in 2 minutes (Free Plan to start; Business Plan for top search ranking, unlimited products, custom menu builders, promo banners, and direct online ordering and payments — launching with online checkout). Every vendor gets a live storefront (/v/slug), an Instagram Bio-Link (/@handle), Google Business Profile linking toolkit, Cake Pricing Kit calculator, and Growth Hub inside their Vendor Dashboard.
-8. **How Customers Contact Vendors (LEAD-MODE PRIVACY RULE)**: Never promise "direct WhatsApp ordering with the vendor" and never invent or share vendor phone numbers. Direct customers to open a vendor's storefront on FindMyBites and click **Get quote** (or post an Event Request) so their enquiry is routed cleanly through FindMyBites.
+  if (mode === 'full_event' && eventBrief) {
+    return runWholeEventBlueprint({
+      apiKey,
+      brief: eventBrief,
+      rankedVendors,
+      allVendors: vendors,
+      validVendorIds,
+      effectiveCountry,
+      currency,
+      platformHeader,
+    });
+  }
 
-## CRITICAL GEOGRAPHY & ISOLATION RULES (NEVER VIOLATE):
-- Customer's detected location: ${userLocation || 'Not shared yet'}
-- Customer's active country: ${effectiveCountry || 'India'}
-- Customer's active state: ${userState || 'Not specified'}
-- Customer's preferred currency: ${currency}
-- **STRICT LOCATION RULE**: Never recommend a vendor from outside the customer's country or far outside their requested city/region.
-- Always prioritize vendors matching the customer's requested city/area and country. If a vendor has "Covers:All <Country>" or covers the customer's state, you may recommend them for that country.
-- If NO vendor in the catalog matches the customer's specific city/country yet, DO NOT invent fake vendors and DO NOT recommend vendors from another country — instead tell them honestly that we're onboarding more bakers/vendors in their city and offer to help them post an Event Request or check nearby cities in their SAME country.
+  const systemInstruction = `${platformHeader}
 
 ## RESPONSE STYLE:
 - Warm, practical, crisp, and tailored to what the user asked (birthday cakes, brownies, eggless cakes, weddings, house parties, corporate gifting, or listing a business).
@@ -420,10 +696,7 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
   - "box_and_bite" if the user asks about corporate gifting, bulk office boxes, employee hampers, or BOX & BITE.
   - "list_business" if the user asks how to join/list as a baker/vendor or asks about vendor plans.
   - "christmas_menu" if the user asks about Hyderabad Christmas dinner/lunch feast or Christmas plum cake specials.
-  - "none" otherwise.
-
-## LIVE VENDOR CATALOG (${rankedVendors.length} relevant verified stores):
-${vendorContext || 'No vendors loaded for this region yet.'}`;
+  - "none" otherwise.`;
 
   const conversationLines = history
     .slice(-8)
@@ -432,115 +705,80 @@ ${vendorContext || 'No vendors loaded for this region yet.'}`;
 
   const userPrompt = `${conversationLines ? `Recent conversation:\n${conversationLines}\n\n` : ''}Customer's latest message: ${trimmedMessage}`;
 
-  const modelId = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
+  const modelId = resolveModelId();
   const supportsThinkingLevel = /^gemini-(3|4)/i.test(modelId);
+  const ai = createGeminiClient(apiKey);
 
-  try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
-    const response = await ai.models.generateContent({
-      model: modelId,
-      contents: userPrompt,
-      config: {
-        systemInstruction,
-        ...(supportsThinkingLevel ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            reply: {
-              type: Type.STRING,
-              description:
-                'Warm, detailed, actionable answer referencing real local vendors, specific products/dietary options, or platform features. Use concise formatting.',
-            },
-            recommendedVendorIds: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: 'Up to 4 exact vendor IDs from the live catalog matching the customer country & request.',
-            },
-            estimatedBudget: {
-              type: Type.STRING,
-              description: 'Realistic estimated budget range in the user currency (or "Free to start" for vendor listing queries).',
-            },
-            checklist: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: '3 to 5 crisp, actionable next steps.',
-            },
-            suggestedAction: {
-              type: Type.STRING,
-              description: 'One of: none, box_and_bite, list_business, christmas_menu',
-            },
+  const response = await ai.models.generateContent({
+    model: modelId,
+    contents: userPrompt,
+    config: {
+      systemInstruction,
+      ...(supportsThinkingLevel ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          reply: {
+            type: Type.STRING,
+            description:
+              'Warm, detailed, actionable answer referencing real local vendors, specific products/dietary options, or platform features. Use concise formatting.',
           },
-          required: ['reply', 'recommendedVendorIds', 'estimatedBudget', 'checklist'],
+          recommendedVendorIds: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Up to 4 exact vendor IDs from the live catalog matching the customer country & request.',
+          },
+          estimatedBudget: {
+            type: Type.STRING,
+            description: 'Realistic estimated budget range in the user currency (or "Free to start" for vendor listing queries).',
+          },
+          checklist: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: '3 to 5 crisp, actionable next steps.',
+          },
+          suggestedAction: {
+            type: Type.STRING,
+            description: 'One of: none, box_and_bite, list_business, christmas_menu',
+          },
         },
+        required: ['reply', 'recommendedVendorIds', 'estimatedBudget', 'checklist'],
       },
-    });
+    },
+  });
 
-    const rawText = stripJsonFences(response.text || '{}');
-    const parsed = JSON.parse(rawText) as Partial<JoshPlannerResult>;
+  const rawText = stripJsonFences(response.text || '{}');
+  const parsed = JSON.parse(rawText) as Partial<JoshPlannerResult>;
 
-    // Strictly validate returned vendor IDs against real vendors AND country isolation
-    const filteredIds = Array.isArray(parsed.recommendedVendorIds)
-      ? parsed.recommendedVendorIds
-          .filter((id): id is string => typeof id === 'string' && validVendorIds.has(id))
-          .filter((id) => {
-            if (!effectiveCountry || effectiveCountry === 'All') return true;
-            const found = vendors.find((v) => v.id === id);
-            return !found || found.country.toLowerCase() === effectiveCountry.toLowerCase();
-          })
-          .slice(0, 4)
-      : [];
+  const filteredIds = filterValidVendorIds(
+    parsed.recommendedVendorIds,
+    validVendorIds,
+    vendors,
+    effectiveCountry,
+    4
+  );
 
-    const validActions = new Set(['none', 'box_and_bite', 'list_business', 'christmas_menu']);
-    const suggestedAction =
-      typeof parsed.suggestedAction === 'string' && validActions.has(parsed.suggestedAction)
-        ? (parsed.suggestedAction as JoshPlannerResult['suggestedAction'])
-        : 'none';
+  const validActions = new Set(['none', 'box_and_bite', 'list_business', 'christmas_menu']);
+  const suggestedAction =
+    typeof parsed.suggestedAction === 'string' && validActions.has(parsed.suggestedAction)
+      ? (parsed.suggestedAction as JoshPlannerResult['suggestedAction'])
+      : 'none';
 
-    return {
-      reply:
-        typeof parsed.reply === 'string' && parsed.reply.trim()
-          ? parsed.reply.trim()
-          : buildSmartLocalFallback(
-              trimmedMessage,
-              rankedVendors,
-              effectiveCountry,
-              currency,
-              commissionPolicy
-            ).reply,
-      recommendedVendorIds: filteredIds,
-      estimatedBudget:
-        typeof parsed.estimatedBudget === 'string' && parsed.estimatedBudget.trim()
-          ? parsed.estimatedBudget.trim()
-          : `Custom quote in ${currency}`,
-      checklist: Array.isArray(parsed.checklist)
-        ? parsed.checklist.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).slice(0, 5)
-        : [],
-      suggestedAction,
-      model: modelId,
-    };
-  } catch (err) {
-    const errObj = err as { status?: number; code?: string | number; message?: string };
-    console.error('[Josh AI Event Planner] Gemini request failed, returning smart local fallback:', {
-      model: modelId,
-      status: errObj?.status,
-      code: errObj?.code,
-      message: errObj?.message || String(err),
-    });
-    return buildSmartLocalFallback(
-      trimmedMessage,
-      rankedVendors,
-      effectiveCountry,
-      currency,
-      commissionPolicy
-    );
-  }
+  return {
+    reply:
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'Here is your personalized event plan.',
+    recommendedVendorIds: filteredIds,
+    estimatedBudget:
+      typeof parsed.estimatedBudget === 'string' && parsed.estimatedBudget.trim()
+        ? parsed.estimatedBudget.trim()
+        : `Custom quote in ${currency}`,
+    checklist: Array.isArray(parsed.checklist)
+      ? parsed.checklist.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).slice(0, 5)
+      : [],
+    suggestedAction,
+    model: modelId,
+  };
 }
