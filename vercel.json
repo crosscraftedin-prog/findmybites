@@ -62,7 +62,7 @@
       "destination": "/api/seo?path=/"
     },
     {
-      "source": "/:page(shop|box-and-bite|mystery-boxes|about|about-us|contact|contact-us|terms|terms-and-conditions|privacy|privacy-policy|refund-policy|shipping-policy|for-bakers|claim)",
+      "source": "/:page(shop|box-and-bite|about|about-us|contact|contact-us|terms|terms-and-conditions|privacy|privacy-policy|refund-policy|shipping-policy|for-bakers|claim)",
       "has": [
         {
           "type": "header",
@@ -117,7 +117,7 @@
       "destination": "/api/seo?path=/:prefix/:slug"
     },
     {
-      "source": "/:city((?!api|assets|icons|src|shop|claim)[^/]+)/:category",
+      "source": "/:city((?!api|assets|icons|src|shop|claim|b)[^/]+)/:category",
       "has": [
         {
           "type": "header",
@@ -128,7 +128,7 @@
       "destination": "/api/seo?path=/:city/:category"
     },
     {
-      "source": "/:city((?!api|assets|icons|src|shop|claim)[^/]+)/:locality/:category",
+      "source": "/:city((?!api|assets|icons|src|shop|claim|b)[^/]+)/:locality/:category",
       "has": [
         {
           "type": "header",

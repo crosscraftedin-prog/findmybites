@@ -137,8 +137,8 @@ import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
 import { StateCoveragePicker } from './StateCoveragePicker';
 import { VendorGoogleToolkit } from './VendorGoogleToolkit';
-import { VendorMysteryBoxTab } from './mysterybox/VendorMysteryBoxTab';
 import { VendorLeadsInbox } from './VendorLeadsInbox';
+import { BusinessLoyaltyHubTab } from './loyalty/BusinessLoyaltyHubTab';
 import type { LeadUnlockMode, PlatformLead } from '../data/leads';
 import { fetchVendorPlatformLeads } from '../services/leadsService';
 
@@ -156,7 +156,7 @@ interface VendorDashboardModalProps {
   commissionPolicyText?: string;
   initialEditVendorId?: string | null;
   onClearInitialEdit?: () => void;
-  initialTab?: 'storefronts' | 'growth' | 'board' | 'leads' | 'mystery-boxes' | null;
+  initialTab?: 'storefronts' | 'loyalty' | 'growth' | 'board' | 'leads' | null;
   onClearInitialTab?: () => void;
   onNewLeadCountChange?: (count: number) => void;
   onClose: () => void;
@@ -164,6 +164,7 @@ interface VendorDashboardModalProps {
   onSignOut: () => Promise<void>;
   onOpenListModal: (plan?: PlanTier) => void;
   onOpenVendorWebsite: (vendor: Vendor) => void;
+  onOpenPublicOutlet?: (slug: string) => void;
   onOpenBioLink?: (vendor: Vendor) => void;
   onOpenPricingKit?: () => void;
   onOpenGrowthHub?: () => void;
@@ -611,6 +612,7 @@ export function VendorDashboardModal({
   onSignOut,
   onOpenListModal,
   onOpenVendorWebsite,
+  onOpenPublicOutlet,
   onOpenBioLink,
   onOpenPricingKit,
   onOpenGrowthHub,
@@ -620,7 +622,7 @@ export function VendorDashboardModal({
 }: VendorDashboardModalProps) {
   const isRootAdminUser = Boolean(isAdmin);
   const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
-  const [tab, setTab] = useState<'storefronts' | 'growth' | 'board' | 'leads' | 'mystery-boxes'>(
+  const [tab, setTab] = useState<'storefronts' | 'loyalty' | 'growth' | 'board' | 'leads'>(
     'storefronts'
   );
   const [leadsSubTab, setLeadsSubTab] = useState<'quotes' | 'orders'>('quotes');
@@ -2397,6 +2399,18 @@ export function VendorDashboardModal({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setTab('loyalty')}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    tab === 'loyalty'
+                      ? 'bg-brand text-brand-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <QrCode className="size-3.5" aria-hidden="true" />
+                  Loyalty &amp; QR
+                </button>
+                <button
+                  type="button"
                   onClick={() => setTab('growth')}
                   className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                     tab === 'growth'
@@ -2435,18 +2449,6 @@ export function VendorDashboardModal({
                       {newPlatformLeadCount}
                     </span>
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('mystery-boxes')}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    tab === 'mystery-boxes'
-                      ? 'bg-[#6B21A8] text-white shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <Gift className="size-3.5" aria-hidden="true" />
-                  Mystery Boxes
                 </button>
               </div>
 
@@ -5655,6 +5657,16 @@ export function VendorDashboardModal({
                     })}
                   </div>
                 )
+              ) : tab === 'loyalty' ? (
+                <BusinessLoyaltyHubTab
+                  user={user}
+                  myVendors={myVendors}
+                  onOpenPublicOutlet={(slug) => {
+                    onClose();
+                    onOpenPublicOutlet?.(slug);
+                  }}
+                  onToast={onNotify}
+                />
               ) : tab === 'growth' ? (
                 <VendorGoogleToolkit
                   vendors={myVendors}
@@ -5672,8 +5684,6 @@ export function VendorDashboardModal({
                     onOpenVendorWebsite(vendor);
                   }}
                 />
-              ) : tab === 'mystery-boxes' ? (
-                <VendorMysteryBoxTab user={user} myVendors={myVendors} onNotify={onNotify} />
               ) : tab === 'board' ? (
                 openEventRequests.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-border p-10 text-center">

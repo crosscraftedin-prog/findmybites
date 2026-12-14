@@ -343,7 +343,8 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
 
   // 1. Core crawler-readable landing pages
   pushUrl(`${siteOrigin}/`, '1.0', 'daily');
-  pushUrl(`${siteOrigin}/mystery-boxes`, '0.9', 'weekly');
+  pushUrl(`${siteOrigin}/discover`, '0.9', 'daily');
+  pushUrl(`${siteOrigin}/how-it-works`, '0.85', 'weekly');
   pushUrl(`${siteOrigin}/box-and-bite`, '0.9', 'weekly');
   pushUrl(`${siteOrigin}/for-bakers`, '0.85', 'weekly');
   pushUrl(`${siteOrigin}/contact`, '0.6', 'monthly');

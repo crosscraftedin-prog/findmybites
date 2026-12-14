@@ -48,13 +48,6 @@ import {
   validateGoogleBusinessProfileUrl,
   validateGoogleReviewUrl,
 } from './utils/discoverySettings';
-import {
-  DEFAULT_MARKETING_CONFIG,
-  DEFAULT_MYSTERY_BOX_PACKAGES,
-  type MysteryBoxMarketingConfig,
-  type MysteryBoxPackage,
-} from './data/mysteryBoxes';
-import { fetchMysteryBoxCatalog } from './services/mysteryBoxService';
 import { CityCategorySeoBanner } from './components/CityCategorySeoBanner';
 import type { ClaimModalInitialTab } from './components/ClaimStoreModal';
 import { Ecosystem, Header } from './components/Header';
@@ -75,16 +68,6 @@ import { buildShopProductSlug, isProductShownInShop } from './utils/shopVisibili
 const ChristmasSpotlightSection = lazy(() =>
   import('./components/ChristmasSpotlightSection').then((m) => ({
     default: m.ChristmasSpotlightSection,
-  }))
-);
-const MysteryBoxHomepageSection = lazy(() =>
-  import('./components/mysterybox/MysteryBoxHomepageSection').then((m) => ({
-    default: m.MysteryBoxHomepageSection,
-  }))
-);
-const MysteryBoxPortal = lazy(() =>
-  import('./components/mysterybox/MysteryBoxPortal').then((m) => ({
-    default: m.MysteryBoxPortal,
   }))
 );
 const JoshPlannerDrawer = lazy(() =>
@@ -154,6 +137,38 @@ const LeadQuoteModal = lazy(() =>
 const ShopMarketplaceView = lazy(() =>
   import('./components/ShopMarketplaceView').then((m) => ({ default: m.ShopMarketplaceView }))
 );
+const FoodDiscoverPage = lazy(() =>
+  import('./components/loyalty/FoodDiscoverPage').then((m) => ({ default: m.FoodDiscoverPage }))
+);
+const OutletPublicPage = lazy(() =>
+  import('./components/loyalty/OutletPublicPage').then((m) => ({ default: m.OutletPublicPage }))
+);
+const HowItWorksPage = lazy(() =>
+  import('./components/loyalty/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage }))
+);
+const CustomerWalletPage = lazy(() =>
+  import('./components/loyalty/CustomerWalletPage').then((m) => ({
+    default: m.CustomerWalletPage,
+  }))
+);
+const QrLoyaltyShowcaseSection = lazy(() =>
+  import('./components/loyalty/QrLoyaltyShowcaseSection').then((m) => ({
+    default: m.QrLoyaltyShowcaseSection,
+  }))
+);
+const YearlyPricingRoiSection = lazy(() =>
+  import('./components/loyalty/YearlyPricingRoiSection').then((m) => ({
+    default: m.YearlyPricingRoiSection,
+  }))
+);
+import {
+  DEFAULT_GROWTH_ADDONS,
+  DEFAULT_YEARLY_PLANS,
+  type GrowthAddonDefinition,
+  type OutletLoyaltyConfig,
+  type YearlyPlanDefinition,
+} from './data/loyalty';
+import { fetchLoyaltyPublicSummary } from './services/loyaltyService';
 import {
   AdminTransferRecord,
   BookingEnquiry,
@@ -492,7 +507,7 @@ const HOW_IT_WORKS_STEPS = [
 const HERO_META = {
   FINDMYBITES: {
     eyebrow: 'Christmas & New Year 2026 · Hyderabad · Local Bakers, Catering & Party Food',
-    headlineLead: 'Christmas cakes, mystery boxes',
+    headlineLead: 'Custom cakes, local cafes, rewards',
     headlineAccent: '& party catering in Hyderabad',
     subtitle:
       'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad on FindMyBites.',
@@ -681,16 +696,15 @@ export default function App() {
   } | null>(null);
   const [boxAndBiteOpen, setBoxAndBiteOpen] = useState(false);
   const [boxAndBiteSection, setBoxAndBiteSection] = useState<'top' | 'builder' | 'quote'>('top');
-  const [mysteryBoxOpen, setMysteryBoxOpen] = useState(false);
-  const [mysteryBoxTab, setMysteryBoxTab] = useState<'shop' | 'orders'>('shop');
-  const [mysteryBoxPackageId, setMysteryBoxPackageId] = useState<string | null>(null);
-  const [mysteryBoxOrderId, setMysteryBoxOrderId] = useState<string | null>(null);
-  const [mysteryBoxPackages, setMysteryBoxPackages] = useState<MysteryBoxPackage[]>(
-    DEFAULT_MYSTERY_BOX_PACKAGES
-  );
-  const [mysteryBoxMarketing, setMysteryBoxMarketing] = useState<MysteryBoxMarketingConfig>(
-    DEFAULT_MARKETING_CONFIG
-  );
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [outletSlug, setOutletSlug] = useState<string | null>(null);
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletOutletSlug, setWalletOutletSlug] = useState<string | null>(null);
+  const [loyaltyOutlets, setLoyaltyOutlets] = useState<Record<string, OutletLoyaltyConfig>>({});
+  const [loyaltyFeaturedIds, setLoyaltyFeaturedIds] = useState<string[]>([]);
+  const [loyaltyPlans, setLoyaltyPlans] = useState<YearlyPlanDefinition[]>(DEFAULT_YEARLY_PLANS);
+  const [loyaltyAddons, setLoyaltyAddons] = useState<GrowthAddonDefinition[]>(DEFAULT_GROWTH_ADDONS);
   const [notice, setNotice] = useState<string | null>(null);
   const [shareFriendToastOpen, setShareFriendToastOpen] = useState(false);
   const [showDemoVendors, setShowDemoVendors] = useState(false);
@@ -734,9 +748,27 @@ export default function App() {
     initialProductId?: string;
   } | null>(null);
   const [dashboardInitialTab, setDashboardInitialTab] = useState<
-    'storefronts' | 'growth' | 'board' | 'leads' | 'mystery-boxes' | null
+    'storefronts' | 'loyalty' | 'growth' | 'board' | 'leads' | null
   >(null);
   const [vendorNewLeadCount, setVendorNewLeadCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    fetchLoyaltyPublicSummary()
+      .then((res) => {
+        if (!active || !res) return;
+        if (res.outlets) setLoyaltyOutlets(res.outlets);
+        if (Array.isArray(res.featuredVendorIds)) setLoyaltyFeaturedIds(res.featuredVendorIds);
+        if (Array.isArray(res.plans) && res.plans.length > 0) setLoyaltyPlans(res.plans);
+        if (Array.isArray(res.addons) && res.addons.length > 0) setLoyaltyAddons(res.addons);
+      })
+      .catch(() => {
+        // Fallback defaults remain active when offline or local preview
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -764,22 +796,6 @@ export default function App() {
       active = false;
     };
   }, [authUser]);
-
-  useEffect(() => {
-    let active = true;
-    fetchMysteryBoxCatalog()
-      .then((data) => {
-        if (!active) return;
-        if (data.packages.length > 0) setMysteryBoxPackages(data.packages);
-        if (data.marketing) setMysteryBoxMarketing(data.marketing);
-      })
-      .catch(() => {
-        // Keep seeded defaults when offline
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     let unsubVendors: (() => void) | undefined;
@@ -1295,12 +1311,6 @@ export default function App() {
       openShop();
       return;
     }
-    if (clean === '/mystery-boxes') {
-      setForBakersOpen(false);
-      setShopOpen(false);
-      openMysteryBoxes('shop');
-      return;
-    }
     if (clean === '/box-and-bite') {
       setForBakersOpen(false);
       setShopOpen(false);
@@ -1366,7 +1376,78 @@ export default function App() {
     const syncRouteFromUrl = (fromPopState: boolean) => {
       const pathname = window.location.pathname;
       const cleanPath = pathname.replace(/\/+$/, '') || '/';
-      if (cleanPath === '/shop' || cleanPath.startsWith('/shop/')) {
+      if (cleanPath === '/discover') {
+        setNotFoundPath(null);
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setForBakersOpen(false);
+        setShopOpen(false);
+        setOutletSlug(null);
+        setHowItWorksOpen(false);
+        setWalletOpen(false);
+        setDiscoverOpen(true);
+      } else if (cleanPath === '/how-it-works') {
+        setNotFoundPath(null);
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setForBakersOpen(false);
+        setShopOpen(false);
+        setDiscoverOpen(false);
+        setOutletSlug(null);
+        setWalletOpen(false);
+        setHowItWorksOpen(true);
+      } else if (cleanPath === '/wallet') {
+        const outletParam = new URLSearchParams(window.location.search).get('outlet');
+        setNotFoundPath(null);
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setForBakersOpen(false);
+        setShopOpen(false);
+        setDiscoverOpen(false);
+        setOutletSlug(null);
+        setHowItWorksOpen(false);
+        setWalletOutletSlug(outletParam ? outletParam.trim() : null);
+        setWalletOpen(true);
+      } else if (cleanPath.startsWith('/b/')) {
+        const slugPart = decodeURIComponent(cleanPath.slice(3)).replace(/\/$/, '').toLowerCase();
+        const matched = findVendorBySlugOrAlias(slugPart);
+        if (matched && !matched.isDemo && matched.status !== 'paused' && matched.status !== 'pending_review') {
+          setNotFoundPath(null);
+          setActiveVendor(null);
+          setBioVendor(null);
+          setSeoDirectoryRoute(null);
+          setPricingKitOpen(false);
+          setGrowthHubOpen(false);
+          setBoxAndBiteOpen(false);
+          setForBakersOpen(false);
+          setShopOpen(false);
+          setDiscoverOpen(false);
+          setHowItWorksOpen(false);
+          setWalletOpen(false);
+          setOutletSlug(matched.slug);
+        } else if (cloudVendorsLoaded) {
+          setOutletSlug(null);
+          setNotFoundPath(cleanPath);
+        } else if (slugPart) {
+          setOutletSlug(slugPart);
+        }
+      } else if (cleanPath === '/shop' || cleanPath.startsWith('/shop/')) {
+        setDiscoverOpen(false);
+        setOutletSlug(null);
+        setHowItWorksOpen(false);
+        setWalletOpen(false);
         const shopSegs = cleanPath.split('/').filter(Boolean);
         // /shop/p/:vendorSlug/:productSlug
         if (shopSegs.length === 4 && shopSegs[1].toLowerCase() === 'p') {
@@ -1439,7 +1520,6 @@ export default function App() {
         setPricingKitOpen(false);
         setGrowthHubOpen(false);
         setBoxAndBiteOpen(false);
-        setMysteryBoxOpen(false);
         setForBakersOpen(false);
         setShopOpen(true);
       } else if (pathname === '/for-bakers' || pathname === '/for-bakers/') {
@@ -1450,33 +1530,8 @@ export default function App() {
         setPricingKitOpen(false);
         setGrowthHubOpen(false);
         setBoxAndBiteOpen(false);
-        setMysteryBoxOpen(false);
         setShopOpen(false);
         setForBakersOpen(true);
-      } else if (
-        pathname === '/mystery-boxes' ||
-        pathname.startsWith('/mystery-boxes/')
-      ) {
-        setNotFoundPath(null);
-        setActiveVendor(null);
-        setBioVendor(null);
-        setSeoDirectoryRoute(null);
-        setPricingKitOpen(false);
-        setGrowthHubOpen(false);
-        setBoxAndBiteOpen(false);
-        setForBakersOpen(false);
-        if (pathname.startsWith('/mystery-boxes/order/')) {
-          const ordId = decodeURIComponent(pathname.slice('/mystery-boxes/order/'.length)).replace(
-            /\/$/,
-            ''
-          );
-          setMysteryBoxTab('orders');
-          setMysteryBoxOrderId(ordId || null);
-        } else {
-          setMysteryBoxTab('shop');
-          setMysteryBoxOrderId(null);
-        }
-        setMysteryBoxOpen(true);
       } else if (
         pathname === '/box-and-bite' ||
         pathname.startsWith('/box-and-bite/') ||
@@ -1489,7 +1544,6 @@ export default function App() {
         setSeoDirectoryRoute(null);
         setPricingKitOpen(false);
         setGrowthHubOpen(false);
-        setMysteryBoxOpen(false);
         setForBakersOpen(false);
         setBoxAndBiteSection(pathname.includes('builder') ? 'builder' : pathname.includes('quote') ? 'quote' : 'top');
         setBoxAndBiteOpen(true);
@@ -1590,7 +1644,10 @@ export default function App() {
             setForBakersOpen(false);
             setShopOpen(false);
             setBoxAndBiteOpen(false);
-            setMysteryBoxOpen(false);
+            setDiscoverOpen(false);
+            setOutletSlug(null);
+            setHowItWorksOpen(false);
+            setWalletOpen(false);
             setSeoDirectoryRoute(null);
           }
         } else {
@@ -1602,7 +1659,10 @@ export default function App() {
           setForBakersOpen(false);
           setShopOpen(false);
           setBoxAndBiteOpen(false);
-          setMysteryBoxOpen(false);
+          setDiscoverOpen(false);
+          setOutletSlug(null);
+          setHowItWorksOpen(false);
+          setWalletOpen(false);
           setSeoDirectoryRoute(null);
           setNotFoundPath(cleanPath);
         }
@@ -1673,7 +1733,6 @@ export default function App() {
     setBioVendor(null);
     setSeoDirectoryRoute(null);
     setBoxAndBiteOpen(false);
-    setMysteryBoxOpen(false);
     setForBakersOpen(false);
     setShopCategorySlug(null);
     setShopProductTarget(null);
@@ -1698,12 +1757,121 @@ export default function App() {
     }
   };
 
+  const openDiscover = () => {
+    setActiveVendor(null);
+    setBioVendor(null);
+    setSeoDirectoryRoute(null);
+    setBoxAndBiteOpen(false);
+    setForBakersOpen(false);
+    setShopOpen(false);
+    setOutletSlug(null);
+    setHowItWorksOpen(false);
+    setWalletOpen(false);
+    setDiscoverOpen(true);
+    try {
+      window.history.pushState({ discover: true }, '', '/discover');
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const closeDiscover = () => {
+    setDiscoverOpen(false);
+    try {
+      if (window.location.pathname === '/discover') {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const openOutletPage = (slug: string) => {
+    setActiveVendor(null);
+    setBioVendor(null);
+    setSeoDirectoryRoute(null);
+    setBoxAndBiteOpen(false);
+    setForBakersOpen(false);
+    setShopOpen(false);
+    setDiscoverOpen(false);
+    setHowItWorksOpen(false);
+    setWalletOpen(false);
+    setOutletSlug(slug);
+    try {
+      window.history.pushState({ outletSlug: slug }, '', `/b/${encodeURIComponent(slug)}`);
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const openHowItWorks = () => {
+    setActiveVendor(null);
+    setBioVendor(null);
+    setSeoDirectoryRoute(null);
+    setBoxAndBiteOpen(false);
+    setForBakersOpen(false);
+    setShopOpen(false);
+    setDiscoverOpen(false);
+    setOutletSlug(null);
+    setWalletOpen(false);
+    setHowItWorksOpen(true);
+    try {
+      window.history.pushState({ howItWorks: true }, '', '/how-it-works');
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const closeHowItWorks = () => {
+    setHowItWorksOpen(false);
+    try {
+      if (window.location.pathname === '/how-it-works') {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const openWallet = (outletSlugParam?: string | null) => {
+    setActiveVendor(null);
+    setBioVendor(null);
+    setSeoDirectoryRoute(null);
+    setBoxAndBiteOpen(false);
+    setForBakersOpen(false);
+    setShopOpen(false);
+    setDiscoverOpen(false);
+    setOutletSlug(null);
+    setHowItWorksOpen(false);
+    setWalletOutletSlug(outletSlugParam || null);
+    setWalletOpen(true);
+    try {
+      const targetUrl = outletSlugParam
+        ? `/wallet?outlet=${encodeURIComponent(outletSlugParam)}`
+        : '/wallet';
+      window.history.pushState({ wallet: true, outlet: outletSlugParam || null }, '', targetUrl);
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const closeWallet = () => {
+    setWalletOpen(false);
+    setWalletOutletSlug(null);
+    try {
+      if (window.location.pathname === '/wallet') {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
   const openForBakers = () => {
     setActiveVendor(null);
     setBioVendor(null);
     setSeoDirectoryRoute(null);
     setBoxAndBiteOpen(false);
-    setMysteryBoxOpen(false);
     setShopOpen(false);
     setForBakersOpen(true);
     try {
@@ -1738,32 +1906,6 @@ export default function App() {
     setBoxAndBiteOpen(false);
     const pathname = window.location.pathname;
     if (pathname.startsWith('/box-and-bite') || pathname.startsWith('/corporate-gifting')) {
-      try {
-        window.history.pushState({}, '', '/');
-      } catch {
-        // ignore sandbox history restrictions
-      }
-    }
-  };
-
-  const openMysteryBoxes = (tab: 'shop' | 'orders' = 'shop', packageId?: string) => {
-    setMysteryBoxTab(tab);
-    setMysteryBoxPackageId(packageId || null);
-    setMysteryBoxOrderId(null);
-    setMysteryBoxOpen(true);
-    try {
-      window.history.pushState({ mysteryBoxes: tab }, '', '/mystery-boxes');
-    } catch {
-      // ignore sandbox history restrictions
-    }
-  };
-
-  const closeMysteryBoxes = () => {
-    setMysteryBoxOpen(false);
-    setMysteryBoxPackageId(null);
-    setMysteryBoxOrderId(null);
-    const pathname = window.location.pathname;
-    if (pathname.startsWith('/mystery-boxes')) {
       try {
         window.history.pushState({}, '', '/');
       } catch {
@@ -2191,11 +2333,9 @@ export default function App() {
       ? 'shop'
       : forBakersOpen
         ? 'for-bakers'
-        : mysteryBoxOpen
-          ? 'mystery-boxes'
-          : boxAndBiteOpen
-            ? 'box-and-bite'
-            : legalPolicyTab ?? 'home';
+        : boxAndBiteOpen
+          ? 'box-and-bite'
+          : legalPolicyTab ?? 'home';
 
   useSeoMeta({
     activeVendor: resolvedActiveVendor ?? resolvedBioVendor,
@@ -2584,8 +2724,10 @@ export default function App() {
           setClaimModalOpen(true);
         }}
         onOpenShop={openShop}
+        onOpenDiscover={openDiscover}
+        onOpenWallet={() => openWallet()}
+        onOpenHowItWorks={openHowItWorks}
         onOpenBoxAndBite={() => openBoxAndBite('top')}
-        onOpenMysteryBoxes={() => openMysteryBoxes('shop')}
         onSignIn={() => {
           setClaimHintSlug(null);
           setClaimModalTab('login');
@@ -2695,7 +2837,7 @@ export default function App() {
           <div className="flex shrink-0 items-center gap-1">
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
-                'Check out FindMyBites for Christmas cakes, mystery boxes & party catering in Hyderabad: https://www.findmybites.com'
+                'Check out FindMyBites for custom cakes, local cafes, loyalty rewards & party catering in Hyderabad: https://www.findmybites.com'
               )}`}
               target="_blank"
               rel="noopener noreferrer"
@@ -2863,8 +3005,7 @@ export default function App() {
               resolvedActiveVendor ||
               resolvedBioVendor ||
               forBakersOpen ||
-              boxAndBiteOpen ||
-              mysteryBoxOpen ? (
+              boxAndBiteOpen ? (
                 <h2 className="mt-4 text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
                   {hero.headlineLead}{' '}
                   <span
@@ -2896,15 +3037,15 @@ export default function App() {
                 {hero.subtitle}
               </p>
 
-              {/* Christmas & New Year 2026 Primary Campaign CTAs */}
+              {/* Primary Discovery & Campaign CTAs */}
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
-                  onClick={() => openMysteryBoxes('shop')}
+                  onClick={openDiscover}
                   className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-extrabold text-neutral-950 shadow-xl transition-transform hover:scale-[1.02] hover:bg-amber-300"
                 >
                   <Gift className="size-4" aria-hidden="true" />
-                  Get a Mystery Box from ₹499
+                  Discover Cafes &amp; Rewards
                 </button>
                 <button
                   type="button"
@@ -3113,15 +3254,25 @@ export default function App() {
           </div>
         </section>
 
-        {/* 1B. FINDMYBITES MYSTERY BOXES & 1C. CHRISTMAS SPOTLIGHT (code-split) */}
+        {/* 1A. INTERACTIVE QR LOYALTY, STAMP CARDS, SCRATCH CARDS & AI DIGITAL MENU SHOWCASE */}
         <Suspense fallback={null}>
-          <MysteryBoxHomepageSection
-            packages={mysteryBoxPackages}
-            marketing={mysteryBoxMarketing}
-            onExploreMysteryBoxes={(pkgId) => openMysteryBoxes('shop', pkgId)}
-            onOpenMyMysteryBoxes={() => openMysteryBoxes('orders')}
+          <QrLoyaltyShowcaseSection
+            onLaunchLoyalty={() => {
+              if (authUser) {
+                setDashboardInitialTab('loyalty');
+                setDashboardOpen(true);
+              } else {
+                handleOpenListModal('free');
+              }
+            }}
+            onOpenWallet={() => openWallet()}
+            onOpenDiscover={openDiscover}
+            onOpenHowItWorks={openHowItWorks}
           />
+        </Suspense>
 
+        {/* 1B. CHRISTMAS SPOTLIGHT (code-split) */}
+        <Suspense fallback={null}>
           <ChristmasSpotlightSection
             vendors={activeNonDemoVendors}
             currency={currency}
@@ -4207,6 +4358,34 @@ export default function App() {
               })}
             </div>
 
+            {/* Food & Cafe Digital Loyalty Yearly Plans, ROI Calculator & Growth Add-On Boosters */}
+            <div className="mt-16 border-t border-border pt-14">
+              <Suspense fallback={null}>
+                <YearlyPricingRoiSection
+                  plans={loyaltyPlans}
+                  addons={loyaltyAddons}
+                  onSelectPlan={() => {
+                    if (authUser) {
+                      setDashboardInitialTab('loyalty');
+                      setDashboardOpen(true);
+                    } else {
+                      handleOpenListModal('free');
+                    }
+                  }}
+                  onSelectAddon={() => {
+                    if (authUser) {
+                      setDashboardInitialTab('loyalty');
+                      setDashboardOpen(true);
+                    } else {
+                      setClaimHintSlug(null);
+                      setClaimModalTab('login');
+                      setClaimModalOpen(true);
+                    }
+                  }}
+                />
+              </Suspense>
+            </div>
+
             {/* Vendor CTA Grid */}
             <div className="mt-14 overflow-hidden rounded-3xl border border-brand-border bg-gradient-to-br from-brand-soft via-background to-brand-soft p-6 sm:p-10 lg:p-12">
               <div className="grid gap-10 lg:grid-cols-12 lg:items-center">
@@ -4658,20 +4837,6 @@ export default function App() {
                 </li>
                 <li>
                   <a
-                    href="/mystery-boxes"
-                    onClick={(e) => {
-                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                        e.preventDefault();
-                        openMysteryBoxes('shop');
-                      }
-                    }}
-                    className="font-semibold transition-colors hover:text-brand"
-                  >
-                    Mystery Dessert Boxes
-                  </a>
-                </li>
-                <li>
-                  <a
                     href="/box-and-bite"
                     onClick={(e) => {
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
@@ -5054,8 +5219,7 @@ export default function App() {
         !resolvedActiveVendor &&
         !resolvedBioVendor &&
         !forBakersOpen &&
-        !boxAndBiteOpen &&
-        !mysteryBoxOpen && (
+        !boxAndBiteOpen && (
           <a
             href={`https://wa.me/${CHRISTMAS_BOOKING_WHATSAPP}?text=${encodeURIComponent(
               'Hi, I want to know about Christmas orders'
@@ -5316,6 +5480,7 @@ export default function App() {
             onSignOut={handleSignOut}
             onOpenListModal={handleOpenListModal}
             onOpenVendorWebsite={setActiveVendor}
+            onOpenPublicOutlet={(slug) => openOutletPage(slug)}
             onOpenBioLink={handleOpenBioLink}
             onOpenPricingKit={
               isAdminUser ||
@@ -5664,26 +5829,87 @@ export default function App() {
           />
         )}
 
-        {mysteryBoxOpen && (
-          <MysteryBoxPortal
-            isOpen={mysteryBoxOpen}
-            initialTab={mysteryBoxTab}
-            initialPackageId={mysteryBoxPackageId}
-            initialOrderId={mysteryBoxOrderId}
-            user={authUser}
-            razorpayLive={false}
-            manualUpiId={siteSettings.manualUpiId}
-            manualUpiMerchantName={siteSettings.manualUpiMerchantName}
-            manualUpiQrUrl={siteSettings.manualUpiQrUrl}
-            businessPhone={siteSettings.contactPhone}
-            onSignIn={async () => {
-              setClaimHintSlug(null);
-              setClaimModalTab('login');
-              setClaimModalOpen(true);
-            }}
-            onClose={closeMysteryBoxes}
-            onNotify={setNotice}
-          />
+        {discoverOpen && (
+          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+            <FoodDiscoverPage
+              vendors={allVendors}
+              loyaltyOutlets={loyaltyOutlets}
+              featuredVendorIds={loyaltyFeaturedIds}
+              onBackHome={closeDiscover}
+              onOpenOutletPage={openOutletPage}
+              onOpenWallet={() => openWallet()}
+              onOpenHowItWorks={openHowItWorks}
+              onOpenListBusiness={() => {
+                closeDiscover();
+                handleOpenListModal('free');
+              }}
+            />
+          </div>
+        )}
+
+        {outletSlug && (() => {
+          const matchedOutlet = allVendors.find(
+            (v) =>
+              !v.isDemo &&
+              v.status !== 'paused' &&
+              v.status !== 'pending_review' &&
+              (v.slug.toLowerCase() === outletSlug.toLowerCase() ||
+                v.id.toLowerCase() === outletSlug.toLowerCase())
+          );
+          if (!matchedOutlet) return null;
+          return (
+            <div className="fixed inset-0 z-[56] overflow-y-auto bg-background">
+              <OutletPublicPage
+                vendor={matchedOutlet}
+                initialLoyalty={loyaltyOutlets[matchedOutlet.id]}
+                currency={currency}
+                authUser={authUser}
+                onBackDiscover={openDiscover}
+                onOpenWalletForOutlet={(slug) => openWallet(slug)}
+                onRequestSignIn={() => {
+                  setClaimHintSlug(null);
+                  setClaimModalTab('login');
+                  setClaimModalOpen(true);
+                }}
+                onToast={setNotice}
+              />
+            </div>
+          );
+        })()}
+
+        {howItWorksOpen && (
+          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+            <HowItWorksPage
+              plans={loyaltyPlans}
+              addons={loyaltyAddons}
+              onBackHome={closeHowItWorks}
+              onOpenDiscover={openDiscover}
+              onOpenWallet={() => openWallet()}
+              onOpenBusinessPortal={() => {
+                closeHowItWorks();
+                if (authUser) {
+                  setDashboardInitialTab('loyalty');
+                  setDashboardOpen(true);
+                } else {
+                  handleOpenListModal('free');
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {walletOpen && (
+          <div className="fixed inset-0 z-[57] overflow-y-auto bg-background">
+            <CustomerWalletPage
+              vendors={allVendors}
+              loyaltyOutlets={loyaltyOutlets}
+              initialOutletSlug={walletOutletSlug}
+              onBackHome={closeWallet}
+              onOpenDiscover={openDiscover}
+              onOpenOutletPage={openOutletPage}
+              onToast={setNotice}
+            />
+          </div>
         )}
       </Suspense>
 
@@ -5710,7 +5936,10 @@ export default function App() {
             shopOpen ||
             forBakersOpen ||
             boxAndBiteOpen ||
-            mysteryBoxOpen ||
+            discoverOpen ||
+            outletSlug ||
+            howItWorksOpen ||
+            walletOpen ||
             shareVendor ||
             promoStoryVendor
         )}

@@ -4,7 +4,6 @@ Allow: /
 Disallow: /api/
 Disallow: /admin
 Disallow: /claim
-Disallow: /mystery-boxes/order/
 
 User-agent: OAI-SearchBot
 Allow: /

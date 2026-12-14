@@ -109,7 +109,9 @@ const RESERVED_TOP_LEVEL_SLUGS = new Set([
   'sitemap.xml',
   'robots.txt',
   'box-and-bite',
-  'mystery-boxes',
+  'discover',
+  'how-it-works',
+  'wallet',
   'for-bakers',
   'pricing-kit',
   'growth-tips',
@@ -732,7 +734,8 @@ export function generateLiveSitemapXml(
   const today = new Date().toISOString().slice(0, 10);
   const urls: Array<{ loc: string; priority: string; changefreq: string }> = [
     { loc: `${origin}/`, priority: '1.0', changefreq: 'daily' },
-    { loc: `${origin}/mystery-boxes`, priority: '0.9', changefreq: 'weekly' },
+    { loc: `${origin}/discover`, priority: '0.9', changefreq: 'daily' },
+    { loc: `${origin}/how-it-works`, priority: '0.85', changefreq: 'weekly' },
     { loc: `${origin}/box-and-bite`, priority: '0.9', changefreq: 'weekly' },
     { loc: `${origin}/for-bakers`, priority: '0.85', changefreq: 'weekly' },
     { loc: `${origin}/contact`, priority: '0.6', changefreq: 'monthly' },

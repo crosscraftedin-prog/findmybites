@@ -318,7 +318,6 @@ export function ForBakersPage({
               { href: '/city/hyderabad', label: 'All Hyderabad Vendors' },
               { href: '/hyderabad/custom-cakes', label: 'Custom Cakes in Hyderabad' },
               { href: '/hyderabad/catering-services', label: 'Party Catering in Hyderabad' },
-              { href: '/mystery-boxes', label: 'Mystery Boxes' },
               { href: '/box-and-bite', label: 'BOX & BITE Corporate Gifting' },
             ].map((item) => (
               <a

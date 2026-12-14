@@ -394,8 +394,8 @@ export function LegalPoliciesModal({
               <p>
                 FindMyBites and PimpMyParty provide (a) online storefront listings, quote-request
                 tools, and Business Plan storefront features for independent local home bakers,
-                caterers, and event vendors, and (b) curated gifting and dessert boxes offered under
-                FindMyBites&apos; BOX &amp; BITE and Mystery Box labels.
+                caterers, and event vendors, and (b) curated corporate gifting hampers offered under
+                FindMyBites&apos; BOX &amp; BITE label.
               </p>
               <p>
                 <strong className="text-foreground">
@@ -410,8 +410,8 @@ export function LegalPoliciesModal({
               <h3 className="font-bold text-foreground">2. Pricing &amp; Payments</h3>
               <p>
                 All prices are listed in Indian Rupees (INR) unless otherwise displayed. Online
-                checkout and automated subscriptions are launching soon. Current bookings, Mystery
-                Boxes, and vendor plan requests are confirmed directly over WhatsApp or UPI. Once
+                checkout and automated subscriptions are launching soon. Current bookings, corporate
+                gifting orders, and vendor plan requests are confirmed directly over WhatsApp or UPI. Once
                 online checkout launches, online payments will be processed through Razorpay (UPI,
                 Cards, NetBanking), and FindMyBites will not store your raw card or UPI PIN details.
               </p>
@@ -536,7 +536,7 @@ export function LegalPoliciesModal({
               <h3 className="font-bold text-foreground">3. Payment Details</h3>
               <p>
                 Online checkout and automated subscriptions are launching soon. Current bookings,
-                Mystery Boxes, and plan requests are confirmed directly over WhatsApp or UPI. Once
+                BOX &amp; BITE orders, and plan requests are confirmed directly over WhatsApp or UPI. Once
                 online payments launch through <strong className="text-foreground">Razorpay</strong>,
                 we will only store non-sensitive payment references (such as an order ID or payment
                 reference) for verification and refund handling, never your raw card or UPI PIN
@@ -700,7 +700,7 @@ export function LegalPoliciesModal({
                 </li>
                 <li>
                   <strong className="text-foreground">
-                    FindMyBites Curated Boxes (Mystery Boxes &amp; BOX &amp; BITE):
+                    FindMyBites Curated Boxes (BOX &amp; BITE):
                   </strong>{' '}
                   Orders cancelled at least <strong>24 hours</strong> before the scheduled delivery
                   date (or 4 hours before the preparation slot for standard curated boxes) are
@@ -750,7 +750,7 @@ export function LegalPoliciesModal({
               </h3>
               <p>
                 Independent vendors manage their own delivery areas, pickup slots, and delivery fees
-                directly with customers. FindMyBites curated dessert and Mystery Boxes are made to
+                directly with customers. FindMyBites curated BOX &amp; BITE hampers are made to
                 order and delivered across Hyderabad on the delivery date and slot confirmed on
                 WhatsApp (standard advance notice is <strong>24 hours</strong>).
               </p>

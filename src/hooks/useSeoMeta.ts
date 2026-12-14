@@ -36,7 +36,6 @@ export type ActiveStandaloneSeoView =
   | 'home'
   | 'shop'
   | 'for-bakers'
-  | 'mystery-boxes'
   | 'box-and-bite'
   | 'about'
   | 'contact'
@@ -360,13 +359,6 @@ export function useSeoMeta({
       keywords =
         'list bakery hyderabad, home baker website hyderabad, free cake shop website, whatsapp ordering bakers, FindMyBites for bakers';
       canonical = `${origin}/for-bakers`;
-    } else if (activeView === 'mystery-boxes') {
-      title = 'Mystery Dessert Boxes in Hyderabad | FindMyBites';
-      description =
-        'Order curated mystery dessert and bakery boxes from local Hyderabad home bakers. Fresh bakes delivered to your doorstep with transparent INR pricing.';
-      keywords =
-        'mystery gift box hyderabad, dessert box hyderabad, surprise bakery box hyderabad, FindMyBites mystery boxes';
-      canonical = `${origin}/mystery-boxes`;
     } else if (activeView === 'box-and-bite') {
       title = 'BOX & BITE Corporate Gifting Hyderabad | FindMyBites';
       description =

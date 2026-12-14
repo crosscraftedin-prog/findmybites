@@ -343,7 +343,7 @@ export function buildLlmsMarkdownFromSettings(settings: DiscoverySettingsFields)
     `- [${businessName} Homepage](https://www.findmybites.com/): Discover Hyderabad home bakers, custom cakes, Christmas boxes, party catering, and decor vendors.`,
     '- [Hyderabad Vendors Directory](https://www.findmybites.com/city/hyderabad): Browse active local bakers, caterers, and event vendors across Hyderabad and Secunderabad.',
     '- [Shop Products & Packages](https://www.findmybites.com/shop): Browse cakes, bakes, and party packages listed by local Hyderabad vendors.',
-    '- [Mystery Gift Boxes](https://www.findmybites.com/mystery-boxes): Curated surprise gift boxes with scheduled Hyderabad delivery.',
+    '- [Discover Food & Loyalty Rewards](https://www.findmybites.com/discover): Browse real cafes, bakeries, restaurants, flash deals, and digital loyalty rewards.',
     '- [BOX & BITE Corporate Gifting](https://www.findmybites.com/box-and-bite): Artisanal corporate hampers, meeting snack boxes, and custom-branded team gifting boxes.',
     '- [For Bakers & Vendors](https://www.findmybites.com/for-bakers): Free one-page online storefront, QR menu poster, and lead inbox for home bakers, caterers, and party decorators.',
     '',

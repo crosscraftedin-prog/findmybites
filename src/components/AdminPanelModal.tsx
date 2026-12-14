@@ -26,6 +26,7 @@ import {
   Package,
   PartyPopper,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Send,
@@ -100,7 +101,6 @@ import {
 } from './AdminCommandTabs';
 import { AdminChristmasMenuTab } from './AdminChristmasMenuTab';
 import { AdminBoxBiteTab } from './AdminBoxBiteTab';
-import { AdminMysteryBoxTab } from './mysterybox/AdminMysteryBoxTab';
 import { CustomMenuDish, mergeChristmasDishes } from '../data/christmasMenu';
 import {
   BoxBuilderItem,
@@ -109,6 +109,7 @@ import {
 } from '../data/boxAndBiteCatalog';
 import { AdminLeadsTab } from './AdminLeadsTab';
 import { AdminShopTab } from './AdminShopTab';
+import { AdminLoyaltyConsoleTab } from './loyalty/AdminLoyaltyConsoleTab';
 
 interface AdminPanelModalProps {
   open: boolean;
@@ -141,12 +142,12 @@ interface AdminPanelModalProps {
 
 export type AdminTab =
   | 'overview'
+  | 'loyalty'
   | 'leads'
   | 'shop'
   | 'approvals'
   | 'christmas-menu'
   | 'box-and-bite'
-  | 'mystery-boxes'
   | 'create'
   | 'transfers'
   | 'seo'
@@ -1241,11 +1242,10 @@ export function AdminPanelModal({
                   badgeTone: 'bg-[#38231E] text-[#FFF8EF]',
                 },
                 {
-                  id: 'mystery-boxes',
-                  label: 'Mystery Boxes',
-                  icon: Gift,
+                  id: 'loyalty',
+                  label: 'Loyalty & Revenue',
+                  icon: QrCode,
                   badge: 0,
-                  badgeTone: 'bg-[#6B21A8] text-white',
                 },
                 { id: 'create', label: 'Create & Transfer', icon: Cake, badge: 0 },
                 {
@@ -3116,11 +3116,6 @@ export function AdminPanelModal({
             />
           )}
 
-          {/* TAB 2D: FINDMYBITES MYSTERY BOXES OPERATIONS */}
-          {activeTab === 'mystery-boxes' && (
-            <AdminMysteryBoxTab user={adminUser} onNotify={onToast} />
-          )}
-
           {/* TAB: OUTREACH DM TEMPLATES */}
           {activeTab === 'outreach' && (
             <div className="space-y-5">
@@ -3318,6 +3313,15 @@ export function AdminPanelModal({
             <AdminCampaignsTab
               adminUser={adminUser}
               siteSettings={siteSettings}
+              onToast={onToast}
+            />
+          )}
+
+          {/* TAB 8: FOOD LOYALTY, PRICING, GST BILLING & RESELLER CONSOLE */}
+          {activeTab === 'loyalty' && (
+            <AdminLoyaltyConsoleTab
+              adminUser={adminUser}
+              vendors={allCatalogVendors}
               onToast={onToast}
             />
           )}

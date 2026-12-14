@@ -81,12 +81,6 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   box_bite_product_deleted: 'Deleted BOX & BITE box',
   box_bite_item_saved: 'Saved BOX & BITE item',
   box_bite_item_deleted: 'Deleted BOX & BITE item',
-  mystery_box_package_saved: 'Saved Mystery Box package',
-  mystery_box_package_deleted: 'Deleted Mystery Box package',
-  mystery_box_marked_paid: 'Marked Mystery Box PAID',
-  mystery_box_order_updated: 'Updated Mystery Box order',
-  mystery_box_submission_updated: 'Reviewed vendor submission',
-  mystery_box_marketing_saved: 'Saved Mystery Box marketing',
 };
 
 export function formatAuditActionLabel(action: string): string {

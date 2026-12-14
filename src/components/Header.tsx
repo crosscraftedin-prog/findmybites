@@ -1,5 +1,7 @@
 import type { User } from 'firebase/auth';
 import {
+  BookOpen,
+  Compass,
   KeyRound,
   LogIn,
   Moon,
@@ -11,6 +13,7 @@ import {
   Store,
   Sun,
   UtensilsCrossed,
+  Wallet,
 } from 'lucide-react';
 import { PWAHeaderInstallButton } from './PWAInstallBanner';
 
@@ -38,8 +41,10 @@ interface HeaderProps {
   onOpenAdminPanel?: () => void;
   onOpenClaimStore?: () => void;
   onOpenShop?: () => void;
+  onOpenDiscover?: () => void;
+  onOpenWallet?: () => void;
+  onOpenHowItWorks?: () => void;
   onOpenBoxAndBite?: () => void;
-  onOpenMysteryBoxes?: () => void;
   onSignIn: () => void;
   onNotice?: (message: string) => void;
 }
@@ -62,8 +67,10 @@ export function Header({
   onOpenAdminPanel,
   onOpenClaimStore,
   onOpenShop,
+  onOpenDiscover,
+  onOpenWallet,
+  onOpenHowItWorks,
   onOpenBoxAndBite,
-  onOpenMysteryBoxes,
   onSignIn,
   onNotice,
 }: HeaderProps) {
@@ -105,13 +112,31 @@ export function Header({
         {/* Clean, spacious primary navigation */}
         <nav
           aria-label="Primary navigation"
-          className="hidden items-center gap-2 lg:flex"
+          className="hidden items-center gap-1 lg:flex xl:gap-1.5"
         >
           <a
-            href="#explore"
-            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
+            href="/discover"
+            onClick={(e) => {
+              if (!onOpenDiscover || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenDiscover();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand xl:text-sm whitespace-nowrap shrink-0"
           >
-            Explore
+            <Compass className="size-3.5 text-brand" aria-hidden="true" />
+            Discover
+          </a>
+          <a
+            href="/wallet"
+            onClick={(e) => {
+              if (!onOpenWallet || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenWallet();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand xl:text-sm whitespace-nowrap shrink-0"
+          >
+            <Wallet className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            Wallet
           </a>
           <a
             href="/shop"
@@ -120,34 +145,29 @@ export function Header({
               e.preventDefault();
               onOpenShop();
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand xl:text-sm whitespace-nowrap shrink-0"
           >
             <ShoppingBag className="size-3.5 text-brand" aria-hidden="true" />
             Shop
           </a>
           <a
-            href="#categories"
-            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
+            href="/how-it-works"
+            onClick={(e) => {
+              if (!onOpenHowItWorks || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenHowItWorks();
+            }}
+            className="hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex xl:text-sm whitespace-nowrap shrink-0"
           >
-            Categories
+            <BookOpen className="size-3.5" aria-hidden="true" />
+            How It Works
           </a>
           <a
             href="#christmas-special"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/10 px-3 py-1.5 text-sm font-bold text-emerald-700 transition-colors hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/10 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 xl:text-sm whitespace-nowrap shrink-0"
           >
             <Snowflake className="size-3.5" aria-hidden="true" />
             Christmas
-          </a>
-          <a
-            href="/mystery-boxes"
-            onClick={(e) => {
-              if (!onOpenMysteryBoxes || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              e.preventDefault();
-              onOpenMysteryBoxes();
-            }}
-            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
-          >
-            Mystery Boxes
           </a>
           <a
             href="/box-and-bite"
@@ -156,7 +176,7 @@ export function Header({
               e.preventDefault();
               onOpenBoxAndBite();
             }}
-            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground whitespace-nowrap shrink-0"
+            className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:text-sm whitespace-nowrap shrink-0"
           >
             BOX &amp; BITE
           </a>
@@ -310,10 +330,28 @@ export function Header({
       {/* Compact mobile / tablet quick-jump bar (visible below lg) */}
       <div className="flex items-center gap-2 overflow-x-auto border-t border-border/60 bg-background/70 px-3 py-1.5 text-xs lg:hidden">
         <a
-          href="#explore"
-          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
+          href="/discover"
+          onClick={(e) => {
+            if (!onOpenDiscover || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onOpenDiscover();
+          }}
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3.5 font-bold text-brand hover:border-brand"
         >
-          Explore
+          <Compass className="size-3.5" aria-hidden="true" />
+          Discover
+        </a>
+        <a
+          href="/wallet"
+          onClick={(e) => {
+            if (!onOpenWallet || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onOpenWallet();
+          }}
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
+        >
+          <Wallet className="size-3.5" aria-hidden="true" />
+          Wallet
         </a>
         <a
           href="/shop"
@@ -322,16 +360,28 @@ export function Header({
             e.preventDefault();
             onOpenShop();
           }}
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3.5 font-bold text-brand hover:border-brand"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
           <ShoppingBag className="size-3.5" aria-hidden="true" />
           Shop
         </a>
         <a
-          href="#categories"
+          href="/how-it-works"
+          onClick={(e) => {
+            if (!onOpenHowItWorks || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onOpenHowItWorks();
+          }}
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
+        >
+          <BookOpen className="size-3.5" aria-hidden="true" />
+          How It Works
+        </a>
+        <a
+          href="#explore"
           className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
-          Categories
+          Explore
         </a>
         <a
           href="#christmas-special"
@@ -339,17 +389,6 @@ export function Header({
         >
           <Snowflake className="size-3.5" aria-hidden="true" />
           Christmas
-        </a>
-        <a
-          href="/mystery-boxes"
-          onClick={(e) => {
-            if (!onOpenMysteryBoxes || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
-            onOpenMysteryBoxes();
-          }}
-          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
-        >
-          Mystery Boxes
         </a>
         <a
           href="/box-and-bite"

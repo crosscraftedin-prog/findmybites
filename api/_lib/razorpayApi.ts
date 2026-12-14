@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { verifyMysteryBoxOrderFromRazorpayWebhook } from './mysteryBoxApi.ts';
 import { BOX_AND_BITE_CONFIG } from '../../src/data/boxAndBiteConfig.ts';
 import {
   BOX_BUILDER_ITEMS,
@@ -1990,18 +1989,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         const noteOrderId = sanitizeId(notes.orderId);
         const amountPaise = Number(payEntity.amount || orderEntity.amount_paid || orderEntity.amount || 0);
         const paidInr = Math.round(amountPaise / 100);
-
-        // Mystery Box orders (`mbo-*`)
-        if (noteOrderId.startsWith('mbo-')) {
-          await verifyMysteryBoxOrderFromRazorpayWebhook(
-            supabase,
-            mediaBucket,
-            noteOrderId,
-            razorpayPaymentId || razorpayOrderId,
-            paidInr
-          );
-          return res.status(200).json({ ok: true, handled: 'mystery_box', status: 'paid' });
-        }
+        void paidInr;
 
         // Storefront / BOX & BITE product orders
         if (razorpayOrderId || noteOrderId) {

@@ -3023,7 +3023,7 @@ export function AdminCampaignsTab({
               <p className="mt-1 text-xs text-muted-foreground">
                 Keep <strong>OFF</strong> until Razorpay KYC &amp; activation are complete. While
                 OFF, Business Plan buttons open your Founding Vendor WhatsApp waitlist, no Razorpay
-                endpoints are called, and Mystery Boxes use your manual UPI QR &amp; UPI ID below.
+                endpoints are called, and manual UPI details below remain available for direct orders.
                 Flip <strong>ON</strong> anytime to switch straight back to Razorpay without editing
                 code.
               </p>
@@ -3075,12 +3075,12 @@ export function AdminCampaignsTab({
           </div>
         )}
 
-        {/* Manual UPI QR & UPI ID for Mystery Box Pre-Activation Checkout */}
+        {/* Manual UPI QR & UPI ID for Pre-Activation Checkout */}
         <div className="rounded-xl border border-border bg-background/70 p-4 space-y-3">
           <div className="flex items-center gap-2">
             <QrCode className="size-4 text-brand" aria-hidden="true" />
             <h4 className="text-xs font-extrabold text-foreground">
-              Manual UPI Checkout Details (Mystery Boxes while Razorpay is OFF)
+              Manual UPI Checkout Details (while Razorpay is OFF)
             </h4>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">

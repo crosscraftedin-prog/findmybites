@@ -11,6 +11,7 @@ import { guardEventPlannerRequest, guardProductCopyRequest } from './api/_lib/ai
 import { buildDynamicSitemapXml } from './api/sitemap.js';
 import seoCrawlerHandler from './api/seo.js';
 import cronPurgeLeadsHandler from './api/cron/purge-leads.js';
+import whatsappWebhookHandler from './api/whatsapp/webhook.js';
 import { resolveSeoDirectoryRoute } from './src/utils/seoDirectory.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,6 +29,9 @@ app.use(
 app.use('/api/db', createSupabaseApiRouter());
 app.all('/api/cron/purge-leads', (req, res) => {
   void cronPurgeLeadsHandler(req, res);
+});
+app.all('/api/whatsapp/webhook', (req, res) => {
+  void whatsappWebhookHandler(req, res);
 });
 
 const CRAWLER_UA_RE =
@@ -50,7 +54,7 @@ const DEFAULT_LLMS_TXT = `# FindMyBites
 
 - [FindMyBites Homepage](https://www.findmybites.com/): Discover Hyderabad home bakers, custom cakes, Christmas boxes, party catering, and decor vendors.
 - [Hyderabad Vendors Directory](https://www.findmybites.com/city/hyderabad): Browse active local bakers, caterers, and event vendors across Hyderabad and Secunderabad.
-- [Mystery Gift Boxes](https://www.findmybites.com/mystery-boxes): Curated surprise gift boxes with scheduled Hyderabad delivery.
+- [Discover Food & Loyalty Rewards](https://www.findmybites.com/discover): Browse real cafes, bakeries, restaurants, flash deals, and digital loyalty rewards.
 - [BOX & BITE Corporate Gifting](https://www.findmybites.com/box-and-bite): Artisanal corporate hampers, meeting snack boxes, and custom-branded team gifting boxes.
 - [For Bakers & Vendors](https://www.findmybites.com/for-bakers): Free one-page online storefront, QR menu poster, and WhatsApp ordering for home bakers, caterers, and party decorators.
 
@@ -96,7 +100,6 @@ const KNOWN_SINGLE_SEGMENT_ROUTES = new Set([
   'shipping-policy',
   'delivery-policy',
   'box-and-bite',
-  'mystery-boxes',
   'for-bakers',
   'claim',
   'admin',
@@ -104,6 +107,9 @@ const KNOWN_SINGLE_SEGMENT_ROUTES = new Set([
   'explore',
   'christmas',
   'shop',
+  'discover',
+  'how-it-works',
+  'wallet',
 ]);
 
 function isKnownSpaRoute(pathname: string): boolean {
@@ -117,6 +123,7 @@ function isKnownSpaRoute(pathname: string): boolean {
   if (segments.length === 2) {
     if (
       segments[0] === 'v' ||
+      segments[0] === 'b' ||
       segments[0] === 'fmb' ||
       segments[0] === 'city' ||
       segments[0] === 'category' ||
@@ -124,9 +131,6 @@ function isKnownSpaRoute(pathname: string): boolean {
     ) {
       return true;
     }
-  }
-  if (segments.length === 3 && segments[0] === 'mystery-boxes' && segments[1] === 'order') {
-    return true;
   }
   if (segments.length === 3 && segments[0] === 'shop' && segments[1] === 'category') {
     return true;
@@ -151,7 +155,6 @@ app.get('/robots.txt', (req, res) => {
       'Disallow: /api/',
       'Disallow: /admin',
       'Disallow: /claim',
-      'Disallow: /mystery-boxes/order/',
       '',
       'User-agent: OAI-SearchBot',
       'Allow: /',

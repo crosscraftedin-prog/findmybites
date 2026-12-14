@@ -242,15 +242,6 @@ interface SiteContactAndPayment {
   appleDomainVerification: string;
 }
 
-interface PublicMysteryBoxPackage {
-  name: string;
-  tagline: string;
-  description: string;
-  priceInr: number;
-  itemCount: number;
-  estimatedRetailValueInr: number;
-}
-
 interface PublicBoxBiteProduct {
   name: string;
   description: string;
@@ -707,48 +698,6 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
   }
 }
 
-async function fetchPublicMysteryBoxPackages(): Promise<PublicMysteryBoxPackage[]> {
-  const env = getSupabaseEnv();
-  if (!env) return [];
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
-    const resp = await fetch(
-      `${env.supaUrl}/rest/v1/mystery_box_packages?select=id,payload`,
-      {
-        headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
-        signal: controller.signal,
-      }
-    );
-    clearTimeout(timeout);
-    if (!resp.ok) return [];
-    const rows = (await resp.json()) as Array<{ id?: string; payload?: Record<string, unknown> }>;
-    const pkgs: PublicMysteryBoxPackage[] = [];
-    for (const r of rows) {
-      const p = r.payload;
-      if (!p || p.isActive === false || p.active === false) continue;
-      const name = typeof p.name === 'string' ? p.name.trim() : '';
-      const priceInr = typeof p.priceInr === 'number' && p.priceInr > 0 ? Math.round(p.priceInr) : 0;
-      if (!name || !priceInr) continue;
-      // Expose strictly customer-safe fields only (never curatedItems or vendorContributionCostInr)
-      pkgs.push({
-        name,
-        tagline: typeof p.tagline === 'string' ? p.tagline.trim() : '',
-        description: typeof p.description === 'string' ? p.description.trim() : '',
-        priceInr,
-        itemCount: typeof p.itemCount === 'number' && p.itemCount > 0 ? p.itemCount : 0,
-        estimatedRetailValueInr:
-          typeof p.estimatedRetailValueInr === 'number' && p.estimatedRetailValueInr > 0
-            ? Math.round(p.estimatedRetailValueInr)
-            : 0,
-      });
-    }
-    return pkgs.sort((a, b) => a.priceInr - b.priceInr);
-  } catch {
-    return [];
-  }
-}
-
 async function fetchPublicBoxBiteProducts(): Promise<PublicBoxBiteProduct[]> {
   const env = getSupabaseEnv();
   if (!env) return [];
@@ -949,8 +898,8 @@ function buildActiveFooterHtml(
       ${cityLinks ? `<p><strong>Active Cities:</strong> ${cityLinks}</p>` : ''}
       ${hydCatLinks ? `<p><strong>Hyderabad Categories:</strong> ${hydCatLinks}</p>` : ''}
       <p><strong>Explore ${escapeHtml(brandName)}:</strong>
+        <a href="${SITE_ORIGIN}/discover">Discover Food &amp; Rewards</a> ·
         <a href="${SITE_ORIGIN}/shop">Shop Products &amp; Packages</a> ·
-        <a href="${SITE_ORIGIN}/mystery-boxes">Mystery Gift Boxes</a> ·
         <a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting</a> ·
         <a href="${SITE_ORIGIN}/for-bakers">For Bakers &amp; Decorators (Free Store)</a>
       </p>
@@ -1217,8 +1166,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
             .join('')}<li><a href="${SITE_ORIGIN}/city/hyderabad">All Hyderabad Vendors</a></li></ul></section>`
         : `<section><h2>Explore Hyderabad</h2><p><a href="${SITE_ORIGIN}/city/hyderabad">Browse all Hyderabad listings</a></p></section>`;
 
-    const coreLinksHtml = `<section><h2>Gifting &amp; For Vendors</h2><ul style="padding-left:18px;">
-      <li><a href="${SITE_ORIGIN}/mystery-boxes">Curated Mystery Gift Boxes in Hyderabad</a></li>
+    const coreLinksHtml = `<section><h2>Discovery, Gifting &amp; For Vendors</h2><ul style="padding-left:18px;">
+      <li><a href="${SITE_ORIGIN}/discover">Discover Cafes, Bakeries, Restaurants &amp; Digital Rewards</a></li>
       <li><a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting &amp; Snack Boxes</a></li>
       <li><a href="${SITE_ORIGIN}/for-bakers">Free Website, QR Poster &amp; Quote Inbox for Bakers and Decorators</a></li>
     </ul></section>`;
@@ -1307,63 +1256,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
   // =========================================================================
   // Case 0B: Dedicated Static / Core Platform Pages
-  // /mystery-boxes, /box-and-bite, /contact, /for-bakers, and Legal Policies
+  // /box-and-bite, /contact, /for-bakers, and Legal Policies
   // =========================================================================
   const singlePageSlug = segments.length === 1 ? segments[0] : '';
-
-  if (singlePageSlug === 'mystery-boxes') {
-    const [packages, allActive, contact] = await Promise.all([
-      fetchPublicMysteryBoxPackages(),
-      queryActiveVendors(),
-      fetchSiteContactAndPayment(),
-    ]);
-    const indexable = allActive.filter(isIndexableVendor);
-    const minPkg = packages.length > 0 ? packages[0].priceInr : 0;
-    const pkgHtml = packages.length
-      ? `<section><h2>Available Mystery Box Packages</h2><div style="display:grid;gap:12px;">${packages
-          .map(
-            (p) =>
-              `<article style="border:1px solid #e5e7eb;padding:14px;border-radius:10px;"><h3>${escapeHtml(p.name)} — ₹${p.priceInr.toLocaleString('en-IN')}</h3>${
-                p.tagline ? `<p><strong>${escapeHtml(p.tagline)}</strong></p>` : ''
-              }${p.description ? `<p>${escapeHtml(p.description)}</p>` : ''}${
-                p.itemCount > 0 ? `<p>Includes ${p.itemCount} curated bakery &amp; treat surprises from local Hyderabad makers.</p>` : ''
-              }</article>`
-          )
-          .join('')}</div></section>`
-      : `<section><p>Explore curated mystery dessert and gift boxes in Hyderabad on FindMyBites.</p></section>`;
-
-    const canonical = `${SITE_ORIGIN}/mystery-boxes`;
-    const html = renderHtml({
-      title: buildSafeTitle('Mystery Gift Boxes in Hyderabad'),
-      description: buildSafeDescription(
-        minPkg > 0
-          ? `Order curated mystery dessert and gift boxes in Hyderabad starting from ₹${minPkg.toLocaleString('en-IN')}. Fresh treats from local home bakers on FindMyBites.`
-          : 'Order curated mystery dessert and gift boxes in Hyderabad filled with treats from local home bakers on FindMyBites.'
-      ),
-      keywords: 'mystery gift box Hyderabad, dessert mystery box Hyderabad, gifting Hyderabad, FindMyBites',
-      canonical,
-      ogImage: DEFAULT_OG_IMAGE,
-      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Mystery Boxes</span></nav>`,
-      h1: 'Curated Mystery Gift Boxes in Hyderabad',
-      introParagraph:
-        'Unwrap curated mystery dessert and gift boxes in Hyderabad packed with freshly made bakes and festive treats from local kitchens.',
-      bodyHtml: pkgHtml,
-      footerHtml: buildActiveFooterHtml(indexable, contact),
-      siteContact: contact,
-      jsonLdList: [
-        {
-          '@context': 'https://schema.org',
-          '@type': 'BreadcrumbList',
-          itemListElement: [
-            { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
-            { '@type': 'ListItem', position: 2, name: 'Mystery Boxes', item: canonical },
-          ],
-        },
-      ],
-    });
-    res.status(200).send(html);
-    return;
-  }
 
   if (singlePageSlug === 'box-and-bite') {
     const [products, allActive, contact] = await Promise.all([
@@ -1524,7 +1419,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Contact Us</span></nav>`,
       h1: pageTitle,
       introParagraph:
-        `Reach our Hyderabad team for help with custom cake orders, Mystery Boxes, BOX & BITE corporate gifting, or listing your business on ${brandName}.`,
+        `Reach our Hyderabad team for help with custom cake orders, food loyalty rewards, BOX & BITE corporate gifting, or listing your business on ${brandName}.`,
       bodyHtml: `<section>
         <h2>Business Details</h2>
         <p><strong>Brand:</strong> ${escapeHtml(brandName)} &amp; PimpMyParty</p>
@@ -1571,14 +1466,14 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     'terms-and-conditions': {
       title: 'Terms and Conditions — FindMyBites',
       h1: 'Terms and Conditions — FindMyBites Hyderabad',
-      desc: 'Full terms and conditions for using FindMyBites storefronts, quote requests, Mystery Boxes, and vendor plans in Hyderabad.',
+      desc: 'Full terms and conditions for using FindMyBites storefronts, quote requests, digital loyalty cards, and vendor plans in Hyderabad.',
       body: `<p>These Terms and Conditions govern your use of FindMyBites and PimpMyParty (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India). Independent vendors listed on the platform are solely responsible for preparing, pricing, and fulfilling orders placed with them, and for handling customer contact details shared via quote requests.</p>`,
     },
     privacy: {
       title: 'Privacy Policy',
       h1: 'Privacy Policy — FindMyBites',
       desc: 'How FindMyBites collects, uses, and protects customer and vendor account information.',
-      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) collects only the details needed to operate vendor storefronts, route quote requests, process platform orders (such as Mystery Boxes), and provide customer support. We do not sell personal data to third parties.</p>`,
+      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) collects only the details needed to operate vendor storefronts, route quote requests, run digital loyalty cards, and provide customer support. We do not sell personal data to third parties.</p>`,
     },
     'privacy-policy': {
       title: 'Privacy Policy — FindMyBites Hyderabad',
@@ -1589,14 +1484,14 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     'refund-policy': {
       title: 'Refund & Cancellation Policy',
       h1: 'Refund & Cancellation Policy — FindMyBites',
-      desc: 'Cancellation and refund policy for direct vendor orders, Mystery Boxes, and vendor plans on FindMyBites.',
+      desc: 'Cancellation and refund policy for direct vendor orders, BOX & BITE corporate gifting, and vendor plans on FindMyBites.',
       body: `<p>For perishable made-to-order bakery and catering orders placed directly with a vendor, cancellation and refund timelines are governed by that vendor&apos;s store policy. For platform-fulfilled orders or billing questions, contact FindMyBites support.</p>`,
     },
     'shipping-policy': {
       title: 'Shipping & Delivery Policy',
       h1: 'Shipping & Delivery Policy — FindMyBites',
       desc: 'Delivery slots, local courier handoff, and kitchen pickup policy for FindMyBites Hyderabad orders.',
-      body: `<p>Delivery coverage, fees, and pickup options across Hyderabad &amp; Secunderabad are set per vendor or per Mystery Box checkout slot. Always confirm delivery timing and address directly before dispatch.</p>`,
+      body: `<p>Delivery coverage, fees, and pickup options across Hyderabad &amp; Secunderabad are set per vendor or per BOX &amp; BITE order schedule. Always confirm delivery timing and address directly before dispatch.</p>`,
     },
   };
 

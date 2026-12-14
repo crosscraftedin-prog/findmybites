@@ -2,8 +2,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { registerMysteryBoxRoutes } from './mysteryBoxApi.ts';
 import { registerRazorpayRoutes } from './razorpayApi.ts';
+import { registerLoyaltyRoutes } from './loyaltyApi.ts';
 import {
   DEFAULT_LEAD_AUTO_SEND_MINUTES,
   DEFAULT_LEAD_DASHBOARD_URL,
@@ -6704,17 +6704,6 @@ export function createSupabaseApiRouter(): MicroRouter {
     }
   });
 
-  registerMysteryBoxRoutes(router, {
-    getSupabase,
-    requireAuth,
-    requireAdmin,
-    isRootAdmin,
-    mediaBucket: MEDIA_BUCKET,
-    uploadDataUrlIfNeeded,
-    handleApiError,
-    recordAdminAuditLog,
-  });
-
   registerRazorpayRoutes(router, {
     getSupabase,
     requireAuth,
@@ -6733,6 +6722,16 @@ export function createSupabaseApiRouter(): MicroRouter {
     handleApiError,
     recordAdminAuditLog,
     verifyFirebaseIdToken,
+  });
+
+  registerLoyaltyRoutes(router, {
+    getSupabase,
+    requireAuth,
+    requireAdmin,
+    isRootAdmin,
+    mediaBucket: MEDIA_BUCKET,
+    handleApiError,
+    recordAdminAuditLog,
   });
 
   // Lightweight rate-limited production client crash logger (no DB table required)
