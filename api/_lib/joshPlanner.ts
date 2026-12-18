@@ -103,7 +103,7 @@ export interface JoshPlannerRequest {
 }
 
 const DEFAULT_COMMISSION_POLICY_TEXT =
-  'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
+  'Free storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.';
 
 export interface JoshPlannerResult {
   reply: string;
@@ -252,7 +252,7 @@ function buildCompactVendorDirectory(vendors: JoshVendorContext[]): string {
         `Cat:${v.category}`,
         `Loc:${loc}`,
         coverage ? `Covers:${coverage}` : '',
-        v.planTier ? `Plan:${v.planTier === 'pro' ? 'business' : v.planTier}` : '',
+        v.planTier ? `Plan:${v.planTier}` : '',
         v.startingPriceUsd ? `From:$${v.startingPriceUsd}` : '',
         (v.reviewCount ?? 0) > 0 && (v.rating ?? 0) > 0
           ? `Rating:${v.rating} (${v.reviewCount} reviews)`
@@ -332,13 +332,13 @@ function buildPlatformSystemHeader(params: {
 ## PLATFORM KNOWLEDGE:
 1. **FindMyBites (Food Marketplace)**: Verified Home Bakers, Custom Birthday/Wedding Cakes, Eggless & Sugar-Free Cakes, Brownies, Cupcakes, Cheesecakes, Cloud Kitchens, Catering, Live Food Counters, Mocktail & Bartending Bars, Snack Boxes, Mithai & Gifting Hampers.
 2. **PimpMyParty (Events Marketplace)**: Birthday & Wedding Decor, Balloon Stylists, Photography & Videography, DJs & Live Bands, Anchors/MCs, Magicians, Kids Entertainment, Return Gifts, Party Planners.
-3. **Pricing & Commission Policy**: ${params.commissionPolicy} Never promise "0% commission" or "zero commission". Every vendor gets a free one-page storefront and a free printable QR menu poster.
+3. **Pricing & Commission Policy**: ${params.commissionPolicy} Never promise "0% commission, always", "zero commission, always", or unqualified "no commission". Every vendor gets a free one-page storefront and a free printable QR menu poster.
 4. **Service Area**: Launching in Hyderabad first, with more cities soon.
 5. **BOX & BITE (Corporate Gifting Sub-Brand)**: Custom branded corporate food & dessert gift boxes with custom logo sleeves, Build-Your-Own-Box builder, GST invoicing, bulk employee & client gifting.
    Live BOX & BITE Catalog: ${params.boxBiteContext}
 6. **Christmas & NYE Specials**: Plum cakes, Yule logs, festive gift hampers, NYE bars & decor — plus a dedicated Hyderabad Christmas Dinner & Lunch Custom Menu Builder.
    Live Christmas Menu Highlights: ${params.christmasContext}
-7. **For Vendors / Bakers**: Anyone can list their store in 2 minutes (Free Plan to start; Business Plan for top search ranking, unlimited products, custom menu builders, promo banners, and direct online ordering and payments — launching with online checkout). Every vendor gets a live storefront (/v/slug), an Instagram Bio-Link (/@handle), Google Business Profile linking toolkit, Cake Pricing Kit calculator, and Growth Hub.
+7. **For Vendors / Bakers / Cafes**: Anyone can list their store in 2 minutes across three plans: **Free Plan** (₹0 — one-page storefront, printable QR menu poster, up to 10 products, and quote inbox), **Business Plan** (₹299/mo · Founding ₹199/mo · ₹2,990/yr, 30-day free trial — for home bakers, caterers & event teams: top search ranking, unlimited products, custom menu builders, order board, promo codes, analytics & AI writer), and **Cafe & Shop Plan** (₹399/mo · Founding ₹249/mo · ₹3,990/yr, 30-day free trial — for cafes, restaurants, bakeries & walk-in shops: everything in Business Plan plus Digital Stamp Cards & Counter QR Standee). The Founding offer covers the first 50 paid stores shared across Business and Cafe & Shop plans for as long as the subscription stays active. Every vendor gets a live storefront (/v/slug), an Instagram Bio-Link (/@handle), Google Business Profile linking toolkit, Cake Pricing Kit calculator, and Growth Hub.
 8. **LEAD-MODE PRIVACY RULE**: Never promise "direct WhatsApp ordering with the vendor" and never invent or share vendor phone numbers. Direct customers to open a vendor's storefront on FindMyBites and click **Get quote** (or submit their full event brief to FindMyBites Concierge) so their enquiry is routed cleanly through FindMyBites.
 
 ## CRITICAL GEOGRAPHY & ISOLATION RULES:

@@ -19,10 +19,21 @@ import {
   TOP_PARTY_SEO_CATEGORY_SLUGS,
   slugifySeoSegment,
 } from '../utils/seoDirectory';
+import {
+  doesVendorExplicitlyServeLocality,
+  isVendorInCity,
+  isVendorLocatedInLocality,
+  normalizeLocationSlug,
+} from '../utils/locationNormalization';
+import {
+  areAllVendorsInHyderabad,
+  vendorMatchesSeoCategoryStrict,
+} from '../utils/vendorCatalogRules';
 
 interface CityCategorySeoBannerProps {
   route: ResolvedSeoDirectoryRoute;
   matchingCount: number;
+  isLoading?: boolean;
   matchingVendors?: Vendor[];
   allActiveVendors?: Vendor[];
   currency?: CurrencyCode;
@@ -35,6 +46,7 @@ interface CityCategorySeoBannerProps {
 export function CityCategorySeoBanner({
   route,
   matchingCount,
+  isLoading = false,
   matchingVendors = [],
   allActiveVendors = [],
   currency = 'INR',
@@ -50,29 +62,45 @@ export function CityCategorySeoBanner({
   const activeLocalitySlug = route.localitySlug;
   const isPartyRoute = activeCategory?.marketplace === 'party';
 
+  // Pool of active non-demo vendors used to gate internal links so empty/noindex pages are never linked
+  const poolForCities = (allActiveVendors.length > 0 ? allActiveVendors : matchingVendors).filter(
+    (v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review'
+  );
+
   const relatedCategories = SEO_CATEGORIES.filter((c) => {
     if (c.slug === activeCategory?.slug || c.isChristmasHub) return false;
-    if (isPartyRoute) {
-      return TOP_PARTY_SEO_CATEGORY_SLUGS.includes(
-        c.slug as (typeof TOP_PARTY_SEO_CATEGORY_SLUGS)[number]
-      );
-    }
-    return (
-      TOP_CAKE_SEO_CATEGORY_SLUGS.includes(
-        c.slug as (typeof TOP_CAKE_SEO_CATEGORY_SLUGS)[number]
-      ) ||
-      c.slug === 'catering-services' ||
-      c.slug === 'live-counters-and-food-stalls' ||
-      c.slug === 'bar-mocktails-and-beverage-carts'
-    );
+    const isCandidate = isPartyRoute
+      ? TOP_PARTY_SEO_CATEGORY_SLUGS.includes(
+          c.slug as (typeof TOP_PARTY_SEO_CATEGORY_SLUGS)[number]
+        )
+      : TOP_CAKE_SEO_CATEGORY_SLUGS.includes(
+          c.slug as (typeof TOP_CAKE_SEO_CATEGORY_SLUGS)[number]
+        ) ||
+        c.slug === 'home-food-and-cloud-kitchens' ||
+        c.slug === 'catering-services' ||
+        c.slug === 'live-counters-and-food-stalls' ||
+        c.slug === 'bar-mocktails-and-beverage-carts';
+    if (!isCandidate) return false;
+    if (poolForCities.length === 0) return true;
+    return poolForCities.some((v) => {
+      if (!vendorMatchesSeoCategoryStrict(v, c.slug)) return false;
+      if (activeCity && !isVendorInCity(v, activeCity.slug)) return false;
+      if (
+        activeCity &&
+        activeLocalitySlug &&
+        !isVendorLocatedInLocality(v, activeLocalitySlug) &&
+        !doesVendorExplicitlyServeLocality(v, activeLocalitySlug, activeCity.slug)
+      ) {
+        return false;
+      }
+      return true;
+    });
   }).slice(0, 9);
 
   // Only show other cities that actually have >= 1 active non-demo vendor
-  const poolForCities = allActiveVendors.length > 0 ? allActiveVendors : matchingVendors;
   const activeCitySlugs = new Set(
     poolForCities
-      .filter((v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review')
-      .map((v) => slugifySeoSegment(v.city))
+      .map((v) => normalizeLocationSlug(v.city))
       .filter(Boolean)
   );
   const relatedCities = SEO_CITIES.filter(
@@ -88,7 +116,26 @@ export function CityCategorySeoBanner({
 
   const localitiesCitySlug = activeCity ? activeCity.slug : 'hyderabad';
   const localitiesCityLabel = activeCity ? activeCity.city : 'Hyderabad';
-  const cityLocalities = POPULAR_LOCALITIES_BY_CITY[localitiesCitySlug] || [];
+  const targetLocCatSlug = activeCategory?.slug || 'home-bakers';
+  const cityLocalities = (POPULAR_LOCALITIES_BY_CITY[localitiesCitySlug] || []).filter((loc) => {
+    const locSlug = slugifySeoSegment(loc);
+    if (locSlug === activeLocalitySlug) return true;
+    if (poolForCities.length === 0) return false;
+    return poolForCities.some(
+      (v) =>
+        isVendorInCity(v, localitiesCitySlug) &&
+        vendorMatchesSeoCategoryStrict(v, targetLocCatSlug) &&
+        (isVendorLocatedInLocality(v, locSlug) ||
+          doesVendorExplicitlyServeLocality(v, locSlug, localitiesCitySlug))
+    );
+  });
+
+  const displayH1 =
+    !activeCity &&
+    areAllVendorsInHyderabad(matchingVendors) &&
+    !route.h1.toLowerCase().includes('hyderabad')
+      ? `${route.h1} in Hyderabad`
+      : route.h1;
 
   // Show starting price ONLY when a matched vendor has a real startingPriceUsd > 0
   const pricedValues = matchingVendors
@@ -178,7 +225,9 @@ export function CityCategorySeoBanner({
                   : 'Across India · Local Storefronts'}
               </span>
               <span className="rounded-md border border-border bg-card px-2.5 py-1 font-mono text-[11px] font-bold text-foreground">
-                {matchingCount} {matchingCount === 1 ? 'listing' : 'listings'}
+                {isLoading
+                  ? 'Loading listings…'
+                  : `${matchingCount} ${matchingCount === 1 ? 'listing' : 'listings'}`}
               </span>
               {formattedStartingPrice && (
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
@@ -188,12 +237,12 @@ export function CityCategorySeoBanner({
             </div>
 
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-4xl">
-              {route.h1}
+              {displayH1}
             </h1>
             <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground sm:text-base">
               {route.introParagraph}
             </p>
-            {matchingCount === 0 && (
+            {!isLoading && matchingCount === 0 && (
               <div className="mt-3 inline-flex flex-wrap items-center gap-2 rounded-xl border border-brand-border bg-brand-soft px-3.5 py-2 text-xs font-bold text-brand">
                 <span>Be the first, list free</span>
                 <button

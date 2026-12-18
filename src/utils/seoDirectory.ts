@@ -9,6 +9,12 @@ import {
   getVendorAllCategories,
   getVendorBioHandle,
 } from '../data/vendors';
+import {
+  buildVendorPageTitle,
+  normalizeLocationDisplay,
+  normalizeLocationSlug,
+  trimTitleCleanly,
+} from './locationNormalization';
 
 export interface SeoCityEntry {
   slug: string;
@@ -56,7 +62,10 @@ export function slugifySeoSegment(raw: string): string {
 const UPPERCASE_SEO_WORDS = new Set(['ncr', 'hsr', 'jp', 'btm', 'dlf', 'kphb', 'omr', 'hitec', 'upi', 'qr', 'dj', 'djs', 'av']);
 
 export function humanizeSeoSegment(slug: string): string {
-  return slug
+  const normalized = normalizeLocationSlug(slug) || slug;
+  const display = normalizeLocationDisplay(normalized.replace(/-/g, ' '));
+  if (display) return display;
+  return normalized
     .split('-')
     .filter(Boolean)
     .map((w) => {
@@ -70,23 +79,19 @@ export function humanizeSeoSegment(slug: string): string {
 }
 
 export function trimSeoTextAtWordBoundary(raw: string, maxLen: number): string {
-  const normalized = raw.replace(/\s+/g, ' ').trim();
-  if (normalized.length <= maxLen) return normalized;
-  const slice = normalized.slice(0, maxLen + 1);
-  const lastSpace = slice.lastIndexOf(' ');
-  const cut = lastSpace > Math.floor(maxLen * 0.55) ? slice.slice(0, lastSpace) : normalized.slice(0, maxLen);
-  return cut.replace(/[\s,|–\-·:;]+$/, '').trim();
+  return trimTitleCleanly(raw, maxLen);
 }
 
 export function buildShortSeoTitle(primary: string, brand = 'FindMyBites'): string {
   const suffix = ` | ${brand}`;
-  const full = `${primary.trim()}${suffix}`;
-  if (full.length <= 60) return full;
-  const maxPrimary = 60 - suffix.length;
+  const cleanPrimary = primary.replace(/\s+/g, ' ').trim();
+  const full = `${cleanPrimary}${suffix}`;
+  if (full.length <= 68) return full;
+  const maxPrimary = 68 - suffix.length;
   if (maxPrimary >= 18) {
-    return `${trimSeoTextAtWordBoundary(primary, maxPrimary)}${suffix}`;
+    return `${trimTitleCleanly(cleanPrimary, maxPrimary)}${suffix}`;
   }
-  return trimSeoTextAtWordBoundary(primary, 60);
+  return trimTitleCleanly(cleanPrimary, 68);
 }
 
 export const CANONICAL_CATEGORY_ALIAS: Record<string, string> = {
@@ -325,7 +330,6 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     marketplace: 'food',
     displayLabel: 'Custom Cakes',
     shortLabel: 'Custom Cakes',
-    searchKeyword: 'custom',
   },
   {
     slug: 'wedding-cakes',
@@ -392,7 +396,7 @@ export const PRIORITY_SEO_CITY_SLUGS = [
 ];
 
 export function findSeoCityBySlug(slug: string): SeoCityEntry | null {
-  const target = slugifySeoSegment(slug);
+  const target = normalizeLocationSlug(slug);
   return SEO_CITIES.find((c) => c.slug === target) ?? null;
 }
 
@@ -539,14 +543,14 @@ export function resolveSeoDirectoryRoute(
     // Pattern 2: /[city]/[locality]/[category]
     cityEntry = findSeoCityBySlug(parts[0]);
     categoryEntry = findSeoCategoryBySlug(parts[2]);
-    const cleanLocality = slugifySeoSegment(parts[1]);
+    const cleanLocality = normalizeLocationSlug(parts[1]);
     if (!cityEntry || !categoryEntry || !cleanLocality || RESERVED_TOP_LEVEL_SLUGS.has(cleanLocality)) {
       return null;
     }
     localitySlug = cleanLocality;
     const knownLocalities = POPULAR_LOCALITIES_BY_CITY[cityEntry.slug] || [];
-    const matchedKnown = knownLocalities.find((loc) => slugifySeoSegment(loc) === cleanLocality);
-    localityName = matchedKnown || humanizeSeoSegment(cleanLocality);
+    const matchedKnown = knownLocalities.find((loc) => normalizeLocationSlug(loc) === cleanLocality);
+    localityName = matchedKnown || normalizeLocationDisplay(cleanLocality.replace(/-/g, ' ')) || humanizeSeoSegment(cleanLocality);
   } else if (parts.length === 2 && parts[0] === 'city') {
     cityEntry = findSeoCityBySlug(parts[1]);
   } else if (parts.length === 2 && parts[0] === 'category') {
@@ -662,13 +666,24 @@ export function generateAutoStoreSeo(vendor: Vendor): {
       vendor.category.toLowerCase().includes('cake') ||
       vendor.category.toLowerCase().includes('dessert'));
 
+  const normArea = normalizeLocationDisplay(vendor.area || '');
+  const normCity = normalizeLocationDisplay(vendor.city || 'Hyderabad') || 'Hyderabad';
+  const normState = normalizeLocationDisplay(vendor.state || '');
+  const placeLabel =
+    normArea && normArea.toLowerCase() !== normCity.toLowerCase()
+      ? `${normArea}, ${normCity}`
+      : normCity;
+
   if (isParty) {
-    const seoTitle = `${vendor.name} – ${vendor.category} in ${vendor.area}, ${vendor.city} | PimpMyParty`.slice(
-      0,
-      98
-    );
+    const seoTitle = buildVendorPageTitle({
+      name: vendor.name,
+      category: vendor.category,
+      area: normArea,
+      city: normCity,
+      brand: 'PimpMyParty',
+    });
     const seoDescription =
-      `Book ${vendor.name} in ${vendor.area}, ${vendor.city}, ${vendor.state}. ${
+      `Book ${vendor.name} in ${placeLabel}${normState ? `, ${normState}` : ''}. ${
         topProds ? `Packages: ${topProds}. ` : ''
       }View transparent INR event packages, photos & enquire on PimpMyParty.`.slice(
         0,
@@ -676,10 +691,10 @@ export function generateAutoStoreSeo(vendor: Vendor): {
       );
     const seoKeywords = [
       vendor.name,
-      `${vendor.category} in ${vendor.city}`,
-      `${vendor.category} in ${vendor.area}`,
-      `event vendors in ${vendor.area}`,
-      `party planners in ${vendor.city}`,
+      `${vendor.category} in ${normCity}`,
+      normArea ? `${vendor.category} in ${normArea}` : '',
+      normArea ? `event vendors in ${normArea}` : '',
+      `party planners in ${normCity}`,
       'PimpMyParty',
       ...vendor.specialties.slice(0, 4),
     ]
@@ -690,13 +705,15 @@ export function generateAutoStoreSeo(vendor: Vendor): {
     return { seoTitle, seoDescription, seoKeywords };
   }
 
-  const seasonal = vendor.christmasSpecial ? ' · Christmas Cakes' : '';
-  const seoTitle = `${vendor.name} – ${vendor.category} in ${vendor.area}, ${vendor.city}${seasonal} | FindMyBites`.slice(
-    0,
-    98
-  );
+  const seoTitle = buildVendorPageTitle({
+    name: vendor.name,
+    category: vendor.category,
+    area: normArea,
+    city: normCity,
+    brand: 'FindMyBites',
+  });
   const seoDescription =
-    `Order from ${vendor.name} in ${vendor.area}, ${vendor.city}, ${vendor.state}. ${
+    `Order from ${vendor.name} in ${placeLabel}${normState ? `, ${normState}` : ''}. ${
       topProds ? `Popular: ${topProds}. ` : ''
     }View INR menu prices, ${isBaker ? 'cake photos' : 'package menus'} & order on FindMyBites.`.slice(
       0,
@@ -704,10 +721,10 @@ export function generateAutoStoreSeo(vendor: Vendor): {
     );
   const seoKeywords = [
     vendor.name,
-    `${vendor.category} in ${vendor.city}`,
-    `${vendor.category} in ${vendor.area}`,
-    isBaker ? `home bakers in ${vendor.area}` : `catering in ${vendor.area}`,
-    isBaker ? `cakes in ${vendor.city}` : `party food in ${vendor.city}`,
+    `${vendor.category} in ${normCity}`,
+    normArea ? `${vendor.category} in ${normArea}` : '',
+    normArea ? (isBaker ? `home bakers in ${normArea}` : `catering in ${normArea}`) : '',
+    isBaker ? `cakes in ${normCity}` : `party food in ${normCity}`,
     vendor.christmasSpecial ? `Christmas plum cakes ${vendor.city}` : '',
     ...vendor.specialties.slice(0, 4),
   ]
@@ -729,13 +746,18 @@ function escapeXml(str: string): string {
 
 export function generateLiveSitemapXml(
   vendors: Vendor[],
-  origin = 'https://www.findmybites.com'
+  origin = 'https://www.findmybites.com',
+  includeLoyalty = false
 ): string {
   const today = new Date().toISOString().slice(0, 10);
   const urls: Array<{ loc: string; priority: string; changefreq: string }> = [
     { loc: `${origin}/`, priority: '1.0', changefreq: 'daily' },
-    { loc: `${origin}/discover`, priority: '0.9', changefreq: 'daily' },
-    { loc: `${origin}/how-it-works`, priority: '0.85', changefreq: 'weekly' },
+    ...(includeLoyalty
+      ? [
+          { loc: `${origin}/discover`, priority: '0.9', changefreq: 'daily' },
+          { loc: `${origin}/how-it-works`, priority: '0.85', changefreq: 'weekly' },
+        ]
+      : []),
     { loc: `${origin}/box-and-bite`, priority: '0.9', changefreq: 'weekly' },
     { loc: `${origin}/for-bakers`, priority: '0.85', changefreq: 'weekly' },
     { loc: `${origin}/contact`, priority: '0.6', changefreq: 'monthly' },

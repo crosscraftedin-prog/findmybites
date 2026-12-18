@@ -10,6 +10,7 @@ export type AdminAlertKind =
   | 'new_booking'
   | 'new_direct_order'
   | 'new_event_request'
+  | 'new_vendor_listing'
   | 'store_claimed'
   | 'client_error';
 
@@ -61,11 +62,15 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
   const telegramChatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
   const webhookUrl = (process.env.ALERT_WEBHOOK_URL || '').trim();
   const resendKey = (process.env.RESEND_API_KEY || '').trim();
-  const alertToEmail = (process.env.ALERT_TO_EMAIL || '').trim();
+  const alertToEmail =
+    (process.env.ALERT_TO_EMAIL || '').trim() || (resendKey ? 'hello@findmybites.com' : '');
   const alertFromEmail =
     (process.env.ALERT_FROM_EMAIL || '').trim() || 'FindMyBites Alerts <onboarding@resend.dev>';
 
   if (!webhookUrl && !(telegramToken && telegramChatId) && !(resendKey && alertToEmail)) {
+    console.warn(
+      `[AdminAlert] No external alert channel configured for "${payload.kind}" (${safeTrim(payload.title, 120)}). Set RESEND_API_KEY (+ ALERT_TO_EMAIL), TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or ALERT_WEBHOOK_URL to receive instant notifications. New listings remain visible in the Admin dashboard badge.`
+    );
     return;
   }
 
@@ -76,7 +81,7 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
     payload.url && /^https?:\/\//i.test(payload.url)
       ? safeTrim(payload.url, 300)
       : ADMIN_LEADS_URL;
-  const sensitiveLine = `Sensitive alert — Open the admin dashboard for details: ${ADMIN_LEADS_URL}`;
+  const sensitiveLine = `Open the admin dashboard for details: ${safeUrl}`;
 
   const plainText = [
     title,
@@ -126,7 +131,7 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
       <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;color:#111;">
         <h2 style="margin:0 0 12px;font-size:18px;">${escapeHtml(title)}</h2>
         <ul style="padding-left:18px;line-height:1.6;">${htmlList}</ul>
-        <p style="margin-top:16px;font-size:13px;color:#444;">Sensitive alert &mdash; <a href="${escapeHtml(ADMIN_LEADS_URL)}" style="color:#ef6c22;font-weight:700;">Open the admin dashboard for details</a></p>
+        <p style="margin-top:16px;font-size:13px;color:#444;"><a href="${escapeHtml(safeUrl)}" style="color:#ef6c22;font-weight:700;">Open the admin dashboard for details</a></p>
       </div>
     `;
     tasks.push(

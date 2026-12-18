@@ -19,7 +19,17 @@ import {
   trimSeoTextAtWordBoundary,
 } from '../utils/seoDirectory';
 import {
+  buildVendorPageTitle,
+  hasDanglingTitleEnding,
+  normalizeLocationDisplay,
+} from '../utils/locationNormalization';
+import {
+  areAllVendorsInHyderabad,
+  getEffectiveVendorDescription,
+} from '../utils/vendorCatalogRules';
+import {
   buildShopProductSlug,
+  findShopProductBySlug,
   getProductShopEligibility,
 } from '../utils/shopVisibility';
 import {
@@ -31,6 +41,11 @@ import {
   buildOrganizationSameAs,
   normalizePhoneForSchema,
 } from '../utils/discoverySettings';
+import {
+  FOR_BAKERS_FAQS,
+  FOR_BAKERS_SEO_DESCRIPTION,
+  FOR_BAKERS_SEO_TITLE,
+} from '../data/forBakersContent';
 
 export type ActiveStandaloneSeoView =
   | 'home'
@@ -43,6 +58,9 @@ export type ActiveStandaloneSeoView =
   | 'privacy'
   | 'refund'
   | 'shipping'
+  | 'coming-soon'
+  | 'stamp-join'
+  | 'stamp-card'
   | 'not-found';
 
 interface SeoMetaOptions {
@@ -200,7 +218,8 @@ function resolveHomepageTitleAndDescription(siteSettings: SiteSettings): {
     /hyderabad/i.test(rawDesc);
 
   const policyText = getCommissionPolicyText(siteSettings);
-  const descHasLegacyZeroComm = /0%\s*commission|zero\s*commission/i.test(rawDesc);
+  const descHasLegacyZeroComm =
+    /0%\s*commission\s*,?\s*always|zero\s*commission\s*,?\s*always/i.test(rawDesc);
 
   return {
     title: titleIsValidHyderabad
@@ -246,8 +265,8 @@ export function useSeoMeta({
         (activeVendor.category.toLowerCase().includes('baker') ||
           activeVendor.category.toLowerCase().includes('cake') ||
           activeVendor.category.toLowerCase().includes('dessert'));
-      const areaDisplay = humanizeSeoSegment(activeVendor.area || '');
-      const cityDisplay = humanizeSeoSegment(activeVendor.city || 'Hyderabad');
+      const areaDisplay = normalizeLocationDisplay(activeVendor.area || '');
+      const cityDisplay = normalizeLocationDisplay(activeVendor.city || 'Hyderabad') || 'Hyderabad';
       const activeLocForSeo =
         selectedState &&
         selectedState !== 'All' &&
@@ -265,12 +284,26 @@ export function useSeoMeta({
           ? selectedState
           : cityDisplay;
 
-      title = activeVendor.seoTitle?.trim()
-        ? trimSeoTextAtWordBoundary(activeVendor.seoTitle.trim(), 60)
-        : buildShortSeoTitle(
-            `${activeVendor.name} – ${activeVendor.category} in ${cityDisplay}`,
-            'FindMyBites'
-          );
+      const brandLabel = isPartyVendor ? 'PimpMyParty' : 'FindMyBites';
+      const cleanedSavedTitle = activeVendor.seoTitle
+        ? activeVendor.seoTitle
+            .replace(/sesunderabad/gi, 'Secunderabad')
+            .replace(/\bhafeezpet\b/g, 'Hafeezpet')
+            .trim()
+        : '';
+      title =
+        cleanedSavedTitle && !hasDanglingTitleEnding(cleanedSavedTitle)
+          ? buildShortSeoTitle(
+              cleanedSavedTitle.replace(/\s*\|\s*(FindMyBites|PimpMyParty)\s*$/i, ''),
+              brandLabel
+            )
+          : buildVendorPageTitle({
+              name: activeVendor.name,
+              category: activeVendor.category,
+              area: areaDisplay,
+              city: cityDisplay,
+              brand: brandLabel,
+            });
       description = trimSeoTextAtWordBoundary(
         activeVendor.seoDescription?.trim() ||
           `${activeVendor.tagline || activeVendor.category} ${isPartyVendor ? 'View packages & book' : 'View menu & order from'} ${activeVendor.name} in ${activeLocForSeo} on FindMyBites.`,
@@ -297,11 +330,9 @@ export function useSeoMeta({
         const targetVendor = allVendors.find(
           (v) => v.slug.toLowerCase() === shopProductTarget.vendorSlug.toLowerCase()
         );
-        const targetProd = targetVendor?.products.find(
-          (p) =>
-            buildShopProductSlug(p).toLowerCase() === shopProductTarget.productSlug.toLowerCase() ||
-            p.id.toLowerCase() === shopProductTarget.productSlug.toLowerCase()
-        );
+        const targetProd = targetVendor
+          ? findShopProductBySlug(targetVendor.products || [], shopProductTarget.productSlug)
+          : undefined;
         const elig =
           targetVendor && targetProd ? getProductShopEligibility(targetVendor, targetProd) : null;
         if (targetVendor && targetProd && elig?.shownInShop) {
@@ -312,7 +343,7 @@ export function useSeoMeta({
             155
           );
           keywords = `${targetProd.name}, ${targetVendor.name}, ${targetVendor.category}, FindMyBites Shop`;
-          canonical = `${origin}/shop/p/${encodeURIComponent(targetVendor.slug)}/${encodeURIComponent(buildShopProductSlug(targetProd))}`;
+          canonical = `${origin}/shop/p/${encodeURIComponent(targetVendor.slug)}/${encodeURIComponent(buildShopProductSlug(targetProd, targetVendor.products))}`;
         } else {
           title = 'Shop | FindMyBites';
           description = 'Browse available cakes, bakes, and party packages on FindMyBites Shop.';
@@ -351,13 +382,10 @@ export function useSeoMeta({
         canonical = `${origin}/shop`;
       }
     } else if (activeView === 'for-bakers') {
-      title = 'For Bakers & Party Vendors in Hyderabad | FindMyBites';
-      description = trimSeoTextAtWordBoundary(
-        `Create a free website, bio-link, and free QR poster for your Hyderabad bakery, catering or decor business. ${getCommissionPolicyText(siteSettings)}`,
-        155
-      );
+      title = FOR_BAKERS_SEO_TITLE;
+      description = trimSeoTextAtWordBoundary(FOR_BAKERS_SEO_DESCRIPTION, 155);
       keywords =
-        'list bakery hyderabad, home baker website hyderabad, free cake shop website, whatsapp ordering bakers, FindMyBites for bakers';
+        'free storefront hyderabad home bakers, list bakery hyderabad, home baker website hyderabad, whatsapp cake orders hyderabad, FindMyBites for bakers';
       canonical = `${origin}/for-bakers`;
     } else if (activeView === 'box-and-bite') {
       title = 'BOX & BITE Corporate Gifting Hyderabad | FindMyBites';
@@ -396,16 +424,47 @@ export function useSeoMeta({
       description =
         'Shipping and local delivery timelines for fresh cakes, dessert boxes, and BOX & BITE corporate gifting hampers in Hyderabad.';
       canonical = `${origin}/shipping-policy`;
+    } else if (activeView === 'coming-soon') {
+      title = 'Coming soon | FindMyBites';
+      description = 'This page is coming soon.';
+      canonical = `${origin}${window.location.pathname}`;
+      robotsContent = 'noindex, nofollow';
+    } else if (activeView === 'stamp-join') {
+      title = 'Join Stamp Card | FindMyBites';
+      description = 'Join this business stamp card on FindMyBites.';
+      canonical = `${origin}${window.location.pathname}`;
+      robotsContent = 'noindex, nofollow';
+    } else if (activeView === 'stamp-card') {
+      title = 'Your Stamp Card | FindMyBites';
+      description = 'Check your stamp card progress on FindMyBites.';
+      canonical = `${origin}${window.location.pathname}`;
+      robotsContent = 'noindex, nofollow';
     } else if (activeView === 'not-found') {
       title = 'Page Not Found | FindMyBites';
       description = 'The page you are looking for could not be found on FindMyBites.';
       canonical = `${origin}/`;
       robotsContent = 'noindex, nofollow';
     } else if (seoDirectoryRoute) {
-      title = trimSeoTextAtWordBoundary(seoDirectoryRoute.title, 60);
+      const allInHyderabad =
+        !seoDirectoryRoute.cityEntry && areAllVendorsInHyderabad(matchingVendors);
+      const catSubject =
+        seoDirectoryRoute.categoryEntry?.shortLabel ||
+        seoDirectoryRoute.categoryEntry?.displayLabel ||
+        seoDirectoryRoute.categoryEntry?.category ||
+        'Local Vendors';
+      const dirBrand =
+        seoDirectoryRoute.categoryEntry?.marketplace === 'party' ? 'PimpMyParty' : 'FindMyBites';
+      title = allInHyderabad
+        ? buildShortSeoTitle(`${catSubject} in Hyderabad`, dirBrand)
+        : trimSeoTextAtWordBoundary(seoDirectoryRoute.title, 60);
       description = trimSeoTextAtWordBoundary(seoDirectoryRoute.description, 155);
-      keywords = seoDirectoryRoute.keywords;
-      canonical = `${origin}${seoDirectoryRoute.canonicalPath}`;
+      keywords = allInHyderabad
+        ? `${catSubject.toLowerCase()} hyderabad, ${seoDirectoryRoute.keywords}`
+        : seoDirectoryRoute.keywords;
+      canonical =
+        allInHyderabad && seoDirectoryRoute.categoryEntry
+          ? `${origin}/hyderabad/${seoDirectoryRoute.categoryEntry.slug}`
+          : `${origin}${seoDirectoryRoute.canonicalPath}`;
 
       const indexableMatches = matchingVendors.filter((v) => isVendorIndexable(v));
       const isStateAsLocality = Boolean(
@@ -455,11 +514,36 @@ export function useSeoMeta({
       return `${origin}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
     };
 
-    const ogImage = activeVendor ? resolvePublicImage(activeVendor.image) : DEFAULT_OG_IMAGE;
+    const activeShopProduct =
+      activeView === 'shop' && shopProductTarget
+        ? (() => {
+            const v = allVendors.find(
+              (item) => item.slug.toLowerCase() === shopProductTarget.vendorSlug.toLowerCase()
+            );
+            const p = v
+              ? findShopProductBySlug(v.products || [], shopProductTarget.productSlug)
+              : undefined;
+            return v && p ? { vendor: v, product: p } : null;
+          })()
+        : null;
+
+    const ogImage = activeShopProduct
+      ? (() => {
+          const prodImg = resolvePublicImage(activeShopProduct.product.image);
+          return prodImg !== DEFAULT_OG_IMAGE
+            ? prodImg
+            : resolvePublicImage(activeShopProduct.vendor.image);
+        })()
+      : activeVendor
+        ? resolvePublicImage(activeVendor.image)
+        : DEFAULT_OG_IMAGE;
+
     const ogImageAlt =
-      activeVendor && ogImage !== DEFAULT_OG_IMAGE
-        ? `${activeVendor.name} – ${activeVendor.category} in ${humanizeSeoSegment(activeVendor.area || '')}, ${humanizeSeoSegment(activeVendor.city || 'Hyderabad')}`
-        : DEFAULT_OG_IMAGE_ALT;
+      activeShopProduct && ogImage !== DEFAULT_OG_IMAGE
+        ? `${activeShopProduct.product.name} by ${activeShopProduct.vendor.name} in ${humanizeSeoSegment(activeShopProduct.vendor.city || 'Hyderabad')}`
+        : activeVendor && ogImage !== DEFAULT_OG_IMAGE
+          ? `${activeVendor.name} – ${activeVendor.category} in ${humanizeSeoSegment(activeVendor.area || '')}, ${humanizeSeoSegment(activeVendor.city || 'Hyderabad')}`
+          : DEFAULT_OG_IMAGE_ALT;
 
     document.title = title;
     upsertMeta('name', 'robots', robotsContent);
@@ -472,6 +556,7 @@ export function useSeoMeta({
     upsertMeta('property', 'og:image:width', '1200');
     upsertMeta('property', 'og:image:height', '630');
     upsertMeta('property', 'og:image:alt', ogImageAlt);
+    upsertMeta('name', 'twitter:card', 'summary_large_image');
     upsertMeta('name', 'twitter:title', title);
     upsertMeta('name', 'twitter:description', description);
     upsertMeta('name', 'twitter:image', ogImage);
@@ -591,7 +676,7 @@ export function useSeoMeta({
         '@type': schemaType,
         '@id': `${canonical}#business`,
         name: activeVendor.name,
-        description: activeVendor.description || activeVendor.tagline,
+        description: getEffectiveVendorDescription(activeVendor),
         url: canonical,
         image: ogImage,
         ...(!isVendorLeadModeActive(activeVendor, siteSettings) && activeVendor.whatsappNumber
@@ -778,6 +863,27 @@ export function useSeoMeta({
           '@context': 'https://schema.org',
           '@type': 'FAQPage',
           mainEntity: homeFaqs.map((f) => ({
+            '@type': 'Question',
+            name: f.question,
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: f.answer,
+            },
+          })),
+        });
+      } else if (activeView === 'for-bakers') {
+        upsertJsonLd('dynamic-directory-jsonld', {
+          '@context': 'https://schema.org',
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+            { '@type': 'ListItem', position: 2, name: 'For Bakers', item: `${origin}/for-bakers` },
+          ],
+        });
+        upsertJsonLd('dynamic-faq-jsonld', {
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: FOR_BAKERS_FAQS.map((f) => ({
             '@type': 'Question',
             name: f.question,
             acceptedAnswer: {

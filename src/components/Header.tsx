@@ -41,6 +41,7 @@ interface HeaderProps {
   onOpenAdminPanel?: () => void;
   onOpenClaimStore?: () => void;
   onOpenShop?: () => void;
+  loyaltyEnabled?: boolean;
   onOpenDiscover?: () => void;
   onOpenWallet?: () => void;
   onOpenHowItWorks?: () => void;
@@ -67,6 +68,7 @@ export function Header({
   onOpenAdminPanel,
   onOpenClaimStore,
   onOpenShop,
+  loyaltyEnabled = false,
   onOpenDiscover,
   onOpenWallet,
   onOpenHowItWorks,
@@ -114,30 +116,34 @@ export function Header({
           aria-label="Primary navigation"
           className="hidden items-center gap-1 lg:flex xl:gap-1.5"
         >
-          <a
-            href="/discover"
-            onClick={(e) => {
-              if (!onOpenDiscover || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              e.preventDefault();
-              onOpenDiscover();
-            }}
-            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand xl:text-sm whitespace-nowrap shrink-0"
-          >
-            <Compass className="size-3.5 text-brand" aria-hidden="true" />
-            Discover
-          </a>
-          <a
-            href="/wallet"
-            onClick={(e) => {
-              if (!onOpenWallet || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              e.preventDefault();
-              onOpenWallet();
-            }}
-            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand xl:text-sm whitespace-nowrap shrink-0"
-          >
-            <Wallet className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            Wallet
-          </a>
+          {loyaltyEnabled && (
+            <>
+              <a
+                href="/discover"
+                onClick={(e) => {
+                  if (!onOpenDiscover || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onOpenDiscover();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand xl:text-sm whitespace-nowrap shrink-0"
+              >
+                <Compass className="size-3.5 text-brand" aria-hidden="true" />
+                Discover
+              </a>
+              <a
+                href="/wallet"
+                onClick={(e) => {
+                  if (!onOpenWallet || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onOpenWallet();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent hover:text-brand xl:text-sm whitespace-nowrap shrink-0"
+              >
+                <Wallet className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                Wallet
+              </a>
+            </>
+          )}
           <a
             href="/shop"
             onClick={(e) => {
@@ -150,18 +156,20 @@ export function Header({
             <ShoppingBag className="size-3.5 text-brand" aria-hidden="true" />
             Shop
           </a>
-          <a
-            href="/how-it-works"
-            onClick={(e) => {
-              if (!onOpenHowItWorks || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              e.preventDefault();
-              onOpenHowItWorks();
-            }}
-            className="hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex xl:text-sm whitespace-nowrap shrink-0"
-          >
-            <BookOpen className="size-3.5" aria-hidden="true" />
-            How It Works
-          </a>
+          {loyaltyEnabled && (
+            <a
+              href="/how-it-works"
+              onClick={(e) => {
+                if (!onOpenHowItWorks || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onOpenHowItWorks();
+              }}
+              className="hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex xl:text-sm whitespace-nowrap shrink-0"
+            >
+              <BookOpen className="size-3.5" aria-hidden="true" />
+              How It Works
+            </a>
+          )}
           <a
             href="#christmas-special"
             className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/10 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 xl:text-sm whitespace-nowrap shrink-0"
@@ -329,30 +337,34 @@ export function Header({
 
       {/* Compact mobile / tablet quick-jump bar (visible below lg) */}
       <div className="flex items-center gap-2 overflow-x-auto border-t border-border/60 bg-background/70 px-3 py-1.5 text-xs lg:hidden">
-        <a
-          href="/discover"
-          onClick={(e) => {
-            if (!onOpenDiscover || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
-            onOpenDiscover();
-          }}
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3.5 font-bold text-brand hover:border-brand"
-        >
-          <Compass className="size-3.5" aria-hidden="true" />
-          Discover
-        </a>
-        <a
-          href="/wallet"
-          onClick={(e) => {
-            if (!onOpenWallet || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
-            onOpenWallet();
-          }}
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
-        >
-          <Wallet className="size-3.5" aria-hidden="true" />
-          Wallet
-        </a>
+        {loyaltyEnabled && (
+          <>
+            <a
+              href="/discover"
+              onClick={(e) => {
+                if (!onOpenDiscover || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onOpenDiscover();
+              }}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3.5 font-bold text-brand hover:border-brand"
+            >
+              <Compass className="size-3.5" aria-hidden="true" />
+              Discover
+            </a>
+            <a
+              href="/wallet"
+              onClick={(e) => {
+                if (!onOpenWallet || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onOpenWallet();
+              }}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
+            >
+              <Wallet className="size-3.5" aria-hidden="true" />
+              Wallet
+            </a>
+          </>
+        )}
         <a
           href="/shop"
           onClick={(e) => {
@@ -365,18 +377,20 @@ export function Header({
           <ShoppingBag className="size-3.5" aria-hidden="true" />
           Shop
         </a>
-        <a
-          href="/how-it-works"
-          onClick={(e) => {
-            if (!onOpenHowItWorks || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
-            onOpenHowItWorks();
-          }}
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
-        >
-          <BookOpen className="size-3.5" aria-hidden="true" />
-          How It Works
-        </a>
+        {loyaltyEnabled && (
+          <a
+            href="/how-it-works"
+            onClick={(e) => {
+              if (!onOpenHowItWorks || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenHowItWorks();
+            }}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
+          >
+            <BookOpen className="size-3.5" aria-hidden="true" />
+            How It Works
+          </a>
+        )}
         <a
           href="#explore"
           className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"

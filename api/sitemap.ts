@@ -7,6 +7,13 @@ import {
   type ShopProductLike,
   type VendorShopVisibility,
 } from '../src/utils/shopVisibility.ts';
+import { isLoyaltyModuleEnabled } from './_lib/loyaltyApi.ts';
+import { normalizeLocationSlug } from '../src/utils/locationNormalization.ts';
+import {
+  isActualCakeOrBakeryVendor,
+  vendorHasConfirmedEggless,
+  type VendorCatalogLike,
+} from '../src/utils/vendorCatalogRules.ts';
 
 const DEFAULT_SITE_ORIGIN = 'https://www.findmybites.com';
 
@@ -109,6 +116,7 @@ interface ActiveCloudVendor {
   categorySlug?: string;
   extraCategorySlugs: string[];
   isBaker: boolean;
+  hasConfirmedEggless: boolean;
   isStorefrontIndexable: boolean;
   catalogHaystack: string;
   serviceAreaSlugs: string[];
@@ -225,27 +233,45 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
         extraCategories: extraCategoryNames,
         shopVisibility,
       };
+      const validProducts: ShopProductLike[] = products.filter((rawProd) =>
+        Boolean(rawProd && typeof rawProd === 'object')
+      ) as unknown as ShopProductLike[];
       const shownShopProductSlugs: string[] = [];
-      for (const rawProd of products) {
-        if (!rawProd || typeof rawProd !== 'object') continue;
-        const p = rawProd as ShopProductLike;
+      for (const p of validProducts) {
         if (isProductShownInShop(vendorForShop, p)) {
-          shownShopProductSlugs.push(buildShopProductSlug(p));
+          shownShopProductSlugs.push(buildShopProductSlug(p, validProducts));
         }
       }
       if (!isStorefrontIndexable && shownShopProductSlugs.length === 0) continue;
 
-      const citySlug = sanitizeSlugSegment(row.city || '');
-      const stateSlug = sanitizeSlugSegment(row.state || '');
-      const areaSlug = sanitizeSlugSegment(row.area || '');
+      const citySlug = normalizeLocationSlug(row.city || '');
+      const stateSlug = normalizeLocationSlug(row.state || '');
+      const areaSlug = normalizeLocationSlug(row.area || '');
       const categorySlug = sanitizeSlugSegment(row.category || '');
       const extraCategorySlugs = extractExtraCategories(row.custom_links);
 
-      const allCatNames = [row.category || '', ...extraCategorySlugs].join(' ').toLowerCase();
-      const isBaker =
-        allCatNames.includes('baker') ||
-        allCatNames.includes('cake') ||
-        allCatNames.includes('dessert');
+      const catalogLike: VendorCatalogLike = {
+        slug,
+        name: slug,
+        marketplace: 'food',
+        category: row.category || '',
+        extraCategories: extraCategoryNames,
+        specialties: Array.isArray(row.specialties)
+          ? row.specialties.map((s) => String(s || ''))
+          : [],
+        products: products
+          .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+          .map((p) => ({
+            name: typeof p.name === 'string' ? p.name : '',
+            description: typeof p.description === 'string' ? p.description : '',
+            dietaryTags: Array.isArray(p.dietaryTags)
+              ? p.dietaryTags.map((t) => String(t || ''))
+              : undefined,
+            foodType: typeof p.foodType === 'string' ? p.foodType : undefined,
+          })),
+      };
+      const isBaker = isActualCakeOrBakeryVendor(catalogLike);
+      const hasConfirmedEggless = vendorHasConfirmedEggless(catalogLike);
 
       const specialtiesText = Array.isArray(row.specialties)
         ? row.specialties.map((s) => String(s || '')).join(' ')
@@ -257,7 +283,7 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
 
       const serviceAreaSlugs = Array.isArray(row.service_areas)
         ? row.service_areas
-            .map((s) => sanitizeSlugSegment(String(s || '')))
+            .map((s) => normalizeLocationSlug(String(s || '')))
             .filter(
               (s) =>
                 Boolean(s) &&
@@ -285,9 +311,14 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
             ? areaSlug
             : undefined,
         categorySlug:
-          categorySlug && !DUPLICATE_CATEGORY_SLUGS.has(categorySlug) ? categorySlug : undefined,
+          categorySlug && !DUPLICATE_CATEGORY_SLUGS.has(categorySlug)
+            ? categorySlug === 'home-bakers-and-cloud-kitchens' && !isBaker
+              ? 'home-food-and-cloud-kitchens'
+              : categorySlug
+            : undefined,
         extraCategorySlugs,
         isBaker,
+        hasConfirmedEggless,
         isStorefrontIndexable,
         catalogHaystack,
         serviceAreaSlugs,
@@ -310,7 +341,7 @@ function getCanonicalCategorySlugsForVendor(v: ActiveCloudVendor): string[] {
   if (v.isBaker) {
     slugs.add('home-bakers');
     slugs.add('custom-cakes');
-    if (/\beggless\b|\begg-free\b|\begg\s+free\b/.test(v.catalogHaystack)) {
+    if (v.hasConfirmedEggless) {
       slugs.add('eggless-cakes');
     }
     if (/\bbento\b/.test(v.catalogHaystack)) {
@@ -343,22 +374,36 @@ export async function buildDynamicSitemapXml(origin = DEFAULT_SITE_ORIGIN): Prom
 
   // 1. Core crawler-readable landing pages
   pushUrl(`${siteOrigin}/`, '1.0', 'daily');
-  pushUrl(`${siteOrigin}/discover`, '0.9', 'daily');
-  pushUrl(`${siteOrigin}/how-it-works`, '0.85', 'weekly');
+  if (isLoyaltyModuleEnabled()) {
+    pushUrl(`${siteOrigin}/discover`, '0.9', 'daily');
+    pushUrl(`${siteOrigin}/how-it-works`, '0.85', 'weekly');
+  }
   pushUrl(`${siteOrigin}/box-and-bite`, '0.9', 'weekly');
   pushUrl(`${siteOrigin}/for-bakers`, '0.85', 'weekly');
+  pushUrl(`${siteOrigin}/about`, '0.7', 'monthly');
   pushUrl(`${siteOrigin}/contact`, '0.6', 'monthly');
 
-  // 2. Active categories backed by >= 1 indexable non-demo vendor
+  // 2. Active categories backed by >= 1 indexable non-demo vendor.
+  // Only include global /category/<slug> when vendors span more than Hyderabad;
+  // when 100% of matching vendors are in Hyderabad, /hyderabad/<slug> is canonical.
   const storefrontVendors = cloudVendors.filter((v) => v.isStorefrontIndexable);
-  const activeCategories = new Set<string>();
+  const categoryCities = new Map<string, Set<string>>();
   for (const v of storefrontVendors) {
     for (const catSlug of getCanonicalCategorySlugsForVendor(v)) {
-      activeCategories.add(catSlug);
+      let cities = categoryCities.get(catSlug);
+      if (!cities) {
+        cities = new Set<string>();
+        categoryCities.set(catSlug, cities);
+      }
+      if (v.citySlug) cities.add(v.citySlug);
     }
   }
-  for (const cat of activeCategories) {
-    pushUrl(`${siteOrigin}/category/${encodeURIComponent(cat)}`, '0.82', 'weekly');
+  for (const [cat, cities] of categoryCities.entries()) {
+    const allInHyderabad =
+      cities.size > 0 && Array.from(cities).every((c) => c === 'hyderabad' || c === 'secunderabad');
+    if (!allInHyderabad) {
+      pushUrl(`${siteOrigin}/category/${encodeURIComponent(cat)}`, '0.82', 'weekly');
+    }
   }
 
   // 2B. Shop landing, populated Shop category pages, and Shop-eligible product URLs ONLY

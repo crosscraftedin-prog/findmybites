@@ -95,6 +95,7 @@ import {
   getVendorStartingPriceUnit,
   isBalloonDecorProduct,
   isPaidPlanTier,
+  planTierRank,
   localToUsd,
   parseProductUnitFromServes,
   suggestBuilderModeForCategory,
@@ -139,6 +140,7 @@ import { StateCoveragePicker } from './StateCoveragePicker';
 import { VendorGoogleToolkit } from './VendorGoogleToolkit';
 import { VendorLeadsInbox } from './VendorLeadsInbox';
 import { BusinessLoyaltyHubTab } from './loyalty/BusinessLoyaltyHubTab';
+import { VendorStampCardTab } from './stamps/VendorStampCardTab';
 import type { LeadUnlockMode, PlatformLead } from '../data/leads';
 import { fetchVendorPlatformLeads } from '../services/leadsService';
 
@@ -151,12 +153,14 @@ interface VendorDashboardModalProps {
   openEventRequests: EventRequest[];
   currency: CurrencyCode;
   razorpayLive?: boolean;
+  loyaltyEnabled?: boolean;
+  stampCardsEnabled?: boolean;
   leadModeMasterEnabled?: boolean;
   businessPhone?: string;
   commissionPolicyText?: string;
   initialEditVendorId?: string | null;
   onClearInitialEdit?: () => void;
-  initialTab?: 'storefronts' | 'loyalty' | 'growth' | 'board' | 'leads' | null;
+  initialTab?: 'storefronts' | 'stamp-card' | 'loyalty' | 'growth' | 'board' | 'leads' | null;
   onClearInitialTab?: () => void;
   onNewLeadCountChange?: (count: number) => void;
   onClose: () => void;
@@ -479,12 +483,14 @@ function StorefrontAnalyticsStrip({
   currency,
   razorpayLive = false,
   businessPhone,
+  commissionPolicyText = DEFAULT_COMMISSION_POLICY_TEXT,
   onUpgradePlan,
 }: {
   vendor: Vendor;
   currency: CurrencyCode;
   razorpayLive?: boolean;
   businessPhone?: string;
+  commissionPolicyText?: string;
   onUpgradePlan: (vendor: Vendor, plan: PlanTier) => void;
 }) {
   const [metric, setMetric] = useState<CloudVendorMetric>({
@@ -538,41 +544,55 @@ function StorefrontAnalyticsStrip({
         </div>
       </div>
 
-      {vendor.planTier === 'free' && (
+      {vendor.planTier === 'free' && (() => {
+        const cafePlan = SAAS_PLANS.find((p) => p.id === 'pro') ?? businessPlan;
+        return (
         <div className="space-y-2 rounded-xl border border-brand-border bg-brand-soft/45 px-3.5 py-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-foreground">
               <Crown className="mr-1 inline size-3.5 text-brand" aria-hidden="true" />
               {razorpayLive ? (
                 <>
-                  Upgrade to <strong>Business Plan</strong> —{' '}
-                  <strong>{formatPlanPrice(businessPlan, currency, 'monthly')}/mo</strong> or{' '}
-                  <strong>{formatPlanPrice(businessPlan, currency, 'annual')}/yr</strong> (2 mo free).
+                  Upgrade to <strong>Business Plan</strong> (
+                  <strong>{formatPlanPrice(businessPlan, currency, 'monthly')}/mo</strong> ·{' '}
+                  <strong>{formatPlanPrice(businessPlan, currency, 'annual')}/yr</strong>) or{' '}
+                  <strong>Cafe &amp; Shop Plan</strong> (
+                  <strong>{formatPlanPrice(cafePlan, currency, 'monthly')}/mo</strong> ·{' '}
+                  <strong>{formatPlanPrice(cafePlan, currency, 'annual')}/yr</strong> with Digital Stamp Cards).
                 </>
               ) : (
                 <>
-                  <strong>Business Plan</strong> — Founding Vendor ₹199/mo for the first 50 vendors.
-                  Payments opening soon.
+                  <strong>Business Plan</strong> (Founding ₹{businessPlan.foundingMonthlyInr ?? 199}/mo) or{' '}
+                  <strong>Cafe &amp; Shop Plan</strong> (Founding ₹{cafePlan.foundingMonthlyInr ?? 249}/mo with Digital Stamp Cards) — first 50 stores shared. Payments opening soon.
                 </>
               )}
             </span>
             {razorpayLive ? (
-              <button
-                type="button"
-                onClick={() => onUpgradePlan(vendor, 'business')}
-                className="cursor-pointer rounded-lg bg-brand px-3 py-1 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
-              >
-                Upgrade to Business
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onUpgradePlan(vendor, 'business')}
+                  className="cursor-pointer rounded-lg bg-brand px-3 py-1 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover"
+                >
+                  Upgrade to Business
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpgradePlan(vendor, 'pro')}
+                  className="cursor-pointer rounded-lg border border-brand bg-background px-3 py-1 text-[11px] font-bold text-brand hover:bg-brand-soft"
+                >
+                  Cafe &amp; Shop Plan
+                </button>
+              </div>
             ) : (
               <a
-                href={buildFoundingWaitlistWhatsAppUrl(businessPhone)}
+                href={buildFoundingWaitlistWhatsAppUrl(businessPhone, 'business')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#1ebe5d]"
               >
                 <MessageCircle className="size-3" aria-hidden="true" />
-                Join the Founding Vendor waitlist
+                Join the Founding waitlist
               </a>
             )}
           </div>
@@ -584,8 +604,10 @@ function StorefrontAnalyticsStrip({
               </li>
             ))}
           </ul>
+          <p className="text-[10px] text-muted-foreground">{commissionPolicyText}</p>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
@@ -599,6 +621,8 @@ export function VendorDashboardModal({
   openEventRequests,
   currency,
   razorpayLive = false,
+  loyaltyEnabled = false,
+  stampCardsEnabled = false,
   leadModeMasterEnabled = true,
   businessPhone,
   commissionPolicyText = DEFAULT_COMMISSION_POLICY_TEXT,
@@ -622,9 +646,14 @@ export function VendorDashboardModal({
 }: VendorDashboardModalProps) {
   const isRootAdminUser = Boolean(isAdmin);
   const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
-  const [tab, setTab] = useState<'storefronts' | 'loyalty' | 'growth' | 'board' | 'leads'>(
-    'storefronts'
-  );
+  const showStampCardTab = stampCardsEnabled && myVendors.length > 0;
+  const [tab, setTab] = useState<
+    'storefronts' | 'stamp-card' | 'loyalty' | 'growth' | 'board' | 'leads'
+  >('storefronts');
+  const [stampQrPoster, setStampQrPoster] = useState<{
+    rewardText: string;
+    cardName?: string;
+  } | null>(null);
   const [leadsSubTab, setLeadsSubTab] = useState<'quotes' | 'orders'>('quotes');
   const [platformLeads, setPlatformLeads] = useState<PlatformLead[]>([]);
   const [platformLeadUnlockMode, setPlatformLeadUnlockMode] =
@@ -701,6 +730,9 @@ export function VendorDashboardModal({
   const [editPlanTier, setEditPlanTier] = useState<PlanTier>('free');
   const [editBillingCycle, setEditBillingCycle] = useState<BillingCycle>('monthly');
   const [razorpayBillingVendor, setRazorpayBillingVendor] = useState<Vendor | null>(null);
+  const [razorpayBillingPlanTier, setRazorpayBillingPlanTier] = useState<'business' | 'pro' | undefined>(
+    undefined
+  );
   const [razorpayBillingCycle, setRazorpayBillingCycle] = useState<BillingCycle>('monthly');
   const [editLogo, setEditLogo] = useState('');
   const [editCover, setEditCover] = useState('');
@@ -728,6 +760,7 @@ export function VendorDashboardModal({
   const [editOrderCod, setEditOrderCod] = useState(true);
   const [editOrderDeliveryFeeLocal, setEditOrderDeliveryFeeLocal] = useState(0);
   const [editOrderFreeDeliveryLocal, setEditOrderFreeDeliveryLocal] = useState(0);
+  const [editOrderMinOrderLocal, setEditOrderMinOrderLocal] = useState('');
   const [editOrderMinAdvanceHours, setEditOrderMinAdvanceHours] = useState(2);
   const [editOrderMaxPerDay, setEditOrderMaxPerDay] = useState(0);
   const [editOrderBlockedDates, setEditOrderBlockedDates] = useState<string[]>([]);
@@ -821,7 +854,7 @@ export function VendorDashboardModal({
       setNewLinkTitle('');
       setNewLinkUrl('');
       setNewLinkBadge('');
-      setEditPlanTier(v.planTier === 'pro' ? 'business' : v.planTier);
+      setEditPlanTier(v.planTier);
       setEditBillingCycle(v.orderingConfig?.billingCycle ?? 'monthly');
       setEditLogo(v.logo || '');
       setEditCover(v.image);
@@ -892,6 +925,9 @@ export function VendorDashboardModal({
         oc?.freeDeliveryAboveUsd && oc.freeDeliveryAboveUsd > 0
           ? usdToLocal(oc.freeDeliveryAboveUsd, currency)
           : 0
+      );
+      setEditOrderMinOrderLocal(
+        oc?.minOrderUsd && oc.minOrderUsd > 0 ? String(usdToLocal(oc.minOrderUsd, currency)) : ''
       );
       setEditOrderMinAdvanceHours(oc?.minAdvanceHours ?? 2);
       setEditOrderMaxPerDay(oc?.maxOrdersPerDay ?? 0);
@@ -996,10 +1032,16 @@ export function VendorDashboardModal({
 
   useEffect(() => {
     if (!isOpen || !initialTab) return;
-    setTab(initialTab);
+    if (initialTab === 'loyalty' && !loyaltyEnabled) {
+      setTab('storefronts');
+    } else if (initialTab === 'stamp-card' && !showStampCardTab) {
+      setTab('storefronts');
+    } else {
+      setTab(initialTab);
+    }
     if (initialTab === 'leads') setLeadsSubTab('quotes');
     onClearInitialTab?.();
-  }, [isOpen, initialTab, onClearInitialTab]);
+  }, [isOpen, initialTab, loyaltyEnabled, showStampCardTab, onClearInitialTab]);
 
   // Show new leads first on the vendor's login/dashboard open when new leads are waiting
   useEffect(() => {
@@ -1243,6 +1285,15 @@ export function VendorDashboardModal({
           editOrderFreeDeliveryLocal > 0
             ? Number(localToUsd(editOrderFreeDeliveryLocal, currency).toFixed(2))
             : 0,
+        ...(editOrderMinOrderLocal.trim() !== '' &&
+        Number.isFinite(Number(editOrderMinOrderLocal)) &&
+        Number(editOrderMinOrderLocal) > 0
+          ? {
+              minOrderUsd: Number(
+                localToUsd(Number(editOrderMinOrderLocal), currency).toFixed(2)
+              ),
+            }
+          : {}),
         minAdvanceHours: Math.max(0, Math.min(168, Math.round(editOrderMinAdvanceHours || 0))),
         ...(isBusinessEdit && editOrderMaxPerDay > 0
           ? { maxOrdersPerDay: Math.max(1, Math.min(500, Math.round(editOrderMaxPerDay))) }
@@ -1270,6 +1321,9 @@ export function VendorDashboardModal({
               fssaiNumber: cleanedFssai,
               ...(editVerified ? { phoneVerified: true } : {}),
             }
+          : {}),
+        ...(vendor.orderingConfig?.stampCardsEnabled
+          ? { stampCardsEnabled: true }
           : {}),
         timeSlots: parsedSlots.length > 0 ? parsedSlots : [...DEFAULT_ORDERING_TIME_SLOTS],
         ...(editOrderUpiId.trim() ? { upiId: editOrderUpiId.trim().slice(0, 80) } : {}),
@@ -1314,7 +1368,9 @@ export function VendorDashboardModal({
         startingPriceUsd: nextStartingPriceUsd,
         christmasSpecial: editChristmasSpecial,
         christmasOffer: editChristmasSpecial ? editChristmasOffer : '',
-        customBuilderEnabled: isPaidPlanTier(editPlanTier) && editCustomBuilderEnabled,
+        customBuilderEnabled:
+          isPaidPlanTier(isAdminEditor ? editPlanTier : vendor.planTier) &&
+          editCustomBuilderEnabled,
         customBuilderMode: editCustomBuilderMode,
         customBuilderMinQty: Math.max(1, Math.min(5000, Math.round(editCustomBuilderMinQty || 10))),
         customBuilderPackagingUsd:
@@ -1327,10 +1383,16 @@ export function VendorDashboardModal({
         googleMapsUrl: editGoogleMapsUrl.trim(),
         googleReviewUrl: editGoogleReviewUrl.trim(),
         customLinks: editCustomLinks,
-        ...(isAdminEditor ? { verified: editVerified } : {}),
         orderingConfig,
-        planTier: editPlanTier,
-        monthlyAutoPay: editPlanTier !== 'free' && editBillingCycle === 'monthly',
+        ...(isAdminEditor
+          ? {
+              verified: editVerified,
+              planTier: editPlanTier,
+              ...(editPlanTier !== vendor.planTier || editPlanTier === 'free'
+                ? { monthlyAutoPay: false }
+                : {}),
+            }
+          : {}),
         logo: editLogo,
         image: editCover,
         gallery: editGallery,
@@ -1353,14 +1415,15 @@ export function VendorDashboardModal({
       });
       const isRootAdmin = Boolean(isAdmin);
       const needsRazorpayUpgrade =
-        razorpayLive && !isRootAdmin && !isPaidPlanTier(vendor.planTier) && isPaidPlanTier(editPlanTier);
+        razorpayLive && !isRootAdmin && planTierRank(editPlanTier) > planTierRank(vendor.planTier);
       setEditSaveError(null);
       setEditingVendorId(null);
       if (needsRazorpayUpgrade) {
+        setRazorpayBillingPlanTier(editPlanTier === 'pro' ? 'pro' : 'business');
         setRazorpayBillingCycle(editBillingCycle);
         setRazorpayBillingVendor(vendor);
         onNotify(
-          `Saved storefront updates for ${editName}. Complete Razorpay Auto-Pay to activate Business Plan!`
+          `Saved storefront updates for ${editName}. Complete Razorpay Auto-Pay to activate ${editPlanTier === 'pro' ? 'Cafe & Shop Plan' : 'Business Plan'}!`
         );
       } else {
         onNotify(`Saved storefront, UPI & Direct Ordering updates for ${editName}!`);
@@ -1463,6 +1526,7 @@ export function VendorDashboardModal({
         onNotify('Online plan payments open soon. Join the Founding Vendor waitlist on WhatsApp.');
         return;
       }
+      setRazorpayBillingPlanTier(nextPlan === 'pro' ? 'pro' : 'business');
       setRazorpayBillingCycle('monthly');
       setRazorpayBillingVendor(vendor);
       return;
@@ -1471,11 +1535,15 @@ export function VendorDashboardModal({
     try {
       await updateVendorInCloud(vendor.id, {
         planTier: nextPlan,
-        monthlyAutoPay: nextPlan !== 'free',
+        monthlyAutoPay: false,
       });
-      onNotify(
-        `${vendor.name} updated to ${nextPlan === 'free' ? 'Free Plan' : 'Business Plan'}!`
-      );
+      const planLabel =
+        nextPlan === 'pro'
+          ? 'Cafe & Shop Plan'
+          : nextPlan === 'business'
+            ? 'Business Plan'
+            : 'Free Plan';
+      onNotify(`${vendor.name} updated to ${planLabel}!`);
     } finally {
       setBusyId(null);
     }
@@ -2397,18 +2465,34 @@ export function VendorDashboardModal({
                 >
                   My Storefronts ({myVendors.length})
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('loyalty')}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    tab === 'loyalty'
-                      ? 'bg-brand text-brand-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <QrCode className="size-3.5" aria-hidden="true" />
-                  Loyalty &amp; QR
-                </button>
+                {showStampCardTab && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('stamp-card')}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      tab === 'stamp-card'
+                        ? 'bg-brand text-brand-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <QrCode className="size-3.5" aria-hidden="true" />
+                    Stamp Card
+                  </button>
+                )}
+                {loyaltyEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('loyalty')}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      tab === 'loyalty'
+                        ? 'bg-brand text-brand-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <QrCode className="size-3.5" aria-hidden="true" />
+                    Loyalty &amp; QR
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setTab('growth')}
@@ -2498,8 +2582,9 @@ export function VendorDashboardModal({
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Start on our Free Plan (₹0 forever) with your free storefront &amp; free QR
-                      poster, or Business Plan (₹299/mo · Founding Vendor offer ₹199/mo for the
-                      first 50 vendors, or ₹2,990/yr · 2 months free, with a 30-day free trial).{' '}
+                      poster, Business Plan (₹299/mo · Founding ₹199/mo · ₹2,990/yr), or Cafe &amp;
+                      Shop Plan with Digital Stamp Cards (₹399/mo · Founding ₹249/mo · ₹3,990/yr) —
+                      30-day free trial, 50 Founding slots shared across both paid plans.{' '}
                       {commissionPolicyText}
                     </p>
                     <button
@@ -3434,7 +3519,7 @@ export function VendorDashboardModal({
                                   </label>
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                                   <div>
                                     <label className="block text-[11px] font-semibold text-foreground">
                                       Delivery Fee ({currencyMeta.symbol.trim()})
@@ -3467,6 +3552,20 @@ export function VendorDashboardModal({
                                         )
                                       }
                                       placeholder="0 = disabled"
+                                      className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-foreground">
+                                      Minimum Order ({currencyMeta.symbol.trim()})
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={500000}
+                                      value={editOrderMinOrderLocal}
+                                      onChange={(e) => setEditOrderMinOrderLocal(e.target.value)}
+                                      placeholder="Optional"
                                       className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
                                     />
                                   </div>
@@ -3927,21 +4026,26 @@ export function VendorDashboardModal({
                                       plan.id !== 'free' &&
                                       !razorpayLive &&
                                       !isRootAdminUser &&
-                                      !isPaidPlanTier(v.planTier);
+                                      planTierRank(plan.id) > planTierRank(v.planTier);
+                                    const lockedDowngrade =
+                                      !isRootAdminUser &&
+                                      planTierRank(plan.id) < planTierRank(v.planTier);
                                     return (
                                       <option
                                         key={plan.id}
                                         value={plan.id}
-                                        disabled={lockedWhilePreActivation}
+                                        disabled={lockedWhilePreActivation || lockedDowngrade}
                                       >
                                         {plan.name} (
-                                        {plan.id === 'free'
-                                          ? `${formatPlanPrice(plan, currency)} forever`
-                                          : lockedWhilePreActivation
-                                            ? 'Founding ₹199/mo · Payments opening soon'
-                                            : editBillingCycle === 'annual'
-                                              ? `${formatPlanPrice(plan, currency, 'annual')}/yr · 2 mo free`
-                                              : `${formatPlanPrice(plan, currency, 'monthly')}/mo Auto-Pay`}
+                                        {lockedDowngrade
+                                          ? 'Cancel subscription to downgrade'
+                                          : plan.id === 'free'
+                                            ? `${formatPlanPrice(plan, currency)} forever`
+                                            : lockedWhilePreActivation
+                                              ? `Founding ₹${plan.foundingMonthlyInr ?? 199}/mo · Payments opening soon`
+                                              : editBillingCycle === 'annual'
+                                                ? `${formatPlanPrice(plan, currency, 'annual')}/yr · 2 mo free`
+                                                : `${formatPlanPrice(plan, currency, 'monthly')}/mo Auto-Pay`}
                                         )
                                       </option>
                                     );
@@ -5657,7 +5761,24 @@ export function VendorDashboardModal({
                     })}
                   </div>
                 )
-              ) : tab === 'loyalty' ? (
+              ) : showStampCardTab && tab === 'stamp-card' && user ? (
+                <VendorStampCardTab
+                  user={user}
+                  vendors={myVendors}
+                  isAdmin={isRootAdminUser}
+                  razorpayLive={razorpayLive}
+                  foundingWaitlistHref={buildFoundingWaitlistWhatsAppUrl(businessPhone, 'pro')}
+                  onUpgradeVendor={(vendor) => {
+                    setRazorpayBillingPlanTier('pro');
+                    setRazorpayBillingVendor(vendor);
+                  }}
+                  onOpenStampQrPoster={(vendor, cardMeta) => {
+                    setStampQrPoster(cardMeta);
+                    setQrVendor(vendor);
+                  }}
+                  onNotify={onNotify}
+                />
+              ) : loyaltyEnabled && tab === 'loyalty' ? (
                 <BusinessLoyaltyHubTab
                   user={user}
                   myVendors={myVendors}
@@ -6090,7 +6211,14 @@ export function VendorDashboardModal({
       </div>
 
       <div onClick={(e) => e.stopPropagation()}>
-        <QrPosterModal vendor={qrVendor} onClose={() => setQrVendor(null)} />
+        <QrPosterModal
+          vendor={qrVendor}
+          stampCardPoster={stampQrPoster}
+          onClose={() => {
+            setQrVendor(null);
+            setStampQrPoster(null);
+          }}
+        />
         <PromoCardModal
           vendor={promoVendor}
           currency={currency}
@@ -6102,8 +6230,12 @@ export function VendorDashboardModal({
             isOpen={Boolean(razorpayBillingVendor)}
             vendor={razorpayBillingVendor}
             user={user}
+            initialPlanTier={razorpayBillingPlanTier}
             initialBillingCycle={razorpayBillingCycle}
-            onClose={() => setRazorpayBillingVendor(null)}
+            onClose={() => {
+              setRazorpayBillingVendor(null);
+              setRazorpayBillingPlanTier(undefined);
+            }}
             onSubscriptionUpdated={() => {
               refreshCloudVendors();
             }}

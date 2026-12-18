@@ -12,6 +12,10 @@ import {
   hashRateLimitKey,
 } from './rateLimit.ts';
 import { sendAdminAlert } from './alerts.ts';
+import {
+  DEFAULT_STAMP_RETENTION_MONTHS,
+  runStampRetentionPurge,
+} from './stampCardsApi.ts';
 
 export const LEAD_NOTE_PREFIX = '[FMB_LEAD_V1]';
 export const LEAD_POLICY_VERSION = '2026-12-07';
@@ -48,6 +52,7 @@ export interface LeadSettingsRowData {
   leadReminderTemplate: string;
   leadDashboardUrl: string;
   leadRetentionDays: number;
+  stampRetentionMonths: number;
 }
 
 interface StoredLeadEnvelope {
@@ -286,6 +291,7 @@ export function parseLeadSettingsRow(row?: Record<string, unknown> | null): Lead
       ? row.promo_text.trim()
       : DEFAULT_LEAD_DASHBOARD_URL;
   let leadRetentionDays = DEFAULT_LEAD_RETENTION_DAYS;
+  let stampRetentionMonths = DEFAULT_STAMP_RETENTION_MONTHS;
   let leadRoutingMode: LeadRoutingMode = DEFAULT_LEAD_ROUTING_MODE;
   let leadAutoSendMinutes = DEFAULT_LEAD_AUTO_SEND_MINUTES;
   let allowDirectOrderingOnLeadMode = false;
@@ -295,6 +301,10 @@ export function parseLeadSettingsRow(row?: Record<string, unknown> | null): Lead
       const n = Math.round(Number(parsed.leadRetentionDays));
       if (Number.isFinite(n) && n >= 7 && n <= 3650) {
         leadRetentionDays = n;
+      }
+      const m = Math.round(Number(parsed.stampRetentionMonths));
+      if (Number.isFinite(m) && m >= 1 && m <= 60) {
+        stampRetentionMonths = m;
       }
       if (
         parsed.leadRoutingMode === 'direct_to_vendor' ||
@@ -324,6 +334,7 @@ export function parseLeadSettingsRow(row?: Record<string, unknown> | null): Lead
     leadReminderTemplate,
     leadDashboardUrl,
     leadRetentionDays,
+    stampRetentionMonths,
   };
 }
 
@@ -2927,9 +2938,14 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         return res.status(authCheck.status).json({ error: authCheck.error });
       }
 
-      const [autoSendResult, purgeResult] = await Promise.all([
+      const [autoSendResult, purgeResult, stampPurgeResult] = await Promise.all([
         runAutoSendPendingLeads(supabase, recordAdminAuditLog),
         runLeadRetentionPurge(
+          supabase,
+          { uid: 'cron', email: 'cron@system', source: 'cron' },
+          recordAdminAuditLog
+        ),
+        runStampRetentionPurge(
           supabase,
           { uid: 'cron', email: 'cron@system', source: 'cron' },
           recordAdminAuditLog
@@ -2938,6 +2954,8 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       res.json({
         ...purgeResult,
         autoSentCount: autoSendResult.autoSentCount,
+        stampMembersPurgedCount: stampPurgeResult.purgedMembersCount,
+        stampRetentionMonths: stampPurgeResult.retentionMonths,
       });
     } catch (err) {
       handleApiError(res, err, 'Could not complete scheduled retention purge.');

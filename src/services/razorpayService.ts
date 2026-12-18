@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import { auth } from '../firebase';
 
 export type RazorpayBillingCycle = 'monthly' | 'annual';
+export type RazorpayPaidPlanTier = 'business' | 'pro';
 export type RazorpayPricingTier = 'regular' | 'founding';
 
 export interface RazorpayConfigResponse {
@@ -15,6 +16,9 @@ export interface RazorpayConfigResponse {
     foundingVendorLimit?: number;
     foundingSpotsRemaining?: number;
     annualInr: number;
+    proMonthlyInr?: number;
+    proFoundingMonthlyInr?: number;
+    proAnnualInr?: number;
     freeTrialDays?: number;
   };
 }
@@ -54,6 +58,7 @@ export interface VendorRazorpaySubscriptionResponse {
 
 export interface CreateRazorpaySubscriptionInput {
   vendorId: string;
+  planTier?: RazorpayPaidPlanTier;
   billingCycle: RazorpayBillingCycle;
   foundingOffer?: boolean;
   freeTrial?: boolean;

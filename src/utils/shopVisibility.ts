@@ -307,19 +307,99 @@ export function formatShopItemTypeLabel(itemType: ShopItemType): string {
   return 'Product';
 }
 
-export function buildShopProductSlug(product: Pick<ShopProductLike, 'id' | 'name'>): string {
-  const base = (product.name || 'item')
+function normalizeProductBaseSlug(name?: string): string {
+  return (name || '')
     .toLowerCase()
     .replace(/&/g, ' and ')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
+}
+
+/**
+ * Legacy slug format (`<name>-<last6OfId>`) kept solely so old indexed URLs
+ * resolve and permanently 301-redirect to the clean canonical product slug.
+ */
+export function buildLegacyShopProductSlug(
+  product: Pick<ShopProductLike, 'id' | 'name'>
+): string {
+  const base = normalizeProductBaseSlug(product.name);
   const suffix = (product.id || '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '')
     .slice(-6);
   if (!base) return suffix || 'item';
   return suffix ? `${base}-${suffix}` : base;
+}
+
+/**
+ * Clean canonical Shop product slug (e.g. `chocolate-rum-cake`).
+ * Never appends ugly internal IDs like `preset-1` or `prod-1795...`.
+ * When `siblingProducts` contains multiple items with the exact same name on
+ * the same storefront, deterministically appends `-2`, `-3`, etc. for the
+ * 2nd/3rd occurrence so every item keeps a unique, readable URL.
+ */
+export function buildShopProductSlug(
+  product: Pick<ShopProductLike, 'id' | 'name'>,
+  siblingProducts?: ReadonlyArray<Pick<ShopProductLike, 'id' | 'name'>>
+): string {
+  const base = normalizeProductBaseSlug(product.name);
+  if (!base) {
+    const cleanId = (product.id || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32);
+    return cleanId || 'item';
+  }
+  if (siblingProducts && siblingProducts.length > 1) {
+    const sameBase = siblingProducts.filter(
+      (s) => normalizeProductBaseSlug(s.name) === base
+    );
+    if (sameBase.length > 1) {
+      let idx = -1;
+      if (product.id) {
+        idx = sameBase.findIndex((s) => s.id === product.id);
+      }
+      if (idx === -1) {
+        idx = sameBase.indexOf(product);
+      }
+      if (idx > 0) {
+        return `${base}-${idx + 1}`;
+      }
+    }
+  }
+  return base;
+}
+
+/**
+ * Resolves a product from a vendor's product array using:
+ *  1. Clean canonical slug (`chocolate-rum-cake`, `red-velvet-jar-2`)
+ *  2. Legacy 6-char suffix slug (`chocolate-rum-cake-reset1`)
+ *  3. Raw product ID (`preset-1`, `prod-1795441911393`, `christmas-...`)
+ *  4. Exact normalized base name fallback
+ */
+export function findShopProductBySlug<T extends Pick<ShopProductLike, 'id' | 'name'>>(
+  products: ReadonlyArray<T>,
+  rawSlug: string
+): T | undefined {
+  const needle = (rawSlug || '').trim().toLowerCase();
+  if (!needle || !products.length) return undefined;
+
+  const byCanonical = products.find(
+    (p) => buildShopProductSlug(p, products).toLowerCase() === needle
+  );
+  if (byCanonical) return byCanonical;
+
+  const byLegacy = products.find(
+    (p) => buildLegacyShopProductSlug(p).toLowerCase() === needle
+  );
+  if (byLegacy) return byLegacy;
+
+  const byId = products.find((p) => (p.id || '').toLowerCase() === needle);
+  if (byId) return byId;
+
+  return products.find((p) => normalizeProductBaseSlug(p.name) === needle);
 }
 
 /**

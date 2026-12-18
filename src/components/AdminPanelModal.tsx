@@ -110,6 +110,8 @@ import {
 import { AdminLeadsTab } from './AdminLeadsTab';
 import { AdminShopTab } from './AdminShopTab';
 import { AdminLoyaltyConsoleTab } from './loyalty/AdminLoyaltyConsoleTab';
+import { AdminDataCompletenessTab } from './AdminDataCompletenessTab';
+import { computeVendorCompleteness } from '../utils/vendorCatalogRules';
 
 interface AdminPanelModalProps {
   open: boolean;
@@ -138,6 +140,7 @@ interface AdminPanelModalProps {
   leadSoundEnabled?: boolean;
   onToggleLeadSound?: (enabled: boolean) => void;
   onPendingLeadCountChange?: (count: number) => void;
+  loyaltyEnabled?: boolean;
 }
 
 export type AdminTab =
@@ -146,6 +149,7 @@ export type AdminTab =
   | 'leads'
   | 'shop'
   | 'approvals'
+  | 'completeness'
   | 'christmas-menu'
   | 'box-and-bite'
   | 'create'
@@ -309,13 +313,21 @@ export function AdminPanelModal({
   leadSoundEnabled = false,
   onToggleLeadSound,
   onPendingLeadCountChange,
+  loyaltyEnabled = false,
 }: AdminPanelModalProps) {
-  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab || 'overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>(
+    initialTab && (initialTab !== 'loyalty' || loyaltyEnabled) ? initialTab : 'overview'
+  );
   useEffect(() => {
     if (open && initialTab) {
-      setActiveTab(initialTab);
+      setActiveTab(initialTab === 'loyalty' && !loyaltyEnabled ? 'overview' : initialTab);
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, loyaltyEnabled]);
+  useEffect(() => {
+    if (!loyaltyEnabled && activeTab === 'loyalty') {
+      setActiveTab('overview');
+    }
+  }, [loyaltyEnabled, activeTab]);
   const activeChristmasDishCount = useMemo(
     () => mergeChristmasDishes(cloudChristmasDishes).activeDishes.length,
     [cloudChristmasDishes]
@@ -323,6 +335,17 @@ export function AdminPanelModal({
   const activeBoxBiteProductCount = useMemo(
     () => mergeBoxBiteProducts(cloudBoxBiteProducts).activeProducts.length,
     [cloudBoxBiteProducts]
+  );
+  const incompleteVendorCount = useMemo(
+    () =>
+      allCatalogVendors.filter(
+        (v) =>
+          !v.isDemo &&
+          v.status !== 'paused' &&
+          v.status !== 'pending_review' &&
+          computeVendorCompleteness(v).percent < 100
+      ).length,
+    [allCatalogVendors]
   );
 
   // --- Outreach Tab State ---
@@ -391,9 +414,16 @@ export function AdminPanelModal({
     {
       id: 'paid-pitch',
       badge: 'Template 3',
-      title: 'Paid plan pitch',
-      subtitle: 'Upgrade existing vendors to the Business Plan (₹199/mo Founding Vendor · 30-day free trial) using live views & WhatsApp clicks.',
-      body: `Hi ${outreachNameVal}! Quick update: in the last 2 weeks your FindMyBites page had ${outreachViewsVal} views and ${outreachClicksVal} WhatsApp clicks. 🎉 We're opening a Business Plan with online ordering on your own menu, promo codes, and priority ranking in your area. Founding Vendor price: ₹199/month, locked for life, first 50 vendors only. 30-day free trial: ₹0 charged today, cancel anytime before Day 30 (UPI AutoPay or card authorisation required). ${commissionPolicy} Want me to switch it on for you?`,
+      title: 'Business Plan pitch (Home Bakers / Caterers / Events)',
+      subtitle: 'Upgrade existing vendors to the Business Plan (₹199/mo Founding · ₹299/mo regular · 30-day free trial) using live views & WhatsApp clicks.',
+      body: `Hi ${outreachNameVal}! Quick update: in the last 2 weeks your FindMyBites page had ${outreachViewsVal} views and ${outreachClicksVal} WhatsApp clicks. 🎉 We're opening the Business Plan with custom menu builders, order board, promo codes, and priority ranking in your area. Founding price: ₹199/month (regular ₹299/month or ₹2,990/year) for as long as your subscription stays active (first 50 paid stores shared across Business & Cafe plans). 30-day free trial: ₹0 charged today, cancel anytime before Day 30 (UPI AutoPay or card authorisation required). ${commissionPolicy} Want me to switch it on for you?`,
+    },
+    {
+      id: 'cafe-shop-pitch',
+      badge: 'Template 4',
+      title: 'Cafe & Shop Plan pitch (Walk-In Shops + Stamp Cards)',
+      subtitle: 'Pitch physical cafes, bakeries & restaurants on the Cafe & Shop Plan (₹249/mo Founding · ₹399/mo regular · Digital Stamp Cards).',
+      body: `Hi ${outreachNameVal}! 👋 For walk-in cafes, bakeries & shops, our Cafe & Shop Plan includes everything in Business Plan plus Digital Stamp Cards & a printable Counter QR Standee (no customer app needed). Founding price: ₹249/month (regular ₹399/month or ₹3,990/year) for as long as your subscription stays active (first 50 paid stores shared across Business & Cafe plans). 30-day free trial: ₹0 charged today, cancel anytime before Day 30 (UPI AutoPay or card authorisation required). ${commissionPolicy} Want a quick look?`,
     },
   ] as const;
 
@@ -563,6 +593,41 @@ export function AdminPanelModal({
   const claimedCount = enrichedTransfers.filter((t) => t.liveStatus === 'claimed').length;
   const revokedCount = enrichedTransfers.filter((t) => t.liveStatus === 'revoked').length;
   const pendingApprovalCount = cloudVendors.filter((v) => v.status === 'pending_review').length;
+
+  const LAST_SEEN_LISTINGS_KEY = 'fmb_admin_last_seen_listings_at';
+  const [lastSeenListingsAt, setLastSeenListingsAt] = useState<string>(() => {
+    try {
+      const stored = window.localStorage.getItem(LAST_SEEN_LISTINGS_KEY);
+      if (stored) return stored;
+      // Default to 7 days ago on first admin login so recent signups are immediately surfaced
+      return new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    } catch {
+      return new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    }
+  });
+
+  const newListingsSinceLastLogin = useMemo(() => {
+    const cutoffMs = Date.parse(lastSeenListingsAt);
+    if (!Number.isFinite(cutoffMs)) return [];
+    return cloudVendors.filter((v) => {
+      if (v.isDemo) return false;
+      if (!v.createdAt) return false;
+      const createdMs = Date.parse(v.createdAt);
+      return Number.isFinite(createdMs) && createdMs > cutoffMs;
+    });
+  }, [cloudVendors, lastSeenListingsAt]);
+
+  const markNewListingsSeen = () => {
+    const nowIso = new Date().toISOString();
+    setLastSeenListingsAt(nowIso);
+    try {
+      window.localStorage.setItem(LAST_SEEN_LISTINGS_KEY, nowIso);
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const approvalsAttentionCount = Math.max(pendingApprovalCount, newListingsSinceLastLogin.length);
   const openStoreReportsCount = eventRequests.filter(
     (r) => r.occasion === 'Store Report' && r.status === 'open'
   ).length;
@@ -1012,11 +1077,7 @@ export function AdminPanelModal({
       tagline:
         cleanTagline ||
         (isParty ? `Premier ${category} in ${city}` : `Artisan ${category} in ${city}`),
-      description:
-        cleanDescription ||
-        (isParty
-          ? `Professional ${category} serving ${area.trim() || city}, ${city}.`
-          : `Handcrafted ${category} serving ${area.trim() || city}, ${city}.`),
+      description: cleanDescription,
       christmasSpecial: isFood && christmasSpecial,
       christmasOffer: isFood && christmasSpecial ? cleanChristmasOffer : undefined,
       customBuilderEnabled: isFood && planTier !== 'free' && customBuilderEnabled,
@@ -1224,8 +1285,15 @@ export function AdminPanelModal({
                   id: 'approvals',
                   label: 'Approvals & Stores',
                   icon: ClipboardCheck,
-                  badge: pendingApprovalCount,
+                  badge: approvalsAttentionCount,
                   badgeTone: 'bg-rose-600 text-white',
+                },
+                {
+                  id: 'completeness',
+                  label: 'Data Checklist',
+                  icon: BadgeCheck,
+                  badge: incompleteVendorCount,
+                  badgeTone: 'bg-amber-500 text-white',
                 },
                 {
                   id: 'christmas-menu',
@@ -1241,12 +1309,16 @@ export function AdminPanelModal({
                   badge: activeBoxBiteProductCount,
                   badgeTone: 'bg-[#38231E] text-[#FFF8EF]',
                 },
-                {
-                  id: 'loyalty',
-                  label: 'Loyalty & Revenue',
-                  icon: QrCode,
-                  badge: 0,
-                },
+                ...(loyaltyEnabled
+                  ? [
+                      {
+                        id: 'loyalty' as const,
+                        label: 'Loyalty & Revenue',
+                        icon: QrCode,
+                        badge: 0,
+                      },
+                    ]
+                  : []),
                 { id: 'create', label: 'Create & Transfer', icon: Cake, badge: 0 },
                 {
                   id: 'transfers',
@@ -1316,6 +1388,47 @@ export function AdminPanelModal({
                 Open Leads Queue
               </button>
             )}
+          </div>
+        )}
+
+        {/* New Vendor Listings Fallback Banner (always visible even if email/Telegram alerts are not configured) */}
+        {(pendingApprovalCount > 0 || newListingsSinceLastLogin.length > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs sm:px-5">
+            <div className="flex flex-wrap items-center gap-2 font-extrabold text-rose-900 dark:text-rose-200">
+              <ClipboardCheck className="size-4 shrink-0 text-rose-600 dark:text-rose-300" aria-hidden="true" />
+              <span>
+                {newListingsSinceLastLogin.length > 0
+                  ? `${newListingsSinceLastLogin.length} new vendor listing${newListingsSinceLastLogin.length === 1 ? '' : 's'} since your last check`
+                  : `${pendingApprovalCount} vendor listing${pendingApprovalCount === 1 ? '' : 's'} waiting for review`}
+                {pendingApprovalCount > 0 && newListingsSinceLastLogin.length > 0
+                  ? ` (${pendingApprovalCount} pending approval)`
+                  : ''}
+                .
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {activeTab !== 'approvals' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('approvals');
+                    markNewListingsSeen();
+                  }}
+                  className="cursor-pointer rounded-lg bg-rose-600 px-3 py-1 text-[11px] font-extrabold text-white shadow-xs hover:bg-rose-700"
+                >
+                  Review Listings
+                </button>
+              )}
+              {newListingsSinceLastLogin.length > 0 && (
+                <button
+                  type="button"
+                  onClick={markNewListingsSeen}
+                  className="cursor-pointer rounded-lg border border-rose-500/40 bg-background/80 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-500/15 dark:text-rose-200"
+                >
+                  Mark seen
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -1390,6 +1503,21 @@ export function AdminPanelModal({
               }}
               onIssueTransfer={handleIssueTransferForExistingVendor}
               onToast={onToast}
+            />
+          )}
+
+          {/* TAB 2B: DATA COMPLETENESS CHECKLIST */}
+          {activeTab === 'completeness' && (
+            <AdminDataCompletenessTab
+              vendors={allCatalogVendors}
+              onEditVendor={(v) => {
+                onClose();
+                onEditVendor(v);
+              }}
+              onPreviewVendor={(v) => {
+                onClose();
+                onPreviewVendor(v);
+              }}
             />
           )}
 
@@ -2203,7 +2331,7 @@ export function AdminPanelModal({
                           </label>
                         )}
                         <select
-                          value={planTier === 'pro' ? 'business' : planTier}
+                          value={planTier}
                           onChange={(e) => {
                             const nextPlan = e.target.value as PlanTier;
                             setPlanTier(nextPlan);
@@ -2214,6 +2342,7 @@ export function AdminPanelModal({
                         >
                           <option value="free">Free Plan (₹0)</option>
                           <option value="business">Business Plan (₹299/mo · Founding ₹199/mo · Direct Ordering)</option>
+                          <option value="pro">Cafe &amp; Shop Plan (₹399/mo · Founding ₹249/mo · Storefront + Stamp Cards)</option>
                         </select>
                       </div>
 
@@ -2228,9 +2357,9 @@ export function AdminPanelModal({
                           <span>
                             <strong className="inline-flex items-center gap-1">
                               <AlertTriangle className="size-3.5" />
-                              Confirm Business Plan grant:
+                              Confirm {planTier === 'pro' ? 'Cafe & Shop Plan' : 'Business Plan'} grant:
                             </strong>{' '}
-                            Creating a Business Plan store here bypasses Razorpay billing. Check this box to confirm this is intentional.
+                            Creating a {planTier === 'pro' ? 'Cafe & Shop Plan' : 'Business Plan'} store here bypasses Razorpay billing and is recorded in the admin audit log. Check this box to confirm this is intentional.
                           </span>
                         </label>
                       )}
@@ -3318,7 +3447,7 @@ export function AdminPanelModal({
           )}
 
           {/* TAB 8: FOOD LOYALTY, PRICING, GST BILLING & RESELLER CONSOLE */}
-          {activeTab === 'loyalty' && (
+          {loyaltyEnabled && activeTab === 'loyalty' && (
             <AdminLoyaltyConsoleTab
               adminUser={adminUser}
               vendors={allCatalogVendors}

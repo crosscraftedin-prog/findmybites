@@ -75,6 +75,7 @@ export interface LoyaltyRouterDeps {
   getSupabase: () => SupabaseClient;
   requireAuth: MicroHandler;
   requireAdmin: MicroHandler;
+  verifyFirebaseIdToken: (token: string) => Promise<DecodedUser>;
   isRootAdmin: (user?: DecodedUser) => boolean;
   mediaBucket: string;
   handleApiError: (res: MicroRes, err: unknown, fallback: string) => void;
@@ -105,6 +106,7 @@ interface OtpChallengeRecord {
   expiresAtMs: number;
   attempts: number;
   lastSentAtMs: number;
+  deliveryMode: 'meta_whatsapp_cloud' | 'sandbox_preview';
 }
 
 interface CounterQrTokenRecord {
@@ -132,6 +134,7 @@ interface LoyaltyStateStore {
   stampRequests: StampApprovalRequest[];
   fraudAlerts: StaffFraudAlert[];
   invoices: GstTaxInvoice[];
+  verifiedPaymentIds?: string[];
   resellers: ResellerPartner[];
   promoCoupons: PlatformPromoCoupon[];
   supportTickets: BusinessSupportTicket[];
@@ -148,37 +151,72 @@ interface LoyaltyStateStore {
 }
 
 const LOYALTY_STORE_OBJECT = 'loyalty-state/store-v1.json';
+const LEGACY_PUBLIC_BUCKET = 'marketplace-media';
 const PLATFORM_LEGAL_NAME = 'FindMyBites Technologies (Hyderabad)';
-const PLATFORM_GSTIN = (process.env.PLATFORM_GSTIN || '36AABCF0000A1Z5').trim();
 const PLATFORM_STATE = (process.env.PLATFORM_GST_STATE || 'Telangana').trim();
 
-// Server-only volatile secrets & caches (never hardcoded, never exposed to client)
-const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
+// Server-only volatile caches (never exposed to client)
 const otpChallenges = new Map<string, OtpChallengeRecord>();
 const counterQrTokens = new Map<string, CounterQrTokenRecord>();
 const reportRateLimitByIp = new Map<string, number[]>();
 let memoryStoreCache: LoyaltyStateStore | null = null;
 let storeWriteLock: Promise<unknown> = Promise.resolve();
 
+export function isLoyaltyModuleEnabled(): boolean {
+  return String(process.env.LOYALTY_MODULE_ENABLED || '').trim().toLowerCase() === 'true';
+}
+
+function isProductionRuntime(): boolean {
+  return (
+    String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production' ||
+    String(process.env.VERCEL_ENV || '').trim().toLowerCase() === 'production'
+  );
+}
+
+function isLoyaltySandboxAllowed(): boolean {
+  return (
+    String(process.env.LOYALTY_SANDBOX || '').trim().toLowerCase() === 'true' &&
+    !isProductionRuntime()
+  );
+}
+
+function getConfiguredPlatformGstin(): string {
+  return (process.env.PLATFORM_GSTIN || '').trim();
+}
+
+export function resolveLoyaltyPrivateBucket(): string {
+  const bucket = (process.env.LOYALTY_PRIVATE_BUCKET || '').trim();
+  if (!bucket || bucket.toLowerCase() === LEGACY_PUBLIC_BUCKET) {
+    throw Object.assign(
+      new Error(
+        'Loyalty private storage bucket is not configured. Set LOYALTY_PRIVATE_BUCKET to a private bucket (not marketplace-media).'
+      ),
+      { status: 503 }
+    );
+  }
+  return bucket;
+}
+
 function getEncryptionKey(): Buffer {
   const raw = (process.env.LOYALTY_ENCRYPTION_KEY || '').trim();
-  if (raw) {
-    return crypto.createHash('sha256').update(raw).digest();
+  if (!raw) {
+    throw Object.assign(
+      new Error('Server configuration error: LOYALTY_ENCRYPTION_KEY is not configured.'),
+      { status: 503 }
+    );
   }
-  return EPHEMERAL_FALLBACK_KEY;
+  return crypto.createHash('sha256').update(raw).digest();
 }
 
 function getWalletSessionSecret(): Buffer {
-  const raw = (
-    process.env.WALLET_SESSION_SECRET ||
-    process.env.LOYALTY_ENCRYPTION_KEY ||
-    process.env.LEAD_HASH_SECRET ||
-    ''
-  ).trim();
-  if (raw) {
-    return crypto.createHash('sha256').update(`wallet-session:${raw}`).digest();
+  const raw = (process.env.WALLET_SESSION_SECRET || '').trim();
+  if (!raw) {
+    throw Object.assign(
+      new Error('Server configuration error: WALLET_SESSION_SECRET is not configured.'),
+      { status: 503 }
+    );
   }
-  return EPHEMERAL_FALLBACK_KEY;
+  return crypto.createHash('sha256').update(`wallet-session:${raw}`).digest();
 }
 
 export function encryptWhatsAppToken(plainToken: string): EncryptedSecretBlob {
@@ -309,6 +347,7 @@ function createEmptyStore(): LoyaltyStateStore {
     stampRequests: [],
     fraudAlerts: [],
     invoices: [],
+    verifiedPaymentIds: [],
     resellers: [],
     promoCoupons: [],
     supportTickets: [],
@@ -319,6 +358,53 @@ function createEmptyStore(): LoyaltyStateStore {
   };
 }
 
+function hydrateStorePayload(rawText: string): LoyaltyStateStore {
+  const parsed = JSON.parse(rawText) as Partial<LoyaltyStateStore>;
+  return {
+    ...createEmptyStore(),
+    ...parsed,
+    plans: Array.isArray(parsed.plans) && parsed.plans.length > 0 ? parsed.plans : DEFAULT_YEARLY_PLANS,
+    addons: Array.isArray(parsed.addons) && parsed.addons.length > 0 ? parsed.addons : DEFAULT_GROWTH_ADDONS,
+    outlets: parsed.outlets && typeof parsed.outlets === 'object' ? parsed.outlets : {},
+    whatsappSecrets:
+      parsed.whatsappSecrets && typeof parsed.whatsappSecrets === 'object'
+        ? parsed.whatsappSecrets
+        : {},
+    customers: parsed.customers && typeof parsed.customers === 'object' ? parsed.customers : {},
+    giftCards: parsed.giftCards && typeof parsed.giftCards === 'object' ? parsed.giftCards : {},
+    transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+    stampRequests: Array.isArray(parsed.stampRequests) ? parsed.stampRequests : [],
+    fraudAlerts: Array.isArray(parsed.fraudAlerts) ? parsed.fraudAlerts : [],
+    invoices: Array.isArray(parsed.invoices) ? parsed.invoices : [],
+    verifiedPaymentIds: Array.isArray(parsed.verifiedPaymentIds) ? parsed.verifiedPaymentIds : [],
+    resellers: Array.isArray(parsed.resellers) ? parsed.resellers : [],
+    promoCoupons: Array.isArray(parsed.promoCoupons) ? parsed.promoCoupons : [],
+    supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
+    directoryReports: Array.isArray(parsed.directoryReports) ? parsed.directoryReports : [],
+    playCooldowns:
+      parsed.playCooldowns && typeof parsed.playCooldowns === 'object'
+        ? parsed.playCooldowns
+        : {},
+    webhookEvents: Array.isArray(parsed.webhookEvents) ? parsed.webhookEvents : [],
+  };
+}
+
+function isStorageNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { statusCode?: string | number; status?: number; message?: string };
+  const code = Number(e.statusCode ?? e.status);
+  if (code === 404) return true;
+  const msg = String(e.message || '').toLowerCase();
+  return msg.includes('object not found') || msg.includes('not_found') || msg.includes('not found');
+}
+
+function hasSupabaseStorageCredentials(): boolean {
+  return Boolean(
+    (process.env.SUPABASE_URL || '').trim() &&
+      (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  );
+}
+
 function withLoyaltyLock<T>(task: () => Promise<T>): Promise<T> {
   const next = storeWriteLock.then(task, task);
   storeWriteLock = next.catch(() => {});
@@ -327,61 +413,107 @@ function withLoyaltyLock<T>(task: () => Promise<T>): Promise<T> {
 
 async function readLoyaltyStore(
   getSupabase: () => SupabaseClient,
-  mediaBucket: string
+  _unusedBucket?: string
 ): Promise<LoyaltyStateStore> {
-  try {
-    const supabase = getSupabase();
-    const { data, error } = await supabase.storage
-      .from(mediaBucket)
-      .download(LOYALTY_STORE_OBJECT);
-    if (!error && data) {
-      const text = await data.text();
-      if (text.trim()) {
-        const parsed = JSON.parse(text) as Partial<LoyaltyStateStore>;
-        const hydrated: LoyaltyStateStore = {
-          ...createEmptyStore(),
-          ...parsed,
-          plans: Array.isArray(parsed.plans) && parsed.plans.length > 0 ? parsed.plans : DEFAULT_YEARLY_PLANS,
-          addons: Array.isArray(parsed.addons) && parsed.addons.length > 0 ? parsed.addons : DEFAULT_GROWTH_ADDONS,
-          outlets: parsed.outlets && typeof parsed.outlets === 'object' ? parsed.outlets : {},
-          whatsappSecrets:
-            parsed.whatsappSecrets && typeof parsed.whatsappSecrets === 'object'
-              ? parsed.whatsappSecrets
-              : {},
-          customers: parsed.customers && typeof parsed.customers === 'object' ? parsed.customers : {},
-          giftCards: parsed.giftCards && typeof parsed.giftCards === 'object' ? parsed.giftCards : {},
-          transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
-          stampRequests: Array.isArray(parsed.stampRequests) ? parsed.stampRequests : [],
-          fraudAlerts: Array.isArray(parsed.fraudAlerts) ? parsed.fraudAlerts : [],
-          invoices: Array.isArray(parsed.invoices) ? parsed.invoices : [],
-          resellers: Array.isArray(parsed.resellers) ? parsed.resellers : [],
-          promoCoupons: Array.isArray(parsed.promoCoupons) ? parsed.promoCoupons : [],
-          supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
-          directoryReports: Array.isArray(parsed.directoryReports) ? parsed.directoryReports : [],
-          playCooldowns:
-            parsed.playCooldowns && typeof parsed.playCooldowns === 'object'
-              ? parsed.playCooldowns
-              : {},
-          webhookEvents: Array.isArray(parsed.webhookEvents) ? parsed.webhookEvents : [],
-        };
-        memoryStoreCache = hydrated;
-        return hydrated;
-      }
+  const privateBucket = resolveLoyaltyPrivateBucket();
+
+  if (!hasSupabaseStorageCredentials()) {
+    if (isProductionRuntime()) {
+      throw Object.assign(
+        new Error('Loyalty storage backend credentials are not configured.'),
+        { status: 503 }
+      );
     }
+    if (!memoryStoreCache) {
+      memoryStoreCache = createEmptyStore();
+    }
+    return memoryStoreCache;
+  }
+
+  let supabase: SupabaseClient;
+  try {
+    supabase = getSupabase();
   } catch {
-    // Fall back gracefully to in-memory store when Supabase env vars are not set in local preview
+    throw Object.assign(new Error('Loyalty storage client is unavailable.'), { status: 503 });
   }
-  if (!memoryStoreCache) {
-    memoryStoreCache = createEmptyStore();
+
+  const { data, error } = await supabase.storage
+    .from(privateBucket)
+    .download(LOYALTY_STORE_OBJECT);
+
+  if (!error && data) {
+    const text = await data.text();
+    if (text.trim()) {
+      const hydrated = hydrateStorePayload(text);
+      memoryStoreCache = hydrated;
+      return hydrated;
+    }
+    const empty = createEmptyStore();
+    memoryStoreCache = empty;
+    return empty;
   }
-  return memoryStoreCache;
+
+  if (error && !isStorageNotFoundError(error)) {
+    throw Object.assign(
+      new Error('Could not read loyalty state from private storage.'),
+      { status: 503 }
+    );
+  }
+
+  // Object does not yet exist in private bucket — attempt one-time copy migration from legacy public bucket
+  // (never deletes the old file in marketplace-media)
+  const { data: legacyData, error: legacyError } = await supabase.storage
+    .from(LEGACY_PUBLIC_BUCKET)
+    .download(LOYALTY_STORE_OBJECT);
+
+  if (!legacyError && legacyData) {
+    const legacyText = await legacyData.text();
+    if (legacyText.trim()) {
+      const migrated = hydrateStorePayload(legacyText);
+      const copyBuffer = Buffer.from(legacyText, 'utf8');
+      const { error: copyErr } = await supabase.storage
+        .from(privateBucket)
+        .upload(LOYALTY_STORE_OBJECT, copyBuffer, {
+          contentType: 'application/json',
+          cacheControl: '0',
+          upsert: false,
+        });
+      if (copyErr) {
+        // If another instance already copied concurrently, re-read from privateBucket; otherwise fail closed
+        const { data: retryData, error: retryErr } = await supabase.storage
+          .from(privateBucket)
+          .download(LOYALTY_STORE_OBJECT);
+        if (!retryErr && retryData) {
+          const retryText = await retryData.text();
+          if (retryText.trim()) {
+            const hydrated = hydrateStorePayload(retryText);
+            memoryStoreCache = hydrated;
+            return hydrated;
+          }
+        }
+        throw Object.assign(
+          new Error('Could not migrate loyalty state into private storage bucket.'),
+          { status: 503 }
+        );
+      }
+      memoryStoreCache = migrated;
+      return migrated;
+    }
+  }
+
+  // Fresh store (neither private nor legacy object exists yet)
+  const fresh = createEmptyStore();
+  memoryStoreCache = fresh;
+  return fresh;
 }
 
 async function writeLoyaltyStore(
   getSupabase: () => SupabaseClient,
-  mediaBucket: string,
+  _unusedBucket: string | undefined,
   store: LoyaltyStateStore
 ): Promise<void> {
+  const privateBucket = resolveLoyaltyPrivateBucket();
+
   store.updatedAtIso = new Date().toISOString();
   // Keep logs bounded so JSON file remains compact
   if (store.transactions.length > 2500) {
@@ -402,18 +534,37 @@ async function writeLoyaltyStore(
   if (store.webhookEvents.length > 300) {
     store.webhookEvents = store.webhookEvents.slice(0, 300);
   }
-  memoryStoreCache = store;
-  try {
-    const supabase = getSupabase();
-    const buffer = Buffer.from(JSON.stringify(store), 'utf8');
-    await supabase.storage.from(mediaBucket).upload(LOYALTY_STORE_OBJECT, buffer, {
+  if (Array.isArray(store.verifiedPaymentIds) && store.verifiedPaymentIds.length > 2000) {
+    store.verifiedPaymentIds = store.verifiedPaymentIds.slice(0, 2000);
+  }
+
+  if (!hasSupabaseStorageCredentials()) {
+    if (isProductionRuntime()) {
+      throw Object.assign(
+        new Error('Loyalty storage backend credentials are not configured.'),
+        { status: 503 }
+      );
+    }
+    memoryStoreCache = store;
+    return;
+  }
+
+  const supabase = getSupabase();
+  const buffer = Buffer.from(JSON.stringify(store), 'utf8');
+  const { error } = await supabase.storage
+    .from(privateBucket)
+    .upload(LOYALTY_STORE_OBJECT, buffer, {
       contentType: 'application/json',
       cacheControl: '0',
       upsert: true,
     });
-  } catch {
-    // Non-fatal in preview without Supabase storage credentials; memoryStoreCache retains state
+  if (error) {
+    throw Object.assign(
+      new Error('Could not persist loyalty state to private storage.'),
+      { status: 503 }
+    );
   }
+  memoryStoreCache = store;
 }
 
 function getIsoWeekKey(date = new Date()): string {
@@ -811,48 +962,87 @@ export function verifyMetaWebhookSignature(
 
 export async function recordMetaWebhookPayload(
   getSupabase: () => SupabaseClient,
-  mediaBucket: string,
   payload: unknown
 ): Promise<void> {
-  try {
-    const body = payload as {
-      entry?: Array<{
-        changes?: Array<{
-          value?: {
-            statuses?: Array<{ id?: string; status?: string; recipient_id?: string }>;
-          };
-        }>;
+  // Always enforce private bucket check even if webhook contains no statuses
+  resolveLoyaltyPrivateBucket();
+  const body = payload as {
+    entry?: Array<{
+      changes?: Array<{
+        value?: {
+          statuses?: Array<{ id?: string; status?: string; recipient_id?: string }>;
+        };
       }>;
-    };
-    const entries = Array.isArray(body?.entry) ? body.entry : [];
-    const extracted: LoyaltyStateStore['webhookEvents'] = [];
-    const nowIso = new Date().toISOString();
-    for (const entry of entries) {
-      for (const change of entry.changes || []) {
-        for (const st of change.value?.statuses || []) {
-          extracted.push({
-            id: `wh-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-            receivedAtIso: nowIso,
-            status: st.status,
-            recipientId: st.recipient_id ? `••••${String(st.recipient_id).slice(-4)}` : undefined,
-            messageId: st.id,
-          });
+    }>;
+  };
+  const entries = Array.isArray(body?.entry) ? body.entry : [];
+  const extracted: LoyaltyStateStore['webhookEvents'] = [];
+  const nowIso = new Date().toISOString();
+  for (const entry of entries) {
+    for (const change of entry.changes || []) {
+      for (const st of change.value?.statuses || []) {
+        extracted.push({
+          id: `wh-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          receivedAtIso: nowIso,
+          status: st.status,
+          recipientId: st.recipient_id ? `••••${String(st.recipient_id).slice(-4)}` : undefined,
+          messageId: st.id,
+        });
+      }
+    }
+  }
+  if (extracted.length === 0) return;
+  await withLoyaltyLock(async () => {
+    const store = await readLoyaltyStore(getSupabase);
+    store.webhookEvents = [...extracted, ...store.webhookEvents].slice(0, 300);
+    await writeLoyaltyStore(getSupabase, undefined, store);
+  });
+}
+
+export function registerLoyaltyRoutes(baseRouter: LoyaltyMicroRouter, deps: LoyaltyRouterDeps) {
+  const {
+    getSupabase,
+    requireAuth,
+    requireAdmin,
+    verifyFirebaseIdToken,
+    isRootAdmin,
+    mediaBucket,
+    handleApiError,
+    recordAdminAuditLog,
+  } = deps;
+
+  // Master switch gate: when LOYALTY_MODULE_ENABLED !== 'true', EVERY /api/db/loyalty/* route
+  // returns 404 for everyone except verified root admins.
+  const requireLoyaltyEnabledOrAdmin: MicroHandler = async (req, res, next) => {
+    if (isLoyaltyModuleEnabled()) {
+      return await next();
+    }
+    const rawHeader = req.headers.authorization;
+    const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+    if (header && header.startsWith('Bearer ')) {
+      const token = header.slice('Bearer '.length).trim();
+      if (token && !token.startsWith('fmbw.')) {
+        try {
+          const decoded = await verifyFirebaseIdToken(token);
+          if (isRootAdmin(decoded)) {
+            req.user = decoded;
+            return await next();
+          }
+        } catch {
+          // Fall through to 404
         }
       }
     }
-    if (extracted.length === 0) return;
-    await withLoyaltyLock(async () => {
-      const store = await readLoyaltyStore(getSupabase, mediaBucket);
-      store.webhookEvents = [...extracted, ...store.webhookEvents].slice(0, 300);
-      await writeLoyaltyStore(getSupabase, mediaBucket, store);
-    });
-  } catch {
-    // Non-fatal webhook audit write
-  }
-}
+    return res.status(404).json({ error: 'Not found.' });
+  };
 
-export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyRouterDeps) {
-  const { getSupabase, requireAuth, requireAdmin, mediaBucket, handleApiError, recordAdminAuditLog } = deps;
+  const router: LoyaltyMicroRouter = {
+    get: (p, ...handlers) => baseRouter.get(p, requireLoyaltyEnabledOrAdmin, ...handlers),
+    post: (p, ...handlers) => baseRouter.post(p, requireLoyaltyEnabledOrAdmin, ...handlers),
+    put: (p, ...handlers) => baseRouter.put(p, requireLoyaltyEnabledOrAdmin, ...handlers),
+    patch: (p, ...handlers) => baseRouter.patch(p, requireLoyaltyEnabledOrAdmin, ...handlers),
+    delete: (p, ...handlers) => baseRouter.delete(p, requireLoyaltyEnabledOrAdmin, ...handlers),
+  };
 
   // =========================================================================
   // 1. PUBLIC DISCOVERY, PLANS & OUTLET LOYALTY PROFILES
@@ -932,6 +1122,15 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
           .json({ error: 'Please enter a valid 10-digit Indian WhatsApp mobile number.' });
       }
 
+      const metaToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+      const metaPhoneNumberId = (process.env.WHATSAPP_OTP_PHONE_NUMBER_ID || '').trim();
+      const templateName = (process.env.WHATSAPP_OTP_TEMPLATE || 'findmybites_otp_auth').trim();
+      const hasMetaConfig = Boolean(metaToken && metaPhoneNumberId);
+
+      if (!hasMetaConfig && !isLoyaltySandboxAllowed()) {
+        return res.status(503).json({ error: 'Wallet login is not available yet' });
+      }
+
       const existing = otpChallenges.get(phone);
       if (existing && Date.now() - existing.lastSentAtMs < 25_000) {
         return res
@@ -941,19 +1140,8 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
 
       const otp = String(crypto.randomInt(100000, 1000000));
       const otpHash = crypto.createHash('sha256').update(`${phone}:${otp}`).digest('hex');
-      otpChallenges.set(phone, {
-        phone,
-        otpHash,
-        expiresAtMs: Date.now() + 5 * 60 * 1000,
-        attempts: 0,
-        lastSentAtMs: Date.now(),
-      });
 
-      const metaToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-      const metaPhoneNumberId = (process.env.WHATSAPP_OTP_PHONE_NUMBER_ID || '').trim();
-      const templateName = (process.env.WHATSAPP_OTP_TEMPLATE || 'findmybites_otp_auth').trim();
-
-      if (metaToken && metaPhoneNumberId) {
+      if (hasMetaConfig) {
         const sent = await sendMetaWhatsAppTemplate({
           accessToken: metaToken,
           phoneNumberId: metaPhoneNumberId,
@@ -968,6 +1156,14 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
             error: `WhatsApp OTP delivery failed: ${sent.error || 'Meta Cloud API error'}`,
           });
         }
+        otpChallenges.set(phone, {
+          phone,
+          otpHash,
+          expiresAtMs: Date.now() + 5 * 60 * 1000,
+          attempts: 0,
+          lastSentAtMs: Date.now(),
+          deliveryMode: 'meta_whatsapp_cloud',
+        });
         return res.json({
           ok: true,
           deliveryMode: 'meta_whatsapp_cloud',
@@ -976,15 +1172,22 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
         });
       }
 
-      // Automatic sandbox preview fallback when Meta env vars are unset
+      // Sandbox preview ONLY when LOYALTY_SANDBOX=true AND NODE_ENV !== 'production'
+      otpChallenges.set(phone, {
+        phone,
+        otpHash,
+        expiresAtMs: Date.now() + 5 * 60 * 1000,
+        attempts: 0,
+        lastSentAtMs: Date.now(),
+        deliveryMode: 'sandbox_preview',
+      });
       return res.json({
         ok: true,
         deliveryMode: 'sandbox_preview',
         maskedPhone: `+91 ••••••${phone.slice(-4)}`,
         expiresInSeconds: 300,
         sandboxPreviewOtp: otp,
-        notice:
-          'Meta WhatsApp Cloud API credentials are not configured yet — showing sandbox preview OTP so you can test the wallet immediately.',
+        notice: 'Sandbox preview OTP active (non-production only).',
       });
     } catch (err) {
       handleApiError(res, err, 'Could not send WhatsApp OTP.');
@@ -1022,20 +1225,28 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
         challenge.attempts += 1;
         return res.status(401).json({ error: 'Incorrect 6-digit OTP. Please try again.' });
       }
+      const verifiedViaRealWhatsapp = challenge.deliveryMode === 'meta_whatsapp_cloud';
       otpChallenges.delete(phone);
+
+      // Fail closed if WALLET_SESSION_SECRET is missing before mutating state
+      const token = signWalletBearerToken(phone);
 
       const profile = await withLoyaltyLock(async () => {
         const store = await readLoyaltyStore(getSupabase, mediaBucket);
         const customer = getOrCreateCustomer(store, phone, name, language);
+        const nowIso = new Date().toISOString();
+        if (verifiedViaRealWhatsapp) {
+          customer.whatsappVerified = true;
+          customer.whatsappVerifiedAtIso = nowIso;
+        }
         customer.giftCards = Object.values(store.giftCards).filter(
           (gc) => gc.recipientPhone === phone
         );
-        customer.updatedAtIso = new Date().toISOString();
+        customer.updatedAtIso = nowIso;
         await writeLoyaltyStore(getSupabase, mediaBucket, store);
         return customer;
       });
 
-      const token = signWalletBearerToken(phone);
       res.json({ ok: true, token, wallet: profile });
     } catch (err) {
       handleApiError(res, err, 'Could not verify WhatsApp OTP.');
@@ -3152,16 +3363,22 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
       const couponCodeInput = cleanText(body.couponCode, 30).toUpperCase();
 
       const store = await readLoyaltyStore(getSupabase, mediaBucket);
+      let baseAmountInr = 0;
       let amountInr = 0;
       let discountInr = 0;
       let appliedCouponCode: string | undefined;
       let description = '';
+      let isFreeLaunchpad = false;
+
       if (planId) {
         const plan = store.plans.find((p) => p.id === planId);
         if (!plan) return res.status(404).json({ error: 'Plan not found.' });
+        baseAmountInr = plan.priceInr;
         amountInr = plan.priceInr;
         description = `FindMyBites ${plan.name} Yearly Plan (12 Months)`;
-        if (couponCodeInput && plan.priceInr > 0) {
+        if (planId === 'launchpad' && plan.priceInr === 0) {
+          isFreeLaunchpad = true;
+        } else if (couponCodeInput && plan.priceInr > 0) {
           const evalRes = evaluatePromoCoupon(store, couponCodeInput, planId, plan.priceInr);
           if (evalRes.coupon) {
             discountInr = evalRes.discountInr;
@@ -3173,139 +3390,94 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
       } else if (addonId) {
         const addon = store.addons.find((a) => a.id === addonId);
         if (!addon) return res.status(404).json({ error: 'Add-on not found.' });
+        baseAmountInr = addon.priceInr;
         amountInr = addon.priceInr;
         description = `FindMyBites Add-On: ${addon.name}`;
       } else {
         return res.status(400).json({ error: 'Specify planId or addonId.' });
       }
 
-      const rzpKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-      const rzpKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-
-      if (amountInr > 0 && rzpKeyId && rzpKeySecret) {
-        const authHeader = Buffer.from(`${rzpKeyId}:${rzpKeySecret}`).toString('base64');
-        const rzpResp = await fetch('https://api.razorpay.com/v1/orders', {
-          method: 'POST',
-          headers: {
-            Authorization: `Basic ${authHeader}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            amount: Math.round(amountInr * 100),
-            currency: 'INR',
-            receipt: `fmb_loy_${Date.now()}`,
-            notes: {
-              vendorId,
-              planId: planId || '',
-              addonId: addonId || '',
-              couponCode: appliedCouponCode || '',
-              vendorState,
-              vendorGstin,
-            },
-          }),
+      // Only the free Launchpad plan may activate directly without a verified Razorpay payment
+      if (isFreeLaunchpad) {
+        const result = await withLoyaltyLock(async () => {
+          const fresh = await readLoyaltyStore(getSupabase, mediaBucket);
+          const outlet = fresh.outlets[vendorId];
+          if (!outlet) throw Object.assign(new Error('Outlet not found.'), { status: 404 });
+          const nowIso = new Date().toISOString();
+          if (vendorGstin) outlet.gstin = vendorGstin;
+          outlet.businessState = vendorState;
+          outlet.planId = 'launchpad';
+          outlet.planActivatedAtIso = nowIso;
+          outlet.planExpiresAtIso = undefined;
+          await writeLoyaltyStore(getSupabase, mediaBucket, fresh);
+          return { mode: 'free_activated' as const, outlet: sanitizeOutletForOwner(outlet), invoice: null };
         });
-        const orderData = (await rzpResp.json().catch(() => ({}))) as {
-          id?: string;
-          error?: { description?: string };
-        };
-        if (!rzpResp.ok || !orderData.id) {
-          return res.status(502).json({
-            error: orderData.error?.description || 'Could not create Razorpay order.',
-          });
-        }
-        return res.json({
-          mode: 'razorpay_live',
-          keyId: rzpKeyId,
-          orderId: orderData.id,
-          amountInr,
-          discountInr,
-          couponCode: appliedCouponCode,
-          description,
-          gstPreview: computeGstBreakdown(amountInr, vendorState),
+        return res.json(result);
+      }
+
+      // Every paid plan, add-on, or featured spotlight requires server-verified Razorpay checkout
+      if (baseAmountInr > 0 && amountInr <= 0) {
+        return res.status(400).json({
+          error:
+            'Paid plans cannot be self-activated at ₹0. Full-waiver grants must be applied by a verified platform admin.',
         });
       }
 
-      // Free plan (Launchpad), 100% coupon, or Sandbox preview activation with GST invoice generation
-      const result = await withLoyaltyLock(async () => {
-        const fresh = await readLoyaltyStore(getSupabase, mediaBucket);
-        const outlet = fresh.outlets[vendorId];
-        if (!outlet) throw Object.assign(new Error('Outlet not found.'), { status: 404 });
-        const nowIso = new Date().toISOString();
-        const yearEndIso = new Date(Date.now() + 365 * 86400_000).toISOString();
-        if (vendorGstin) outlet.gstin = vendorGstin;
-        outlet.businessState = vendorState;
+      const rzpKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+      const rzpKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+      if (!rzpKeyId || !rzpKeySecret) {
+        return res.status(503).json({
+          error:
+            'Online payments are not configured yet. Paid plans, add-ons, and spotlights require verified Razorpay checkout or an admin grant.',
+        });
+      }
 
-        let finalPaidInr = amountInr;
-        let finalDiscountInr = 0;
-        let usedCouponCode: string | undefined;
-
-        if (planId) {
-          const planDef = fresh.plans.find((p) => p.id === planId);
-          if (planDef && couponCodeInput && planDef.priceInr > 0) {
-            const evalRes = evaluatePromoCoupon(fresh, couponCodeInput, planId, planDef.priceInr);
-            if (evalRes.coupon) {
-              evalRes.coupon.usedCount += 1;
-              finalPaidInr = evalRes.finalAmountInr;
-              finalDiscountInr = evalRes.discountInr;
-              usedCouponCode = evalRes.coupon.code;
-            }
-          }
-          outlet.planId = planId;
-          outlet.planActivatedAtIso = nowIso;
-          outlet.planExpiresAtIso = planId === 'launchpad' ? undefined : yearEndIso;
-          if (planDef && planDef.featuredSpotlightDaysPerYear > 0) {
-            outlet.featuredUntilIso = new Date(
-              Date.now() + planDef.featuredSpotlightDaysPerYear * 86400_000
-            ).toISOString();
-          }
-        } else if (addonId === 'spotlight_7d') {
-          outlet.featuredUntilIso = new Date(Date.now() + 7 * 86400_000).toISOString();
-        } else if (addonId === 'spotlight_30d') {
-          outlet.featuredUntilIso = new Date(Date.now() + 30 * 86400_000).toISOString();
-        } else if (addonId === 'extra_outlet_yr') {
-          outlet.extraOutletsPurchased = (outlet.extraOutletsPurchased || 0) + 1;
-        }
-
-        let invoice: GstTaxInvoice | null = null;
-        if (finalPaidInr > 0 || usedCouponCode) {
-          const gst = computeGstBreakdown(finalPaidInr, vendorState);
-          invoice = {
-            invoiceNumber: `FMB-GST-${new Date().getFullYear()}-${String(fresh.invoices.length + 1001)}`,
-            sacCode: '998314',
-            vendorId: outlet.vendorId,
-            vendorName: outlet.vendorName,
-            vendorEmail: req.user?.email,
-            vendorGstin: vendorGstin || outlet.gstin || undefined,
+      const authHeader = Buffer.from(`${rzpKeyId}:${rzpKeySecret}`).toString('base64');
+      const rzpResp = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: Math.round(amountInr * 100),
+          currency: 'INR',
+          receipt: `fmb_loy_${Date.now()}`,
+          notes: {
+            vendorId,
+            planId: planId || '',
+            addonId: addonId || '',
+            couponCode: appliedCouponCode || '',
             vendorState,
-            platformLegalName: PLATFORM_LEGAL_NAME,
-            platformGstin: PLATFORM_GSTIN,
-            platformState: PLATFORM_STATE,
-            itemDescription: description,
-            planId,
-            addonId,
-            couponCode: usedCouponCode,
-            discountInr: finalDiscountInr || undefined,
-            ...gst,
-            paymentProvider: 'razorpay',
-            paymentRef: `SANDBOX-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
-            issuedAtIso: nowIso,
-            periodStartIso: nowIso,
-            periodEndIso: yearEndIso,
-          };
-          fresh.invoices.unshift(invoice);
-        }
-
-        await writeLoyaltyStore(getSupabase, mediaBucket, fresh);
-        return { mode: 'sandbox_activated', outlet: sanitizeOutletForOwner(outlet), invoice };
+            vendorGstin,
+          },
+        }),
       });
-
-      res.json(result);
+      const orderData = (await rzpResp.json().catch(() => ({}))) as {
+        id?: string;
+        error?: { description?: string };
+      };
+      if (!rzpResp.ok || !orderData.id) {
+        return res.status(502).json({
+          error: orderData.error?.description || 'Could not create Razorpay order.',
+        });
+      }
+      return res.json({
+        mode: 'razorpay_live',
+        keyId: rzpKeyId,
+        orderId: orderData.id,
+        amountInr,
+        discountInr,
+        couponCode: appliedCouponCode,
+        description,
+        gstPreview: computeGstBreakdown(amountInr, vendorState),
+      });
     } catch (err) {
       handleApiError(res, err, 'Could not process subscription checkout.');
     }
   });
 
-  // Verify Live Razorpay Payment & Issue GST Tax Invoice
+  // Verify Live Razorpay Payment & Issue GST Tax Invoice (only when PLATFORM_GSTIN is configured)
   router.post('/loyalty/billing/:vendorId/verify', requireAuth, async (req, res) => {
     try {
       const vendorId = cleanText(req.params.vendorId, 120);
@@ -3316,16 +3488,19 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
       const orderId = cleanText(body.razorpay_order_id, 100);
       const paymentId = cleanText(body.razorpay_payment_id, 100);
       const signature = cleanText(body.razorpay_signature, 160);
-      const planId = body.planId as LoyaltyPlanId | undefined;
-      const addonId = body.addonId as GrowthAddonDefinition['id'] | undefined;
-      const couponCodeInput = cleanText(body.couponCode, 30).toUpperCase();
-      const vendorGstin = cleanText(body.vendorGstin, 20).toUpperCase();
-      const vendorState = cleanText(body.vendorState, 60) || 'Telangana';
+      const vendorGstinInput = cleanText(body.vendorGstin, 20).toUpperCase();
+      const vendorStateInput = cleanText(body.vendorState, 60) || 'Telangana';
 
-      const rzpKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-      if (!rzpKeySecret) {
-        return res.status(503).json({ error: 'Razorpay key secret not configured on server.' });
+      if (!orderId || !paymentId || !signature) {
+        return res.status(400).json({ error: 'Missing Razorpay payment verification fields.' });
       }
+
+      const rzpKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+      const rzpKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+      if (!rzpKeyId || !rzpKeySecret) {
+        return res.status(503).json({ error: 'Razorpay credentials are not configured on server.' });
+      }
+
       const expected = crypto
         .createHmac('sha256', rzpKeySecret)
         .update(`${orderId}|${paymentId}`)
@@ -3336,10 +3511,70 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
         return res.status(400).json({ error: 'Razorpay payment signature verification failed.' });
       }
 
+      // Server-side verification with Razorpay API: confirm order ownership, capture status, currency, and exact amount
+      const rzpAuth = Buffer.from(`${rzpKeyId}:${rzpKeySecret}`).toString('base64');
+      const [payResp, ordResp] = await Promise.all([
+        fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+          headers: { Authorization: `Basic ${rzpAuth}` },
+        }),
+        fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+          headers: { Authorization: `Basic ${rzpAuth}` },
+        }),
+      ]);
+      if (!payResp.ok || !ordResp.ok) {
+        return res.status(502).json({ error: 'Could not verify payment status with Razorpay.' });
+      }
+      const rzpPayment = (await payResp.json()) as {
+        id?: string;
+        order_id?: string;
+        amount?: number;
+        currency?: string;
+        status?: string;
+      };
+      const rzpOrder = (await ordResp.json()) as {
+        id?: string;
+        amount?: number;
+        currency?: string;
+        notes?: Record<string, string>;
+      };
+
+      if (
+        rzpPayment.id !== paymentId ||
+        rzpPayment.order_id !== orderId ||
+        rzpPayment.currency !== 'INR' ||
+        (rzpPayment.status !== 'captured' && rzpPayment.status !== 'authorized')
+      ) {
+        return res.status(400).json({ error: 'Razorpay payment is not captured or does not match this order.' });
+      }
+
+      const orderNotes = rzpOrder.notes || {};
+      if (String(orderNotes.vendorId || '') !== vendorId) {
+        return res.status(403).json({ error: 'Payment order does not belong to this outlet.' });
+      }
+
+      const planId = (orderNotes.planId || undefined) as LoyaltyPlanId | undefined;
+      const addonId = (orderNotes.addonId || undefined) as GrowthAddonDefinition['id'] | undefined;
+      const couponCodeInput = cleanText(orderNotes.couponCode || '', 30).toUpperCase();
+      const vendorGstin = cleanText(orderNotes.vendorGstin || vendorGstinInput, 20).toUpperCase();
+      const vendorState = cleanText(orderNotes.vendorState || vendorStateInput, 60) || 'Telangana';
+
+      if (!planId && !addonId) {
+        return res.status(400).json({ error: 'Razorpay order is missing plan or add-on metadata.' });
+      }
+
       const result = await withLoyaltyLock(async () => {
         const store = await readLoyaltyStore(getSupabase, mediaBucket);
         const outlet = store.outlets[vendorId];
         if (!outlet) throw Object.assign(new Error('Outlet not found.'), { status: 404 });
+
+        const alreadyProcessed =
+          (store.verifiedPaymentIds || []).includes(paymentId) ||
+          store.invoices.some((inv) => inv.paymentRef === paymentId);
+        if (alreadyProcessed) {
+          throw Object.assign(new Error('This Razorpay payment has already been processed.'), {
+            status: 409,
+          });
+        }
 
         const nowIso = new Date().toISOString();
         const yearEndIso = new Date(Date.now() + 365 * 86400_000).toISOString();
@@ -3347,6 +3582,7 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
         let discountInr = 0;
         let appliedCouponCode: string | undefined;
         let description = '';
+        let appliedCouponObj: PlatformPromoCoupon | null = null;
 
         if (planId) {
           const plan = store.plans.find((p) => p.id === planId);
@@ -3356,12 +3592,22 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
           if (couponCodeInput && plan.priceInr > 0) {
             const evalRes = evaluatePromoCoupon(store, couponCodeInput, planId, plan.priceInr);
             if (evalRes.coupon) {
-              evalRes.coupon.usedCount += 1;
+              appliedCouponObj = evalRes.coupon;
               discountInr = evalRes.discountInr;
               amountInr = evalRes.finalAmountInr;
               appliedCouponCode = evalRes.coupon.code;
               description += ` (Coupon ${evalRes.coupon.code}: -₹${discountInr})`;
             }
+          }
+          const expectedPaise = Math.round(amountInr * 100);
+          if (amountInr <= 0 || Number(rzpPayment.amount) !== expectedPaise) {
+            throw Object.assign(
+              new Error('Verified Razorpay payment amount does not match the selected plan price.'),
+              { status: 400 }
+            );
+          }
+          if (appliedCouponObj) {
+            appliedCouponObj.usedCount += 1;
           }
           outlet.planId = planId;
           outlet.planActivatedAtIso = nowIso;
@@ -3376,6 +3622,13 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
           if (!addon) throw Object.assign(new Error('Add-on not found.'), { status: 404 });
           amountInr = addon.priceInr;
           description = `FindMyBites Add-On: ${addon.name}`;
+          const expectedPaise = Math.round(amountInr * 100);
+          if (amountInr <= 0 || Number(rzpPayment.amount) !== expectedPaise) {
+            throw Object.assign(
+              new Error('Verified Razorpay payment amount does not match the selected add-on price.'),
+              { status: 400 }
+            );
+          }
           if (addonId === 'spotlight_7d') {
             outlet.featuredUntilIso = new Date(Date.now() + 7 * 86400_000).toISOString();
           } else if (addonId === 'spotlight_30d') {
@@ -3385,31 +3638,44 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
           }
         }
 
+        if (vendorGstin) outlet.gstin = vendorGstin;
+        outlet.businessState = vendorState;
+
+        store.verifiedPaymentIds = [paymentId, ...(store.verifiedPaymentIds || [])];
+
         const gst = computeGstBreakdown(amountInr, vendorState);
-        const invoice: GstTaxInvoice = {
-          invoiceNumber: `FMB-GST-${new Date().getFullYear()}-${String(store.invoices.length + 1001)}`,
-          sacCode: '998314',
-          vendorId: outlet.vendorId,
-          vendorName: outlet.vendorName,
-          vendorEmail: req.user?.email,
-          vendorGstin: vendorGstin || outlet.gstin || undefined,
-          vendorState,
-          platformLegalName: PLATFORM_LEGAL_NAME,
-          platformGstin: PLATFORM_GSTIN,
-          platformState: PLATFORM_STATE,
-          itemDescription: description,
-          planId,
-          addonId,
-          couponCode: appliedCouponCode,
-          discountInr: discountInr || undefined,
-          ...gst,
-          paymentProvider: 'razorpay',
-          paymentRef: paymentId,
-          issuedAtIso: nowIso,
-          periodStartIso: nowIso,
-          periodEndIso: yearEndIso,
-        };
-        store.invoices.unshift(invoice);
+        const configuredGstin = getConfiguredPlatformGstin();
+        let invoice: GstTaxInvoice | null = null;
+        let invoiceNotice: string | undefined;
+
+        if (configuredGstin) {
+          invoice = {
+            invoiceNumber: `FMB-GST-${new Date().getFullYear()}-${String(store.invoices.length + 1001)}`,
+            sacCode: '998314',
+            vendorId: outlet.vendorId,
+            vendorName: outlet.vendorName,
+            vendorEmail: req.user?.email,
+            vendorGstin: vendorGstin || outlet.gstin || undefined,
+            vendorState,
+            platformLegalName: PLATFORM_LEGAL_NAME,
+            platformGstin: configuredGstin,
+            platformState: PLATFORM_STATE,
+            itemDescription: description,
+            planId,
+            addonId,
+            couponCode: appliedCouponCode,
+            discountInr: discountInr || undefined,
+            ...gst,
+            paymentProvider: 'razorpay',
+            paymentRef: paymentId,
+            issuedAtIso: nowIso,
+            periodStartIso: nowIso,
+            periodEndIso: yearEndIso,
+          };
+          store.invoices.unshift(invoice);
+        } else {
+          invoiceNotice = 'Payment verified and plan activated. GST invoice was not issued because PLATFORM_GSTIN is not configured.';
+        }
 
         // Credit linked reseller partner commission if this outlet was onboarded by a City Sales Agent
         for (const reseller of store.resellers) {
@@ -3419,12 +3685,110 @@ export function registerLoyaltyRoutes(router: LoyaltyMicroRouter, deps: LoyaltyR
         }
 
         await writeLoyaltyStore(getSupabase, mediaBucket, store);
-        return { ok: true, outlet: sanitizeOutletForOwner(outlet), invoice };
+        return {
+          ok: true,
+          outlet: sanitizeOutletForOwner(outlet),
+          invoice,
+          ...(invoiceNotice ? { invoiceNotice } : {}),
+        };
       });
 
       res.json(result);
     } catch (err) {
       handleApiError(res, err, 'Could not verify payment.');
+    }
+  });
+
+  // Super Admin Manual Plan / Add-On / Spotlight Grant (audit-logged; never issues fake GST invoice)
+  router.post('/loyalty/admin/grant/:vendorId', requireAdmin, async (req, res) => {
+    try {
+      const vendorId = cleanText(req.params.vendorId, 120);
+      const body = (req.body || {}) as Record<string, unknown>;
+      const planId = body.planId as LoyaltyPlanId | undefined;
+      const addonId = body.addonId as GrowthAddonDefinition['id'] | undefined;
+      const featuredDays =
+        typeof body.featuredDays === 'number' && Number.isFinite(body.featuredDays)
+          ? Math.max(0, Math.min(365, Math.round(body.featuredDays)))
+          : undefined;
+      const reason = cleanText(body.reason, 200);
+
+      if (!planId && !addonId && featuredDays === undefined) {
+        return res.status(400).json({ error: 'Specify planId, addonId, or featuredDays to grant.' });
+      }
+      if (reason.length < 4) {
+        return res.status(400).json({ error: 'Provide a short audit reason (4+ characters) for this admin grant.' });
+      }
+      if (!recordAdminAuditLog) {
+        return res.status(503).json({ error: 'Admin audit logging is not configured.' });
+      }
+
+      const vendorRow = await fetchVendorRow(getSupabase, vendorId);
+      const grantSummary = await withLoyaltyLock(async () => {
+        const store = await readLoyaltyStore(getSupabase, mediaBucket);
+        let outlet = store.outlets[vendorId];
+        if (!outlet) {
+          outlet = createDefaultOutletLoyaltyConfig({
+            id: vendorId,
+            slug: vendorRow ? String(vendorRow.slug) : vendorId,
+            name: vendorRow ? String(vendorRow.name) : cleanText(body.vendorName, 90) || 'Outlet',
+            city: vendorRow && typeof vendorRow.city === 'string' ? vendorRow.city : undefined,
+            area: vendorRow && typeof vendorRow.area === 'string' ? vendorRow.area : undefined,
+            category: vendorRow && typeof vendorRow.category === 'string' ? vendorRow.category : undefined,
+          });
+          store.outlets[vendorId] = outlet;
+        }
+        const nowIso = new Date().toISOString();
+        const yearEndIso = new Date(Date.now() + 365 * 86400_000).toISOString();
+        const detailsParts: string[] = [];
+
+        if (planId) {
+          const plan = store.plans.find((p) => p.id === planId);
+          if (!plan) throw Object.assign(new Error('Plan not found.'), { status: 404 });
+          outlet.planId = planId;
+          outlet.planActivatedAtIso = nowIso;
+          outlet.planExpiresAtIso = planId === 'launchpad' ? undefined : yearEndIso;
+          if (plan.featuredSpotlightDaysPerYear > 0) {
+            outlet.featuredUntilIso = new Date(
+              Date.now() + plan.featuredSpotlightDaysPerYear * 86400_000
+            ).toISOString();
+          }
+          detailsParts.push(`plan=${planId}`);
+        }
+        if (addonId) {
+          const addon = store.addons.find((a) => a.id === addonId);
+          if (!addon) throw Object.assign(new Error('Add-on not found.'), { status: 404 });
+          if (addonId === 'spotlight_7d') {
+            outlet.featuredUntilIso = new Date(Date.now() + 7 * 86400_000).toISOString();
+          } else if (addonId === 'spotlight_30d') {
+            outlet.featuredUntilIso = new Date(Date.now() + 30 * 86400_000).toISOString();
+          } else if (addonId === 'extra_outlet_yr') {
+            outlet.extraOutletsPurchased = (outlet.extraOutletsPurchased || 0) + 1;
+          }
+          detailsParts.push(`addon=${addonId}`);
+        }
+        if (featuredDays !== undefined) {
+          outlet.featuredUntilIso =
+            featuredDays > 0
+              ? new Date(Date.now() + featuredDays * 86400_000).toISOString()
+              : undefined;
+          detailsParts.push(`featuredDays=${featuredDays}`);
+        }
+        outlet.updatedAtIso = nowIso;
+        await writeLoyaltyStore(getSupabase, mediaBucket, store);
+        return { outlet, details: `${detailsParts.join(', ')} | reason: ${reason}` };
+      });
+
+      await recordAdminAuditLog(getSupabase(), req.user, {
+        action: 'loyalty_admin_grant',
+        targetType: 'vendor',
+        targetId: vendorId,
+        targetLabel: grantSummary.outlet.vendorName,
+        details: grantSummary.details,
+      });
+
+      res.json({ ok: true, outlet: sanitizeOutletForOwner(grantSummary.outlet) });
+    } catch (err) {
+      handleApiError(res, err, 'Could not apply admin loyalty grant.');
     }
   });
 

@@ -5,6 +5,8 @@ import {
   runLeadRetentionPurge,
   verifyCronSecretHeader,
 } from '../_lib/leadsApi.js';
+import { runStampRetentionPurge } from '../_lib/stampCardsApi.js';
+import { releaseExpiredFoundingVendorSlots } from '../_lib/razorpayApi.js';
 import {
   checkServerlessRateLimit,
   extractClientIp,
@@ -61,17 +63,26 @@ export default async function handler(req: CronReq, res: CronRes) {
   }
 
   try {
-    const [autoSendResult, result] = await Promise.all([
+    const [autoSendResult, result, stampPurgeResult, releasedFoundingSlotsCount] = await Promise.all([
       runAutoSendPendingLeads(supabase),
       runLeadRetentionPurge(supabase, {
         uid: 'cron',
         email: 'cron@system',
         source: 'cron',
       }),
+      runStampRetentionPurge(supabase, {
+        uid: 'cron',
+        email: 'cron@system',
+        source: 'cron',
+      }),
+      releaseExpiredFoundingVendorSlots(supabase),
     ]);
     return sendJson(res, 200, {
       ...result,
       autoSentCount: autoSendResult.autoSentCount,
+      stampMembersPurgedCount: stampPurgeResult.purgedMembersCount,
+      stampRetentionMonths: stampPurgeResult.retentionMonths,
+      releasedFoundingSlotsCount,
     });
   } catch (err) {
     console.error('[Cron /api/cron/purge-leads error]:', err);

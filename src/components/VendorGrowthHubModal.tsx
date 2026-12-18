@@ -84,7 +84,7 @@ const CHAPTER_NAV = [
   { id: 'chapter-gmb', num: '03', label: 'Google Maps' },
   { id: 'chapter-whatsapp', num: '04', label: 'WhatsApp & Reviews' },
   { id: 'chapter-menu', num: '05', label: 'Menus & Photos' },
-  { id: 'chapter-plans', num: '06', label: 'Free & Business Plans' },
+  { id: 'chapter-plans', num: '06', label: 'Plans & Pricing' },
 ];
 
 export function VendorGrowthHubModal({
@@ -727,19 +727,19 @@ export function VendorGrowthHubModal({
           </div>
         </section>
 
-        {/* 06. Upgrading to the Business Plan */}
+        {/* 06. Upgrading to Paid Plans (Business & Cafe & Shop) */}
         <section id="chapter-plans" className="scroll-mt-32 py-12 pb-20">
           <div className="max-w-2xl">
             <p className="font-mono text-xs font-bold text-brand">06.</p>
             <h2 className="mt-1 flex items-center gap-2 text-2xl font-extrabold tracking-tight text-foreground">
               <Crown className="size-5 text-brand" aria-hidden="true" />
-              Grow Faster with the Business Plan
+              Grow Faster with Business &amp; Cafe Plans
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
               {commissionPolicyText?.trim() || DEFAULT_COMMISSION_POLICY_TEXT} Start with a free
-              storefront and free QR poster, and upgrade to Business whenever you want online
-              ordering tools, advance payments, daily order limits, an SEO-optimised store page
-              recommended by our AI Planner, and priority ranking.
+              storefront and free QR poster, upgrade to the Business Plan for custom menu builders,
+              order board, analytics and priority ranking, or choose the Cafe &amp; Shop Plan to add
+              Digital Stamp Cards &amp; a Counter QR Standee for walk-in customers.
             </p>
           </div>
 
@@ -749,30 +749,43 @@ export function VendorGrowthHubModal({
             </p>
           )}
 
-          <div className="mt-8 grid max-w-4xl grid-cols-1 gap-5 md:grid-cols-2">
+          <div className="mt-8 grid max-w-6xl grid-cols-1 gap-5 md:grid-cols-3">
             {SAAS_PLANS.map((plan) => {
-              const isBusiness = plan.id === 'business';
+              const isPaid = plan.id !== 'free';
+              const isPro = plan.id === 'pro';
               const showFounding =
-                isBusiness && currency === 'INR' && typeof plan.foundingMonthlyInr === 'number';
+                isPaid && currency === 'INR' && typeof plan.foundingMonthlyInr === 'number';
               const priceLabel = formatPlanPrice(plan, currency, 'monthly');
-              const yearlyLabel = isBusiness ? formatPlanPrice(plan, currency, 'annual') : null;
-              const waitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
+              const yearlyLabel = isPaid ? formatPlanPrice(plan, currency, 'annual') : null;
+              const waitlistHref = buildFoundingWaitlistWhatsAppUrl(
+                businessPhone,
+                plan.id === 'pro' ? 'pro' : 'business'
+              );
               return (
                 <div
                   key={plan.id}
                   className={`flex flex-col justify-between rounded-2xl border p-6 ${
-                    isBusiness
+                    plan.highlighted
                       ? 'border-brand bg-brand-soft/25 ring-1 ring-brand/30'
-                      : 'border-border bg-card'
+                      : isPro
+                        ? 'border-emerald-500/45 bg-card ring-1 ring-emerald-500/20'
+                        : 'border-border bg-card'
                   }`}
                 >
                   <div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="text-lg font-extrabold text-foreground">{plan.name}</h3>
-                      <span className="text-[11px] font-bold uppercase tracking-wide text-brand">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        {plan.audience && (
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-brand">
+                            {plan.audience}
+                          </p>
+                        )}
+                        <h3 className="mt-0.5 text-lg font-extrabold text-foreground">{plan.name}</h3>
+                      </div>
+                      <span className="shrink-0 text-[11px] font-bold uppercase tracking-wide text-brand">
                         {showFounding
-                          ? `Founding Offer · First ${plan.foundingVendorLimit ?? 50}`
-                          : isBusiness
+                          ? `Founding · First ${plan.foundingVendorLimit ?? 50}`
+                          : isPaid
                             ? razorpayLive
                               ? '30-Day Free Trial'
                               : 'Payments Opening Soon'
@@ -787,14 +800,14 @@ export function VendorGrowthHubModal({
                         </span>
                       )}
                       <span className="text-xs font-medium text-muted-foreground">
-                        {isBusiness ? (razorpayLive ? '/mo Auto-Pay' : '/mo') : '/forever'}
+                        {isPaid ? (razorpayLive ? '/mo Auto-Pay' : '/mo') : '/forever'}
                       </span>
                     </p>
                     <p className="mt-1 text-[11px] font-semibold text-brand">
-                      {isBusiness && !razorpayLive
-                        ? 'Founding Vendor ₹199/mo for the first 50 vendors. Payments opening soon.'
-                        : isBusiness && yearlyLabel
-                          ? `${showFounding ? `Founding Vendor (first ${plan.foundingVendorLimit ?? 50}) · Regular ${priceLabel}/mo · ` : ''}Or ${yearlyLabel}/year (2 months free) · 30-day free trial`
+                      {isPaid && !razorpayLive
+                        ? `Founding Offer ₹${plan.foundingMonthlyInr ?? 199}/mo for the first ${plan.foundingVendorLimit ?? 50}. Payments opening soon.`
+                        : isPaid && yearlyLabel
+                          ? `${showFounding ? `Founding (first ${plan.foundingVendorLimit ?? 50}) · Regular ${priceLabel}/mo · ` : ''}Or ${yearlyLabel}/year (2 months free) · 30-day free trial`
                           : plan.billingNote}
                     </p>
                     <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
@@ -811,7 +824,7 @@ export function VendorGrowthHubModal({
                     </ul>
                   </div>
 
-                  {isBusiness && !razorpayLive ? (
+                  {isPaid && !razorpayLive ? (
                     <a
                       href={waitlistHref}
                       target="_blank"
@@ -819,7 +832,7 @@ export function VendorGrowthHubModal({
                       className="mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d]"
                     >
                       <MessageCircle className="size-3.5" aria-hidden="true" />
-                      Join the Founding Vendor waitlist
+                      Join Founding {plan.name} waitlist
                     </a>
                   ) : (
                     <button
@@ -833,9 +846,11 @@ export function VendorGrowthHubModal({
                         }
                       }}
                       className={`mt-6 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors ${
-                        isBusiness
-                          ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
-                          : 'border border-border bg-background text-foreground hover:border-brand hover:text-brand'
+                        isPro
+                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          : isPaid
+                            ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
+                            : 'border border-border bg-background text-foreground hover:border-brand hover:text-brand'
                       }`}
                     >
                       <Sparkles className="size-3.5" aria-hidden="true" />
@@ -844,8 +859,8 @@ export function VendorGrowthHubModal({
                           ? 'Manage Free Storefront'
                           : 'Start Free Listing'
                         : primaryVendor
-                          ? 'Upgrade to Business Plan'
-                          : 'Launch with Business Plan'}
+                          ? `Upgrade to ${plan.name}`
+                          : `Launch with ${plan.name}`}
                     </button>
                   )}
                 </div>

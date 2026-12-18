@@ -58,7 +58,14 @@ export interface RazorpayDeps {
 }
 
 export type RazorpayBillingCycle = 'monthly' | 'annual';
-export type RazorpayPlanKey = 'monthly' | 'founding_monthly' | 'annual';
+export type RazorpayPaidPlanTier = 'business' | 'pro';
+export type RazorpayPlanKey =
+  | 'monthly'
+  | 'founding_monthly'
+  | 'annual'
+  | 'pro_monthly'
+  | 'pro_founding_monthly'
+  | 'pro_annual';
 export type RazorpayPricingTier = 'regular' | 'founding';
 export type RazorpayOrderSource = 'storefront' | 'box_and_bite';
 
@@ -156,11 +163,18 @@ interface RazorpayPaymentApiResponse {
 
 const RAZORPAY_API_BASE = 'https://api.razorpay.com/v1';
 
-// Server-authoritative Business Plan pricing in INR (matches SAAS_PLANS in src/data/vendors.ts)
+// Server-authoritative Business Plan pricing in INR (Home Bakers, Freelancers, Caterers & Events)
 export const BUSINESS_PLAN_PRICING_INR = {
   monthly: 299,
   foundingMonthly: 199,
   annual: 2990,
+} as const;
+
+// Server-authoritative Cafe & Shop Plan pricing in INR (Business Plan + Digital Stamp Cards)
+export const CAFE_SHOP_PRO_PRICING_INR = {
+  monthly: 399,
+  foundingMonthly: 249,
+  annual: 3990,
 } as const;
 
 export const FOUNDING_VENDOR_LIMIT = 50;
@@ -512,12 +526,76 @@ async function upsertPgOrderRecord(
 }
 
 function getPlanAmountInr(planKey: RazorpayPlanKey): number {
-  if (planKey === 'annual') return BUSINESS_PLAN_PRICING_INR.annual;
-  if (planKey === 'founding_monthly') return BUSINESS_PLAN_PRICING_INR.foundingMonthly;
-  return BUSINESS_PLAN_PRICING_INR.monthly;
+  switch (planKey) {
+    case 'annual':
+      return BUSINESS_PLAN_PRICING_INR.annual;
+    case 'founding_monthly':
+      return BUSINESS_PLAN_PRICING_INR.foundingMonthly;
+    case 'monthly':
+      return BUSINESS_PLAN_PRICING_INR.monthly;
+    case 'pro_annual':
+      return CAFE_SHOP_PRO_PRICING_INR.annual;
+    case 'pro_founding_monthly':
+      return CAFE_SHOP_PRO_PRICING_INR.foundingMonthly;
+    case 'pro_monthly':
+      return CAFE_SHOP_PRO_PRICING_INR.monthly;
+  }
+}
+
+function isProSubscriptionAmount(amountInr: number): boolean {
+  return (
+    amountInr === CAFE_SHOP_PRO_PRICING_INR.monthly ||
+    amountInr === CAFE_SHOP_PRO_PRICING_INR.foundingMonthly ||
+    amountInr === CAFE_SHOP_PRO_PRICING_INR.annual
+  );
+}
+
+async function resolveSubscriptionTargetPlanTier(
+  supabase: SupabaseClient,
+  record: Pick<RazorpaySubscriptionRecord, 'planId' | 'amountInr'>
+): Promise<RazorpayPaidPlanTier> {
+  if (record.planId) {
+    try {
+      const { data } = await supabase
+        .from('razorpay_plan_cache')
+        .select('cache_key')
+        .eq('plan_id', record.planId)
+        .maybeSingle();
+      const key = typeof data?.cache_key === 'string' ? data.cache_key : '';
+      if (key.includes(':pro_')) return 'pro';
+      if (key) return 'business';
+    } catch {
+      // fall through to deterministic amount check
+    }
+  }
+  return isProSubscriptionAmount(Number(record.amountInr) || 0) ? 'pro' : 'business';
+}
+
+export const FOUNDING_RESERVATION_TTL_MINUTES = 30;
+
+export async function releaseExpiredFoundingVendorSlots(
+  supabase: SupabaseClient,
+  ttlMinutes: number = FOUNDING_RESERVATION_TTL_MINUTES
+): Promise<number> {
+  try {
+    const cutoffIso = new Date(Date.now() - Math.max(1, ttlMinutes) * 60 * 1000).toISOString();
+    const { data, error } = await supabase
+      .from('founding_vendor_slots')
+      .delete()
+      .eq('status', 'reserved')
+      .lt('updated_at', cutoffIso)
+      .select('vendor_id');
+    if (error) {
+      return 0;
+    }
+    return Array.isArray(data) ? data.length : 0;
+  } catch {
+    return 0;
+  }
 }
 
 async function countUsedFoundingVendorSpotsDb(supabase: SupabaseClient): Promise<number> {
+  await releaseExpiredFoundingVendorSlots(supabase);
   const { count, error } = await supabase
     .from('founding_vendor_slots')
     .select('vendor_id', { count: 'exact', head: true })
@@ -576,12 +654,15 @@ async function ensureRazorpayPlanId(
   planKey: RazorpayPlanKey,
   mode: 'test' | 'live'
 ): Promise<string> {
-  const envOverride =
-    planKey === 'annual'
-      ? (process.env.RAZORPAY_PLAN_ANNUAL_ID || '').trim()
-      : planKey === 'founding_monthly'
-        ? (process.env.RAZORPAY_PLAN_FOUNDING_MONTHLY_ID || '').trim()
-        : (process.env.RAZORPAY_PLAN_MONTHLY_ID || '').trim();
+  const envOverrideMap: Record<RazorpayPlanKey, string> = {
+    annual: (process.env.RAZORPAY_PLAN_ANNUAL_ID || '').trim(),
+    founding_monthly: (process.env.RAZORPAY_PLAN_FOUNDING_MONTHLY_ID || '').trim(),
+    monthly: (process.env.RAZORPAY_PLAN_MONTHLY_ID || '').trim(),
+    pro_annual: (process.env.RAZORPAY_PLAN_PRO_ANNUAL_ID || '').trim(),
+    pro_founding_monthly: (process.env.RAZORPAY_PLAN_PRO_FOUNDING_MONTHLY_ID || '').trim(),
+    pro_monthly: (process.env.RAZORPAY_PLAN_PRO_MONTHLY_ID || '').trim(),
+  };
+  const envOverride = envOverrideMap[planKey];
   if (envOverride) return envOverride;
 
   const amountInr = getPlanAmountInr(planKey);
@@ -608,8 +689,10 @@ async function ensureRazorpayPlanId(
     // Fall through to create a fresh plan for the current account/mode/price
   }
 
-  const isAnnual = planKey === 'annual';
-  const isFounding = planKey === 'founding_monthly';
+  const isPro = planKey.startsWith('pro_');
+  const isAnnual = planKey === 'annual' || planKey === 'pro_annual';
+  const isFounding = planKey === 'founding_monthly' || planKey === 'pro_founding_monthly';
+  const planTitlePrefix = isPro ? 'FindMyBites Cafe & Shop Plan' : 'FindMyBites Business Plan';
   const created = await razorpayRequest<{ id?: string }>('/plans', {
     method: 'POST',
     body: {
@@ -617,20 +700,27 @@ async function ensureRazorpayPlanId(
       interval: 1,
       item: {
         name: isAnnual
-          ? 'FindMyBites Business Plan (Yearly)'
+          ? `${planTitlePrefix} (Yearly)`
           : isFounding
-            ? 'FindMyBites Business Plan (Founding Vendor Monthly)'
-            : 'FindMyBites Business Plan (Monthly)',
+            ? `${planTitlePrefix} (Founding Offer Monthly)`
+            : `${planTitlePrefix} (Monthly)`,
         amount: expectedAmountPaise,
         currency: 'INR',
-        description: isAnnual
-          ? 'FindMyBites Business Plan — Annual recurring subscription (2 months free)'
-          : isFounding
-            ? 'FindMyBites Business Plan — Founding Vendor limited monthly offer (first 50 vendors)'
-            : 'FindMyBites Business Plan — Monthly recurring auto-pay subscription',
+        description: isPro
+          ? isAnnual
+            ? 'FindMyBites Cafe & Shop Plan — Storefront + Digital Stamp Cards (Yearly, 2 months free)'
+            : isFounding
+              ? 'FindMyBites Cafe & Shop Plan — Founding Shop offer with Storefront + Digital Stamp Cards'
+              : 'FindMyBites Cafe & Shop Plan — Monthly recurring auto-pay with Storefront + Digital Stamp Cards'
+          : isAnnual
+            ? 'FindMyBites Business Plan — Annual recurring subscription (2 months free)'
+            : isFounding
+              ? 'FindMyBites Business Plan — Founding Vendor limited monthly offer (first 50 vendors)'
+              : 'FindMyBites Business Plan — Monthly recurring auto-pay subscription',
       },
       notes: {
         platform: 'FindMyBites',
+        planTier: isPro ? 'pro' : 'business',
         planKey,
         amountInr: String(amountInr),
       },
@@ -674,16 +764,17 @@ async function syncVendorPlanFromSubscription(
   const nowIso = new Date().toISOString();
 
   if (ENTITLED_SUB_STATUSES.has(normalizedStatus)) {
+    const targetPlanTier = await resolveSubscriptionTargetPlanTier(supabase, record);
     const { error } = await supabase
       .from('vendors')
       .update({
-        plan_tier: 'business',
+        plan_tier: targetPlanTier,
         monthly_auto_pay: record.billingCycle === 'monthly',
         updated_at: nowIso,
       })
       .eq('id', record.vendorId);
     if (error) {
-      throw new Error(`Failed to activate vendor Business Plan: ${error.message}`);
+      throw new Error(`Failed to activate vendor plan: ${error.message}`);
     }
     if (record.pricingTier === 'founding') {
       await setFoundingVendorSlotStatus(supabase, record.vendorId, 'active');
@@ -1185,6 +1276,9 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         foundingVendorLimit: FOUNDING_VENDOR_LIMIT,
         foundingSpotsRemaining,
         annualInr: BUSINESS_PLAN_PRICING_INR.annual,
+        proMonthlyInr: CAFE_SHOP_PRO_PRICING_INR.monthly,
+        proFoundingMonthlyInr: CAFE_SHOP_PRO_PRICING_INR.foundingMonthly,
+        proAnnualInr: CAFE_SHOP_PRO_PRICING_INR.annual,
         freeTrialDays: FREE_TRIAL_DAYS,
       },
     });
@@ -1279,6 +1373,8 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       const vendorId = sanitizeId(body.vendorId);
       const billingCycle: RazorpayBillingCycle =
         body.billingCycle === 'annual' ? 'annual' : 'monthly';
+      const requestedPlanTier: RazorpayPaidPlanTier =
+        body.planTier === 'pro' ? 'pro' : 'business';
 
       if (!vendorId) {
         return res.status(400).json({ error: 'Valid vendorId is required.' });
@@ -1322,6 +1418,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       let reservedFoundingSlot = false;
 
       if (requestedFounding) {
+        await releaseExpiredFoundingVendorSlots(supabase);
         const slotClaim = await claimFoundingVendorSlotAtomic(
           supabase,
           vendorId,
@@ -1330,7 +1427,9 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         if (!slotClaim.claimed) {
           return res.status(400).json({
             error:
-              'All 50 Founding Vendor spots have been claimed. Please select the regular ₹299/month or ₹2,990/year plan.',
+              requestedPlanTier === 'pro'
+                ? 'All 50 Founding Shop spots have been claimed. Please select the regular ₹399/month or ₹3,990/year plan.'
+                : 'All 50 Founding Vendor spots have been claimed. Please select the regular ₹299/month or ₹2,990/year plan.',
           });
         }
         reservedFoundingSlot = true;
@@ -1348,11 +1447,17 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         : undefined;
 
       const planKey: RazorpayPlanKey =
-        billingCycle === 'annual'
-          ? 'annual'
-          : requestedFounding
-            ? 'founding_monthly'
-            : 'monthly';
+        requestedPlanTier === 'pro'
+          ? billingCycle === 'annual'
+            ? 'pro_annual'
+            : requestedFounding
+              ? 'pro_founding_monthly'
+              : 'pro_monthly'
+          : billingCycle === 'annual'
+            ? 'annual'
+            : requestedFounding
+              ? 'founding_monthly'
+              : 'monthly';
       const pricingTier: RazorpayPricingTier = requestedFounding ? 'founding' : 'regular';
       const amountInr = getPlanAmountInr(planKey);
 
@@ -1372,6 +1477,7 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
               vendorId,
               vendorName: String(vendor.name || 'Storefront').slice(0, 80),
               ownerUid: user.uid,
+              planTier: requestedPlanTier,
               billingCycle,
               pricingTier,
               freeTrialDays: String(applyFreeTrial ? FREE_TRIAL_DAYS : 0),
@@ -1509,6 +1615,15 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
         signatureVerified = true;
       }
 
+      const razorpayLive = await isRazorpayLiveSettingEnabled(supabase);
+      if (!razorpayLive && !signatureVerified) {
+        return res.status(503).json({
+          error:
+            'Online plan payments are currently turned off. Existing subscriptions can only be verified with a valid Razorpay payment signature.',
+          razorpayLive: false,
+        });
+      }
+
       const rzpSub = await razorpayRequest<RazorpaySubApiResponse>(
         `/subscriptions/${encodeURIComponent(subscriptionId)}`,
         { method: 'GET' }
@@ -1542,15 +1657,18 @@ export function registerRazorpayRoutes(router: RazorpayMicroRouterLike, deps: Ra
       await syncVendorPlanFromSubscription(supabase, updatedRecord);
 
       const activated = ENTITLED_SUB_STATUSES.has(liveStatus) || signatureVerified;
+      const targetTier = await resolveSubscriptionTargetPlanTier(supabase, updatedRecord);
+      const planLabel = targetTier === 'pro' ? 'Cafe & Shop Plan' : 'Business Plan';
 
       res.json({
         subscription: updatedRecord,
         status: liveStatus,
         activated,
         vendorId: updatedRecord.vendorId,
+        planTier: targetTier,
         message: activated
-          ? `Business Plan activated via Razorpay (${updatedRecord.billingCycle === 'monthly' ? 'Monthly Auto-Pay' : 'Annual'})!`
-          : `Current Razorpay subscription status: ${liveStatus.toUpperCase()}. Complete payment to activate Business Plan.`,
+          ? `${planLabel} activated via Razorpay (${updatedRecord.billingCycle === 'monthly' ? 'Monthly Auto-Pay' : 'Annual'})!`
+          : `Current Razorpay subscription status: ${liveStatus.toUpperCase()}. Complete payment to activate ${planLabel}.`,
       });
     } catch (err) {
       handleApiError(res, err, 'Failed to verify Razorpay subscription.');

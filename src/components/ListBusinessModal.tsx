@@ -1,7 +1,11 @@
-import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { trackEvent } from '../utils/analytics';
+import { getStoredUtmAttribution } from '../utils/utmAttribution';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -11,6 +15,7 @@ import {
   Crown,
   ExternalLink,
   ImagePlus,
+  Instagram,
   Loader2,
   LocateFixed,
   LogIn,
@@ -20,6 +25,7 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Share2,
   Snowflake,
   Trash2,
@@ -75,7 +81,6 @@ import {
   getCustomBuilderModeConfig,
   isBuilderSuggestedCategory,
   localToUsd,
-  normalizePlanTier,
   suggestBuilderModeForCategory,
   suggestStartingPriceUnitForCategory,
   usdToLocal,
@@ -90,9 +95,16 @@ import {
   normalizeWhatsAppNumber,
   sanitizePlainText,
 } from '../utils/vendorValidation';
+import {
+  APPROVED_OFFER_TEXT,
+  buildForBakersWhatsAppHelpUrl,
+} from '../data/forBakersContent';
+import { computeVendorCompleteness } from '../utils/vendorCatalogRules';
 import { FoodTypeIcon } from './FoodTypeBadge';
 import { QrPosterModal } from './QrPosterModal';
 import { StateCoveragePicker } from './StateCoveragePicker';
+
+const ONBOARDING_DRAFT_KEY = 'fmb_onboarding_draft_v1';
 
 interface ListBusinessModalProps {
   isOpen: boolean;
@@ -116,6 +128,7 @@ interface ListBusinessModalProps {
     vendor: Vendor,
     options?: {
       wantsBusinessCheckout?: boolean;
+      requestedPlanTier?: 'business' | 'pro';
       billingCycle?: BillingCycle;
       legalConsentAccepted?: boolean;
       leadTermsAccepted?: boolean;
@@ -156,6 +169,7 @@ const DEFAULT_IMAGE_BY_CATEGORY: Record<string, string> = {
   // FindMyBites (12)
   'Bakers & Cakes': IMG_CAKE,
   'Home Bakers & Cloud Kitchens': IMG_DESSERTS,
+  'Home Food & Cloud Kitchens': IMG_CATERING,
   'Live Counters & Food Stalls': IMG_LIVE_COUNTER,
   'Catering Services': IMG_CATERING,
   'Private Chefs & Home Dining': IMG_CHEF,
@@ -204,6 +218,12 @@ export function ListBusinessModal({
   const isAdminCreator = Boolean(isAdmin);
   const allowPaidSelection = razorpayLive || isAdminCreator;
   const foundingWaitlistHref = buildFoundingWaitlistWhatsAppUrl(businessPhone);
+  const conciergeWhatsAppHref = buildForBakersWhatsAppHelpUrl(businessPhone);
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
+  const [stepError, setStepError] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  const [uploadingProductId, setUploadingProductId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -219,6 +239,7 @@ export function ListBusinessModal({
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [createdVendor, setCreatedVendor] = useState<Vendor | null>(null);
   const [copiedLiveLink, setCopiedLiveLink] = useState(false);
+  const [copiedIgLink, setCopiedIgLink] = useState(false);
   const [sharedOnWhatsApp, setSharedOnWhatsApp] = useState(false);
   const [downloadedQr, setDownloadedQr] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
@@ -244,6 +265,11 @@ export function ListBusinessModal({
   const [gpsStatus, setGpsStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [tagline, setTagline] = useState('');
+  const [description, setDescription] = useState('');
+  const [selectedDeliveryAreas, setSelectedDeliveryAreas] = useState<string[]>([]);
+  const [minAdvanceHoursInput, setMinAdvanceHoursInput] = useState('');
+  const [deliveryFeeInput, setDeliveryFeeInput] = useState('');
+  const [minOrderInput, setMinOrderInput] = useState('');
   const [christmasSpecial, setChristmasSpecial] = useState(initialChristmasSpecial);
   const [christmasOffer, setChristmasOffer] = useState('');
   const [customBuilderEnabled, setCustomBuilderEnabled] = useState(false);
@@ -253,9 +279,7 @@ export function ListBusinessModal({
   const [customBuilderSections, setCustomBuilderSections] = useState<string[]>([]);
   const [addingSectionForProdId, setAddingSectionForProdId] = useState<string | null>(null);
   const [newBuilderSectionInput, setNewBuilderSectionInput] = useState('');
-  const [planTier, setPlanTier] = useState<PlanTier>(
-    initialPlanTier === 'pro' ? 'business' : initialPlanTier
-  );
+  const [planTier, setPlanTier] = useState<PlanTier>(initialPlanTier);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(initialBillingCycle);
   const [autoPayAccepted, setAutoPayAccepted] = useState(true);
 
@@ -285,32 +309,172 @@ export function ListBusinessModal({
       colorOptions: [],
       builderSection: '',
       builderPresets: [],
-      priceLocal: usdToLocal(35, currency || 'INR'),
+      priceLocal: 0,
       description: '',
       image: '',
     },
   ]);
 
   useEffect(() => {
-    const requested = initialPlanTier === 'pro' ? 'business' : initialPlanTier;
+    const requested = initialPlanTier;
     setPlanTier(allowPaidSelection ? requested : 'free');
     setBillingCycle(initialBillingCycle);
   }, [initialPlanTier, initialBillingCycle, isOpen, allowPaidSelection]);
 
+  const trackedStepsRef = useRef<Set<string>>(new Set());
+  const draftHydratedRef = useRef(false);
+
+  const resetFormAndClearDraft = () => {
+    try {
+      window.localStorage.removeItem(ONBOARDING_DRAFT_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setWizardStep(1);
+    setStepError(null);
+    setSubmitError(null);
+    setUploadError(null);
+    setDraftRestored(false);
+    setDraftSavedAt(null);
+    setMarketplace('food');
+    setName('');
+    setCategory(FOOD_CATEGORIES[0]);
+    setExtraCategories([]);
+    setCountry(defaultCountry);
+    const firstState = STATES_BY_COUNTRY[defaultCountry][0];
+    setStateName(firstState.name);
+    setCity(firstState.cities[0]);
+    setCustomCityMode(false);
+    setExtraCities('');
+    setAllStatesCoverage(false);
+    setServiceStates([]);
+    setArea('');
+    setLatInput(String(firstState.lat));
+    setLngInput(String(firstState.lng));
+    setFormCurrency(COUNTRY_DEFAULT_CURRENCY[defaultCountry] || currency || 'INR');
+    setWhatsappNumber('');
+    setTagline('');
+    setDescription('');
+    setSelectedDeliveryAreas([]);
+    setMinAdvanceHoursInput('');
+    setDeliveryFeeInput('');
+    setMinOrderInput('');
+    setChristmasOffer('');
+    setCustomBuilderEnabled(false);
+    setCustomBuilderPackagingLocal(0);
+    setLogoDataUrl('');
+    setCoverDataUrl('');
+    setMapsPaste('');
+    setDuplicatePhoneWarning(null);
+    setLegalConsentAccepted(false);
+    setLeadTermsAccepted(false);
+    setShowOptionalDetails(false);
+    setProducts([
+      {
+        id: `draft-${Date.now()}`,
+        name: '',
+        unitQuantity: '1',
+        unitType: 'kg',
+        serves: '1 kg',
+        foodType: '',
+        dietaryTags: [],
+        colorOptions: [],
+        builderSection: '',
+        builderPresets: [],
+        priceLocal: 0,
+        description: '',
+        image: '',
+      },
+    ]);
+  };
+
   useEffect(() => {
     if (isOpen) {
+      trackedStepsRef.current.clear();
+      trackEvent('onboarding_started', {
+        planTier: allowPaidSelection ? initialPlanTier : 'free',
+      });
       setCreatedVendor(null);
       setCopiedLiveLink(false);
+      setCopiedIgLink(false);
       setSharedOnWhatsApp(false);
       setDownloadedQr(false);
       setQrOpen(false);
       setDuplicatePhoneWarning(null);
       setSubmitError(null);
+      setStepError(null);
       setChristmasSpecial(initialChristmasSpecial);
-      if (initialChristmasSpecial || (allowPaidSelection && initialPlanTier === 'business')) {
+      if (
+        initialChristmasSpecial ||
+        (allowPaidSelection && (initialPlanTier === 'business' || initialPlanTier === 'pro'))
+      ) {
         setShowOptionalDetails(true);
       }
-      if (!name.trim()) {
+
+      // Restore save-and-resume draft for bakers when reopening
+      let restored = false;
+      if (!isAdminCreator && typeof window !== 'undefined') {
+        try {
+          const raw = window.localStorage.getItem(ONBOARDING_DRAFT_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as Record<string, unknown>;
+            const hasContent =
+              (typeof parsed.name === 'string' && parsed.name.trim().length > 0) ||
+              (typeof parsed.whatsappNumber === 'string' && parsed.whatsappNumber.trim().length > 0) ||
+              (typeof parsed.area === 'string' && parsed.area.trim().length > 0) ||
+              (Array.isArray(parsed.products) &&
+                parsed.products.some(
+                  (p) =>
+                    p &&
+                    typeof p === 'object' &&
+                    ((typeof (p as DraftProduct).name === 'string' &&
+                      (p as DraftProduct).name.trim().length > 0) ||
+                      Number((p as DraftProduct).priceLocal) > 0)
+                ));
+            if (hasContent) {
+              if (parsed.marketplace === 'food' || parsed.marketplace === 'party') {
+                setMarketplace(parsed.marketplace);
+              }
+              if (typeof parsed.name === 'string') setName(parsed.name);
+              if (typeof parsed.category === 'string' && parsed.category) setCategory(parsed.category);
+              if (typeof parsed.stateName === 'string' && parsed.stateName) setStateName(parsed.stateName);
+              if (typeof parsed.city === 'string' && parsed.city) setCity(parsed.city);
+              if (typeof parsed.area === 'string') setArea(parsed.area);
+              if (typeof parsed.whatsappNumber === 'string') setWhatsappNumber(parsed.whatsappNumber);
+              if (typeof parsed.tagline === 'string') setTagline(parsed.tagline);
+              if (typeof parsed.description === 'string') setDescription(parsed.description);
+              if (Array.isArray(parsed.selectedDeliveryAreas)) {
+                setSelectedDeliveryAreas(
+                  parsed.selectedDeliveryAreas.filter((x): x is string => typeof x === 'string')
+                );
+              }
+              if (typeof parsed.minAdvanceHoursInput === 'string') {
+                setMinAdvanceHoursInput(parsed.minAdvanceHoursInput);
+              }
+              if (typeof parsed.deliveryFeeInput === 'string') {
+                setDeliveryFeeInput(parsed.deliveryFeeInput);
+              }
+              if (typeof parsed.minOrderInput === 'string') {
+                setMinOrderInput(parsed.minOrderInput);
+              }
+              if (Array.isArray(parsed.products) && parsed.products.length > 0) {
+                setProducts(parsed.products as DraftProduct[]);
+              }
+              if (parsed.wizardStep === 1 || parsed.wizardStep === 2 || parsed.wizardStep === 3) {
+                setWizardStep(parsed.wizardStep);
+              }
+              setDraftRestored(true);
+              restored = true;
+            }
+          }
+        } catch {
+          // ignore malformed draft
+        }
+      }
+      draftHydratedRef.current = true;
+
+      if (!restored && !name.trim()) {
+        setWizardStep(1);
         setCountry(defaultCountry);
         const firstState = STATES_BY_COUNTRY[defaultCountry][0];
         setStateName(firstState.name);
@@ -319,14 +483,119 @@ export function ListBusinessModal({
         setLngInput(String(firstState.lng));
         setFormCurrency(COUNTRY_DEFAULT_CURRENCY[defaultCountry] || currency || 'INR');
       }
+    } else {
+      draftHydratedRef.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialChristmasSpecial, isOpen, defaultCountry]);
 
+  // Auto-save onboarding draft to localStorage so mobile bakers never lose progress
   useEffect(() => {
-    setCategory(marketplace === 'food' ? FOOD_CATEGORIES[0] : PARTY_CATEGORIES[0]);
-    setExtraCategories([]);
-  }, [marketplace]);
+    if (!isOpen || createdVendor || isAdminCreator || !draftHydratedRef.current) return;
+    const hasProgress =
+      name.trim().length > 0 ||
+      whatsappNumber.trim().length > 0 ||
+      area.trim().length > 0 ||
+      products.some((p) => p.name.trim().length > 0 || p.priceLocal > 0 || Boolean(p.image));
+    if (!hasProgress) return;
+    const payload = {
+      wizardStep,
+      marketplace,
+      name,
+      category,
+      stateName,
+      city,
+      area,
+      whatsappNumber,
+      tagline,
+      description,
+      selectedDeliveryAreas,
+      minAdvanceHoursInput,
+      deliveryFeeInput,
+      minOrderInput,
+      products,
+      savedAt: Date.now(),
+    };
+    try {
+      const serialized = JSON.stringify(payload);
+      if (serialized.length <= 450_000) {
+        window.localStorage.setItem(ONBOARDING_DRAFT_KEY, serialized);
+      } else {
+        // Fallback: save draft without large base64 images if quota would be tight
+        const lighter = {
+          ...payload,
+          products: products.map((p) => ({
+            ...p,
+            image: p.image.length > 80_000 ? '' : p.image,
+          })),
+        };
+        window.localStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(lighter));
+      }
+      setDraftSavedAt(Date.now());
+    } catch {
+      try {
+        const textOnly = {
+          ...payload,
+          products: products.map((p) => ({ ...p, image: '' })),
+        };
+        window.localStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(textOnly));
+        setDraftSavedAt(Date.now());
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }, [
+    isOpen,
+    createdVendor,
+    isAdminCreator,
+    wizardStep,
+    marketplace,
+    name,
+    category,
+    stateName,
+    city,
+    area,
+    whatsappNumber,
+    tagline,
+    description,
+    selectedDeliveryAreas,
+    minAdvanceHoursInput,
+    deliveryFeeInput,
+    minOrderInput,
+    products,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const phoneOk = whatsappNumber.trim()
+      ? normalizeWhatsAppNumber(whatsappNumber, country).ok
+      : false;
+    const firstProd = products[0];
+    const hasFirstProduct = Boolean(
+      firstProd && firstProd.name.trim().length >= 2 && firstProd.priceLocal > 0 && firstProd.image
+    );
+    const checks: Array<[string, boolean]> = [
+      ['store_name', name.trim().length >= 2],
+      ['whatsapp', phoneOk],
+      ['location', city.trim().length >= 2 && area.trim().length >= 2],
+      ['category', Boolean(category)],
+      ['first_product', hasFirstProduct],
+    ];
+    for (const [stepKey, done] of checks) {
+      if (done && !trackedStepsRef.current.has(stepKey)) {
+        trackedStepsRef.current.add(stepKey);
+        trackEvent('onboarding_step_completed', { step: stepKey });
+      }
+    }
+  }, [isOpen, name, whatsappNumber, country, city, area, category, products]);
+
+  useEffect(() => {
+    const allowed: readonly string[] = marketplace === 'food' ? FOOD_CATEGORIES : PARTY_CATEGORIES;
+    if (!allowed.includes(category)) {
+      setCategory(allowed[0]);
+      setExtraCategories([]);
+    }
+  }, [marketplace, category]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -340,9 +609,9 @@ export function ListBusinessModal({
   if (!isOpen) return null;
 
   const categories = marketplace === 'food' ? FOOD_CATEGORIES : PARTY_CATEGORIES;
-  const isPaidPlan = normalizePlanTier(planTier) === 'business';
+  const isPaidPlan = planTier === 'business' || planTier === 'pro';
   const selectedPlanMeta =
-    SAAS_PLANS.find((p) => p.id === normalizePlanTier(planTier)) ?? SAAS_PLANS[0];
+    SAAS_PLANS.find((p) => p.id === planTier) ?? SAAS_PLANS[0];
   const statesForCountry = STATES_BY_COUNTRY[country];
   const activeStateObj =
     statesForCountry.find((s) => s.name === stateName) || statesForCountry[0];
@@ -502,18 +771,26 @@ export function ListBusinessModal({
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadError(null);
+    setStepError(null);
+    if (!file.type.startsWith('image/')) {
+      setUploadError('Please select a photo file (JPG, PNG, or WebP).');
+      return;
+    }
+    setUploadingProductId(productId);
     try {
       const dataUrl = await compressImageFile(file, {
-        maxWidth: 640,
-        maxHeight: 480,
-        quality: 0.72,
-        maxChars: 90000,
+        maxWidth: 800,
+        maxHeight: 600,
+        quality: 0.76,
+        maxChars: 110000,
       });
       setProducts((prev) =>
         prev.map((p) => (p.id === productId ? { ...p, image: dataUrl } : p))
       );
     } catch {
-      setUploadError('Could not process product photo. Please try a JPG or PNG file.');
+      setUploadError('Could not process this photo. Please try a JPG, PNG, or WebP image from your gallery.');
+    } finally {
+      setUploadingProductId(null);
     }
   };
 
@@ -625,10 +902,94 @@ export function ListBusinessModal({
     return '$$$$';
   };
 
+  const validateStep1 = (): string | null => {
+    const cleanName = sanitizePlainText(name, 100);
+    const cleanCity = sanitizePlainText(city, 80);
+    const cleanArea = sanitizePlainText(area, 100);
+    if (cleanName.length < 2) {
+      return 'Please enter your Business / Home Kitchen Name (at least 2 characters).';
+    }
+    if (hasDisallowedText(name) || hasDisallowedText(tagline)) {
+      return 'Please use plain text without HTML or scripts in your business name.';
+    }
+    const phoneCheck = normalizeWhatsAppNumber(whatsappNumber, country);
+    if (!phoneCheck.ok) {
+      return phoneCheck.error || 'Please enter a valid 10-digit Indian WhatsApp mobile number.';
+    }
+    if (cleanCity.length < 2) {
+      return 'Please select or enter your City.';
+    }
+    if (cleanArea.length < 2) {
+      return 'Please tap or type your Area / Locality (e.g. Gachibowli, Madhapur, Kukatpally).';
+    }
+    return null;
+  };
+
+  const validateStep2 = (): string | null => {
+    const validProducts = products.filter(
+      (p) =>
+        p.name.trim().length >= 2 &&
+        Number.isFinite(p.priceLocal) &&
+        p.priceLocal > 0 &&
+        (isAdminCreator || p.image.trim().length > 0)
+    );
+    if (validProducts.length === 0) {
+      const first = products[0];
+      if (!first || first.name.trim().length < 2) {
+        return 'Please enter the name of your first cake or menu item (e.g. 1 kg Chocolate Truffle Cake).';
+      }
+      if (!Number.isFinite(first.priceLocal) || first.priceLocal <= 0) {
+        return `Please enter the real price in ${currencyMeta.symbol.trim()} for "${first.name.trim()}".`;
+      }
+      if (!isAdminCreator && !first.image.trim()) {
+        return `Please upload a real photo of "${first.name.trim()}" so customers can see your work.`;
+      }
+      return 'Please add at least 1 product with a name, price, and photo to publish.';
+    }
+    return null;
+  };
+
+  const handleNextStep = () => {
+    setStepError(null);
+    setSubmitError(null);
+    if (wizardStep === 1) {
+      const err = validateStep1();
+      if (err) {
+        setStepError(err);
+        return;
+      }
+      setWizardStep(2);
+      return;
+    }
+    if (wizardStep === 2) {
+      const err = validateStep2();
+      if (err) {
+        setStepError(err);
+        return;
+      }
+      setWizardStep(3);
+    }
+  };
+
   const submitStorefront = async (confirmDuplicatePhone = false) => {
     setSubmitError(null);
+    setStepError(null);
     if (!confirmDuplicatePhone) {
       setDuplicatePhoneWarning(null);
+    }
+
+    const step1Err = validateStep1();
+    if (step1Err) {
+      setSubmitError(step1Err);
+      setWizardStep(1);
+      return;
+    }
+
+    const step2Err = validateStep2();
+    if (step2Err) {
+      setSubmitError(step2Err);
+      setWizardStep(2);
+      return;
     }
 
     const cleanName = sanitizePlainText(name, 100);
@@ -638,18 +999,6 @@ export function ListBusinessModal({
       sanitizePlainText(tagline, 200) ||
       `${category} in ${cleanArea}${cleanArea !== cleanCity ? `, ${cleanCity}` : ''} · Request a Quote on FindMyBites`;
 
-    if (cleanName.length < 2) {
-      setSubmitError('Please enter your Business / Kitchen Name (at least 2 characters).');
-      return;
-    }
-    if (cleanCity.length < 2) {
-      setSubmitError('Please select or enter your City.');
-      return;
-    }
-    if (hasDisallowedText(name) || hasDisallowedText(tagline)) {
-      setSubmitError('Please use plain text without HTML or scripts in your business name and headline.');
-      return;
-    }
     const contactErr = validateVendorLeadModeContactText({
       tagline,
       products,
@@ -662,6 +1011,7 @@ export function ListBusinessModal({
     const phoneCheck = normalizeWhatsAppNumber(whatsappNumber, country);
     if (!phoneCheck.ok) {
       setSubmitError(phoneCheck.error || 'Please enter a valid WhatsApp number.');
+      setWizardStep(1);
       return;
     }
 
@@ -744,10 +1094,11 @@ export function ListBusinessModal({
         ? trimmedMaps
         : undefined;
 
-    const coverImg = coverDataUrl || defaultCover;
+    const firstUploadedProductImg = products.find((p) => p.image.trim().length > 0)?.image || '';
+    const coverImg = coverDataUrl || firstUploadedProductImg || defaultCover;
     const digits = phoneCheck.digits;
 
-    const nonEmptyDrafts = products.filter((p) => p.name.trim().length > 0);
+    const nonEmptyDrafts = products.filter((p) => p.name.trim().length > 0 && p.priceLocal > 0);
     const boundedDrafts = nonEmptyDrafts.slice(0, maxDraftProducts);
     const finalProducts: VendorProduct[] = boundedDrafts.map((p, idx) => {
       const priceUsd = Math.max(1, localToUsd(p.priceLocal, formCurrency));
@@ -809,8 +1160,8 @@ export function ListBusinessModal({
       lat,
       lng,
       whatsappNumber: digits,
-      planTier: allowPaidSelection && isPaidPlan ? 'business' : 'free',
-      monthlyAutoPay: razorpayLive && isPaidPlan && billingCycle === 'monthly' && autoPayAccepted,
+      planTier: allowPaidSelection && isPaidPlan ? planTier : 'free',
+      monthlyAutoPay: false,
       orderingConfig: {
         enabled: true,
         acceptingOrders: true,
@@ -819,6 +1170,33 @@ export function ListBusinessModal({
         pickupEnabled: true,
         codEnabled: true,
         billingCycle,
+        ...(minAdvanceHoursInput.trim() !== '' &&
+        Number.isFinite(Number(minAdvanceHoursInput)) &&
+        Number(minAdvanceHoursInput) >= 0
+          ? {
+              minAdvanceHours: Math.max(
+                0,
+                Math.min(168, Math.round(Number(minAdvanceHoursInput)))
+              ),
+            }
+          : {}),
+        ...(deliveryFeeInput.trim() !== '' &&
+        Number.isFinite(Number(deliveryFeeInput)) &&
+        Number(deliveryFeeInput) >= 0
+          ? {
+              deliveryFeeUsd:
+                Number(deliveryFeeInput) > 0
+                  ? Number(localToUsd(Number(deliveryFeeInput), formCurrency).toFixed(2))
+                  : 0,
+            }
+          : {}),
+        ...(minOrderInput.trim() !== '' &&
+        Number.isFinite(Number(minOrderInput)) &&
+        Number(minOrderInput) > 0
+          ? {
+              minOrderUsd: Number(localToUsd(Number(minOrderInput), formCurrency).toFixed(2)),
+            }
+          : {}),
         startingPriceUnit:
           startingPriceUnit.trim() || suggestStartingPriceUnitForCategory(category, marketplace),
         ...(startingPriceLabel.trim()
@@ -847,7 +1225,7 @@ export function ListBusinessModal({
         : 'Replies within 30 mins on WhatsApp',
       verified: false,
       tagline: cleanTagline,
-      description: `${cleanTagline} Published on FindMyBites × PimpMyParty with a dedicated storefront and online quote requests across ${cleanArea}, ${cleanCity}, ${stateName}.`,
+      description: sanitizePlainText(description, 600),
       christmasSpecial,
       christmasOffer: sanitizePlainText(christmasOffer, 160) || undefined,
       customBuilderEnabled: isPaidPlan && marketplace === 'food' && customBuilderEnabled,
@@ -862,9 +1240,8 @@ export function ListBusinessModal({
           ? Math.max(0, Math.min(500, localToUsd(customBuilderPackagingLocal, formCurrency)))
           : undefined,
       serviceAreas: [
+        ...selectedDeliveryAreas,
         cleanArea,
-        cleanCity,
-        stateName,
         ...extraCities
           .split(',')
           .map((s) => sanitizePlainText(s, 80))
@@ -877,59 +1254,37 @@ export function ListBusinessModal({
       specialties: [
         category,
         ...extraCategories.filter((c) => c && c !== category),
-        'Custom Quotes',
-        'Custom Orders',
       ],
       image: coverImg,
       logo: logoDataUrl || undefined,
       products: finalProducts,
       reviews: [],
+      utmAttribution: getStoredUtmAttribution() || undefined,
     };
+
+    trackEvent('listing_submitted', {
+      category,
+      city: cleanCity,
+      planTier,
+      productsCount: finalProducts.length,
+    });
 
     try {
       const saved = await onAddVendor(newVendor, {
         wantsBusinessCheckout: razorpayLive && isPaidPlan,
+        requestedPlanTier: isPaidPlan ? (planTier === 'pro' ? 'pro' : 'business') : undefined,
         billingCycle,
         legalConsentAccepted: legalConsentAccepted || isAdminCreator,
         leadTermsAccepted: leadTermsAccepted || isAdminCreator,
         confirmDuplicatePhone,
       });
-      setName('');
-      setExtraCategories([]);
-      setArea('');
-      setCustomCityMode(false);
-      setExtraCities('');
-      setAllStatesCoverage(false);
-      setServiceStates([]);
-      setWhatsappNumber('');
-      setTagline('');
-      setChristmasOffer('');
-      setCustomBuilderEnabled(false);
-      setCustomBuilderPackagingLocal(0);
-      setLogoDataUrl('');
-      setCoverDataUrl('');
-      setMapsPaste('');
-      setSubmitError(null);
-      setDuplicatePhoneWarning(null);
-      setLegalConsentAccepted(false);
-      setLeadTermsAccepted(false);
-      setProducts([
-        {
-          id: `draft-${Date.now()}`,
-          name: '',
-          unitQuantity: '1',
-          unitType: 'kg',
-          serves: '1 kg',
-          foodType: '',
-          dietaryTags: [],
-          colorOptions: [],
-          builderSection: '',
-          builderPresets: [],
-          priceLocal: usdToLocal(35, formCurrency),
-          description: '',
-          image: '',
-        },
-      ]);
+      trackEvent('listing_published', {
+        vendorSlug: (saved ?? newVendor).slug,
+        status: (saved ?? newVendor).status || 'active',
+        category: (saved ?? newVendor).category,
+        city: (saved ?? newVendor).city,
+      });
+      resetFormAndClearDraft();
 
       // If going straight into Razorpay Business checkout, close this modal so checkout opens cleanly
       if (razorpayLive && isPaidPlan && !isAdminCreator) {
@@ -993,24 +1348,19 @@ export function ListBusinessModal({
       : cleanNamePart;
   })();
 
-  const signupSteps = [
-    { label: 'Store name', done: name.trim().length >= 2 },
-    { label: 'WhatsApp', done: Boolean(livePhonePreview?.ok) },
-    { label: 'Location', done: city.trim().length >= 2 },
-    { label: 'Category', done: Boolean(category) },
-  ];
-  const completedStepCount = signupSteps.filter((s) => s.done).length;
   const quickProduct = products[0];
 
   if (createdVendor) {
     const origin =
       typeof window !== 'undefined' && window.location.origin.startsWith('http')
         ? window.location.origin
-        : 'https://findmybites.com';
+        : 'https://www.findmybites.com';
     const liveUrl = `${origin}/v/${createdVendor.slug}`;
+    const shortBioUrl = `https://www.findmybites.com/v/${createdVendor.slug}`;
     const isPendingApproval = createdVendor.status === 'pending_review';
-    const waShareText = `Hi! Order fresh from ${createdVendor.name} (${createdVendor.area || createdVendor.city}) on FindMyBites!\n${liveUrl}`;
+    const waShareText = `Hi! Check out my menu & order fresh from ${createdVendor.name} (${createdVendor.area || createdVendor.city}) on FindMyBites:\n${liveUrl}`;
     const waShareHref = `https://wa.me/?text=${encodeURIComponent(waShareText)}`;
+    const completeness = computeVendorCompleteness(createdVendor);
 
     return (
       <div
@@ -1037,12 +1387,12 @@ export function ListBusinessModal({
               </span>
               <div>
                 <h2 className="text-lg font-extrabold text-foreground">
-                  {isPendingApproval ? 'Submitted for Quick Review!' : 'Your Store is Live!'}
+                  {isPendingApproval ? 'Storefront Submitted for Quick Review!' : 'Your Free Storefront is Live!'}
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   {isPendingApproval
-                    ? 'Our Hyderabad team will review & activate your page shortly.'
-                    : 'Share your link on WhatsApp Status & Instagram right now.'}
+                    ? 'Our team reviews new listings quickly. You can already share or add more items.'
+                    : 'Share your storefront link on WhatsApp Status & Instagram right now.'}
                 </p>
               </div>
             </div>
@@ -1056,6 +1406,7 @@ export function ListBusinessModal({
             </button>
           </div>
 
+          {/* Storefront Link + Copy */}
           <div className="mt-4 rounded-2xl border border-border bg-muted/40 p-3.5">
             <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
               Your Storefront Link
@@ -1071,20 +1422,21 @@ export function ListBusinessModal({
                   setCopiedLiveLink(true);
                   window.setTimeout(() => setCopiedLiveLink(false), 2500);
                 }}
-                className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+                className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
               >
                 {copiedLiveLink ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                {copiedLiveLink ? 'Copied!' : 'Copy'}
+                {copiedLiveLink ? 'Copied!' : 'Copy link'}
               </button>
             </div>
             {isPendingApproval && (
               <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
-                While waiting for approval, you can already add photos &amp; menu items from your Vendor Dashboard.
+                While waiting for approval, you can add more photos, delivery areas &amp; menu items from your Vendor Dashboard.
               </p>
             )}
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {/* WhatsApp Share + QR Poster */}
+          <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <a
               href={waShareHref}
               target="_blank"
@@ -1108,62 +1460,69 @@ export function ListBusinessModal({
             </button>
           </div>
 
-          {/* Interactive Post-Signup Launch Checklist */}
-          <div className="mt-4 rounded-xl border border-brand-border/60 bg-brand-soft/30 p-3.5 text-xs">
+          {/* Add to Instagram Bio Card */}
+          <div className="mt-3.5 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
             <div className="flex items-center justify-between gap-2">
-              <p className="font-extrabold text-foreground">Launch Checklist</p>
-              <span className="font-mono text-[11px] font-bold text-brand">
-                {[
-                  true,
-                  copiedLiveLink || sharedOnWhatsApp,
-                  downloadedQr,
-                  (createdVendor.products?.length ?? 0) >= 3,
-                ].filter(Boolean).length}
-                /4 done
+              <p className="inline-flex items-center gap-1.5 font-extrabold text-foreground">
+                <Instagram className="size-4 text-pink-600 dark:text-pink-400" aria-hidden="true" />
+                Add to your Instagram bio
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(shortBioUrl);
+                  setCopiedIgLink(true);
+                  window.setTimeout(() => setCopiedIgLink(false), 2500);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-bold text-foreground hover:border-brand hover:text-brand"
+              >
+                {copiedIgLink ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
+                {copiedIgLink ? 'Bio link copied' : 'Copy bio link'}
+              </button>
+            </div>
+            <ol className="mt-2 list-decimal space-y-1 pl-4 text-[11px] text-muted-foreground">
+              <li>Tap <strong className="text-foreground">Copy bio link</strong> above.</li>
+              <li>Open Instagram → <strong className="text-foreground">Edit Profile → Links → Add external link</strong>.</li>
+              <li>Paste your link and title it <strong className="text-foreground">&ldquo;Order / Menu&rdquo;</strong> so followers can browse prices anytime.</li>
+            </ol>
+          </div>
+
+          {/* Real Storefront Completeness Score */}
+          <div className="mt-3.5 rounded-xl border border-brand-border/60 bg-brand-soft/30 p-3.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-extrabold text-foreground">Storefront Completeness</p>
+              <span className="font-mono text-xs font-extrabold tabular-nums text-brand">
+                {completeness.percent}% ({completeness.score}/{completeness.total})
               </span>
             </div>
-            <ul className="mt-2.5 space-y-2 text-muted-foreground">
-              <li className="flex items-start gap-2 text-foreground">
-                <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
-                <span>Storefront created &amp; ready for &ldquo;Get quote&rdquo; enquiries in Dashboard → Leads</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <Check
-                  className={`mt-0.5 size-3.5 shrink-0 ${
-                    copiedLiveLink || sharedOnWhatsApp ? 'text-emerald-600' : 'text-muted-foreground/40'
+            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-background/80">
+              <div
+                className="h-full rounded-full bg-brand transition-all duration-300"
+                style={{ width: `${Math.max(8, completeness.percent)}%` }}
+              />
+            </div>
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Complete these optional details in your dashboard to rank higher in local Hyderabad searches:
+            </p>
+            <ul className="mt-2 space-y-1.5 text-[11px]">
+              {completeness.checks.map((item) => (
+                <li
+                  key={item.key}
+                  className={`flex items-start gap-2 ${
+                    item.complete ? 'text-foreground' : 'text-muted-foreground'
                   }`}
-                  aria-hidden="true"
-                />
-                <span className={copiedLiveLink || sharedOnWhatsApp ? 'text-foreground line-through' : ''}>
-                  Copy or share your store link on WhatsApp Status &amp; Instagram Bio
-                </span>
-              </li>
-              <li className="flex items-start gap-2">
-                <Check
-                  className={`mt-0.5 size-3.5 shrink-0 ${
-                    downloadedQr ? 'text-emerald-600' : 'text-muted-foreground/40'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className={downloadedQr ? 'text-foreground line-through' : ''}>
-                  Download your free printable QR menu poster
-                </span>
-              </li>
-              <li className="flex items-start gap-2">
-                <Check
-                  className={`mt-0.5 size-3.5 shrink-0 ${
-                    (createdVendor.products?.length ?? 0) >= 3
-                      ? 'text-emerald-600'
-                      : 'text-muted-foreground/40'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span>
-                  {(createdVendor.products?.length ?? 0) > 0
-                    ? `You added ${createdVendor.products.length} item${createdVendor.products.length === 1 ? '' : 's'} (live in FindMyBites Shop). Add 3+ items with photos for best discovery.`
-                    : 'Add at least 3 menu items with prices so customers find you in FindMyBites Shop.'}
-                </span>
-              </li>
+                >
+                  <Check
+                    className={`mt-0.5 size-3.5 shrink-0 ${
+                      item.complete ? 'text-emerald-600' : 'text-muted-foreground/35'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className={item.complete ? 'line-through opacity-75' : ''}>
+                    {item.label}
+                  </span>
+                </li>
+              ))}
             </ul>
           </div>
 
@@ -1178,7 +1537,7 @@ export function ListBusinessModal({
                 }}
                 className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-sm font-extrabold text-brand-foreground hover:bg-brand-hover"
               >
-                Open Setup Checklist &amp; Add Menu
+                Complete Profile in Dashboard
               </button>
             )}
             {onOpenStorefront && (
@@ -1218,15 +1577,22 @@ export function ListBusinessModal({
         <div className="sticky top-0 z-10 border-b border-border bg-card/95 px-4 py-3.5 backdrop-blur sm:px-6 sm:py-4">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <h2 className="text-base font-extrabold text-foreground sm:text-lg">
-                {isPaidPlan && razorpayLive
-                  ? 'Quick Store Setup · Business Plan'
-                  : 'Create Your Free Store Page'}
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {isPaidPlan && razorpayLive
-                  ? 'Just 4 quick details · Opens Razorpay checkout next'
-                  : 'Takes under 2 minutes · Free storefront, Shop listing & free QR poster'}
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-extrabold text-foreground sm:text-lg">
+                  {isPaidPlan && razorpayLive
+                    ? 'Quick Store Setup · Business Plan'
+                    : 'Create Your Free Storefront'}
+                </h2>
+                <span className="rounded-md bg-brand-soft px-2 py-0.5 font-mono text-[11px] font-extrabold text-brand">
+                  Step {wizardStep} of 3
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {wizardStep === 1
+                  ? 'Bakery name, area, category & WhatsApp number'
+                  : wizardStep === 2
+                    ? 'Add 1 cake or item with a real photo & price'
+                    : 'Optional details & publish your free storefront'}
               </p>
             </div>
             <button
@@ -1239,56 +1605,90 @@ export function ListBusinessModal({
             </button>
           </div>
 
-          {/* Live 4-Step Progress Indicator */}
+          {/* 3-Step Mobile-First Progress Indicator + Draft Status */}
           <div className="mt-3">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {signupSteps.map((step, idx) => (
-                  <span
-                    key={step.label}
-                    className={`inline-flex items-center gap-1 font-semibold ${
-                      step.done ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'
+            <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+              {(
+                [
+                  { num: 1 as const, label: '1. Store Basics' },
+                  { num: 2 as const, label: '2. First Item' },
+                  { num: 3 as const, label: '3. Publish' },
+                ] as const
+              ).map((step) => {
+                const isActive = wizardStep === step.num;
+                const isDone = wizardStep > step.num;
+                return (
+                  <button
+                    key={step.num}
+                    type="button"
+                    onClick={() => {
+                      setStepError(null);
+                      if (step.num < wizardStep) {
+                        setWizardStep(step.num);
+                      } else if (step.num === 2 && !validateStep1()) {
+                        setWizardStep(2);
+                      } else if (step.num === 3 && !validateStep1() && !validateStep2()) {
+                        setWizardStep(3);
+                      }
+                    }}
+                    className={`min-h-[34px] cursor-pointer rounded-lg border px-2 py-1 text-center font-bold transition-colors ${
+                      isActive
+                        ? 'border-brand bg-brand text-brand-foreground'
+                        : isDone
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'border-border bg-muted/40 text-muted-foreground'
                     }`}
                   >
-                    <span className="font-mono text-[10px]">
-                      {step.done ? '✓' : `${idx + 1}.`}
-                    </span>
+                    {isDone ? '✓ ' : ''}
                     {step.label}
-                  </span>
-                ))}
-              </div>
-              <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-foreground">
-                {completedStepCount}/4 ready
-              </span>
+                  </button>
+                );
+              })}
             </div>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
               <div
                 className="h-full rounded-full bg-brand transition-all duration-300"
-                style={{ width: `${(completedStepCount / 4) * 100}%` }}
+                style={{ width: `${(wizardStep / 3) * 100}%` }}
               />
             </div>
+            {!isAdminCreator && (draftRestored || draftSavedAt) && (
+              <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                  <Check className="size-3" aria-hidden="true" />
+                  {draftRestored ? 'Saved draft restored — pick up right where you left off' : 'Draft saved automatically'}
+                </span>
+                <button
+                  type="button"
+                  onClick={resetFormAndClearDraft}
+                  className="inline-flex cursor-pointer items-center gap-1 font-semibold text-muted-foreground hover:text-rose-600"
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  Start fresh
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-4 sm:p-6">
-          {!user && (
-            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-brand-border/70 bg-brand-soft/35 px-3.5 py-2.5 text-xs">
-              <p className="text-foreground">
-                <strong>Quick sign-in:</strong> Fill your store details below, then sign in free with Google, Email, or Phone + Password (no SMS OTP needed).
-              </p>
-              <button
-                type="button"
-                onClick={() => void onSignIn()}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-background px-3 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground whitespace-nowrap"
-              >
-                <LogIn className="size-3.5" aria-hidden="true" />
-                Sign in now
-              </button>
-            </div>
-          )}
-
-          {/* ESSENTIALS: ONLY 4 REQUIRED FIELDS */}
+          {/* STEP 1 OF 3: STORE BASICS */}
+          {wizardStep === 1 && (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
+              <p className="font-medium text-foreground">
+                <strong className="text-emerald-800 dark:text-emerald-300">Need help?</strong> Send us your menu photos on WhatsApp and we&apos;ll set up your storefront with you.
+              </p>
+              <a
+                href={conciergeWhatsAppHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackEvent('whatsapp_help_clicked', { location: 'onboarding_step1' })}
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#1ebe5d]"
+              >
+                <MessageCircle className="size-3.5" aria-hidden="true" />
+                Need help? We&apos;ll set it up with you
+              </a>
+            </div>
             {/* Field 1: Business Name */}
             <div>
               <label htmlFor="biz-name" className="block text-xs font-bold text-foreground">
@@ -1572,74 +1972,40 @@ export function ListBusinessModal({
               </select>
             </div>
 
-            {/* Quick Optional Cover Photo Row (Camera or Gallery on mobile) */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-background p-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src={coverDataUrl || defaultCover}
-                  alt="Store cover preview"
-                  className="h-12 w-16 shrink-0 rounded-lg object-cover ring-1 ring-border"
-                  width={64}
-                  height={48}
-                  loading="lazy"
-                  decoding="async"
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-foreground">
-                    Store Photo <span className="font-normal text-muted-foreground">(Optional — add now or later)</span>
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Take a photo or choose from phone gallery
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand-soft/50 px-3 py-2 text-xs font-bold text-brand hover:bg-brand-soft">
-                  <ImagePlus className="size-3.5" aria-hidden="true" />
-                  {coverDataUrl ? 'Change Photo' : 'Add Photo'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => void handleCoverUpload(e)}
-                    className="hidden"
-                  />
-                </label>
-                {coverDataUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setCoverDataUrl('')}
-                    className="cursor-pointer text-xs font-semibold text-muted-foreground hover:text-rose-500"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-            </div>
-            {uploadError && (
-              <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
-                {uploadError}
-              </p>
-            )}
+          </div>
+          )}
 
-            {/* Quick First Product (Optional — makes store appear in Shop right away) */}
-            {quickProduct && (
-              <div className="rounded-xl border border-border bg-muted/20 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <p className="text-xs font-bold text-foreground">
-                    Add your 1st menu item or package{' '}
-                    <span className="font-normal text-muted-foreground">(Optional — skip to add later)</span>
+          {/* STEP 2 OF 3: FIRST CAKE / PRODUCT (REQUIRED PHOTO & PRICE) */}
+          {wizardStep === 2 && quickProduct && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-brand-border/60 bg-brand-soft/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-foreground">
+                    Add your 1st {marketplace === 'party' ? 'package or service' : 'cake or menu item'} *
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Customers love seeing a real photo and starting price before reaching out. You can add more items anytime.
                   </p>
-                  <span className="text-[11px] font-semibold text-brand">
-                    Appears in FindMyBites Shop
-                  </span>
                 </div>
-                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <span className="rounded-md bg-background px-2 py-0.5 text-[11px] font-bold text-brand ring-1 ring-brand-border">
+                  Photo + Price required
+                </span>
+              </div>
+
+              <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label htmlFor="quick-prod-name" className="block text-xs font-bold text-foreground">
+                    Item Name <span className="text-rose-500">*</span>
+                  </label>
                   <input
+                    id="quick-prod-name"
                     type="text"
                     maxLength={100}
                     value={quickProduct.name}
                     onChange={(e) => {
                       const val = e.target.value;
+                      setStepError(null);
                       setProducts((prev) =>
                         prev.map((item, i) => (i === 0 ? { ...item, name: val } : item))
                       );
@@ -1649,19 +2015,27 @@ export function ListBusinessModal({
                         ? 'e.g. Birthday Balloon Arch Setup'
                         : 'e.g. 1 kg Belgian Chocolate Truffle Cake'
                     }
-                    className="min-h-[42px] w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none sm:col-span-2"
+                    className="mt-1.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
                   />
-                  <div className="relative">
-                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-muted-foreground">
+                </div>
+                <div>
+                  <label htmlFor="quick-prod-price" className="block text-xs font-bold text-foreground">
+                    Price ({currencyMeta.symbol.trim()}) <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative mt-1.5">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-sm font-bold text-muted-foreground">
                       {currencyMeta.symbol.trim()}
                     </span>
                     <input
+                      id="quick-prod-price"
                       type="number"
+                      inputMode="numeric"
                       min={1}
                       step="1"
                       value={quickProduct.priceLocal || ''}
                       onChange={(e) => {
                         const val = Number(e.target.value);
+                        setStepError(null);
                         setProducts((prev) =>
                           prev.map((item, i) =>
                             i === 0
@@ -1670,17 +2044,190 @@ export function ListBusinessModal({
                           )
                         );
                       }}
-                      placeholder="Price"
-                      aria-label="First item price"
-                      className="min-h-[42px] w-full rounded-lg border border-border bg-background pl-8 pr-3 py-2 font-mono text-xs font-semibold tabular-nums text-foreground focus:border-brand focus:outline-none"
+                      placeholder="e.g. 1200"
+                      className="min-h-[44px] w-full rounded-xl border border-border bg-background pl-8 pr-3 py-2 font-mono text-sm font-semibold tabular-nums text-foreground focus:border-brand focus:outline-none"
                     />
                   </div>
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* COLLAPSIBLE OPTIONAL DETAILS ACCORDION */}
+              {/* Real Product Photo Upload with Automatic Client-Side Compression */}
+              <div className="mt-3.5 rounded-xl border border-dashed border-border bg-background p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {quickProduct.image ? (
+                      <img
+                        src={quickProduct.image}
+                        alt={quickProduct.name || 'First product photo preview'}
+                        className="size-16 shrink-0 rounded-xl object-cover ring-1 ring-border"
+                      />
+                    ) : (
+                      <span className="grid size-16 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground">
+                        <ImagePlus className="size-6" aria-hidden="true" />
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-foreground">
+                        Real Photo of This Item {!isAdminCreator && <span className="text-rose-500">*</span>}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {uploadingProductId === quickProduct.id
+                          ? 'Compressing photo for fast mobile loading…'
+                          : quickProduct.image
+                            ? '✓ Photo ready & auto-compressed for fast loading.'
+                            : 'Take a photo or choose from your phone gallery (auto-compressed).'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover">
+                      {uploadingProductId === quickProduct.id ? (
+                        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Upload className="size-4" aria-hidden="true" />
+                      )}
+                      {quickProduct.image ? 'Change Photo' : 'Upload Photo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleProductImageUpload(quickProduct.id, e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {quickProduct.image && (
+                      <button
+                        type="button"
+                        onClick={() => updateProductField(quickProduct.id, 'image', '')}
+                        className="min-h-[36px] cursor-pointer rounded-lg px-2 text-xs font-semibold text-muted-foreground hover:text-rose-600"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {uploadError && (
+                <p className="mt-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300">
+                  {uploadError}
+                </p>
+              )}
+
+              {marketplace === 'food' && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="font-semibold text-muted-foreground">Optional dietary tags (only if confirmed):</span>
+                  {(['veg', 'non-veg'] as const).map((ft) => {
+                    const active = quickProduct.foodType === ft;
+                    return (
+                      <button
+                        key={ft}
+                        type="button"
+                        onClick={() =>
+                          setProducts((prev) =>
+                            prev.map((item, i) =>
+                              i === 0 ? { ...item, foodType: active ? '' : ft } : item
+                            )
+                          )
+                        }
+                        className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 font-semibold transition-colors ${
+                          active
+                            ? ft === 'veg'
+                              ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <FoodTypeIcon foodType={ft} size="xs" />
+                        {ft === 'veg' ? 'Veg' : 'Non-Veg'}
+                      </button>
+                    );
+                  })}
+                  <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 font-semibold text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={quickProduct.dietaryTags.includes('Eggless')}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setProducts((prev) =>
+                          prev.map((item, i) =>
+                            i === 0
+                              ? {
+                                  ...item,
+                                  dietaryTags: checked
+                                    ? Array.from(new Set([...item.dietaryTags, 'Eggless']))
+                                    : item.dietaryTags.filter((t) => t !== 'Eggless'),
+                                }
+                              : item
+                          )
+                        );
+                      }}
+                      className="size-3.5 accent-emerald-600"
+                    />
+                    Confirmed Eggless
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <p className="text-[11px] text-muted-foreground">
+              Want to add more items right away? You can add up to {FREE_PLAN_MAX_PRODUCTS} free items now in Step 3 or anytime later in your Vendor Dashboard.
+            </p>
+          </div>
+          )}
+
+          {/* STEP 3 OF 3: REVIEW, COLLAPSED OPTIONAL DETAILS & PUBLISH */}
+          {wizardStep === 3 && (
+          <div className="space-y-4">
+            {/* Compact Summary of Required Details */}
+            <div className="rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-extrabold text-foreground">Ready to publish</p>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setWizardStep(1)}
+                    className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+                  >
+                    Edit Store Basics
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWizardStep(2)}
+                    className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+                  >
+                    Edit First Item
+                  </button>
+                </div>
+              </div>
+              <div className="mt-2.5 flex items-center gap-3">
+                {quickProduct?.image && (
+                  <img
+                    src={quickProduct.image}
+                    alt={quickProduct.name || name}
+                    className="size-12 shrink-0 rounded-lg object-cover ring-1 ring-border"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="truncate font-extrabold text-foreground">{name}</p>
+                  <p className="truncate text-muted-foreground">
+                    {category} · {area}, {city} · {livePhonePreview?.display || whatsappNumber}
+                  </p>
+                  {quickProduct && (
+                    <p className="truncate font-semibold text-foreground">
+                      1st item: {quickProduct.name} — {currencyMeta.symbol.trim()}
+                      {quickProduct.priceLocal.toLocaleString('en-IN')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Honest Offer Banner */}
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-foreground">
+              {APPROVED_OFFER_TEXT}
+            </div>
+
+          {/* COLLAPSIBLE OPTIONAL DETAILS ACCORDION (NEVER BLOCKS PUBLISHING) */}
           <div className="rounded-2xl border border-border bg-muted/20">
             <button
               type="button"
@@ -1689,10 +2236,10 @@ export function ListBusinessModal({
             >
               <div>
                 <p className="text-xs font-extrabold text-foreground">
-                  Optional: Add headline, products, extra cities or Business Plan details
+                  Optional details (delivery areas, advance notice, delivery fee, cover photo, more items)
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  Skip this for now to launch faster — you can edit everything anytime in your dashboard.
+                  Skip for now to publish faster — you can complete everything anytime in your dashboard.
                 </p>
               </div>
               {showOptionalDetails ? (
@@ -1704,6 +2251,152 @@ export function ListBusinessModal({
 
             {showOptionalDetails && (
               <div className="space-y-6 border-t border-border p-4 sm:p-5">
+                {/* Optional: Real Business Description, Delivery Areas & Ordering Info */}
+                <div className="space-y-3 rounded-xl border border-border bg-background p-3.5">
+                  <div>
+                    <label htmlFor="biz-description" className="block text-xs font-bold text-foreground">
+                      About your kitchen or service{' '}
+                      <span className="font-normal text-muted-foreground">(Optional)</span>
+                    </label>
+                    <textarea
+                      id="biz-description"
+                      rows={2}
+                      maxLength={600}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder={
+                        marketplace === 'party'
+                          ? 'e.g. Custom balloon decor and birthday setups across Madhapur & Gachibowli.'
+                          : 'e.g. Freshly baked custom birthday cakes, bento cakes & chocolate truffles made to order in Madhapur.'
+                      }
+                      className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/70 focus:border-brand focus:outline-none"
+                    />
+                  </div>
+
+                  {city.trim().toLowerCase() === 'hyderabad' && (
+                    <div>
+                      <p className="text-xs font-bold text-foreground">
+                        Delivery areas in Hyderabad{' '}
+                        <span className="font-normal text-muted-foreground">(Optional)</span>
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {HYDERABAD_LOCALITIES.map((loc) => {
+                          const active = selectedDeliveryAreas.includes(loc);
+                          return (
+                            <button
+                              key={loc}
+                              type="button"
+                              onClick={() =>
+                                setSelectedDeliveryAreas((prev) =>
+                                  prev.includes(loc)
+                                    ? prev.filter((item) => item !== loc)
+                                    : [...prev, loc]
+                                )
+                              }
+                              className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                                active
+                                  ? 'border-brand bg-brand text-brand-foreground'
+                                  : 'border-border bg-background text-muted-foreground hover:border-brand/50 hover:text-foreground'
+                              }`}
+                            >
+                              {loc}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="biz-lead-time" className="block text-[11px] font-bold text-foreground">
+                        Advance Notice (hours)
+                      </label>
+                      <input
+                        id="biz-lead-time"
+                        type="number"
+                        min={0}
+                        max={168}
+                        value={minAdvanceHoursInput}
+                        onChange={(e) => setMinAdvanceHoursInput(e.target.value)}
+                        placeholder="e.g. 24"
+                        className="mt-1 min-h-[38px] w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="biz-delivery-fee" className="block text-[11px] font-bold text-foreground">
+                        Delivery Fee ({currencyMeta.symbol.trim()})
+                      </label>
+                      <input
+                        id="biz-delivery-fee"
+                        type="number"
+                        min={0}
+                        max={50000}
+                        value={deliveryFeeInput}
+                        onChange={(e) => setDeliveryFeeInput(e.target.value)}
+                        placeholder="0 for free"
+                        className="mt-1 min-h-[38px] w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="biz-min-order" className="block text-[11px] font-bold text-foreground">
+                        Minimum Order ({currencyMeta.symbol.trim()})
+                      </label>
+                      <input
+                        id="biz-min-order"
+                        type="number"
+                        min={0}
+                        max={500000}
+                        value={minOrderInput}
+                        onChange={(e) => setMinOrderInput(e.target.value)}
+                        placeholder="Optional"
+                        className="mt-1 min-h-[38px] w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Optional: Separate Store Cover Photo */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-background p-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={coverDataUrl || quickProduct?.image || defaultCover}
+                      alt="Store cover preview"
+                      className="h-12 w-16 shrink-0 rounded-lg object-cover ring-1 ring-border"
+                      width={64}
+                      height={48}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-foreground">
+                        Store Cover Banner <span className="font-normal text-muted-foreground">(Optional — defaults to your 1st product photo)</span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand-soft/50 px-3 py-2 text-xs font-bold text-brand hover:bg-brand-soft">
+                      <ImagePlus className="size-3.5" aria-hidden="true" />
+                      {coverDataUrl ? 'Change Banner' : 'Upload Banner'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleCoverUpload(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {coverDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setCoverDataUrl('')}
+                        className="cursor-pointer text-xs font-semibold text-muted-foreground hover:text-rose-500"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* Optional 1: Plan Selection (Free vs Business Plan) */}
                 <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1735,23 +2428,36 @@ export function ListBusinessModal({
               </p>
             )}
 
-            <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="mt-2.5 grid grid-cols-1 gap-3 lg:grid-cols-3">
               {SAAS_PLANS.map((p) => {
-                const active = (planTier === 'pro' ? 'business' : planTier) === p.id;
-                const isBiz = p.id === 'business';
+                const active = planTier === p.id;
+                const isPaid = p.id !== 'free';
                 const showFounding =
-                  isBiz &&
+                  isPaid &&
                   formCurrency === 'INR' &&
                   billingCycle === 'monthly' &&
                   typeof p.foundingMonthlyInr === 'number';
-                const regularPrice = formatPlanPrice(p, formCurrency, isBiz ? billingCycle : 'monthly');
-                const isWaitlistCard = isBiz && !allowPaidSelection;
+                const regularPrice = formatPlanPrice(p, formCurrency, isPaid ? billingCycle : 'monthly');
+                const isWaitlistCard = isPaid && !allowPaidSelection;
                 const cardInner = (
                   <>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-sm font-extrabold text-foreground">{p.name}</span>
-                      {isBiz ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-brand-foreground">
+                    <div className="flex items-start justify-between gap-1">
+                      <div>
+                        {p.audience && (
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-brand">
+                            {p.audience}
+                          </p>
+                        )}
+                        <span className="text-sm font-extrabold text-foreground">{p.name}</span>
+                      </div>
+                      {isPaid ? (
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            p.id === 'pro'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-brand text-brand-foreground'
+                          }`}
+                        >
                           <Crown className="size-3" aria-hidden="true" />
                           {!razorpayLive
                             ? 'Founding · First 50'
@@ -1762,7 +2468,7 @@ export function ListBusinessModal({
                                 : '30-Day Free Trial'}
                         </span>
                       ) : (
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
                           ₹0 Forever
                         </span>
                       )}
@@ -1782,19 +2488,21 @@ export function ListBusinessModal({
                             : ' / month'}
                       </span>
                     </p>
-                    {isBiz && (
+                    {isPaid && (
                       <p className="mt-1 text-[11px] font-semibold text-brand">
                         {!razorpayLive
-                          ? 'Founding Vendor ₹199/mo for the first 50 vendors. Payments opening soon.'
+                          ? `Founding Offer ₹${p.foundingMonthlyInr ?? 199}/mo for the first ${p.foundingVendorLimit ?? 50}. Payments opening soon.`
                           : showFounding
-                            ? `Founding Vendor ₹${p.foundingMonthlyInr}/mo (first ${p.foundingVendorLimit ?? 50}) · Regular ${regularPrice}/mo · 30-day free trial`
+                            ? `Founding ₹${p.foundingMonthlyInr}/mo (first ${p.foundingVendorLimit ?? 50}) · Regular ${regularPrice}/mo · 30-day free trial`
                             : 'Includes 30-day free trial · Cancel anytime'}
                       </p>
                     )}
                     <p className="mt-1 text-[11px] text-muted-foreground">
                       {p.id === 'free'
                         ? 'Free storefront + Bio-Link + WhatsApp + Free QR Poster'
-                        : 'Direct online ordering and payments (launching with online checkout) & SEO-optimised store page'}
+                        : p.id === 'pro'
+                          ? 'Everything in Business + Digital Stamp Cards & Counter QR Standee'
+                          : 'Priority ranking, custom menu builder & quote/order board'}
                     </p>
                     <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
                       {commissionPolicyText}
@@ -1809,13 +2517,16 @@ export function ListBusinessModal({
                     </ul>
                     {isWaitlistCard && (
                       <a
-                        href={foundingWaitlistHref}
+                        href={buildFoundingWaitlistWhatsAppUrl(
+                          businessPhone,
+                          p.id === 'pro' ? 'pro' : 'business'
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d]"
                       >
                         <MessageCircle className="size-3.5" aria-hidden="true" />
-                        Join the Founding Vendor waitlist
+                        Join Founding {p.name} waitlist
                       </a>
                     )}
                   </>
@@ -2981,8 +3692,8 @@ export function ListBusinessModal({
                     <p className="font-bold text-foreground">
                       {billingCycle === 'annual'
                         ? `${selectedPlanMeta.name} — ${formatPlanPrice(selectedPlanMeta, formCurrency, 'annual')}/year (2 Months FREE)`
-                        : formCurrency === 'INR'
-                          ? `${selectedPlanMeta.name} — ₹199/mo Founding Offer (30-Day Free Trial)`
+                        : formCurrency === 'INR' && selectedPlanMeta.foundingMonthlyInr
+                          ? `${selectedPlanMeta.name} — ₹${selectedPlanMeta.foundingMonthlyInr}/mo Founding Offer (${selectedPlanMeta.freeTrialDays ?? 30}-Day Free Trial)`
                           : `${selectedPlanMeta.name} — ${formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/month via Razorpay Auto-Pay`}
                     </p>
                     <div className="inline-flex rounded-lg border border-brand-border bg-background p-0.5 text-[11px] font-bold">
@@ -2995,7 +3706,9 @@ export function ListBusinessModal({
                             : 'text-muted-foreground hover:text-foreground'
                         }`}
                       >
-                        {formCurrency === 'INR' ? '₹199/mo' : 'Monthly'}
+                        {formCurrency === 'INR' && selectedPlanMeta.foundingMonthlyInr
+                          ? `₹${selectedPlanMeta.foundingMonthlyInr}/mo`
+                          : `${formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo`}
                       </button>
                       <button
                         type="button"
@@ -3006,14 +3719,22 @@ export function ListBusinessModal({
                             : 'text-muted-foreground hover:text-foreground'
                         }`}
                       >
-                        {formCurrency === 'INR' ? '₹2,990/yr' : 'Yearly'}
+                        {`${formatPlanPrice(selectedPlanMeta, formCurrency, 'annual')}/yr`}
                       </button>
                     </div>
                   </div>
                   <p className="mt-1 text-muted-foreground">
                     {billingCycle === 'annual'
-                      ? `Save 2 months free on annual billing. Unlocks Online Ordering, UPI checkout, Live Order Board & priority ranking in ${city}. ${commissionPolicyText}`
-                      : `First 30 days free (Founding Vendor ₹199/mo for first 50 vendors, ₹299/mo standard). Secured by Razorpay Auto-Pay — cancel anytime. ${commissionPolicyText}`}
+                      ? `Save 2 months free on annual billing (${formatPlanPrice(selectedPlanMeta, formCurrency, 'annual')}/year). ${
+                          selectedPlanMeta.id === 'pro'
+                            ? `Unlocks Digital Stamp Cards & Counter QR Standee plus Online Ordering, Live Order Board & priority ranking in ${city}.`
+                            : `Unlocks Online Ordering, UPI checkout, Live Order Board & priority ranking in ${city}.`
+                        } ${commissionPolicyText}`
+                      : `First ${selectedPlanMeta.freeTrialDays ?? 30} days free${
+                          formCurrency === 'INR' && selectedPlanMeta.foundingMonthlyInr
+                            ? ` (Founding ₹${selectedPlanMeta.foundingMonthlyInr}/mo for the first ${selectedPlanMeta.foundingVendorLimit ?? 50} stores shared across Business & Cafe plans, ${formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo standard)`
+                            : ` (${formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo)`
+                        }. Secured by Razorpay Auto-Pay — cancel anytime. ${commissionPolicyText}`}
                   </p>
                   {billingCycle === 'monthly' && (
                     <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 font-semibold text-foreground">
@@ -3025,9 +3746,9 @@ export function ListBusinessModal({
                       />
                       <span>
                         Continue to Razorpay{' '}
-                        {formCurrency === 'INR'
-                          ? '₹199/mo Founding Offer'
-                          : `${formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo`}{' '}
+                        {formCurrency === 'INR' && selectedPlanMeta.foundingMonthlyInr
+                          ? `₹${selectedPlanMeta.foundingMonthlyInr}/mo Founding ${selectedPlanMeta.name}`
+                          : `${formatPlanPrice(selectedPlanMeta, formCurrency, 'monthly')}/mo ${selectedPlanMeta.name}`}{' '}
                         subscription checkout next
                       </span>
                     </label>
@@ -3037,10 +3758,13 @@ export function ListBusinessModal({
             </div>
           )}
 
-          {!razorpayLive && !showOptionalDetails && (
+          {!razorpayLive && !showOptionalDetails && (() => {
+            const bizMeta = SAAS_PLANS.find((p) => p.id === 'business');
+            const cafeMeta = SAAS_PLANS.find((p) => p.id === 'pro');
+            return (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-border/50 bg-brand-soft/25 px-3.5 py-2.5 text-xs">
               <span className="text-foreground">
-                <strong>Free Plan</strong> includes up to {FREE_PLAN_MAX_PRODUCTS} products &amp; WhatsApp ordering. Founding Vendor ₹199/mo opening soon.
+                <strong>Free Plan</strong> includes up to {FREE_PLAN_MAX_PRODUCTS} products &amp; quote inbox. Business Founding ₹{bizMeta?.foundingMonthlyInr ?? 199}/mo &amp; Cafe &amp; Shop Founding ₹{cafeMeta?.foundingMonthlyInr ?? 249}/mo opening soon.
               </span>
               <a
                 href={foundingWaitlistHref}
@@ -3049,10 +3773,11 @@ export function ListBusinessModal({
                 className="inline-flex shrink-0 items-center gap-1 font-bold text-emerald-700 hover:underline dark:text-emerald-400"
               >
                 <MessageCircle className="size-3.5" aria-hidden="true" />
-                Join the Founding Vendor waitlist
+                Join the Founding waitlist
               </a>
             </div>
-          )}
+            );
+          })()}
 
           {/* Required Legal Consent Checkboxes */}
           {!isAdminCreator && (
@@ -3181,40 +3906,71 @@ export function ListBusinessModal({
             </div>
           )}
 
-          {submitError && (
+          </div>
+          )}
+
+          {(stepError || submitError) && (
             <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
-              {submitError}
+              {stepError || submitError}
             </div>
           )}
 
           <div className="flex flex-col-reverse gap-2.5 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <Check className="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-              Instant store link + QR poster + &ldquo;Get quote&rdquo; leads inbox
+              Free storefront · No monthly fee · Instant share link &amp; QR poster
             </p>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[44px] flex-1 cursor-pointer rounded-xl border border-border px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground sm:flex-none whitespace-nowrap"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || (isPaidPlan && billingCycle === 'monthly' && !autoPayAccepted)}
-                className="min-h-[44px] flex-1 cursor-pointer rounded-xl bg-brand px-5 py-2 text-sm font-extrabold text-brand-foreground hover:bg-brand-hover disabled:opacity-50 sm:flex-none whitespace-nowrap"
-              >
-                {submitting
-                  ? 'Opening Checkout…'
-                  : !user
+              {wizardStep > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStepError(null);
+                    setWizardStep((prev) => (prev === 3 ? 2 : 1));
+                  }}
+                  className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border px-4 py-2 text-sm font-bold text-foreground hover:bg-accent sm:flex-none whitespace-nowrap"
+                >
+                  <ArrowLeft className="size-4" aria-hidden="true" />
+                  Back
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[44px] flex-1 cursor-pointer rounded-xl border border-border px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground sm:flex-none whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+              )}
+
+              {wizardStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-5 py-2 text-sm font-extrabold text-brand-foreground hover:bg-brand-hover sm:flex-none whitespace-nowrap"
+                >
+                  {wizardStep === 1 ? 'Next: Add 1st Item' : 'Next: Review & Publish'}
+                  <ArrowRight className="size-4" aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={submitting || (isPaidPlan && billingCycle === 'monthly' && !autoPayAccepted)}
+                  className="min-h-[44px] flex-1 cursor-pointer rounded-xl bg-brand px-5 py-2 text-sm font-extrabold text-brand-foreground hover:bg-brand-hover disabled:opacity-50 sm:flex-none whitespace-nowrap"
+                >
+                  {submitting
                     ? isPaidPlan && razorpayLive
-                      ? 'Sign In & Continue to Razorpay'
-                      : 'Sign In & Create Store'
-                    : isPaidPlan && razorpayLive
-                      ? 'Continue to Razorpay Checkout'
-                      : 'Create Free Store'}
-              </button>
+                      ? 'Opening Checkout…'
+                      : 'Publishing Storefront…'
+                    : !user
+                      ? isPaidPlan && razorpayLive
+                        ? 'Sign In & Continue to Razorpay'
+                        : 'Sign In & Publish Free Storefront'
+                      : isPaidPlan && razorpayLive
+                        ? 'Continue to Razorpay Checkout'
+                        : 'Publish Free Storefront'}
+                </button>
+              )}
             </div>
           </div>
         </form>

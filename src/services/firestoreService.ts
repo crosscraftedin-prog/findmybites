@@ -1,4 +1,5 @@
 import type { User } from 'firebase/auth';
+import { getStoredUtmAttribution } from '../utils/utmAttribution';
 import {
   AdminTransferRecord,
   BioTheme,
@@ -259,11 +260,13 @@ export async function createVendorInCloud(
     confirmDuplicatePhone?: boolean;
   }
 ): Promise<Vendor> {
+  const resolvedUtm = vendor.utmAttribution ?? getStoredUtmAttribution() ?? undefined;
   const res = await apiFetch<{ vendor: Vendor }>('/vendors', {
     method: 'POST',
     requireAuth: true,
     body: {
-      vendor,
+      vendor: resolvedUtm ? { ...vendor, utmAttribution: resolvedUtm } : vendor,
+      ...(resolvedUtm ? { utmAttribution: resolvedUtm } : {}),
       initialStatus,
       legalConsentAccepted: extra?.legalConsentAccepted === true,
       leadTermsAccepted: extra?.leadTermsAccepted === true,
@@ -634,21 +637,103 @@ export function subscribeVendorReviews(
 
 export async function createReviewInCloud(
   vendorId: string,
-  user: User,
-  input: { rating: number; eventType: string; comment: string }
-): Promise<void> {
-  await apiFetch('/reviews', {
+  user: User | null,
+  input: {
+    rating: number;
+    eventType: string;
+    comment: string;
+    orderReference?: string;
+    reviewToken?: string;
+    authorName?: string;
+    reviewerPhone?: string;
+  }
+): Promise<{ id: string; status: 'pending'; message?: string }> {
+  const res = await apiFetch<{ id: string; status: 'pending'; message?: string }>('/reviews', {
     method: 'POST',
-    requireAuth: true,
+    requireAuth: !input.reviewToken,
     body: {
       vendorId: sanitizeId(vendorId),
-      authorName: user.displayName || user.email?.split('@')[0] || 'Customer',
+      authorName:
+        input.authorName?.trim() ||
+        user?.displayName ||
+        user?.email?.split('@')[0] ||
+        'Verified Customer',
       eventType: input.eventType,
       rating: input.rating,
       comment: input.comment,
+      ...(input.orderReference ? { orderReference: input.orderReference.trim() } : {}),
+      ...(input.reviewToken ? { reviewToken: input.reviewToken.trim() } : {}),
+      ...(input.reviewerPhone?.trim() ? { reviewerPhone: input.reviewerPhone.trim() } : {}),
     },
   });
   emitTopics('reviews');
+  return res;
+}
+
+export async function createReviewInviteLinkInCloud(input: {
+  vendorId: string;
+  orderReference: string;
+  customerName?: string;
+}): Promise<{
+  reviewUrl: string;
+  orderReference: string;
+  reviewToken: string;
+  expiresAt: string;
+  orderVerifiedInFindMyBites?: boolean;
+  inviteSource?: 'booking' | 'lead' | 'vendor_unverified_order';
+}> {
+  return apiFetch<{
+    reviewUrl: string;
+    orderReference: string;
+    reviewToken: string;
+    expiresAt: string;
+    orderVerifiedInFindMyBites?: boolean;
+    inviteSource?: 'booking' | 'lead' | 'vendor_unverified_order';
+  }>('/reviews/invite-link', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      vendorId: sanitizeId(input.vendorId),
+      orderReference: input.orderReference.trim(),
+      ...(input.customerName?.trim() ? { customerName: input.customerName.trim() } : {}),
+    },
+  });
+}
+
+export async function moderateReviewInCloud(
+  reviewId: string,
+  input: { status: 'approved' | 'rejected'; reason?: string }
+): Promise<{ vendorRating: number; vendorReviewCount: number }> {
+  const res = await apiFetch<{ vendorRating: number; vendorReviewCount: number }>(
+    `/reviews/${encodeURIComponent(sanitizeId(reviewId))}/moderate`,
+    {
+      method: 'PATCH',
+      requireAuth: true,
+      body: {
+        status: input.status,
+        ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
+      },
+    }
+  );
+  emitTopics('reviews');
+  emitTopics('vendors');
+  return res;
+}
+
+export async function replyToReviewInCloud(
+  reviewId: string,
+  reply: string
+): Promise<{ vendorReply: string; vendorRepliedAt: string }> {
+  const res = await apiFetch<{ vendorReply: string; vendorRepliedAt: string }>(
+    `/reviews/${encodeURIComponent(sanitizeId(reviewId))}/reply`,
+    {
+      method: 'POST',
+      requireAuth: true,
+      body: { reply: reply.trim() },
+    }
+  );
+  emitTopics('reviews');
+  return res;
 }
 
 export async function deleteReviewInCloud(reviewId: string): Promise<void> {
@@ -657,6 +742,7 @@ export async function deleteReviewInCloud(reviewId: string): Promise<void> {
     requireAuth: true,
   });
   emitTopics('reviews');
+  emitTopics('vendors');
 }
 
 // ============================================================================
@@ -1081,6 +1167,18 @@ export interface AdminReviewRecord {
   rating: number;
   comment: string;
   createdAt: string;
+  status: 'pending' | 'approved' | 'rejected';
+  orderReference: string;
+  verificationSource: string;
+  orderVerifiedInFindMyBites?: boolean;
+  inviteSource?: 'booking' | 'lead' | 'vendor_unverified_order' | '';
+  reviewerPhone?: string;
+  suspectedSelfReview?: boolean;
+  moderationReason: string;
+  moderatedBy: string;
+  moderatedAt: string;
+  vendorReply: string;
+  vendorRepliedAt: string;
 }
 
 export function subscribeAllVendorsForAdmin(onData: (vendors: Vendor[]) => void): () => void {
@@ -1402,5 +1500,56 @@ export async function fetchAdminAuditLog(
     hasMore: typeof res.hasMore === 'boolean' ? res.hasMore : page * pageSize < total,
   };
 }
+
+// ============================================================================
+// CAMPAIGN FUNNEL & UTM ANALYTICS (/api/db/analytics/events)
+// ============================================================================
+
+export interface CampaignAnalyticsEventRecord {
+  id: string;
+  event_name: string;
+  path: string;
+  utm_source: string | null;
+  utm_medium: string | null;
+  utm_campaign: string | null;
+  utm_content: string | null;
+  props: Record<string, string | number | boolean>;
+  created_at: string;
+}
+
+export interface CampaignAnalyticsSummary {
+  storageMode: 'table' | 'site_settings_fallback';
+  totalEvents: number;
+  countsByEvent: Record<string, number>;
+  countsBySource: Record<string, number>;
+  countsByCampaign: Record<string, number>;
+  recentEvents: CampaignAnalyticsEventRecord[];
+}
+
+export async function fetchCampaignAnalyticsInCloud(
+  user?: User | null
+): Promise<CampaignAnalyticsSummary> {
+  const res = await apiFetch<{
+    ok?: boolean;
+    storageMode?: 'table' | 'site_settings_fallback';
+    totalEvents?: number;
+    countsByEvent?: Record<string, number>;
+    countsBySource?: Record<string, number>;
+    countsByCampaign?: Record<string, number>;
+    recentEvents?: CampaignAnalyticsEventRecord[];
+  }>('/analytics/events', {
+    requireAuth: true,
+    authUser: user,
+  });
+  return {
+    storageMode: res.storageMode === 'table' ? 'table' : 'site_settings_fallback',
+    totalEvents: typeof res.totalEvents === 'number' ? res.totalEvents : 0,
+    countsByEvent: res.countsByEvent || {},
+    countsBySource: res.countsBySource || {},
+    countsByCampaign: res.countsByCampaign || {},
+    recentEvents: Array.isArray(res.recentEvents) ? res.recentEvents : [],
+  };
+}
+
 
 

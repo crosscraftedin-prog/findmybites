@@ -6,19 +6,35 @@ import { Vendor, isVendorLeadModeActive } from '../data/vendors';
 interface QrPosterModalProps {
   vendor: Vendor | null;
   leadModeActive?: boolean;
+  stampCardPoster?: {
+    rewardText: string;
+    cardName?: string;
+  } | null;
   onClose: () => void;
 }
 
-export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModalProps) {
+export function QrPosterModal({
+  vendor,
+  leadModeActive,
+  stampCardPoster = null,
+  onClose,
+}: QrPosterModalProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [targetMode, setTargetMode] = useState<'menu' | 'storefront'>('menu');
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
+  const isStampPoster = Boolean(stampCardPoster);
+  const stampHeadline = stampCardPoster
+    ? `Collect stamps. Get ${stampCardPoster.rewardText}.`
+    : '';
+
   const displayShortUrl = vendor
-    ? targetMode === 'menu'
-      ? `findmybites.com/v/${vendor.slug}?menu=1`
-      : `findmybites.com/v/${vendor.slug}`
+    ? isStampPoster
+      ? `findmybites.com/s/${vendor.slug}`
+      : targetMode === 'menu'
+        ? `findmybites.com/v/${vendor.slug}?menu=1`
+        : `findmybites.com/v/${vendor.slug}`
     : '';
   const publicUrl = displayShortUrl ? `https://www.${displayShortUrl}` : '';
 
@@ -104,18 +120,23 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
       // Scan instruction
       ctx.fillStyle = '#111111';
       ctx.font = '800 32px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText(
-        hideVendorNumber ? 'Scan to View Full Menu & Get a Quote' : 'Scan to View Full Menu & Order',
-        canvas.width / 2,
-        294
-      );
+      const primaryHeadline = isStampPoster
+        ? stampHeadline.length > 42
+          ? `${stampHeadline.slice(0, 42)}…`
+          : stampHeadline
+        : hideVendorNumber
+          ? 'Scan to View Full Menu & Get a Quote'
+          : 'Scan to View Full Menu & Order';
+      ctx.fillText(primaryHeadline, canvas.width / 2, 294);
 
       ctx.fillStyle = '#52525b';
       ctx.font = '500 22px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillText(
-        hideVendorNumber
-          ? 'Browse products, prices & request a quote on FindMyBites'
-          : 'Browse products, prices & chat directly on WhatsApp',
+        isStampPoster
+          ? 'Scan with your phone camera to join our stamp card'
+          : hideVendorNumber
+            ? 'Browse products, prices & request a quote on FindMyBites'
+            : 'Browse products, prices & chat directly on WhatsApp',
         canvas.width / 2,
         334
       );
@@ -136,15 +157,17 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
       });
       ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
 
-      // CTA pill (never prints vendor phone when lead mode is ON)
-      ctx.fillStyle = hideVendorNumber ? accentHex : '#25D366';
+      // CTA bar (never prints vendor phone when lead mode is ON or in Stamp Card mode)
+      ctx.fillStyle = isStampPoster || hideVendorNumber ? accentHex : '#25D366';
       ctx.fillRect(190, 926, 520, 68);
       ctx.fillStyle = '#ffffff';
       ctx.font = '700 26px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillText(
-        hideVendorNumber
-          ? 'Request a Quote on FindMyBites'
-          : `WhatsApp: +${vendor.whatsappNumber}`,
+        isStampPoster
+          ? 'Scan to Join & Show Number at Counter'
+          : hideVendorNumber
+            ? 'Request a Quote on FindMyBites'
+            : `WhatsApp: +${vendor.whatsappNumber}`,
         canvas.width / 2,
         970
       );
@@ -157,13 +180,15 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
       ctx.fillStyle = '#71717a';
       ctx.font = '500 20px "Plus Jakarta Sans", system-ui, sans-serif';
       ctx.fillText(
-        'Place on cake boxes, catering stalls, event booths & Instagram bio',
+        isStampPoster
+          ? 'Place at your billing counter so customers can scan and join'
+          : 'Place on cake boxes, catering stalls, event booths & Instagram bio',
         canvas.width / 2,
         1120
       );
 
       const link = document.createElement('a');
-      link.download = `${vendor.slug}-${targetMode === 'menu' ? 'qr-menu' : 'qr-poster'}.png`;
+      link.download = `${vendor.slug}-${isStampPoster ? 'stamp-card-qr' : targetMode === 'menu' ? 'qr-menu' : 'qr-poster'}.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
     } finally {
@@ -190,9 +215,13 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
               <QrCode className="size-4" aria-hidden="true" />
             </span>
             <div>
-              <h3 className="text-sm font-bold text-foreground">Printable QR Menu Poster</h3>
+              <h3 className="text-sm font-bold text-foreground">
+                {isStampPoster ? 'Stamp Card Counter QR Poster' : 'Printable QR Menu Poster'}
+              </h3>
               <p className="text-[11px] text-muted-foreground">
-                For cake boxes, live counters, stalls &amp; Instagram bio
+                {isStampPoster
+                  ? 'Place at your billing counter for instant customer sign-up'
+                  : 'For cake boxes, live counters, stalls & Instagram bio'}
               </p>
             </div>
           </div>
@@ -200,7 +229,7 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
             type="button"
             onClick={onClose}
             aria-label="Close QR poster modal"
-            className="grid size-8 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="grid size-10 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
@@ -208,31 +237,33 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
 
         {/* Printable Poster Card Preview */}
         <div className="p-5">
-          {/* QR Target Mode Switcher */}
-          <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-xl bg-muted p-1">
-            <button
-              type="button"
-              onClick={() => setTargetMode('menu')}
-              className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
-                targetMode === 'menu'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              Clean QR Menu
-            </button>
-            <button
-              type="button"
-              onClick={() => setTargetMode('storefront')}
-              className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
-                targetMode === 'storefront'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              Full Storefront
-            </button>
-          </div>
+          {/* QR Target Mode Switcher (hidden in Stamp Card poster mode) */}
+          {!isStampPoster && (
+            <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-xl bg-muted p-1">
+              <button
+                type="button"
+                onClick={() => setTargetMode('menu')}
+                className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                  targetMode === 'menu'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Clean QR Menu
+              </button>
+              <button
+                type="button"
+                onClick={() => setTargetMode('storefront')}
+                className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                  targetMode === 'storefront'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Full Storefront
+              </button>
+            </div>
+          )}
 
           <div className="overflow-hidden rounded-2xl border border-border bg-white text-neutral-950 shadow-sm">
             <div
@@ -243,7 +274,7 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
               }`}
             >
               <p className="text-[10px] font-bold uppercase tracking-widest text-white/90">
-                FindMyBites × PimpMyParty
+                {isStampPoster ? stampCardPoster?.cardName || 'Stamp Card' : 'FindMyBites × PimpMyParty'}
               </p>
               <h4 className="mt-1 truncate text-lg font-extrabold">{vendor.name}</h4>
               <p className="text-[11px] text-white/90">
@@ -252,14 +283,16 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
             </div>
 
             <div className="flex flex-col items-center px-5 py-5 text-center">
-              <p className="text-xs font-bold text-neutral-900">
-                {hideVendorNumber
-                  ? targetMode === 'menu'
-                    ? 'Scan for Digital Menu & Quote Request'
-                    : 'Scan to browse full menu & get a quote'
-                  : targetMode === 'menu'
-                    ? 'Scan for Instant Digital Menu & Direct Online Order'
-                    : 'Scan to see full menu & order on WhatsApp'}
+              <p className="text-sm font-extrabold text-neutral-900">
+                {isStampPoster
+                  ? stampHeadline
+                  : hideVendorNumber
+                    ? targetMode === 'menu'
+                      ? 'Scan for Digital Menu & Quote Request'
+                      : 'Scan to browse full menu & get a quote'
+                    : targetMode === 'menu'
+                      ? 'Scan for Instant Digital Menu & Direct Online Order'
+                      : 'Scan to see full menu & order on WhatsApp'}
               </p>
 
               <div className="mt-3 rounded-2xl border border-neutral-200 bg-white p-3 shadow-xs">
@@ -280,7 +313,11 @@ export function QrPosterModal({ vendor, leadModeActive, onClose }: QrPosterModal
                 )}
               </div>
 
-              {hideVendorNumber ? (
+              {isStampPoster ? (
+                <p className="mt-3 text-xs font-semibold text-neutral-700">
+                  Scan to join. Show your phone number at the counter.
+                </p>
+              ) : hideVendorNumber ? (
                 <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-xs font-bold text-brand">
                   <MessageCircle className="size-3.5" aria-hidden="true" />
                   Request a Quote on FindMyBites

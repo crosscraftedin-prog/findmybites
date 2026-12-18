@@ -5,14 +5,16 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createSupabaseApiRouter } from './api/_lib/supabaseApi.js';
+import { isLoyaltyModuleEnabled } from './api/_lib/loyaltyApi.js';
 import { runJoshEventPlanner } from './api/_lib/joshPlanner.js';
 import { generateProductCopy } from './api/_lib/productAiWriter.js';
 import { guardEventPlannerRequest, guardProductCopyRequest } from './api/_lib/aiGuards.js';
 import { buildDynamicSitemapXml } from './api/sitemap.js';
-import seoCrawlerHandler from './api/seo.js';
+import seoCrawlerHandler, { captureSeoRender } from './api/seo.js';
 import cronPurgeLeadsHandler from './api/cron/purge-leads.js';
 import whatsappWebhookHandler from './api/whatsapp/webhook.js';
 import { resolveSeoDirectoryRoute } from './src/utils/seoDirectory.js';
+import { getCanonicalLocationRedirectPath } from './src/utils/locationNormalization.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,9 +35,12 @@ app.all('/api/cron/purge-leads', (req, res) => {
 app.all('/api/whatsapp/webhook', (req, res) => {
   void whatsappWebhookHandler(req, res);
 });
+app.all('/api/whatsapp/*', (_req, res) => {
+  res.status(404).json({ error: 'Not found.' });
+});
 
 const CRAWLER_UA_RE =
-  /(googlebot|google-inspectiontool|google-site-verification|bingbot|bingpreview|bingwebmaster|adidxbot|msnbot|yandex|baiduspider|duckduckbot|slurp|facebookexternalhit|facebot|meta-externalagent|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot|gptbot|oai-searchbot|chatgpt-user|claudebot|perplexitybot)/i;
+  /(googlebot|google-inspectiontool|google-site-verification|google-extended|adsbot-google|mediapartners-google|googleother|storebot-google|bingbot|bingpreview|bingwebmaster|adidxbot|msnbot|yandex|baiduspider|duckduckbot|duckassistbot|slurp|facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-web|claude-user|anthropic-ai|perplexitybot|perplexity-user|amazonbot|bytespider|petalbot|mistralai-user|cohere-ai|youbot|ccbot|ahrefsbot|semrushbot|screaming frog|headlesschrome|chrome-lighthouse|lighthouse|muse|curl\/|wget\/)/i;
 
 function resolveBaseUrl(req: express.Request): string {
   if (process.env.APP_URL && !process.env.APP_URL.includes('MY_APP_URL')) {
@@ -48,13 +53,12 @@ function resolveBaseUrl(req: express.Request): string {
 
 const DEFAULT_LLMS_TXT = `# FindMyBites
 
-> FindMyBites (operating with PimpMyParty and BOX & BITE) is a Hyderabad-first local marketplace connecting customers with independent home bakers, custom cake artists, party caterers, balloon and theme decorators, and corporate gifting kitchens. Bakers and vendors get free storefronts and free QR posters — no monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.
+> FindMyBites (operating with PimpMyParty and BOX & BITE) is a Hyderabad-first local marketplace connecting customers with independent home bakers, custom cake artists, party caterers, balloon and theme decorators, and corporate gifting kitchens. Free storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.
 
 ## Core Pages
 
 - [FindMyBites Homepage](https://www.findmybites.com/): Discover Hyderabad home bakers, custom cakes, Christmas boxes, party catering, and decor vendors.
 - [Hyderabad Vendors Directory](https://www.findmybites.com/city/hyderabad): Browse active local bakers, caterers, and event vendors across Hyderabad and Secunderabad.
-- [Discover Food & Loyalty Rewards](https://www.findmybites.com/discover): Browse real cafes, bakeries, restaurants, flash deals, and digital loyalty rewards.
 - [BOX & BITE Corporate Gifting](https://www.findmybites.com/box-and-bite): Artisanal corporate hampers, meeting snack boxes, and custom-branded team gifting boxes.
 - [For Bakers & Vendors](https://www.findmybites.com/for-bakers): Free one-page online storefront, QR menu poster, and WhatsApp ordering for home bakers, caterers, and party decorators.
 
@@ -124,6 +128,8 @@ function isKnownSpaRoute(pathname: string): boolean {
     if (
       segments[0] === 'v' ||
       segments[0] === 'b' ||
+      segments[0] === 's' ||
+      segments[0] === 'c' ||
       segments[0] === 'fmb' ||
       segments[0] === 'city' ||
       segments[0] === 'category' ||
@@ -157,6 +163,18 @@ app.get('/robots.txt', (req, res) => {
       'Disallow: /claim',
       '',
       'User-agent: OAI-SearchBot',
+      'Allow: /',
+      '',
+      'User-agent: GPTBot',
+      'Allow: /',
+      '',
+      'User-agent: ClaudeBot',
+      'Allow: /',
+      '',
+      'User-agent: PerplexityBot',
+      'Allow: /',
+      '',
+      'User-agent: Google-Extended',
       'Allow: /',
       '',
       `Sitemap: ${baseUrl}/sitemap.xml`,
@@ -196,6 +214,27 @@ app.get('/sitemap.xml', async (req, res) => {
   }
 });
 
+// Send X-Robots-Tag: noindex, nofollow on Stamp Cards routes (/s/*, /c/*) and disabled loyalty pages
+app.use((req, res, next) => {
+  if (req.method === 'GET') {
+    const clean = (req.path || '/').replace(/\/+$/, '').toLowerCase();
+    if (clean === '/s' || clean.startsWith('/s/') || clean === '/c' || clean.startsWith('/c/')) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Cache-Control', 'no-store');
+    } else if (
+      !isLoyaltyModuleEnabled() &&
+      (clean === '/discover' ||
+        clean === '/wallet' ||
+        clean === '/how-it-works' ||
+        clean === '/b' ||
+        clean.startsWith('/b/'))
+    ) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+  }
+  return next();
+});
+
 // Advertise AI/agent resources via RFC 8288 Link headers and serve Markdown on Accept: text/markdown
 app.use((req, res, next) => {
   if (req.method !== 'GET') return next();
@@ -227,6 +266,51 @@ app.use((req, res, next) => {
     }
     return res.type('text/markdown; charset=utf-8').send(loadLlmsMarkdown());
   }
+  return next();
+});
+
+// Permanent HTTP 301 redirects for legacy/typo location URLs (e.g. /hyderabad/sesunderabad/... -> /hyderabad/secunderabad/...)
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const p = req.path || '/';
+  if (
+    p.startsWith('/api/') ||
+    p.startsWith('/assets/') ||
+    p.startsWith('/icons/') ||
+    p.startsWith('/src/')
+  ) {
+    return next();
+  }
+  const canonicalTarget = getCanonicalLocationRedirectPath(req.originalUrl || p);
+  if (canonicalTarget) {
+    return res.redirect(301, canonicalTarget);
+  }
+
+  // Short campaign redirects (HTTP 302) for social bio, Facebook groups & print links
+  const lowerPath = p.replace(/\/+$/, '').toLowerCase();
+  if (lowerPath === '/join' || lowerPath === '/bio' || lowerPath === '/fb') {
+    const incomingParams = new URLSearchParams(
+      (req.originalUrl || '').includes('?') ? (req.originalUrl || '').split('?').slice(1).join('?') : ''
+    );
+    const outParams = new URLSearchParams();
+    if (lowerPath === '/bio') {
+      outParams.set('utm_source', 'instagram');
+      outParams.set('utm_medium', 'bio');
+      outParams.set('utm_campaign', 'vendor_recruitment');
+    } else if (lowerPath === '/fb') {
+      outParams.set('utm_source', 'facebook');
+      outParams.set('utm_medium', 'group');
+      outParams.set('utm_campaign', 'vendor_recruitment');
+    }
+    incomingParams.forEach((val, key) => {
+      if (!outParams.has(key)) {
+        outParams.set(key, val);
+      }
+    });
+    const qs = outParams.toString();
+    return res.redirect(302, qs ? `/for-bakers?${qs}` : '/for-bakers');
+  }
+
   return next();
 });
 
@@ -382,14 +466,75 @@ async function startServer() {
     });
   }
 
+  // Helper: inject the exact server-rendered metadata and semantic <main> HTML into the SPA index.html
+  // so human browsers (even with JS disabled) and crawlers receive substantively identical initial HTML.
+  const injectSeoIntoSpaShell = async (
+    req: express.Request,
+    res: express.Response,
+    rawTemplate: string
+  ): Promise<{ status: number; html: string }> => {
+    const p = req.path || '/';
+    const item = typeof req.query.item === 'string' ? req.query.item : undefined;
+    try {
+      const captured = await captureSeoRender(p, item);
+      if (captured.headers['x-robots-tag']) {
+        res.setHeader('X-Robots-Tag', captured.headers['x-robots-tag']);
+      }
+      let out = rawTemplate;
+      if (captured.headMetaHtml) {
+        out = out
+          .replace(/<title>[\s\S]*?<\/title>/i, '')
+          .replace(/<meta\s+name="(?:description|keywords|robots)"[^>]*>/gi, '')
+          .replace(/<link\s+rel="canonical"[^>]*>/gi, '')
+          .replace(/<meta\s+property="og:[^"]+"[^>]*>/gi, '')
+          .replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, '');
+        out = out.replace('</head>', `  ${captured.headMetaHtml}\n  </head>`);
+      }
+      if (captured.bodyInnerHtml) {
+        out = out.replace(
+          /<div\s+id="root"\s*><\/div>/i,
+          `<div id="root"><div id="ssr-initial-content" style="max-width:960px;margin:0 auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;">${captured.bodyInnerHtml}</div></div>`
+        );
+      }
+      const status = isKnownSpaRoute(p) ? (captured.status === 404 ? 404 : 200) : 404;
+      return { status, html: out };
+    } catch (err) {
+      console.error('Universal SSR shell injection fallback:', err);
+      return { status: isKnownSpaRoute(p) ? 200 : 404, html: rawTemplate };
+    }
+  };
+
+  const isHtmlDocumentRequest = (req: express.Request): boolean => {
+    if (req.method !== 'GET') return false;
+    const p = req.path || '/';
+    if (
+      p.startsWith('/api/') ||
+      p.startsWith('/assets/') ||
+      p.startsWith('/icons/') ||
+      p.startsWith('/src/') ||
+      p.startsWith('/@') ||
+      p.startsWith('/node_modules') ||
+      /\.(js|mjs|cjs|ts|tsx|css|png|jpg|jpeg|webp|avif|svg|ico|json|webmanifest|xml|txt|map|woff2?)$/i.test(
+        p
+      )
+    ) {
+      return false;
+    }
+    return true;
+  };
+
   if (isProd && fs.existsSync(distDir)) {
     if (fs.existsSync(srcImagesDir)) {
       app.use('/src/assets/images', express.static(srcImagesDir, { maxAge: '7d' }));
     }
-    app.use(express.static(distDir));
-    app.get('*', (req, res) => {
-      const status = isKnownSpaRoute(req.path) ? 200 : 404;
-      res.status(status).sendFile(path.join(distDir, 'index.html'));
+    const distIndexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', async (req, res) => {
+      if (!isHtmlDocumentRequest(req)) {
+        return res.status(404).end();
+      }
+      const { status, html } = await injectSeoIntoSpaShell(req, res, distIndexHtml);
+      res.status(status).type('text/html; charset=utf-8').send(html);
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
@@ -416,9 +561,21 @@ async function startServer() {
           },
         },
       ],
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+    app.get('*', async (req, res, next) => {
+      if (!isHtmlDocumentRequest(req)) return next();
+      try {
+        const rawIndex = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawIndex);
+        const { status, html } = await injectSeoIntoSpaShell(req, res, transformed);
+        res.status(status).type('text/html; charset=utf-8').send(html);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   }
 
   httpServer.listen(port, host, () => {

@@ -67,6 +67,17 @@ export interface LoyaltyPublicSummary {
   featuredVendorIds: string[];
 }
 
+export async function fetchPlatformFeatures(): Promise<{ loyaltyModuleEnabled: boolean }> {
+  try {
+    const res = await fetchJson<{ loyaltyModuleEnabled?: boolean }>('/api/db/features', {
+      cache: 'no-store',
+    });
+    return { loyaltyModuleEnabled: res.loyaltyModuleEnabled === true };
+  } catch {
+    return { loyaltyModuleEnabled: false };
+  }
+}
+
 export function fetchLoyaltyPublicSummary(): Promise<LoyaltyPublicSummary> {
   return fetchJson<LoyaltyPublicSummary>('/api/db/loyalty/public/summary');
 }
@@ -577,7 +588,7 @@ export async function startLoyaltySubscriptionCheckout(
     vendorState?: string;
   }
 ): Promise<{
-  mode: 'razorpay_live' | 'sandbox_activated';
+  mode: 'razorpay_live' | 'free_activated';
   keyId?: string;
   orderId?: string;
   amountInr?: number;
@@ -607,7 +618,12 @@ export async function verifyLoyaltyRazorpayPayment(
     vendorGstin?: string;
     vendorState?: string;
   }
-): Promise<{ ok: boolean; outlet: OutletLoyaltyConfig; invoice: GstTaxInvoice }> {
+): Promise<{
+  ok: boolean;
+  outlet: OutletLoyaltyConfig;
+  invoice: GstTaxInvoice | null;
+  invoiceNotice?: string;
+}> {
   return fetchJson(`/api/db/loyalty/billing/${encodeURIComponent(vendorId)}/verify`, {
     method: 'POST',
     headers: await authHeaders(user),

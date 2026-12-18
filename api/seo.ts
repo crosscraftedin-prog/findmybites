@@ -4,6 +4,7 @@
 
 import {
   buildShopProductSlug,
+  findShopProductBySlug,
   formatPerGuestPriceLabel,
   getProductShopEligibility,
   type ShopItemType,
@@ -20,6 +21,59 @@ import {
   validateGoogleBusinessProfileUrl,
   validateGoogleReviewUrl,
 } from '../src/utils/discoverySettings.ts';
+import { isLoyaltyModuleEnabled } from './_lib/loyaltyApi.ts';
+import { DEFAULT_STAMP_RETENTION_MONTHS, isStampCardsEnabled } from './_lib/stampCardsApi.ts';
+import { DEFAULT_LEAD_RETENTION_DAYS } from '../src/data/leads.ts';
+import {
+  buildFoundingWaitlistWhatsAppUrl,
+  getBusinessPlan,
+  getCafeShopPlan,
+  getFreePlan,
+} from '../src/data/vendors.ts';
+import {
+  APPROVED_OFFER_TEXT,
+  FOR_BAKERS_BENEFITS,
+  FOR_BAKERS_FAQS,
+  FOR_BAKERS_FOCUS_AREAS,
+  FOR_BAKERS_FOCUS_AREAS_HEADLINE,
+  FOR_BAKERS_H1,
+  FOR_BAKERS_PRIMARY_CTA,
+  FOR_BAKERS_SEASONAL_BANNER,
+  FOR_BAKERS_SECONDARY_CTA,
+  FOR_BAKERS_SEO_DESCRIPTION,
+  FOR_BAKERS_SEO_TITLE,
+  FOR_BAKERS_STEPS,
+  FOR_BAKERS_SUBHEADING,
+  buildForBakersWhatsAppHelpUrl,
+  normalizeOfferPolicyText,
+  selectRealHyderabadExampleBaker,
+} from '../src/data/forBakersContent.ts';
+import {
+  renderLegalTabToHtml,
+  type LegalPolicyTab,
+} from '../src/data/legalPoliciesContent.ts';
+import {
+  HYDERABAD_LOCALITY_COORDS,
+  buildVendorPageTitle,
+  computeReliableDistanceKm,
+  doesVendorExplicitlyServeLocality,
+  getCanonicalLocationRedirectPath,
+  hasDanglingTitleEnding,
+  isVendorInCity,
+  isVendorLocatedInLocality,
+  normalizeLocationDisplay,
+  normalizeLocationSlug,
+  normalizeServiceAreas,
+  trimTitleCleanly,
+} from '../src/utils/locationNormalization.ts';
+import {
+  areAllVendorsInHyderabad,
+  getEffectiveVendorDescription,
+  getSpecificServiceAreas,
+  isActualCakeOrBakeryVendor,
+  vendorHasConfirmedEggless,
+  vendorMatchesSeoCategoryStrict,
+} from '../src/utils/vendorCatalogRules.ts';
 
 const SITE_ORIGIN = 'https://www.findmybites.com';
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-cover.png`;
@@ -112,7 +166,10 @@ function formatWord(w: string): string {
 }
 
 function humanizeSlug(slug: string): string {
-  return slug
+  const normalizedSlug = normalizeLocationSlug(slug) || slug;
+  const display = normalizeLocationDisplay(normalizedSlug.replace(/-/g, ' '));
+  if (display) return display;
+  return normalizedSlug
     .split('-')
     .filter(Boolean)
     .map((w) => formatWord(w))
@@ -121,42 +178,27 @@ function humanizeSlug(slug: string): string {
 }
 
 function titleCasePlace(raw: string): string {
-  const clean = raw.trim();
-  if (!clean) return '';
-  return clean
-    .split(/(\s+|\/|-)/)
-    .map((part) => {
-      if (!part || /^(\s+|\/|-)$/.test(part)) return part;
-      const lower = part.toLowerCase();
-      if (UPPERCASE_WORDS.has(lower)) return lower.toUpperCase();
-      if (lower === 'and' || lower === '&') return '&';
-      return lower.charAt(0).toUpperCase() + lower.slice(1);
-    })
-    .join('');
+  return normalizeLocationDisplay(raw);
 }
 
 function trimAtWordBoundary(raw: string, maxLen: number): string {
-  const normalized = raw.replace(/\s+/g, ' ').trim();
-  if (normalized.length <= maxLen) return normalized;
-  const slice = normalized.slice(0, maxLen + 1);
-  const lastSpace = slice.lastIndexOf(' ');
-  const cut = lastSpace > Math.floor(maxLen * 0.55) ? slice.slice(0, lastSpace) : normalized.slice(0, maxLen);
-  return cut.replace(/[\s,|–\-·:;]+$/, '').trim();
+  return trimTitleCleanly(raw, maxLen);
 }
 
 function buildSafeTitle(primary: string, brand = 'FindMyBites'): string {
   const suffix = ` | ${brand}`;
-  const full = `${primary.trim()}${suffix}`;
-  if (full.length <= 60) return full;
-  const maxPrimary = 60 - suffix.length;
+  const cleanPrimary = primary.replace(/\s+/g, ' ').trim();
+  const full = `${cleanPrimary}${suffix}`;
+  if (full.length <= 68) return full;
+  const maxPrimary = 68 - suffix.length;
   if (maxPrimary >= 20) {
-    return `${trimAtWordBoundary(primary, maxPrimary)}${suffix}`;
+    return `${trimTitleCleanly(cleanPrimary, maxPrimary)}${suffix}`;
   }
-  return trimAtWordBoundary(primary, 60);
+  return trimTitleCleanly(cleanPrimary, 68);
 }
 
 function buildSafeDescription(raw: string): string {
-  return trimAtWordBoundary(raw, 155);
+  return trimTitleCleanly(raw, 155);
 }
 
 function formatPriceRangeForCountry(priceTier: string, country: string): string {
@@ -167,6 +209,7 @@ function formatPriceRangeForCountry(priceTier: string, country: string): string 
 }
 
 interface VendorRecord {
+  id: string;
   slug: string;
   bioHandle: string;
   name: string;
@@ -188,6 +231,7 @@ interface VendorRecord {
   rating: number;
   reviewCount: number;
   verified: boolean;
+  claimStatus: 'none' | 'pending' | 'claimed';
   tagline: string;
   description: string;
   image: string;
@@ -198,6 +242,15 @@ interface VendorRecord {
   instagramUrl?: string;
   isDemo?: boolean;
   shopVisibility?: VendorShopVisibility;
+  orderingConfig?: {
+    shopVisibility?: VendorShopVisibility;
+    deliveryFeeUsd?: number;
+    freeDeliveryAboveUsd?: number;
+    minAdvanceHours?: number;
+    minOrderUsd?: number;
+    deliveryEnabled?: boolean;
+    pickupEnabled?: boolean;
+  };
   products: Array<{
     id: string;
     name: string;
@@ -205,6 +258,8 @@ interface VendorRecord {
     priceUsd: number;
     serves?: string;
     unitType?: string;
+    foodType?: string;
+    dietaryTags?: string[];
     variants?: Array<{ priceUsd?: number; label?: string; serves?: string }>;
     inStock?: boolean;
     image?: string;
@@ -220,13 +275,16 @@ interface VendorRecord {
   }>;
 }
 
-const DEFAULT_COMMISSION_POLICY_TEXT =
-  'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
+const DEFAULT_COMMISSION_POLICY_TEXT = APPROVED_OFFER_TEXT;
 
 interface SiteContactAndPayment {
   businessName: string;
   contactEmail: string;
   contactPhone: string;
+  grievanceOfficerName: string;
+  grievanceOfficerAddress: string;
+  leadRetentionDays: number;
+  stampRetentionMonths: number;
   razorpayLive: boolean;
   commissionPolicyText: string;
   leadModeMasterEnabled: boolean;
@@ -342,7 +400,7 @@ function getVendorAllCategoryNames(v: VendorRecord): string[] {
 }
 
 function isVendorBaker(v: VendorRecord): boolean {
-  return getVendorAllCategoryNames(v).some((c) => isBakeryCategoryName(c));
+  return isActualCakeOrBakeryVendor(v);
 }
 
 function hasCustomPhoto(vendor: VendorRecord): boolean {
@@ -389,6 +447,42 @@ function extractShopVisibility(customLinks: unknown): VendorShopVisibility {
   return 'selected_items';
 }
 
+function extractOrderingConfig(customLinks: unknown): VendorRecord['orderingConfig'] | undefined {
+  if (!Array.isArray(customLinks)) return undefined;
+  for (const item of customLinks) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).id === '__fmb_ordering_config__'
+    ) {
+      const cfg = (item as Record<string, unknown>).config as Record<string, unknown> | undefined;
+      if (!cfg) return undefined;
+      return {
+        shopVisibility: cfg.shopVisibility === 'hide_all' ? 'hide_all' : 'selected_items',
+        deliveryFeeUsd:
+          typeof cfg.deliveryFeeUsd === 'number' && Number.isFinite(cfg.deliveryFeeUsd)
+            ? cfg.deliveryFeeUsd
+            : undefined,
+        freeDeliveryAboveUsd:
+          typeof cfg.freeDeliveryAboveUsd === 'number' && Number.isFinite(cfg.freeDeliveryAboveUsd)
+            ? cfg.freeDeliveryAboveUsd
+            : undefined,
+        minAdvanceHours:
+          typeof cfg.minAdvanceHours === 'number' && Number.isFinite(cfg.minAdvanceHours)
+            ? cfg.minAdvanceHours
+            : undefined,
+        minOrderUsd:
+          typeof cfg.minOrderUsd === 'number' && Number.isFinite(cfg.minOrderUsd)
+            ? cfg.minOrderUsd
+            : undefined,
+        deliveryEnabled: typeof cfg.deliveryEnabled === 'boolean' ? cfg.deliveryEnabled : undefined,
+        pickupEnabled: typeof cfg.pickupEnabled === 'boolean' ? cfg.pickupEnabled : undefined,
+      };
+    }
+  }
+  return undefined;
+}
+
 function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null {
   const slug = typeof row.slug === 'string' ? row.slug.trim() : '';
   const name = typeof row.name === 'string' ? row.name.trim() : '';
@@ -423,6 +517,10 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       priceUsd: typeof p.priceUsd === 'number' && Number.isFinite(p.priceUsd) && p.priceUsd > 0 ? p.priceUsd : 0,
       serves: typeof p.serves === 'string' && p.serves.trim() ? p.serves.trim() : undefined,
       unitType: typeof p.unitType === 'string' && p.unitType.trim() ? p.unitType.trim() : undefined,
+      foodType: typeof p.foodType === 'string' && p.foodType.trim() ? p.foodType.trim() : undefined,
+      dietaryTags: Array.isArray(p.dietaryTags)
+        ? p.dietaryTags.map((t) => String(t || '').trim()).filter(Boolean)
+        : undefined,
       variants: variants && variants.length > 0 ? variants : undefined,
       inStock: p.inStock === false ? false : true,
       image: normalizeLocalAssetImageUrl(p.image) || undefined,
@@ -444,14 +542,17 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
     });
   }
 
-  const city = typeof row.city === 'string' && row.city.trim() ? titleCasePlace(row.city) : 'Hyderabad';
+  const city =
+    typeof row.city === 'string' && row.city.trim()
+      ? normalizeLocationDisplay(row.city)
+      : 'Hyderabad';
   const rawArea = typeof row.area === 'string' && row.area.trim() ? row.area.trim() : city;
-  const area = titleCasePlace(rawArea);
-  const serviceAreas = Array.isArray(row.service_areas)
-    ? row.service_areas
-        .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-        .map((s) => titleCasePlace(s))
-    : [];
+  const area = normalizeLocationDisplay(rawArea) || city;
+  const serviceAreas = normalizeServiceAreas(
+    Array.isArray(row.service_areas)
+      ? row.service_areas.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : []
+  );
   const specialties = Array.isArray(row.specialties)
     ? row.specialties.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
     : [];
@@ -466,7 +567,13 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
   const startingPriceUsd =
     rawStarting > 0 ? rawStarting : pricedProducts.length > 0 ? Math.min(...pricedProducts) : 0;
 
+  const claimStatus: 'none' | 'pending' | 'claimed' =
+    row.claim_status === 'pending' || row.claim_status === 'claimed'
+      ? row.claim_status
+      : 'none';
+
   return {
+    id: typeof row.id === 'string' ? row.id.trim() : slug,
     slug,
     bioHandle:
       typeof row.bio_handle === 'string' && row.bio_handle.trim() ? row.bio_handle.trim() : slug,
@@ -480,7 +587,10 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
     extraCategories,
     marketplace,
     city,
-    state: typeof row.state === 'string' && row.state.trim() ? titleCasePlace(row.state) : 'Telangana',
+    state:
+      typeof row.state === 'string' && row.state.trim()
+        ? normalizeLocationDisplay(row.state)
+        : 'Telangana',
     country: typeof row.country === 'string' && row.country.trim() ? row.country.trim() : 'India',
     area,
     serviceAreas,
@@ -497,7 +607,8 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
         ? row.rating
         : 0,
     reviewCount: typeof row.review_count === 'number' ? row.review_count : 0,
-    verified: row.verified === true,
+    verified: claimStatus !== 'pending' && row.verified === true,
+    claimStatus,
     tagline: typeof row.tagline === 'string' ? row.tagline.trim() : '',
     description: typeof row.description === 'string' ? row.description.trim() : '',
     image: normalizeLocalAssetImageUrl(row.image),
@@ -525,6 +636,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       isDemoVendorKey(slug) ||
       (typeof row.bio_handle === 'string' && isDemoVendorKey(row.bio_handle)),
     shopVisibility: extractShopVisibility(row.custom_links),
+    orderingConfig: extractOrderingConfig(row.custom_links),
     products,
   };
 }
@@ -613,6 +725,118 @@ async function queryActiveVendors(options?: {
   return out;
 }
 
+interface ApprovedPublicReview {
+  id: string;
+  authorName: string;
+  rating: number;
+  eventType: string;
+  comment: string;
+  orderReference?: string;
+  vendorReply?: string;
+  vendorRepliedAt?: string;
+  createdAt: string;
+}
+
+const SEO_REVIEW_META_PREFIX = '__FMB_REV_META__:';
+
+function parseApprovedReviewRow(row: Record<string, unknown>): ApprovedPublicReview | null {
+  const rawComment = typeof row.comment === 'string' ? row.comment : '';
+  let status = typeof row.status === 'string' ? row.status.trim().toLowerCase() : '';
+  let comment = rawComment;
+  let orderReference =
+    typeof row.order_reference === 'string' && row.order_reference.trim()
+      ? row.order_reference.trim()
+      : undefined;
+  let vendorReply =
+    typeof row.vendor_reply === 'string' && row.vendor_reply.trim()
+      ? row.vendor_reply.trim()
+      : undefined;
+  let vendorRepliedAt =
+    typeof row.vendor_replied_at === 'string' && row.vendor_replied_at.trim()
+      ? row.vendor_replied_at.trim()
+      : undefined;
+
+  if (rawComment.startsWith(SEO_REVIEW_META_PREFIX)) {
+    const nl = rawComment.indexOf('\n');
+    const jsonPart =
+      nl >= 0
+        ? rawComment.slice(SEO_REVIEW_META_PREFIX.length, nl)
+        : rawComment.slice(SEO_REVIEW_META_PREFIX.length);
+    comment = nl >= 0 ? rawComment.slice(nl + 1) : '';
+    try {
+      const meta = JSON.parse(jsonPart) as Record<string, unknown>;
+      if (!status && typeof meta.status === 'string') {
+        status = meta.status.trim().toLowerCase();
+      }
+      if (!orderReference && typeof meta.orderReference === 'string' && meta.orderReference.trim()) {
+        orderReference = meta.orderReference.trim();
+      }
+      if (!vendorReply && typeof meta.vendorReply === 'string' && meta.vendorReply.trim()) {
+        vendorReply = meta.vendorReply.trim();
+      }
+      if (!vendorRepliedAt && typeof meta.vendorRepliedAt === 'string' && meta.vendorRepliedAt.trim()) {
+        vendorRepliedAt = meta.vendorRepliedAt.trim();
+      }
+    } catch {
+      // ignore malformed envelope
+    }
+  }
+
+  // Only approved reviews are ever shown publicly or included in ratings/JSON-LD
+  if (status && status !== 'approved') return null;
+
+  const rating = Number(row.rating);
+  if (!Number.isFinite(rating) || rating < 1 || rating > 5) return null;
+
+  return {
+    id: String(row.id || ''),
+    authorName:
+      typeof row.author_name === 'string' && row.author_name.trim()
+        ? row.author_name.trim()
+        : 'Verified Customer',
+    rating,
+    eventType:
+      typeof row.event_type === 'string' && row.event_type.trim()
+        ? row.event_type.trim()
+        : 'Customer Order',
+    comment: comment.trim(),
+    orderReference,
+    vendorReply,
+    vendorRepliedAt,
+    createdAt:
+      typeof row.created_at === 'string' && row.created_at.trim()
+        ? row.created_at.slice(0, 10)
+        : '',
+  };
+}
+
+async function fetchApprovedVendorReviews(vendorId: string): Promise<ApprovedPublicReview[]> {
+  const env = getSupabaseEnv();
+  if (!env || !vendorId) return [];
+  try {
+    const params = new URLSearchParams({
+      select: '*',
+      vendor_id: `eq.${vendorId}`,
+      order: 'created_at.desc',
+      limit: '50',
+    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(`${env.supaUrl}/rest/v1/reviews?${params.toString()}`, {
+      headers: { apikey: env.supaKey, Authorization: `Bearer ${env.supaKey}` },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!resp.ok) return [];
+    const rows = (await resp.json()) as Array<Record<string, unknown>>;
+    return rows
+      .map(parseApprovedReviewRow)
+      .filter((r): r is ApprovedPublicReview => Boolean(r));
+  } catch {
+    return [];
+  }
+}
+
 function extractVendorLeadMode(rawCustomLinks: unknown): boolean {
   if (!Array.isArray(rawCustomLinks)) return true;
   for (const item of rawCustomLinks) {
@@ -631,6 +855,10 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     businessName: DEFAULT_BUSINESS_NAME,
     contactEmail: DEFAULT_CONTACT_EMAIL,
     contactPhone: DEFAULT_CONTACT_PHONE,
+    grievanceOfficerName: '',
+    grievanceOfficerAddress: '',
+    leadRetentionDays: DEFAULT_LEAD_RETENTION_DAYS,
+    stampRetentionMonths: DEFAULT_STAMP_RETENTION_MONTHS,
     razorpayLive: false,
     commissionPolicyText: DEFAULT_COMMISSION_POLICY_TEXT,
     leadModeMasterEnabled: true,
@@ -666,6 +894,41 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
     const leadRow = rows.find((r) => r.id === 'lead_controls');
     const discoveryRow = rows.find((r) => r.id === 'discovery_controls');
     const discovery = parseDiscoverySettingsJson(discoveryRow?.site_keywords);
+
+    let grievanceOfficerName = '';
+    let grievanceOfficerAddress = '';
+    if (contactRow && typeof contactRow.site_keywords === 'string' && contactRow.site_keywords.trim()) {
+      try {
+        const parsedContact = JSON.parse(contactRow.site_keywords) as Record<string, unknown>;
+        if (typeof parsedContact.grievanceOfficerName === 'string') {
+          grievanceOfficerName = parsedContact.grievanceOfficerName.trim();
+        }
+        if (typeof parsedContact.grievanceOfficerAddress === 'string') {
+          grievanceOfficerAddress = parsedContact.grievanceOfficerAddress.trim();
+        }
+      } catch {
+        // ignore malformed legacy value
+      }
+    }
+
+    let leadRetentionDays = DEFAULT_LEAD_RETENTION_DAYS;
+    let stampRetentionMonths = DEFAULT_STAMP_RETENTION_MONTHS;
+    if (leadRow && typeof leadRow.site_keywords === 'string' && leadRow.site_keywords.trim()) {
+      try {
+        const parsedLead = JSON.parse(leadRow.site_keywords) as Record<string, unknown>;
+        const rawDays = Math.round(Number(parsedLead.leadRetentionDays));
+        if (Number.isFinite(rawDays) && rawDays >= 7 && rawDays <= 3650) {
+          leadRetentionDays = rawDays;
+        }
+        const rawMonths = Math.round(Number(parsedLead.stampRetentionMonths));
+        if (Number.isFinite(rawMonths) && rawMonths >= 1 && rawMonths <= 60) {
+          stampRetentionMonths = rawMonths;
+        }
+      } catch {
+        // ignore malformed JSON
+      }
+    }
+
     return {
       businessName: discovery.businessName || DEFAULT_BUSINESS_NAME,
       contactEmail:
@@ -676,11 +939,14 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
         typeof contactRow?.site_description === 'string' && contactRow.site_description.trim()
           ? contactRow.site_description.trim()
           : DEFAULT_CONTACT_PHONE,
+      grievanceOfficerName,
+      grievanceOfficerAddress,
+      leadRetentionDays,
+      stampRetentionMonths,
       razorpayLive: Boolean(payRow?.promo_enabled),
-      commissionPolicyText:
-        typeof commRow?.site_description === 'string' && commRow.site_description.trim()
-          ? commRow.site_description.trim()
-          : DEFAULT_COMMISSION_POLICY_TEXT,
+      commissionPolicyText: normalizeOfferPolicyText(
+        typeof commRow?.site_description === 'string' ? commRow.site_description : undefined
+      ),
       leadModeMasterEnabled: leadRow ? Boolean(leadRow.promo_enabled) : true,
       googleBusinessProfileUrl: discovery.googleBusinessProfileUrl,
       googleReviewUrl: discovery.googleReviewUrl,
@@ -788,49 +1054,7 @@ function vendorMatchesLocality(v: VendorRecord, localitySlug: string): boolean {
 }
 
 function vendorMatchesCategorySlug(v: VendorRecord, catSlug: string): boolean {
-  if (!catSlug) return true;
-  const effectiveSlug = CANONICAL_CATEGORY_ALIAS[catSlug] || catSlug;
-  const allCatSlugs = getVendorAllCategoryNames(v).map(slugifySegment);
-
-  // Strict Christmas / plum cake match: bakers & cake vendors ONLY
-  if (effectiveSlug === 'christmas-cakes') {
-    return isVendorBaker(v);
-  }
-
-  // Strict specialty matches: require real matching products/specialties/tags
-  const haystack = buildVendorCatalogHaystack(v);
-  if (effectiveSlug === 'eggless-cakes') {
-    return isVendorBaker(v) && /\b(eggless|egg-free|egg free|without egg)\b/.test(haystack);
-  }
-  if (effectiveSlug === 'bento-cakes') {
-    return isVendorBaker(v) && /\bbento\b/.test(haystack);
-  }
-  if (effectiveSlug === 'brownies') {
-    return v.marketplace === 'food' && /\bbrownie(s)?\b/.test(haystack);
-  }
-  if (effectiveSlug === 'wedding-cakes') {
-    return isVendorBaker(v) && /\bwedding\b/.test(haystack);
-  }
-  if (effectiveSlug === 'cupcakes-and-desserts') {
-    return v.marketplace === 'food' && /\b(cupcake|cheesecake|jar cake|mousse|tart|fudge|dessert)\b/.test(haystack);
-  }
-
-  // General bakery hubs
-  if (
-    effectiveSlug === 'bakers-and-cakes' ||
-    effectiveSlug === 'home-bakers' ||
-    effectiveSlug === 'custom-cakes'
-  ) {
-    return isVendorBaker(v);
-  }
-
-  // Direct category or extra_categories match
-  if (allCatSlugs.includes(effectiveSlug)) return true;
-  const firstToken = effectiveSlug.split('-')[0];
-  if (firstToken && firstToken.length > 3) {
-    return allCatSlugs.some((c) => c.includes(effectiveSlug) || c.startsWith(firstToken));
-  }
-  return false;
+  return vendorMatchesSeoCategoryStrict(v, catSlug);
 }
 
 function buildActiveFooterHtml(
@@ -842,19 +1066,25 @@ function buildActiveFooterHtml(
   const cityMap = new Map<string, string>();
   const hydCatMap = new Map<string, string>();
   for (const v of indexableVendors) {
-    const cSlug = slugifySegment(v.city);
+    const cSlug = normalizeLocationSlug(v.city);
     if (cSlug && !STATE_NAME_SLUGS.has(cSlug)) {
-      cityMap.set(cSlug, titleCasePlace(v.city));
+      cityMap.set(cSlug, normalizeLocationDisplay(v.city));
     }
-    if (cSlug === 'hyderabad') {
+    if (isVendorInCity(v, 'hyderabad')) {
       for (const catName of getVendorAllCategoryNames(v)) {
         const catSlug = slugifySegment(catName);
-        if (catSlug) hydCatMap.set(catSlug, catName);
+        if (catSlug === 'home-bakers-and-cloud-kitchens' && !isVendorBaker(v)) {
+          hydCatMap.set('home-food-and-cloud-kitchens', 'Home Food & Cloud Kitchens');
+        } else if (catSlug) {
+          hydCatMap.set(catSlug, catName);
+        }
       }
       if (isVendorBaker(v)) {
         hydCatMap.set('custom-cakes', 'Custom Cakes');
         hydCatMap.set('home-bakers', 'Home Bakers');
-        hydCatMap.set('christmas-cakes', 'Christmas Cakes');
+        if (vendorMatchesCategorySlug(v, 'christmas-cakes')) {
+          hydCatMap.set('christmas-cakes', 'Christmas Cakes');
+        }
         if (vendorMatchesCategorySlug(v, 'eggless-cakes')) {
           hydCatMap.set('eggless-cakes', 'Eggless Cakes');
         }
@@ -898,7 +1128,7 @@ function buildActiveFooterHtml(
       ${cityLinks ? `<p><strong>Active Cities:</strong> ${cityLinks}</p>` : ''}
       ${hydCatLinks ? `<p><strong>Hyderabad Categories:</strong> ${hydCatLinks}</p>` : ''}
       <p><strong>Explore ${escapeHtml(brandName)}:</strong>
-        <a href="${SITE_ORIGIN}/discover">Discover Food &amp; Rewards</a> ·
+        ${isLoyaltyModuleEnabled() ? `<a href="${SITE_ORIGIN}/discover">Discover Food &amp; Rewards</a> ·` : ''}
         <a href="${SITE_ORIGIN}/shop">Shop Products &amp; Packages</a> ·
         <a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting</a> ·
         <a href="${SITE_ORIGIN}/for-bakers">For Bakers &amp; Decorators (Free Store)</a>
@@ -1034,19 +1264,60 @@ function safeDecodeSegment(raw: string): string {
   }
 }
 
-function renderVendorListItemHtml(v: VendorRecord): string {
+function renderVendorListItemHtml(
+  v: VendorRecord,
+  options?: { distanceKm?: number | null; distanceRefLabel?: string; deliveryFromLabel?: string }
+): string {
   const curr = COUNTRY_CURRENCY[v.country] || COUNTRY_CURRENCY.India;
   const priceText =
     v.startingPriceUsd > 0
       ? ` · From ${escapeHtml(curr.symbol)}${Math.round(v.startingPriceUsd * curr.rate).toLocaleString('en-IN')}`
       : '';
-  const verifiedBadge = v.verified ? ' · Verified' : '';
+  const leadTimeText =
+    typeof v.orderingConfig?.minAdvanceHours === 'number' && v.orderingConfig.minAdvanceHours > 0
+      ? ` · ${Math.round(v.orderingConfig.minAdvanceHours)}h advance notice`
+      : '';
+  const egglessText = vendorHasConfirmedEggless(v) ? ' · Eggless options' : '';
+  const ratingText =
+    v.reviewCount > 0 && v.rating > 0
+      ? ` · Rated ${v.rating.toFixed(1)}/5 (${v.reviewCount})`
+      : ' · New on FindMyBites';
+  const statusBadge =
+    v.claimStatus === 'pending'
+      ? ' · Unclaimed listing'
+      : v.verified
+        ? ' · Verified (identity & menu confirmed by FindMyBites)'
+        : '';
+  const deliveryNote = options?.deliveryFromLabel
+    ? ` · ${escapeHtml(options.deliveryFromLabel)}`
+    : '';
   const areaLabel =
     v.area && v.area.toLowerCase() !== v.city.toLowerCase() ? `${v.area}, ${v.city}` : v.city;
-  return `<li style="margin-bottom:12px;">
+  const distKm = options?.distanceKm;
+  const distanceText =
+    typeof distKm === 'number' && Number.isFinite(distKm) && distKm >= 0.2
+      ? ` · ~${distKm < 1 ? `${Math.round(distKm * 1000)} m` : `${distKm.toFixed(1)} km`}${
+          options?.distanceRefLabel ? ` from ${escapeHtml(options.distanceRefLabel)}` : ' away'
+        }`
+      : '';
+  const sampleProducts = v.products
+    .filter((p) => p.name && p.name.trim())
+    .slice(0, 3)
+    .map((p) => {
+      const localPrice = p.priceUsd > 0 ? Math.round(p.priceUsd * curr.rate) : 0;
+      return localPrice > 0
+        ? `${escapeHtml(p.name)} (${escapeHtml(curr.symbol)}${localPrice.toLocaleString('en-IN')})`
+        : escapeHtml(p.name);
+    });
+  const productsLine =
+    sampleProducts.length > 0
+      ? `<p style="margin:3px 0 0;color:#555;font-size:13px;">Menu items: ${sampleProducts.join(' · ')}</p>`
+      : '';
+  return `<li style="margin-bottom:14px;">
     <a href="${SITE_ORIGIN}/v/${encodeURIComponent(v.slug)}" style="font-weight:700;color:#d95b16;text-decoration:none;">${escapeHtml(v.name)}</a>
-    <span> — ${escapeHtml(v.category)} in ${escapeHtml(areaLabel)}${priceText}${verifiedBadge}</span>
+    <span> — ${escapeHtml(v.category)} in ${escapeHtml(areaLabel)}${deliveryNote}${distanceText}${priceText}${leadTimeText}${egglessText}${ratingText}${statusBadge}</span>
     ${v.tagline ? `<p style="margin:4px 0 0;color:#444;font-size:14px;">${escapeHtml(v.tagline)}</p>` : ''}
+    ${productsLine}
   </li>`;
 }
 
@@ -1054,13 +1325,48 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   const rawPathParam = req.query?.path;
   const rawPath = Array.isArray(rawPathParam) ? rawPathParam[0] || '' : rawPathParam || '';
   const cleanPath = rawPath.replace(/^\/+|\/+$/g, '').slice(0, 180);
+
+  // Permanent 301 redirect for typo location URLs (e.g. /hyderabad/sesunderabad/custom-cakes -> /hyderabad/secunderabad/custom-cakes)
+  if (cleanPath) {
+    const redirectPath = getCanonicalLocationRedirectPath(`/${cleanPath}`);
+    if (redirectPath) {
+      res.setHeader('Location', `${SITE_ORIGIN}${redirectPath}`);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.status(301).send('');
+      return;
+    }
+  }
+
   const segments = cleanPath ? cleanPath.split('/').map(safeDecodeSegment) : [];
 
   if (cleanPath.toLowerCase() === 'llms.txt') {
-    const contact = await fetchSiteContactAndPayment();
+    const [contact, allActive] = await Promise.all([
+      fetchSiteContactAndPayment(),
+      queryActiveVendors(),
+    ]);
+    const liveVendors = allActive.filter(isIndexableVendor).map((v) => {
+      const curr = COUNTRY_CURRENCY[v.country] || COUNTRY_CURRENCY.India;
+      const startingPriceInr =
+        v.startingPriceUsd > 0 && curr.code === 'INR'
+          ? Math.round(v.startingPriceUsd * curr.rate)
+          : undefined;
+      return {
+        name: v.name,
+        slug: v.slug,
+        category: v.category,
+        area: v.area,
+        city: v.city,
+        startingPriceInr,
+      };
+    });
     res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=3600');
-    res.status(200).send(buildLlmsMarkdownFromSettings(contact));
+    res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+    res.status(200).send(
+      buildLlmsMarkdownFromSettings(contact, {
+        includeLoyalty: isLoyaltyModuleEnabled(),
+        activeVendors: liveVendors,
+      })
+    );
     return;
   }
 
@@ -1074,8 +1380,72 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return;
   }
 
+  if (
+    !isLoyaltyModuleEnabled() &&
+    segments.length > 0 &&
+    (segments[0] === 'discover' ||
+      segments[0] === 'how-it-works' ||
+      segments[0] === 'wallet' ||
+      segments[0] === 'b')
+  ) {
+    const contact = await fetchSiteContactAndPayment();
+    const brandName = contact.businessName || DEFAULT_BUSINESS_NAME;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Cache-Control', 'no-store');
+    const html = renderHtml({
+      title: `Coming soon | ${brandName}`,
+      description: 'This page is coming soon.',
+      keywords: brandName,
+      canonical: `${SITE_ORIGIN}/${cleanPath}`,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: '',
+      h1: 'Coming soon',
+      introParagraph: 'This section is not available yet. Please check back later.',
+      bodyHtml: `<p><a href="${SITE_ORIGIN}/">Return to ${escapeHtml(brandName)}</a></p>`,
+      footerHtml: '',
+      siteContact: contact,
+      noIndex: true,
+      robotsContent: 'noindex, nofollow',
+      jsonLdList: [],
+    });
+    res.status(200).send(html);
+    return;
+  }
+
+  if (segments.length > 0 && (segments[0] === 's' || segments[0] === 'c')) {
+    const contact = await fetchSiteContactAndPayment();
+    const brandName = contact.businessName || DEFAULT_BUSINESS_NAME;
+    const enabled = isStampCardsEnabled();
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Cache-Control', 'no-store');
+    const html = renderHtml({
+      title: enabled ? `Stamp Card | ${brandName}` : `Coming soon | ${brandName}`,
+      description: enabled
+        ? 'Digital stamp card on FindMyBites.'
+        : 'This page is coming soon.',
+      keywords: brandName,
+      canonical: `${SITE_ORIGIN}/${cleanPath}`,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: '',
+      h1: enabled ? 'Stamp Card' : 'Coming soon',
+      introParagraph: enabled
+        ? 'Open this page in your browser to view or join this stamp card.'
+        : 'This section is not available yet. Please check back later.',
+      bodyHtml: `<p><a href="${SITE_ORIGIN}/">Return to ${escapeHtml(brandName)}</a></p>`,
+      footerHtml: '',
+      siteContact: contact,
+      noIndex: true,
+      robotsContent: 'noindex, nofollow',
+      jsonLdList: [],
+    });
+    res.status(200).send(html);
+    return;
+  }
+
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=3600');
+  res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
 
   // =========================================================================
   // Case 0A: Homepage (/)
@@ -1086,7 +1456,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       fetchSiteContactAndPayment(),
     ]);
     const indexable = allActive.filter(isIndexableVendor);
-    const hydVendors = indexable.filter((v) => slugifySegment(v.city) === 'hyderabad');
+    const hydVendors = indexable.filter((v) => isVendorInCity(v, 'hyderabad'));
 
     const hydCategories = new Map<string, string>();
     const hydLocalities = new Map<string, { label: string; catSlug: string; catLabel: string }>();
@@ -1094,25 +1464,39 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     for (const v of hydVendors) {
       for (const catName of getVendorAllCategoryNames(v)) {
         const catSlug = slugifySegment(catName);
-        if (catSlug) hydCategories.set(catSlug, catName);
+        if (catSlug === 'home-bakers-and-cloud-kitchens' && !isVendorBaker(v)) {
+          hydCategories.set('home-food-and-cloud-kitchens', 'Home Food & Cloud Kitchens');
+        } else if (catSlug) {
+          hydCategories.set(catSlug, catName);
+        }
       }
       const matchesEggless = isVendorBaker(v) && vendorMatchesCategorySlug(v, 'eggless-cakes');
       if (isVendorBaker(v)) {
         hydCategories.set('custom-cakes', 'Custom Cakes');
         hydCategories.set('home-bakers', 'Home Bakers');
-        hydCategories.set('christmas-cakes', 'Christmas Cakes');
+        if (vendorMatchesCategorySlug(v, 'christmas-cakes')) {
+          hydCategories.set('christmas-cakes', 'Christmas Cakes');
+        }
         if (matchesEggless) {
           hydCategories.set('eggless-cakes', 'Eggless Cakes');
         }
       }
-      const areaSlug = slugifySegment(v.area);
-      const primaryCatSlug = isVendorBaker(v) ? 'custom-cakes' : slugifySegment(v.category);
+      const areaSlug = normalizeLocationSlug(v.area);
+      const primaryCatSlug = isVendorBaker(v)
+        ? 'custom-cakes'
+        : slugifySegment(v.category) === 'home-bakers-and-cloud-kitchens'
+          ? 'home-food-and-cloud-kitchens'
+          : slugifySegment(v.category);
       if (areaSlug && areaSlug !== 'hyderabad' && !STATE_NAME_SLUGS.has(areaSlug) && primaryCatSlug) {
         if (!hydLocalities.has(areaSlug)) {
           hydLocalities.set(areaSlug, {
             label: v.area,
             catSlug: primaryCatSlug,
-            catLabel: isVendorBaker(v) ? 'Custom Cakes' : v.category,
+            catLabel: isVendorBaker(v)
+              ? 'Custom Cakes'
+              : primaryCatSlug === 'home-food-and-cloud-kitchens'
+                ? 'Home Food & Cloud Kitchens'
+                : v.category,
           });
         }
         if (matchesEggless && !hydEgglessLocalities.has(areaSlug)) {
@@ -1121,7 +1505,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       }
       if (matchesEggless) {
         for (const sa of v.serviceAreas) {
-          const saSlug = slugifySegment(sa);
+          const saSlug = normalizeLocationSlug(sa);
           if (saSlug && saSlug !== 'hyderabad' && !STATE_NAME_SLUGS.has(saSlug) && !hydEgglessLocalities.has(saSlug)) {
             hydEgglessLocalities.set(saSlug, sa);
           }
@@ -1130,10 +1514,19 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     }
 
     const homepageFaqs = buildHomepageFaqs(contact);
+    const verifiedHydCount = hydVendors.filter((v) => v.verified && v.claimStatus !== 'pending').length;
+    const totalHydProducts = hydVendors.reduce((sum, v) => sum + v.products.length, 0);
+    const countSummaryLine = hydVendors.length
+      ? `<p style="font-size:14px;color:#444;">Showing <strong>${hydVendors.length}</strong> active ${
+          hydVendors.length === 1 ? 'vendor' : 'vendors'
+        }${verifiedHydCount > 0 ? ` (${verifiedHydCount} verified — identity &amp; menu confirmed by FindMyBites)` : ''} with <strong>${totalHydProducts}</strong> menu ${
+          totalHydProducts === 1 ? 'item' : 'items'
+        } across Hyderabad &amp; Secunderabad. Paid partner storefronts may appear first.</p>`
+      : '';
 
     const vendorsHtml = hydVendors.length
-      ? `<section><h2>Active Hyderabad Bakers, Caterers &amp; Party Vendors</h2><ul style="padding-left:18px;">${hydVendors
-          .map(renderVendorListItemHtml)
+      ? `<section><h2>Active Hyderabad &amp; Secunderabad Bakers, Caterers &amp; Party Vendors (${hydVendors.length})</h2>${countSummaryLine}<ul style="padding-left:18px;">${hydVendors
+          .map((v) => renderVendorListItemHtml(v))
           .join('')}</ul></section>`
       : '';
 
@@ -1167,7 +1560,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         : `<section><h2>Explore Hyderabad</h2><p><a href="${SITE_ORIGIN}/city/hyderabad">Browse all Hyderabad listings</a></p></section>`;
 
     const coreLinksHtml = `<section><h2>Discovery, Gifting &amp; For Vendors</h2><ul style="padding-left:18px;">
-      <li><a href="${SITE_ORIGIN}/discover">Discover Cafes, Bakeries, Restaurants &amp; Digital Rewards</a></li>
+      ${isLoyaltyModuleEnabled() ? `<li><a href="${SITE_ORIGIN}/discover">Discover Cafes, Bakeries, Restaurants &amp; Digital Rewards</a></li>` : ''}
       <li><a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting &amp; Snack Boxes</a></li>
       <li><a href="${SITE_ORIGIN}/for-bakers">Free Website, QR Poster &amp; Quote Inbox for Bakers and Decorators</a></li>
     </ul></section>`;
@@ -1318,53 +1711,124 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       fetchSiteContactAndPayment(),
     ]);
     const indexable = allActive.filter(isIndexableVendor);
-    const phoneDigits = contact.contactPhone.replace(/[^\d]/g, '');
-    const waWaitlistHref = `https://wa.me/${phoneDigits}?text=${encodeURIComponent(
-      'Hi FindMyBites, I want to list my Hyderabad bakery / business and join the Founding Vendor waitlist!'
-    )}`;
-    const pricingNote = contact.razorpayLive
-      ? `Founding Vendor plan is ₹199/month for the first 50 vendors (regular ₹299/month) with a 30-day free trial. ${contact.commissionPolicyText}`
-      : `Start on the Free Plan today. Online Business Plan upgrades are currently waitlist-only while live Razorpay billing is being enabled — Founding Vendor pricing (₹199/mo for the first 50 vendors, regular ₹299/mo) can be reserved via WhatsApp waitlist. ${contact.commissionPolicyText}`;
+    const freePlan = getFreePlan();
+    const businessPlan = getBusinessPlan();
+    const cafeShopPlan = getCafeShopPlan();
+    const whatsAppHelpUrl = buildForBakersWhatsAppHelpUrl(contact.contactPhone);
+    const bizWaitlistHref = buildFoundingWaitlistWhatsAppUrl(contact.contactPhone, 'business');
+    const cafeWaitlistHref = buildFoundingWaitlistWhatsAppUrl(contact.contactPhone, 'pro');
+    const bizMonthly = businessPlan.pricesByCurrency.INR;
+    const bizFounding = businessPlan.foundingMonthlyInr ?? 199;
+    const bizYearly = businessPlan.yearlyPricesByCurrency.INR.toLocaleString('en-IN');
+    const cafeMonthly = cafeShopPlan.pricesByCurrency.INR;
+    const cafeFounding = cafeShopPlan.foundingMonthlyInr ?? 249;
+    const cafeYearly = cafeShopPlan.yearlyPricesByCurrency.INR.toLocaleString('en-IN');
+    const foundingLimit = businessPlan.foundingVendorLimit ?? 50;
+    const trialDays = businessPlan.freeTrialDays ?? 30;
+    const exampleVendor = selectRealHyderabadExampleBaker(indexable);
+
+    const exampleProducts = exampleVendor?.products?.slice(0, 3) || [];
+    const exampleStartingInr = exampleVendor
+      ? exampleVendor.startingPriceUsd > 0
+        ? Math.round(exampleVendor.startingPriceUsd * 84)
+        : (exampleVendor.products || []).reduce((min, p) => {
+            const val = Math.round((Number(p.priceUsd) || 0) * 84);
+            return val > 0 && (min === 0 || val < min) ? val : min;
+          }, 0)
+      : 0;
+
+    const seasonalHtml = FOR_BAKERS_SEASONAL_BANNER.enabled
+      ? `<p><strong>${escapeHtml(FOR_BAKERS_SEASONAL_BANNER.label)}:</strong> ${escapeHtml(FOR_BAKERS_SEASONAL_BANNER.text)}</p>`
+      : '';
+
+    const exampleHtml = exampleVendor
+      ? `<section>
+        <h2>See what your bakery page looks like (Real Live Example)</h2>
+        <article>
+          <h3><a href="${SITE_ORIGIN}/v/${encodeURIComponent(exampleVendor.slug)}">${escapeHtml(exampleVendor.name)}</a></h3>
+          <p>${escapeHtml(exampleVendor.category)} · ${escapeHtml(normalizeLocationDisplay(exampleVendor.area || exampleVendor.city || 'Hyderabad'))}, ${escapeHtml(normalizeLocationDisplay(exampleVendor.city || 'Hyderabad'))}${exampleStartingInr > 0 ? ` · From ₹${exampleStartingInr.toLocaleString('en-IN')}` : ''}</p>
+          ${exampleVendor.tagline ? `<p>${escapeHtml(exampleVendor.tagline)}</p>` : ''}
+          ${
+            exampleProducts.length > 0
+              ? `<ul>${exampleProducts
+                  .map((p) => {
+                    const inr = Math.round((Number(p.priceUsd) || 0) * 84);
+                    return `<li>${escapeHtml(p.name)}${inr > 0 ? ` — ₹${inr.toLocaleString('en-IN')}` : ''}</li>`;
+                  })
+                  .join('')}</ul>`
+              : ''
+          }
+          <p><a href="${SITE_ORIGIN}/v/${encodeURIComponent(exampleVendor.slug)}">View live storefront (${escapeHtml(SITE_ORIGIN)}/v/${escapeHtml(exampleVendor.slug)})</a></p>
+        </article>
+      </section>`
+      : `<section>
+        <h2>See live Hyderabad bakeries on FindMyBites</h2>
+        <p><a href="${SITE_ORIGIN}/hyderabad/home-bakers">Browse active Hyderabad home bakers and live INR menus</a></p>
+      </section>`;
 
     const canonical = `${SITE_ORIGIN}/for-bakers`;
-    const bodyHtml = `<section>
-        <h2>Free Plan — Free Storefront &amp; QR Poster</h2>
-        <p>${escapeHtml(contact.commissionPolicyText)}</p>
+    const bodyHtml = `${seasonalHtml}
+      <section>
+        <p><strong>${escapeHtml(contact.commissionPolicyText)}</strong></p>
+        <p><a href="${SITE_ORIGIN}/?action=list-free">${escapeHtml(FOR_BAKERS_PRIMARY_CTA)}</a> · <a href="${escapeHtml(whatsAppHelpUrl)}" rel="noopener noreferrer">${escapeHtml(FOR_BAKERS_SECONDARY_CTA)}</a></p>
+      </section>
+      <section>
+        <h2>How it works — Go live in 3 simple steps</h2>
+        <ol>
+          ${FOR_BAKERS_STEPS.map(
+            (s) => `<li><strong>${escapeHtml(s.title)}:</strong> ${escapeHtml(s.description)}</li>`
+          ).join('')}
+        </ol>
+      </section>
+      ${exampleHtml}
+      <section>
+        <h2>Included in your free storefront</h2>
         <ul>
-          <li>Dedicated storefront page (<code>findmybites.com/v/your-store</code>) and shareable Bio-Link</li>
-          <li>Free printable QR poster for boxes, packaging, and counter displays</li>
-          <li>WhatsApp enquiry button and shareable menu for your customers</li>
-          <li>List up to 10 products or packages with photos and prices</li>
-          <li>Listed in Hyderabad local directory and Near Me search with your Google Maps link</li>
+          ${FOR_BAKERS_BENEFITS.map(
+            (b) => `<li><strong>${escapeHtml(b.title)}:</strong> ${escapeHtml(b.description)}</li>`
+          ).join('')}
         </ul>
       </section>
       <section>
-        <h2>Business Plan Features</h2>
-        <ul>
-          <li>Direct online ordering and payments (launching with online checkout)</li>
-          <li>Custom menu, box, and plate builder for bakers and caterers</li>
-          <li>Order board, sold-out toggles, promo codes, daily order limits, and holiday dates</li>
-          <li>Unlimited products, clean QR menu, Featured badge, live store views and click stats, and AI product descriptions</li>
-        </ul>
-        <p>${escapeHtml(pricingNote)}</p>
+        <h2>${escapeHtml(FOR_BAKERS_FOCUS_AREAS_HEADLINE)}</h2>
+        <p>${FOR_BAKERS_FOCUS_AREAS.map(
+          (a) => `<a href="${SITE_ORIGIN}${escapeHtml(a.href)}">${escapeHtml(a.name)} Custom Cakes</a>`
+        ).join(' · ')}</p>
       </section>
       <section>
-        <h2>Get Started</h2>
-        <p><a href="${SITE_ORIGIN}/">Open FindMyBites and tap &ldquo;List Store&rdquo; to publish your free page</a> · <a href="${escapeHtml(waWaitlistHref)}">Join the Founding Vendor Waitlist on WhatsApp</a></p>
+        <h2>Free Plan (₹0 forever) vs Optional Paid Plans</h2>
+        <p>${escapeHtml(contact.commissionPolicyText)} Paid plans are completely optional and never required to list.</p>
+        <h3>${escapeHtml(freePlan.name)} — ₹0 / forever</h3>
+        <ul>${freePlan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>
+        <h3>${escapeHtml(businessPlan.name)} (Optional) — ₹${bizMonthly}/month (Founding ₹${bizFounding}/month) or ₹${bizYearly}/year</h3>
+        <p>Optional upgrade for home bakers, caterers &amp; event teams (${trialDays}-day free trial · first ${foundingLimit} paid stores shared across both paid plans get Founding pricing).</p>
+        <ul>${businessPlan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>
+        <h3>${escapeHtml(cafeShopPlan.name)} (Optional) — ₹${cafeMonthly}/month (Founding ₹${cafeFounding}/month) or ₹${cafeYearly}/year</h3>
+        <p>Optional upgrade for cafes, bakeries &amp; walk-in shops with Digital Stamp Cards (${trialDays}-day free trial).</p>
+        <ul>${cafeShopPlan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>
+        <p><a href="${escapeHtml(bizWaitlistHref)}" rel="noopener noreferrer">Join optional Founding Business Plan Waitlist</a> · <a href="${escapeHtml(cafeWaitlistHref)}" rel="noopener noreferrer">Join optional Founding Cafe &amp; Shop Waitlist</a></p>
+      </section>
+      <section>
+        <h2>Frequently Asked Questions</h2>
+        ${FOR_BAKERS_FAQS.map(
+          (faq) => `<article><h3>${escapeHtml(faq.question)}</h3><p>${escapeHtml(faq.answer)}</p></article>`
+        ).join('')}
+      </section>
+      <section>
+        <h2>Need help setting up?</h2>
+        <p>Email <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · Phone <a href="tel:${escapeHtml(contact.contactPhone.replace(/[^+\d]/g, ''))}">${escapeHtml(contact.contactPhone)}</a> · <a href="${escapeHtml(whatsAppHelpUrl)}" rel="noopener noreferrer">${escapeHtml(FOR_BAKERS_SECONDARY_CTA)}</a></p>
       </section>`;
 
     const html = renderHtml({
-      title: buildSafeTitle('Free Website for Hyderabad Bakers & Decorators'),
-      description: buildSafeDescription(
-        `Create a free storefront with QR poster, bio-link and up to 10 products for Hyderabad home bakers, caterers and decorators. ${contact.commissionPolicyText}`
-      ),
+      title: FOR_BAKERS_SEO_TITLE,
+      description: buildSafeDescription(FOR_BAKERS_SEO_DESCRIPTION),
       keywords:
-        'free website for bakers, list your bakery online free Hyderabad, sell cakes online from home Hyderabad, home baker website with WhatsApp ordering',
+        'free storefront hyderabad home bakers, list bakery hyderabad, home baker website hyderabad, whatsapp cake orders hyderabad, FindMyBites for bakers',
       canonical,
       ogImage: DEFAULT_OG_IMAGE,
-      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>For Bakers &amp; Decorators</span></nav>`,
-      h1: 'Free website and ordering tools for Hyderabad bakers and decorators',
-      introParagraph: `Publish your home bakery, catering kitchen, or party decor storefront in minutes with a shareable link and free QR poster. ${contact.commissionPolicyText}`,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>For Bakers</span></nav>`,
+      h1: FOR_BAKERS_H1,
+      introParagraph: FOR_BAKERS_SUBHEADING,
       bodyHtml,
       footerHtml: buildActiveFooterHtml(indexable, contact),
       siteContact: contact,
@@ -1374,8 +1838,20 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           '@type': 'BreadcrumbList',
           itemListElement: [
             { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
-            { '@type': 'ListItem', position: 2, name: 'For Bakers & Decorators', item: canonical },
+            { '@type': 'ListItem', position: 2, name: 'For Bakers', item: canonical },
           ],
+        },
+        {
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: FOR_BAKERS_FAQS.map((f) => ({
+            '@type': 'Question',
+            name: f.question,
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: f.answer,
+            },
+          })),
         },
       ],
     });
@@ -1389,7 +1865,6 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       fetchSiteContactAndPayment(),
     ]);
     const indexable = allActive.filter(isIndexableVendor);
-    const phoneDigits = contact.contactPhone.replace(/[^\d+]/g, '');
     const canonical = `${SITE_ORIGIN}/${singlePageSlug}`;
     const brandName = contact.businessName || DEFAULT_BUSINESS_NAME;
     const pageTitle =
@@ -1408,10 +1883,19 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     ]
       .filter(Boolean)
       .join('\n        ');
+    const contactBodyHtml = renderLegalTabToHtml('contact', {
+      businessName: brandName,
+      contactEmail: contact.contactEmail,
+      contactPhone: contact.contactPhone,
+      grievanceOfficerName: contact.grievanceOfficerName,
+      grievanceOfficerAddress: contact.grievanceOfficerAddress,
+      leadRetentionDays: contact.leadRetentionDays,
+      stampRetentionMonths: contact.stampRetentionMonths,
+    });
     const html = renderHtml({
       title: buildSafeTitle(pageTitle, brandName),
       description: buildSafeDescription(
-        `Contact ${brandName} in Hyderabad for custom bakery orders, corporate gifting, vendor listings, or support. Email ${contact.contactEmail} or call ${contact.contactPhone}.`
+        `Contact ${brandName} in Hyderabad for custom bakery orders, corporate gifting, vendor listings, digital stamp cards, or support. Email ${contact.contactEmail} or call ${contact.contactPhone}.`
       ),
       keywords: `contact ${brandName}, ${brandName} Hyderabad phone, ${brandName} support email`,
       canonical,
@@ -1419,16 +1903,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Contact Us</span></nav>`,
       h1: pageTitle,
       introParagraph:
-        `Reach our Hyderabad team for help with custom cake orders, food loyalty rewards, BOX & BITE corporate gifting, or listing your business on ${brandName}.`,
-      bodyHtml: `<section>
-        <h2>Business Details</h2>
-        <p><strong>Brand:</strong> ${escapeHtml(brandName)} &amp; PimpMyParty</p>
-        <p><strong>Operator:</strong> ${escapeHtml(LEGAL_ENTITY_NAME)}</p>
-        <p><strong>Location:</strong> Hyderabad, Telangana, India</p>
-        <p><strong>Email:</strong> <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a></p>
-        <p><strong>Phone / WhatsApp:</strong> <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a></p>
-        ${googleContactHtml}
-      </section>`,
+        `Reach our Hyderabad team for help with custom cake orders, BOX & BITE corporate gifting, digital stamp cards, or listing your business on ${brandName}.`,
+      bodyHtml: `${contactBodyHtml}${googleContactHtml ? `<section>${googleContactHtml}</section>` : ''}`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
       siteContact: contact,
       jsonLdList: [
@@ -1444,54 +1920,54 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return;
   }
 
-  const LEGAL_PAGES: Record<string, { title: string; h1: string; desc: string; body: string }> = {
+  const LEGAL_PAGES: Record<string, { tab: LegalPolicyTab; title: string; h1: string; desc: string }> = {
     about: {
+      tab: 'about',
       title: 'About FindMyBites',
       h1: 'About FindMyBites Hyderabad',
-      desc: 'Learn about FindMyBites and PimpMyParty — Hyderabad’s local marketplace for home bakers, custom cakes, party catering, decor, and corporate gifting.',
-      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers with independent home bakers, custom cake artists, party caterers, balloon decorators, and corporate gifting kitchens across Hyderabad and Secunderabad.</p><p>Bakers and event pros get a free one-page storefront and free printable QR menu poster. __COMMISSION_POLICY__</p>`,
+      desc: 'Learn about FindMyBites and PimpMyParty — Hyderabad’s local marketplace for home bakers, custom cakes, cafes, party catering, decor, and corporate gifting.',
     },
     'about-us': {
+      tab: 'about',
       title: 'About Us — FindMyBites Hyderabad',
       h1: 'About Us — FindMyBites & PimpMyParty',
       desc: 'Meet the operator behind FindMyBites and PimpMyParty in Hyderabad, how our local marketplace works for customers and independent vendors, and how to reach us.',
-      body: `<p>FindMyBites and PimpMyParty (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connect customers with independent local bakers, home kitchens, party caterers, and event decorators in Hyderabad.</p><p>Vendors publish menus, shareable links, and printable QR posters directly on the platform. __COMMISSION_POLICY__</p>`,
     },
     terms: {
+      tab: 'terms',
       title: 'Terms & Conditions',
       h1: 'Terms & Conditions — FindMyBites',
-      desc: 'Terms and conditions for customers and independent food and event vendors using FindMyBites in Hyderabad.',
-      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) connects customers with independent local home bakers, caterers, and event vendors. Vendors are responsible for food preparation, ingredients, licences, pricing, and delivery for orders fulfilled by them.</p>`,
+      desc: 'Terms and conditions for customers, stamp card members, and independent food and event vendors using FindMyBites in Hyderabad.',
     },
     'terms-and-conditions': {
+      tab: 'terms',
       title: 'Terms and Conditions — FindMyBites',
       h1: 'Terms and Conditions — FindMyBites Hyderabad',
-      desc: 'Full terms and conditions for using FindMyBites storefronts, quote requests, digital loyalty cards, and vendor plans in Hyderabad.',
-      body: `<p>These Terms and Conditions govern your use of FindMyBites and PimpMyParty (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India). Independent vendors listed on the platform are solely responsible for preparing, pricing, and fulfilling orders placed with them, and for handling customer contact details shared via quote requests.</p>`,
+      desc: 'Full terms and conditions for using FindMyBites storefronts, quote requests, digital stamp cards, and vendor plans in Hyderabad.',
     },
     privacy: {
+      tab: 'privacy',
       title: 'Privacy Policy',
       h1: 'Privacy Policy — FindMyBites',
-      desc: 'How FindMyBites collects, uses, and protects customer and vendor account information.',
-      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) collects only the details needed to operate vendor storefronts, route quote requests, run digital loyalty cards, and provide customer support. We do not sell personal data to third parties.</p>`,
+      desc: 'How FindMyBites collects, uses, hashes, retains, and deletes customer, stamp card, quote request, and vendor account information.',
     },
     'privacy-policy': {
+      tab: 'privacy',
       title: 'Privacy Policy — FindMyBites Hyderabad',
       h1: 'Privacy Policy — FindMyBites & PimpMyParty',
-      desc: 'How FindMyBites collects, stores, retains, and deletes personal details for customers, quote requests, and independent vendors.',
-      body: `<p>FindMyBites (operated by ${escapeHtml(LEGAL_ENTITY_NAME)}, Hyderabad, Telangana, India) stores and processes account, order, and quote-request information using hosting and login service providers so we can operate the platform and connect you with the vendors you choose. You can ask us to correct or delete your personal details at any time.</p>`,
+      desc: 'How FindMyBites collects, stores, retains, and deletes personal details for customers, quote requests, stamp cards, and independent vendors.',
     },
     'refund-policy': {
+      tab: 'refund',
       title: 'Refund & Cancellation Policy',
       h1: 'Refund & Cancellation Policy — FindMyBites',
-      desc: 'Cancellation and refund policy for direct vendor orders, BOX & BITE corporate gifting, and vendor plans on FindMyBites.',
-      body: `<p>For perishable made-to-order bakery and catering orders placed directly with a vendor, cancellation and refund timelines are governed by that vendor&apos;s store policy. For platform-fulfilled orders or billing questions, contact FindMyBites support.</p>`,
+      desc: 'Cancellation and refund policy for direct vendor orders, BOX & BITE corporate gifting, Business Plan, and Cafe & Shop Plan subscriptions on FindMyBites.',
     },
     'shipping-policy': {
+      tab: 'shipping',
       title: 'Shipping & Delivery Policy',
       h1: 'Shipping & Delivery Policy — FindMyBites',
-      desc: 'Delivery slots, local courier handoff, and kitchen pickup policy for FindMyBites Hyderabad orders.',
-      body: `<p>Delivery coverage, fees, and pickup options across Hyderabad &amp; Secunderabad are set per vendor or per BOX &amp; BITE order schedule. Always confirm delivery timing and address directly before dispatch.</p>`,
+      desc: 'Delivery slots, local courier handoff, kitchen pickup, and digital storefront plan delivery policy for FindMyBites Hyderabad.',
     },
   };
 
@@ -1508,9 +1984,15 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const resolvedTitle = page.title.replace(/FindMyBites/g, brandName);
     const resolvedH1 = page.h1.replace(/FindMyBites/g, brandName);
     const resolvedDesc = page.desc.replace(/FindMyBites/g, brandName);
-    const renderedBody = page.body
-      .replace(/FindMyBites/g, escapeHtml(brandName))
-      .replace('__COMMISSION_POLICY__', escapeHtml(contact.commissionPolicyText));
+    const renderedBody = renderLegalTabToHtml(page.tab, {
+      businessName: brandName,
+      contactEmail: contact.contactEmail,
+      contactPhone: contact.contactPhone,
+      grievanceOfficerName: contact.grievanceOfficerName,
+      grievanceOfficerAddress: contact.grievanceOfficerAddress,
+      leadRetentionDays: contact.leadRetentionDays,
+      stampRetentionMonths: contact.stampRetentionMonths,
+    });
     const html = renderHtml({
       title: buildSafeTitle(resolvedTitle, brandName),
       description: buildSafeDescription(resolvedDesc),
@@ -1520,7 +2002,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>${escapeHtml(resolvedTitle)}</span></nav>`,
       h1: resolvedH1,
       introParagraph: resolvedDesc,
-      bodyHtml: `<section>${renderedBody}<p>Support: <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a> · <a href="${SITE_ORIGIN}/contact">Contact Us</a></p></section>`,
+      bodyHtml: `${renderedBody}<section><p>Support: <a href="mailto:${escapeHtml(contact.contactEmail)}">${escapeHtml(contact.contactEmail)}</a> · <a href="tel:${escapeHtml(phoneDigits)}">${escapeHtml(contact.contactPhone)}</a> · <a href="${SITE_ORIGIN}/contact">Contact Us</a></p></section>`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
       siteContact: contact,
       jsonLdList: [
@@ -1582,11 +2064,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         return;
       }
 
-      const matchedProduct = vendor.products.find(
-        (p) =>
-          buildShopProductSlug(p).toLowerCase() === productSlugParam ||
-          (p.id && p.id.toLowerCase() === productSlugParam)
-      );
+      const matchedProduct = findShopProductBySlug(vendor.products, productSlugParam);
       const eligibility = matchedProduct
         ? getProductShopEligibility(vendor, matchedProduct)
         : null;
@@ -1618,14 +2096,23 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         return;
       }
 
+      const prodCanonicalSlug = buildShopProductSlug(matchedProduct, vendor.products);
+      const canonical = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(prodCanonicalSlug)}`;
+
+      // Permanent HTTP 301 redirect from legacy/ugly product slugs (e.g. preset-1, prod-..., or old -suffix) to the clean canonical slug
+      if (productSlugParam.toLowerCase() !== prodCanonicalSlug.toLowerCase()) {
+        res.setHeader('Location', canonical);
+        res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+        res.status(301).send('');
+        return;
+      }
+
       const curr = COUNTRY_CURRENCY[vendor.country] || COUNTRY_CURRENCY.India;
       const localPrice = Math.round(eligibility.effectivePriceUsd * curr.rate);
       const formattedPrice = `${curr.symbol}${localPrice.toLocaleString('en-IN')}`;
       const displayPrice = eligibility.isPerGuest
         ? formatPerGuestPriceLabel(formattedPrice, matchedProduct)
         : formattedPrice;
-      const prodCanonicalSlug = buildShopProductSlug(matchedProduct);
-      const canonical = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(prodCanonicalSlug)}`;
       const vendorUrl = `${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}`;
       const catSlug = slugifySegment(vendor.category);
       const catUrl = `${SITE_ORIGIN}/shop/category/${encodeURIComponent(catSlug)}`;
@@ -1635,6 +2122,56 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           ? `${vendor.area}, ${vendor.city}`
           : vendor.city;
 
+      const prodAlt = `${matchedProduct.name} by ${vendor.name} in ${placeLabel}`;
+      const prodDietBadges: string[] = [];
+      if (matchedProduct.foodType === 'veg') prodDietBadges.push('Veg');
+      if (matchedProduct.foodType === 'non-veg') prodDietBadges.push('Non-Veg');
+      for (const tag of matchedProduct.dietaryTags || []) {
+        if (tag && !prodDietBadges.includes(tag)) prodDietBadges.push(tag);
+      }
+      const prodVariantsHtml =
+        matchedProduct.variants && matchedProduct.variants.length > 0
+          ? `<p><strong>Options:</strong> ${matchedProduct.variants
+              .map((vr) => {
+                const vPrice =
+                  typeof vr.priceUsd === 'number' && vr.priceUsd > 0
+                    ? ` (${curr.symbol}${Math.round(vr.priceUsd * curr.rate).toLocaleString('en-IN')})`
+                    : '';
+                return escapeHtml(`${vr.label || vr.serves || 'Option'}${vPrice}`);
+              })
+              .join(' · ')}</p>`
+          : '';
+      const prodFulfillmentLines: string[] = [];
+      if (vendor.orderingConfig?.minAdvanceHours && vendor.orderingConfig.minAdvanceHours > 0) {
+        prodFulfillmentLines.push(`Advance notice: ${vendor.orderingConfig.minAdvanceHours} hours`);
+      }
+      if (typeof vendor.orderingConfig?.deliveryFeeUsd === 'number') {
+        const feeLocal = Math.round(vendor.orderingConfig.deliveryFeeUsd * curr.rate);
+        prodFulfillmentLines.push(
+          feeLocal === 0 ? 'Delivery fee: Free' : `Delivery fee: ${curr.symbol}${feeLocal.toLocaleString('en-IN')}`
+        );
+      }
+      if (matchedProduct.minOrderQty && matchedProduct.minOrderQty > 0) {
+        prodFulfillmentLines.push(`Minimum order quantity: ${matchedProduct.minOrderQty}`);
+      }
+      const specificAreas = getSpecificServiceAreas(vendor);
+      if (specificAreas.length > 0) {
+        prodFulfillmentLines.push(`Delivery areas: ${specificAreas.join(', ')}`);
+      }
+      const sameVendorOthers = vendor.products
+        .filter((other) => other.id !== matchedProduct.id && getProductShopEligibility(vendor, other).shownInShop)
+        .slice(0, 6);
+      const relatedItemsHtml = sameVendorOthers.length
+        ? `<section style="margin-top:20px;"><h2>More from ${escapeHtml(vendor.name)}</h2><ul style="padding-left:18px;">${sameVendorOthers
+            .map((op) => {
+              const opElig = getProductShopEligibility(vendor, op);
+              const opPrice = Math.round(opElig.effectivePriceUsd * curr.rate);
+              const opHref = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(op, vendor.products))}`;
+              return `<li><a href="${opHref}">${escapeHtml(op.name)}</a> — ${escapeHtml(curr.symbol)}${opPrice.toLocaleString('en-IN')}</li>`;
+            })
+            .join('')}</ul></section>`
+        : '';
+
       const html = renderHtml({
         title: buildSafeTitle(`${matchedProduct.name} by ${vendor.name}`),
         description: buildSafeDescription(
@@ -1643,19 +2180,22 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         keywords: `${matchedProduct.name}, ${vendor.name}, ${vendor.category} ${vendor.city}, FindMyBites Shop`,
         canonical,
         ogImage: prodImage,
-        ogImageAlt: `${matchedProduct.name} by ${vendor.name}`,
-        breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <a href="${SITE_ORIGIN}/shop">Shop</a> › <a href="${catUrl}">${escapeHtml(vendor.category)}</a> › <span>${escapeHtml(matchedProduct.name)}</span></nav>`,
-        h1: `${matchedProduct.name} — ${displayPrice}`,
+        ogImageAlt: prodAlt,
+        breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <a href="${SITE_ORIGIN}/shop">Shop</a> › <a href="${catUrl}">${escapeHtml(vendor.category)}</a> › <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> › <span>${escapeHtml(matchedProduct.name)}</span></nav>`,
+        h1: matchedProduct.name,
         introParagraph:
           matchedProduct.description ||
           `${matchedProduct.name} by ${vendor.name} in ${placeLabel}.`,
         bodyHtml: `<section>
-          <img src="${escapeHtml(prodImage)}" alt="${escapeHtml(matchedProduct.name)}" width="480" height="360" style="max-width:360px;height:auto;border-radius:12px;margin-bottom:16px;" />
+          <img src="${escapeHtml(prodImage)}" alt="${escapeHtml(prodAlt)}" width="480" height="360" style="max-width:360px;height:auto;border-radius:12px;margin-bottom:16px;" />
           <p><strong>Price:</strong> ${escapeHtml(displayPrice)}</p>
-          <p><strong>Sold by:</strong> <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.category)} · ${escapeHtml(placeLabel)})</p>
-          ${matchedProduct.serves ? `<p><strong>Details:</strong> ${escapeHtml(matchedProduct.serves)}</p>` : ''}
-          <p><a href="${vendorUrl}">More from ${escapeHtml(vendor.name)}</a> · <a href="${catUrl}">Browse ${escapeHtml(vendor.category)} in Shop</a></p>
-        </section>`,
+          ${prodDietBadges.length ? `<p><strong>Dietary:</strong> ${escapeHtml(prodDietBadges.join(' · '))}</p>` : ''}
+          ${matchedProduct.serves ? `<p><strong>Weight / Serves:</strong> ${escapeHtml(matchedProduct.serves)}</p>` : ''}
+          ${prodVariantsHtml}
+          ${prodFulfillmentLines.length ? `<p><strong>Fulfillment:</strong> ${escapeHtml(prodFulfillmentLines.join(' · '))}</p>` : ''}
+          <p><strong>Sold by:</strong> <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.category)} · ${escapeHtml(placeLabel)})${vendor.verified ? ' · Verified vendor' : vendor.claimStatus === 'pending' ? ' · Unclaimed listing' : ''}</p>
+          <p><a href="${vendorUrl}">View full menu from ${escapeHtml(vendor.name)}</a> · <a href="${catUrl}">Browse ${escapeHtml(vendor.category)} in Shop</a></p>
+        </section>${relatedItemsHtml}`,
         footerHtml: buildActiveFooterHtml(indexableAll, contact, vendor.marketplace === 'party'),
         siteContact: contact,
         isParty: vendor.marketplace === 'party',
@@ -1741,7 +2281,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
               const displayPrice = eligibility.isPerGuest
                 ? formatPerGuestPriceLabel(basePrice, product)
                 : basePrice;
-              const prodHref = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product))}`;
+              const prodHref = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product, vendor.products))}`;
               return `<li style="margin-bottom:10px;"><a href="${prodHref}" style="font-weight:700;color:#d95b16;text-decoration:none;">${escapeHtml(product.name)}</a> — ${escapeHtml(displayPrice)} · by <a href="${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.area || vendor.city)})</li>`;
             })
             .join('')}</ul></section>`;
@@ -1776,7 +2316,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
                 itemListElement: catMatches.slice(0, 30).map(({ vendor, product }, idx) => ({
                   '@type': 'ListItem',
                   position: idx + 1,
-                  url: `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product))}`,
+                  url: `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product, vendor.products))}`,
                   name: product.name,
                 })),
               },
@@ -1826,7 +2366,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
               const displayPrice = eligibility.isPerGuest
                 ? formatPerGuestPriceLabel(basePrice, product)
                 : basePrice;
-              const prodHref = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product))}`;
+              const prodHref = `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product, vendor.products))}`;
               return `<li style="margin-bottom:10px;"><a href="${prodHref}" style="font-weight:700;color:#d95b16;text-decoration:none;">${escapeHtml(product.name)}</a> — ${escapeHtml(displayPrice)} · by <a href="${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.area || vendor.city)})</li>`;
             })
             .join('')}</ul></section>`
@@ -1859,7 +2399,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
                 itemListElement: shownEntries.slice(0, 30).map(({ vendor, product }, idx) => ({
                   '@type': 'ListItem',
                   position: idx + 1,
-                  url: `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product))}`,
+                  url: `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(product, vendor.products))}`,
                   name: product.name,
                 })),
               },
@@ -2008,8 +2548,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       const ogImage = safePublicImage(vendor.image);
       const curr = COUNTRY_CURRENCY[vendor.country] || COUNTRY_CURRENCY.India;
       const isoCountry = COUNTRY_ISO[vendor.country] || 'IN';
-      const citySlug = slugifySegment(vendor.city);
-      const areaSlug = slugifySegment(vendor.area);
+      const citySlug = normalizeLocationSlug(vendor.city);
+      const areaSlug = normalizeLocationSlug(vendor.area);
       const catSlug = slugifySegment(vendor.category);
       const hasDistinctLocality =
         Boolean(areaSlug) && areaSlug !== citySlug && !STATE_NAME_SLUGS.has(areaSlug);
@@ -2020,9 +2560,25 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       const brandLabel = isParty ? 'PimpMyParty' : 'FindMyBites';
 
       const placeLabel = hasDistinctLocality ? `${vendor.area}, ${vendor.city}` : vendor.city;
-      const title = vendor.seoTitle
-        ? trimAtWordBoundary(vendor.seoTitle, 60)
-        : buildSafeTitle(`${vendor.name} – ${vendor.category} in ${placeLabel}`, brandLabel);
+      const cleanedSavedSeoTitle = vendor.seoTitle
+        ? vendor.seoTitle
+            .replace(/sesunderabad/gi, 'Secunderabad')
+            .replace(/\bhafeezpet\b/g, 'Hafeezpet')
+            .trim()
+        : '';
+      const title =
+        cleanedSavedSeoTitle && !hasDanglingTitleEnding(cleanedSavedSeoTitle)
+          ? buildSafeTitle(
+              cleanedSavedSeoTitle.replace(/\s*\|\s*(FindMyBites|PimpMyParty)\s*$/i, ''),
+              brandLabel
+            )
+          : buildVendorPageTitle({
+              name: vendor.name,
+              category: vendor.category,
+              area: vendor.area,
+              city: vendor.city,
+              brand: brandLabel,
+            });
       const description = buildSafeDescription(
         vendor.seoDescription ||
           `${vendor.tagline || vendor.description || `${vendor.name} in ${placeLabel}.`} ${
@@ -2079,6 +2635,29 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           ? 'Signature Cakes, Menu &amp; Packages'
           : 'Menu, Platters &amp; Catering Packages';
 
+      const effectiveVendorDesc = getEffectiveVendorDescription(vendor);
+      const fulfillmentParts: string[] = [];
+      if (vendor.orderingConfig?.minAdvanceHours && vendor.orderingConfig.minAdvanceHours > 0) {
+        fulfillmentParts.push(`Advance notice: ${vendor.orderingConfig.minAdvanceHours} hours`);
+      }
+      if (typeof vendor.orderingConfig?.deliveryFeeUsd === 'number') {
+        const feeInr = Math.round(vendor.orderingConfig.deliveryFeeUsd * curr.rate);
+        fulfillmentParts.push(
+          feeInr === 0 ? 'Delivery fee: Free' : `Delivery fee: ${curr.symbol}${feeInr.toLocaleString('en-IN')}`
+        );
+      }
+      if (typeof vendor.orderingConfig?.minOrderUsd === 'number' && vendor.orderingConfig.minOrderUsd > 0) {
+        const minInr = Math.round(vendor.orderingConfig.minOrderUsd * curr.rate);
+        fulfillmentParts.push(`Minimum order: ${curr.symbol}${minInr.toLocaleString('en-IN')}`);
+      }
+      const specificDeliveryAreas = getSpecificServiceAreas(vendor);
+      if (specificDeliveryAreas.length > 0) {
+        fulfillmentParts.push(`Delivers to: ${specificDeliveryAreas.join(', ')}`);
+      }
+      const fulfillmentHtml = fulfillmentParts.length
+        ? `<section style="margin:14px 0;padding:10px 14px;border:1px solid #e5e7eb;border-radius:10px;font-size:14px;"><strong>Fulfillment &amp; Ordering Details:</strong> ${escapeHtml(fulfillmentParts.join(' · '))}</section>`
+        : '';
+
       const productListHtml = vendor.products.length
         ? `<section><h2>${catalogHeading}</h2><div style="display:grid;gap:14px;">${vendor.products
             .slice(0, 20)
@@ -2090,12 +2669,54 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
               const imgHtml = p.image
                 ? `<img src="${escapeHtml(safePublicImage(p.image))}" alt="${escapeHtml(altText)}" width="400" height="300" loading="lazy" style="max-width:200px;height:auto;border-radius:8px;" />`
                 : '';
-              return `<article style="border:1px solid #e5e7eb;padding:12px;border-radius:10px;">${imgHtml}<h3>${escapeHtml(p.name)}${priceSuffix}</h3>${
+              const metaBadges: string[] = [];
+              if (p.serves) metaBadges.push(p.serves);
+              if (p.foodType === 'veg') metaBadges.push('Veg');
+              if (p.foodType === 'non-veg') metaBadges.push('Non-Veg');
+              for (const tag of p.dietaryTags || []) {
+                if (tag && !metaBadges.includes(tag)) metaBadges.push(tag);
+              }
+              const metaLine = metaBadges.length
+                ? `<p style="margin:4px 0;font-size:12px;color:#555;">${escapeHtml(metaBadges.join(' · '))}</p>`
+                : '';
+              const prodHref = getProductShopEligibility(vendor, p).shownInShop
+                ? `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(p, vendor.products))}`
+                : '';
+              const titleHtml = prodHref
+                ? `<a href="${prodHref}" style="color:#111;text-decoration:none;">${escapeHtml(p.name)}</a>${priceSuffix}`
+                : `${escapeHtml(p.name)}${priceSuffix}`;
+              return `<article style="border:1px solid #e5e7eb;padding:12px;border-radius:10px;">${imgHtml}<h3>${titleHtml}</h3>${metaLine}${
                 p.description ? `<p>${escapeHtml(p.description)}</p>` : ''
               }</article>`;
             })
             .join('')}</div></section>`
         : '';
+
+      const approvedReviews = await fetchApprovedVendorReviews(vendor.id);
+      const approvedReviewCount = approvedReviews.length;
+      const approvedAvgRating =
+        approvedReviewCount > 0
+          ? Number(
+              (
+                approvedReviews.reduce((sum, r) => sum + r.rating, 0) / approvedReviewCount
+              ).toFixed(2)
+            )
+          : 0;
+
+      const reviewsSummaryHtml =
+        approvedReviewCount > 0
+          ? `<section style="margin-top:20px;"><h2>Customer Reviews (${approvedReviewCount})</h2><p>Rated <strong>${approvedAvgRating.toFixed(1)} / 5</strong> based on ${approvedReviewCount} verified customer ${approvedReviewCount === 1 ? 'review' : 'reviews'}.</p><div style="display:grid;gap:10px;margin-top:10px;">${approvedReviews
+              .slice(0, 10)
+              .map(
+                (rev) =>
+                  `<article style="border:1px solid #e5e7eb;padding:10px 12px;border-radius:8px;"><p style="margin:0;font-size:13px;"><strong>${escapeHtml(rev.authorName)}</strong> · ${rev.rating.toFixed(1)}/5 · ${escapeHtml(rev.eventType)}${rev.createdAt ? ` · ${escapeHtml(rev.createdAt)}` : ''}</p><p style="margin:6px 0 0;font-size:14px;color:#333;">“${escapeHtml(rev.comment)}”</p>${
+                    rev.vendorReply
+                      ? `<p style="margin:8px 0 0;padding:8px 10px;background:#f8fafc;border-radius:6px;font-size:13px;color:#444;"><strong>Response from ${escapeHtml(vendor.name)}:</strong> ${escapeHtml(rev.vendorReply)}</p>`
+                      : ''
+                  }</article>`
+              )
+              .join('')}</div></section>`
+          : `<section style="margin-top:20px;"><h2>Customer Reviews</h2><p style="font-size:14px;color:#555;">New on FindMyBites — no verified customer reviews yet.</p></section>`;
 
       // Related vendors in the same locality or same city + category
       const relatedVendors = indexableAll
@@ -2118,7 +2739,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
       const relatedHtml = relatedVendors.length
         ? `<section style="margin-top:24px;"><h2>More Local Vendors in ${escapeHtml(vendor.city)}</h2><ul style="padding-left:18px;">${relatedVendors
-            .map(renderVendorListItemHtml)
+            .map((rv) => renderVendorListItemHtml(rv))
             .join('')}</ul></section>`
         : '';
 
@@ -2178,13 +2799,25 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           addressRegion: vendor.state,
           addressCountry: isoCountry,
         },
-        ...(vendor.reviewCount > 0 && vendor.rating > 0
+        ...(approvedReviewCount > 0 && approvedAvgRating > 0
           ? {
               aggregateRating: {
                 '@type': 'AggregateRating',
-                ratingValue: vendor.rating,
-                reviewCount: vendor.reviewCount,
+                ratingValue: approvedAvgRating,
+                reviewCount: approvedReviewCount,
               },
+              review: approvedReviews.slice(0, 5).map((rev) => ({
+                '@type': 'Review',
+                author: { '@type': 'Person', name: rev.authorName },
+                datePublished: rev.createdAt || undefined,
+                reviewBody: rev.comment,
+                reviewRating: {
+                  '@type': 'Rating',
+                  ratingValue: rev.rating,
+                  bestRating: 5,
+                  worstRating: 1,
+                },
+              })),
             }
           : {}),
         ...(offerCatalogEntries.length > 0
@@ -2206,6 +2839,13 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         businessJsonLd.servesCuisine = buildServesCuisine(vendor);
       }
 
+      const trustStatusHtml =
+        vendor.claimStatus === 'pending'
+          ? `<p style="font-size:13px;color:#555;background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:8px;"><strong>Unclaimed listing:</strong> This page was created from public details and has not yet been claimed or verified by the business owner. If you own ${escapeHtml(vendor.name)}, <a href="${SITE_ORIGIN}/claim">claim this listing</a>.</p>`
+          : vendor.verified
+            ? `<p style="font-size:13px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;padding:10px 12px;border-radius:8px;"><strong>Verified vendor:</strong> Identity &amp; menu confirmed by FindMyBites.</p>`
+            : '';
+
       const html = renderHtml({
         title,
         description,
@@ -2215,8 +2855,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         ogImageAlt: `${vendor.name} – ${vendor.category} in ${placeLabel}`,
         breadcrumbsHtml,
         h1: `${vendor.name} · ${vendor.category} in ${placeLabel}`,
-        introParagraph: vendor.description || vendor.tagline || description,
-        bodyHtml: `${productListHtml}${localityLinkHtml}<p><a href="${escapeHtml(canonical)}">${
+        introParagraph: effectiveVendorDesc,
+        bodyHtml: `${trustStatusHtml}${fulfillmentHtml}${productListHtml}${reviewsSummaryHtml}${localityLinkHtml}<p><a href="${escapeHtml(canonical)}">${
           isParty
             ? 'View packages and enquire on PimpMyParty'
             : 'View menu and order on FindMyBites'
@@ -2245,6 +2885,29 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       res.status(200).send(html);
       return;
     }
+
+    // Storefront slug / handle did not match any active vendor -> genuine HTTP 404
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Cache-Control', 'no-store');
+    const notFoundVendorHtml = renderHtml({
+      title: buildSafeTitle('Storefront Not Found (404)'),
+      description: buildSafeDescription(
+        'The storefront you requested could not be found. Browse active local home bakers, caterers, and party vendors in Hyderabad on FindMyBites.'
+      ),
+      keywords: 'FindMyBites Hyderabad',
+      canonical: `${SITE_ORIGIN}/`,
+      ogImage: DEFAULT_OG_IMAGE,
+      breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <span>Storefront Not Found</span></nav>`,
+      h1: 'Storefront Not Found',
+      introParagraph: 'We could not find an active storefront at this link.',
+      bodyHtml: `<p><a href="${SITE_ORIGIN}/city/hyderabad">Browse active Hyderabad bakers &amp; vendors</a> or <a href="${SITE_ORIGIN}/shop">explore the FindMyBites Shop</a>.</p>`,
+      footerHtml: buildActiveFooterHtml(indexableAll, contact),
+      siteContact: contact,
+      jsonLdList: [],
+      noIndex: true,
+    });
+    res.status(404).send(notFoundVendorHtml);
+    return;
   }
 
   // =========================================================================
@@ -2296,6 +2959,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     rawCatSlug = segments[1];
   }
 
+  citySlug = citySlug ? normalizeLocationSlug(citySlug) : '';
+  localitySlug = localitySlug ? normalizeLocationSlug(localitySlug) : '';
+
   const canonicalCatSlug = rawCatSlug ? CANONICAL_CATEGORY_ALIAS[rawCatSlug] || rawCatSlug : '';
   const isDuplicateCategoryAlias = Boolean(rawCatSlug && canonicalCatSlug !== rawCatSlug);
   const isStateAsLocality = Boolean(localitySlug && STATE_NAME_SLUGS.has(localitySlug));
@@ -2322,21 +2988,29 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   const indexableAll = allActive.filter(isIndexableVendor);
 
   const cityAndCatMatching = indexableAll.filter((v) => {
-    const vCitySlug = slugifySegment(v.city);
-    const cityOk =
-      !citySlug ||
-      vCitySlug === citySlug ||
-      (citySlug === 'secunderabad' && vCitySlug === 'hyderabad') ||
-      v.city.toLowerCase().includes(cityName.toLowerCase());
+    const cityOk = !citySlug || isVendorInCity(v, citySlug);
     if (!cityOk) return false;
     return vendorMatchesCategorySlug(v, canonicalCatSlug);
   });
 
-  const strictMatching = localitySlug
+  // On locality pages, separate vendors ACTUALLY located in the locality from
+  // same-city vendors who explicitly list that locality in their delivery/service areas.
+  const primaryLocalityMatching = localitySlug
     ? isStateAsLocality
       ? []
-      : cityAndCatMatching.filter((v) => vendorMatchesLocality(v, localitySlug))
+      : cityAndCatMatching.filter((v) => isVendorLocatedInLocality(v, localitySlug))
     : cityAndCatMatching;
+
+  const deliveryLocalityMatching =
+    localitySlug && !isStateAsLocality
+      ? cityAndCatMatching.filter((v) =>
+          doesVendorExplicitlyServeLocality(v, localitySlug, citySlug)
+        )
+      : [];
+
+  const strictMatching = localitySlug
+    ? [...primaryLocalityMatching, ...deliveryLocalityMatching]
+    : primaryLocalityMatching;
 
   // Empty city, empty locality, empty /category/:cat, or state-as-locality => noindex, follow
   const isNoIndexDirectory = strictMatching.length === 0 || isStateAsLocality;
@@ -2344,6 +3018,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     res.setHeader('X-Robots-Tag', 'noindex, follow');
   }
 
+  const allMatchesInHyderabad = !cityName && areAllVendorsInHyderabad(strictMatching);
+
+  // When 100% of /category/<slug> vendors are in Hyderabad, canonicalize to /hyderabad/<slug>
+  // so there are no duplicate indexable pages competing with each other.
   const canonicalPath =
     citySlug && localitySlug && canonicalCatSlug
       ? `/${citySlug}/${localitySlug}/${canonicalCatSlug}`
@@ -2352,7 +3030,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         : citySlug
           ? `/city/${citySlug}`
           : canonicalCatSlug
-            ? `/category/${canonicalCatSlug}`
+            ? allMatchesInHyderabad && strictMatching.length > 0
+              ? `/hyderabad/${canonicalCatSlug}`
+              : `/category/${canonicalCatSlug}`
             : '/';
   const canonical = `${SITE_ORIGIN}${canonicalPath}`;
 
@@ -2365,23 +3045,37 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     ? ` Menus start from ₹${minPriceInr.toLocaleString('en-IN')}.`
     : '';
 
-  const h1 = cityName ? `${catLabel} in ${placeHeading}` : `${catLabel} on FindMyBites`;
+  const effectivePlaceHeading = cityName
+    ? placeHeading
+    : allMatchesInHyderabad
+      ? 'Hyderabad'
+      : 'Hyderabad & India';
+
+  const h1 = cityName
+    ? `${catLabel} in ${placeHeading}`
+    : allMatchesInHyderabad
+      ? `${catLabel} in Hyderabad`
+      : `${catLabel} on FindMyBites`;
   const brandSuffix = isPartyCategory ? 'PimpMyParty' : 'FindMyBites';
   const title = buildSafeTitle(
-    cityName ? `${catLabel} in ${placeHeading}` : `${catLabel}`,
+    cityName
+      ? `${catLabel} in ${placeHeading}`
+      : allMatchesInHyderabad
+        ? `${catLabel} in Hyderabad`
+        : `${catLabel}`,
     brandSuffix
   );
 
   const introParagraph = isNoIndexDirectory
     ? `No active ${catLabel.toLowerCase()} are listed in ${placeHeading} yet. Be the first local vendor here and launch a free storefront and free QR poster on FindMyBites. ${contact.commissionPolicyText}`
     : isPartyCategory
-      ? `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} View packages and enquire on PimpMyParty by FindMyBites.`
+      ? `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} View packages and enquire on PimpMyParty by FindMyBites.`
       : isNonBakerFood
-        ? `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} Compare menus and order on FindMyBites.`
-        : `Browse local ${catLabel.toLowerCase()} in ${placeHeading}.${pricePhrase} View menus and order on FindMyBites.`;
+        ? `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} Compare menus and order on FindMyBites.`
+        : `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} View menus and order on FindMyBites.`;
 
   const description = buildSafeDescription(introParagraph);
-  const keywords = `${catLabel.toLowerCase()} ${placeHeading.toLowerCase()}, ${brandSuffix}`;
+  const keywords = `${catLabel.toLowerCase()} ${effectivePlaceHeading.toLowerCase()}, ${brandSuffix}`;
 
   const breadcrumbsHtml = `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;">
     <a href="${SITE_ORIGIN}/">Home</a>
@@ -2390,8 +3084,35 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     ${canonicalCatSlug ? ` › <span>${escapeHtml(catLabel)}</span>` : ''}
   </nav>`;
 
-  const listHtml = isNoIndexDirectory
-    ? `<section>
+  const localityRefCoords = localitySlug ? HYDERABAD_LOCALITY_COORDS[localitySlug] || null : null;
+  const deliverySubjectLabel = isPartyCategory
+    ? catLabel
+    : isNonBakerFood
+      ? catLabel
+      : 'Bakers';
+
+  let listHtml: string;
+  if (isNoIndexDirectory) {
+    // On empty locality pages (e.g. Gachibowli custom cakes with 0 bakers), show an honest empty state
+    // PLUS a clearly labelled "Bakers elsewhere in Hyderabad" section (actual category matches ONLY).
+    const elsewhereInCityHtml =
+      localitySlug && cityName && cityAndCatMatching.length > 0
+        ? `<section style="margin-top:22px;">
+            <h2>${escapeHtml(deliverySubjectLabel)} elsewhere in ${escapeHtml(cityName)} (${cityAndCatMatching.length})</h2>
+            <p style="font-size:13px;color:#555;">These ${escapeHtml(deliverySubjectLabel.toLowerCase())} are based in other parts of ${escapeHtml(cityName)}. Check each storefront to confirm delivery availability to ${escapeHtml(localityName || cityName)}.</p>
+            <ul style="padding-left:18px;">${cityAndCatMatching
+              .slice(0, 20)
+              .map((v) =>
+                renderVendorListItemHtml(v, {
+                  distanceKm: computeReliableDistanceKm(localityRefCoords, v, localitySlug),
+                  distanceRefLabel: localityName || undefined,
+                })
+              )
+              .join('')}</ul>
+          </section>`
+        : '';
+
+    listHtml = `<section>
         <h2>Be the first, list free</h2>
         <p>Are you a local baker, caterer, or decorator serving ${escapeHtml(placeHeading)}? <a href="${SITE_ORIGIN}/for-bakers">List your store free on FindMyBites</a> with a free storefront and free QR poster. ${escapeHtml(contact.commissionPolicyText)}</p>
         ${
@@ -2399,11 +3120,66 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
             ? `<p><a href="${SITE_ORIGIN}/city/${encodeURIComponent(citySlug)}">Browse all active listings in ${escapeHtml(cityName)}</a></p>`
             : ''
         }
-      </section>`
-    : `<section><h2>${escapeHtml(catLabel)} in ${escapeHtml(placeHeading)}</h2><ul style="padding-left:18px;">${strictMatching
-        .slice(0, 30)
-        .map(renderVendorListItemHtml)
-        .join('')}</ul></section>`;
+      </section>${elsewhereInCityHtml}`;
+  } else if (localitySlug && localityName) {
+    const primarySectionHtml = primaryLocalityMatching.length
+      ? `<section><h2>${escapeHtml(catLabel)} located in ${escapeHtml(localityName)} (${primaryLocalityMatching.length})</h2><p style="font-size:13px;color:#555;">Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p><ul style="padding-left:18px;">${primaryLocalityMatching
+          .slice(0, 30)
+          .map((v) => renderVendorListItemHtml(v))
+          .join('')}</ul></section>`
+      : `<section><h2>${escapeHtml(catLabel)} located in ${escapeHtml(localityName)}</h2><p>No ${escapeHtml(catLabel.toLowerCase())} are currently located directly inside ${escapeHtml(localityName)}.</p></section>`;
+
+    const deliverySectionHtml = deliveryLocalityMatching.length
+      ? `<section style="margin-top:20px;"><h2>${escapeHtml(deliverySubjectLabel)} who deliver to ${escapeHtml(localityName)} (${deliveryLocalityMatching.length})</h2><ul style="padding-left:18px;">${deliveryLocalityMatching
+          .slice(0, 30)
+          .map((v) =>
+            renderVendorListItemHtml(v, {
+              distanceKm: computeReliableDistanceKm(localityRefCoords, v, localitySlug),
+              distanceRefLabel: localityName,
+              deliveryFromLabel:
+                cityName && normalizeLocationSlug(v.city) !== citySlug
+                  ? `Delivers to ${localityName} from ${v.city}`
+                  : undefined,
+            })
+          )
+          .join('')}</ul></section>`
+      : '';
+    listHtml = `${primarySectionHtml}${deliverySectionHtml}`;
+  } else if (!cityName) {
+    // Global /category/<slug>: group listings cleanly by city (Hyderabad first, then other cities)
+    const cityGroups = new Map<string, VendorRecord[]>();
+    for (const v of strictMatching) {
+      const normalizedCity = isVendorInCity(v, 'hyderabad')
+        ? 'Hyderabad'
+        : normalizeLocationDisplay(v.city || 'Other Cities') || 'Other Cities';
+      const bucket = cityGroups.get(normalizedCity) || [];
+      bucket.push(v);
+      cityGroups.set(normalizedCity, bucket);
+    }
+    const sortedCities = Array.from(cityGroups.entries()).sort(([a], [b]) => {
+      if (a === 'Hyderabad') return -1;
+      if (b === 'Hyderabad') return 1;
+      return a.localeCompare(b);
+    });
+    const hydQuickLink =
+      canonicalCatSlug && cityGroups.has('Hyderabad')
+        ? `<p style="font-size:13px;"><a href="${SITE_ORIGIN}/hyderabad/${encodeURIComponent(canonicalCatSlug)}" style="font-weight:700;color:#d95b16;">Browse Hyderabad-only ${escapeHtml(catLabel)} →</a></p>`
+        : '';
+    listHtml = `${hydQuickLink}<p style="font-size:13px;color:#555;">Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p>${sortedCities
+      .map(
+        ([grpCity, grpVendors]) =>
+          `<section style="margin-top:18px;"><h2>${escapeHtml(catLabel)} in ${escapeHtml(grpCity)} (${grpVendors.length})</h2><ul style="padding-left:18px;">${grpVendors
+            .slice(0, 30)
+            .map((v) => renderVendorListItemHtml(v))
+            .join('')}</ul></section>`
+      )
+      .join('')}`;
+  } else {
+    listHtml = `<section><h2>${escapeHtml(catLabel)} in ${escapeHtml(effectivePlaceHeading)} (${strictMatching.length})</h2><p style="font-size:13px;color:#555;">Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p><ul style="padding-left:18px;">${strictMatching
+      .slice(0, 30)
+      .map((v) => renderVendorListItemHtml(v))
+      .join('')}</ul></section>`;
+  }
 
   // Only render visible FAQs & FAQPage JSON-LD on indexable pages (never on noindex pages)
   const faqs = isNoIndexDirectory
@@ -2520,3 +3296,60 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
   res.status(200).send(html);
 }
+
+export interface CapturedSeoRender {
+  status: number;
+  headers: Record<string, string>;
+  html: string;
+  headMetaHtml: string;
+  bodyInnerHtml: string;
+}
+
+/**
+ * Captures the server-rendered SEO HTML so Express (server.ts) can inject the
+ * exact same semantic HTML & metadata into index.html for BOTH human browsers
+ * and search crawlers — eliminating user-agent cloaking risk and ensuring
+ * JS-disabled / initial HTML responses contain real H1s, vendors, and prices.
+ */
+export async function captureSeoRender(
+  pathname: string,
+  item?: string
+): Promise<CapturedSeoRender> {
+  let status = 200;
+  const headers: Record<string, string> = {};
+  let body = '';
+
+  const mockRes: VercelResponseLike = {
+    status(code: number) {
+      status = code;
+      return mockRes;
+    },
+    setHeader(key: string, value: string) {
+      headers[key.toLowerCase()] = value;
+    },
+    send(content: string) {
+      body = content;
+    },
+  };
+
+  await handler({ query: { path: pathname, item } }, mockRes);
+
+  const headMatch = body.match(/<head[^>]*>([\s\S]*?)<\/head>/i);
+  const bodyMatch = body.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  const rawHead = headMatch ? headMatch[1] : '';
+  // Strip charset & viewport from injected head snippet (index.html already declares them)
+  const headMetaHtml = rawHead
+    .replace(/<meta\s+charset=[^>]*>/gi, '')
+    .replace(/<meta\s+name="viewport"[^>]*>/gi, '')
+    .trim();
+  const bodyInnerHtml = bodyMatch ? bodyMatch[1].trim() : '';
+
+  return {
+    status,
+    headers,
+    html: body,
+    headMetaHtml,
+    bodyInnerHtml,
+  };
+}
+

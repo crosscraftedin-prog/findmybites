@@ -665,7 +665,10 @@ export function CustomerWalletPage({
             <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-xs text-muted-foreground">
-                  WhatsApp Verified · +91 ••••••{wallet.phone.slice(-4)}
+                  {wallet.whatsappVerified === true
+                    ? 'WhatsApp Verified'
+                    : 'Sandbox Session (Unverified)'}{' '}
+                  · +91 ••••••{wallet.phone.slice(-4)}
                 </p>
                 <h1 className="mt-0.5 text-2xl font-extrabold text-foreground">{wallet.name}</h1>
               </div>

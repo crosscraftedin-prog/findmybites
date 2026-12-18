@@ -1,3 +1,5 @@
+import { APPROVED_OFFER_TEXT, normalizeOfferPolicyText } from '../data/forBakersContent';
+
 export interface DiscoverySettingsFields {
   businessName?: string;
   contactEmail?: string;
@@ -24,8 +26,7 @@ export const DEFAULT_ORGANIZATION_ALTERNATE_NAMES = [
 ] as const;
 export const DEFAULT_SUPPORT_EMAIL = 'hello@findmybites.com';
 export const DEFAULT_SUPPORT_PHONE = '+91 90526 81374';
-const DEFAULT_COMMISSION_POLICY =
-  'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
+const DEFAULT_COMMISSION_POLICY = APPROVED_OFFER_TEXT;
 
 export function normalizeSupportPhoneDigits(contactPhone?: string): string {
   const digits = (contactPhone || DEFAULT_SUPPORT_PHONE).replace(/\D/g, '');
@@ -324,12 +325,25 @@ export function parseDiscoverySettingsJson(rawJson: unknown): {
   }
 }
 
-export function buildLlmsMarkdownFromSettings(settings: DiscoverySettingsFields): string {
+export interface LlmsVendorEntry {
+  name: string;
+  slug: string;
+  category: string;
+  area?: string;
+  city?: string;
+  startingPriceInr?: number;
+}
+
+export function buildLlmsMarkdownFromSettings(
+  settings: DiscoverySettingsFields,
+  options?: { includeLoyalty?: boolean; activeVendors?: LlmsVendorEntry[] }
+): string {
+  const includeLoyalty = options?.includeLoyalty === true;
   const businessName = (settings.businessName || '').trim() || DEFAULT_BUSINESS_NAME;
   const email = (settings.contactEmail || '').trim() || DEFAULT_SUPPORT_EMAIL;
   const phone = (settings.contactPhone || '').trim() || DEFAULT_SUPPORT_PHONE;
   const commissionPolicy =
-    (settings.commissionPolicyText || '').trim() || DEFAULT_COMMISSION_POLICY;
+    normalizeOfferPolicyText(settings.commissionPolicyText) || DEFAULT_COMMISSION_POLICY;
   const sameAs = buildOrganizationSameAs(settings);
   const reviewUrlCheck = validateGoogleReviewUrl(settings.googleReviewUrl);
 
@@ -343,17 +357,50 @@ export function buildLlmsMarkdownFromSettings(settings: DiscoverySettingsFields)
     `- [${businessName} Homepage](https://www.findmybites.com/): Discover Hyderabad home bakers, custom cakes, Christmas boxes, party catering, and decor vendors.`,
     '- [Hyderabad Vendors Directory](https://www.findmybites.com/city/hyderabad): Browse active local bakers, caterers, and event vendors across Hyderabad and Secunderabad.',
     '- [Shop Products & Packages](https://www.findmybites.com/shop): Browse cakes, bakes, and party packages listed by local Hyderabad vendors.',
-    '- [Discover Food & Loyalty Rewards](https://www.findmybites.com/discover): Browse real cafes, bakeries, restaurants, flash deals, and digital loyalty rewards.',
+    ...(includeLoyalty
+      ? [
+          '- [Discover Food & Loyalty Rewards](https://www.findmybites.com/discover): Browse real cafes, bakeries, restaurants, flash deals, and digital loyalty rewards.',
+        ]
+      : []),
     '- [BOX & BITE Corporate Gifting](https://www.findmybites.com/box-and-bite): Artisanal corporate hampers, meeting snack boxes, and custom-branded team gifting boxes.',
-    '- [For Bakers & Vendors](https://www.findmybites.com/for-bakers): Free one-page online storefront, QR menu poster, and lead inbox for home bakers, caterers, and party decorators.',
+    '- [For Bakers & Vendors](https://www.findmybites.com/for-bakers): Free one-page online storefront, QR menu poster, and lead inbox for home bakers, cafes, caterers, and party decorators.',
+    '',
+    '## Vendor Plans',
+    '',
+    '- **Free Plan (₹0 forever)**: Free one-page storefront (`/v/slug`), bio-link (`/@handle`), free printable QR menu poster, up to 10 products, and quote inbox.',
+    '- **Business Plan (₹299/month · Founding ₹199/month · ₹2,990/year, 30-day free trial)**: For home bakers, caterers, private chefs & event teams — unlimited products, custom menu builders, order board, promo codes, analytics, AI writer, and priority ranking.',
+    '- **Cafe & Shop Plan (₹399/month · Founding ₹249/month · ₹3,990/year, 30-day free trial)**: For cafes, restaurants, bakeries & walk-in shops — everything in Business Plan plus Digital Stamp Cards & printable Counter QR Standee.',
+    '- Founding pricing covers the first 50 paid stores shared across Business and Cafe & Shop plans for as long as the subscription stays active.',
     '',
     '## Hyderabad Categories',
     '',
     '- [Custom Cakes in Hyderabad](https://www.findmybites.com/hyderabad/custom-cakes)',
     '- [Home Bakers in Hyderabad](https://www.findmybites.com/hyderabad/home-bakers)',
+    '- [Eggless Cakes in Hyderabad](https://www.findmybites.com/hyderabad/eggless-cakes)',
     '- [Christmas Cakes in Hyderabad](https://www.findmybites.com/hyderabad/christmas-cakes)',
     '- [Party Catering in Hyderabad](https://www.findmybites.com/hyderabad/catering-services)',
-    '- [Balloon & Theme Decorators in Hyderabad](https://www.findmybites.com/hyderabad/balloon-and-theme-decor)',
+    '- [Home Food & Cloud Kitchens in Hyderabad](https://www.findmybites.com/hyderabad/home-food-and-cloud-kitchens)',
+  ];
+
+  const liveVendors = (options?.activeVendors || []).filter((v) => v.name && v.slug);
+  if (liveVendors.length > 0) {
+    lines.push('', '## Active Local Storefronts', '');
+    for (const v of liveVendors.slice(0, 40)) {
+      const place =
+        v.area && v.city && v.area.toLowerCase() !== v.city.toLowerCase()
+          ? `${v.area}, ${v.city}`
+          : v.city || v.area || 'Hyderabad';
+      const priceNote =
+        typeof v.startingPriceInr === 'number' && v.startingPriceInr > 0
+          ? ` — From ₹${Math.round(v.startingPriceInr).toLocaleString('en-IN')}`
+          : '';
+      lines.push(
+        `- [${v.name}](https://www.findmybites.com/v/${encodeURIComponent(v.slug)}): ${v.category} in ${place}${priceNote}`
+      );
+    }
+  }
+
+  lines.push(
     '',
     '## Company, Contact & Legal',
     '',
@@ -366,10 +413,10 @@ export function buildLlmsMarkdownFromSettings(settings: DiscoverySettingsFields)
     '',
     '## How Enquiries & Ordering Work',
     '',
-    `- Customers browse verified local Hyderabad vendors, compare starting prices in INR, and send a quote request or order through ${businessName}.`,
-    `- Storefront URLs follow \`https://www.findmybites.com/v/<vendor-slug>\` and link-in-bio pages follow \`https://www.findmybites.com/@<handle>\`.`,
-    `- Vendor phone numbers are hidden on lead-mode storefronts; quote requests are routed through ${businessName} before connecting the customer and vendor.`,
-  ];
+    `- Customers browse local Hyderabad vendors, compare starting prices in INR, and send a quote request or order through ${businessName}.`,
+    `- Storefront URLs follow \`https://www.findmybites.com/v/<vendor-slug>\`, link-in-bio pages follow \`https://www.findmybites.com/@<handle>\`, and product pages follow \`https://www.findmybites.com/shop/p/<vendor-slug>/<product-slug>\`.`,
+    `- Vendor phone numbers are hidden on lead-mode storefronts; quote requests are routed through ${businessName} before connecting the customer and vendor.`
+  );
 
   if (sameAs.length > 0 || (reviewUrlCheck.ok && reviewUrlCheck.value)) {
     lines.push('', '## Official Profiles', '');
@@ -393,7 +440,7 @@ export interface HomepageFaqItem {
 export function buildHomepageFaqs(settings: DiscoverySettingsFields): HomepageFaqItem[] {
   const brandName = (settings.businessName || '').trim() || DEFAULT_BUSINESS_NAME;
   const commissionPolicy =
-    (settings.commissionPolicyText || '').trim() || DEFAULT_COMMISSION_POLICY;
+    normalizeOfferPolicyText(settings.commissionPolicyText) || DEFAULT_COMMISSION_POLICY;
 
   return [
     {
@@ -409,8 +456,8 @@ export function buildHomepageFaqs(settings: DiscoverySettingsFields): HomepageFa
       answer: commissionPolicy,
     },
     {
-      question: `Can Hyderabad home bakers, caterers, and decorators list their business for free?`,
-      answer: `Yes. Any Hyderabad home baker, caterer, or event vendor can create a free one-page storefront with a shareable /@handle bio-link, free printable QR menu poster, up to 10 products, and a quote inbox. ${commissionPolicy}`,
+      question: `Can Hyderabad home bakers, cafes, caterers, and decorators list their business for free?`,
+      answer: `Yes. Start free forever on the Free Plan (₹0) with a one-page storefront, shareable /@handle bio-link, free printable QR menu poster, up to 10 products, and a quote inbox. Paid upgrades include the Business Plan (₹299/month · Founding ₹199/month · ₹2,990/year) for home bakers, caterers, and event teams, and the Cafe & Shop Plan (₹399/month · Founding ₹249/month · ₹3,990/year) for walk-in cafes and shops with Digital Stamp Cards & a Counter QR Standee. Both paid plans include a 30-day free trial and share the 50-store Founding cap. ${commissionPolicy}`,
     },
   ];
 }

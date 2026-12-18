@@ -453,6 +453,8 @@ export interface WalletCustomerProfile {
   phone: string; // 10-digit Indian mobile
   name: string;
   language: WalletLanguageCode;
+  whatsappVerified?: boolean;
+  whatsappVerifiedAtIso?: string;
   followedVendorIds: string[];
   visitStreakCount: number;
   lastStreakWeekKey?: string;

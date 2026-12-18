@@ -7,6 +7,7 @@ import {
   type LeadRoutingMode,
   type LeadUnlockMode,
 } from './leads';
+import { APPROVED_OFFER_TEXT, normalizeOfferPolicyText } from './forBakersContent';
 
 export type MarketplaceMode = 'all' | 'food' | 'party';
 
@@ -576,6 +577,8 @@ export interface VendorProduct {
   adminFeaturedInShop?: boolean;
 }
 
+export type ReviewModerationStatus = 'pending' | 'approved' | 'rejected';
+
 export interface VendorReview {
   id: string;
   authorId?: string;
@@ -585,6 +588,12 @@ export interface VendorReview {
   rating: number;
   comment: string;
   isCloud?: boolean;
+  status?: ReviewModerationStatus;
+  orderReference?: string;
+  verificationSource?: string;
+  moderationReason?: string;
+  vendorReply?: string;
+  vendorRepliedAt?: string;
 }
 
 export type BioTheme = 'saffron' | 'midnight' | 'party' | 'cream';
@@ -653,16 +662,73 @@ export interface Vendor {
   shopVisibility?: VendorShopVisibility;
   leadTermsAcceptedAt?: string;
   leadTermsVersion?: string;
+  utmAttribution?: {
+    utm_source?: string;
+    utm_medium?: string;
+    utm_campaign?: string;
+    utm_content?: string;
+    landingPath?: string;
+    capturedAt?: string;
+  };
+  createdAt?: string;
   isCloud?: boolean;
   isDemo?: boolean;
 }
 
-export function normalizePlanTier(planTier?: PlanTier): 'free' | 'business' {
-  return planTier === 'business' || planTier === 'pro' ? 'business' : 'free';
+export function getExactPlanTier(planTier?: PlanTier): PlanTier {
+  if (planTier === 'pro') return 'pro';
+  if (planTier === 'business') return 'business';
+  return 'free';
+}
+
+export function planTierRank(planTier?: PlanTier): number {
+  if (planTier === 'pro') return 2;
+  if (planTier === 'business') return 1;
+  return 0;
 }
 
 export function isPaidPlanTier(planTier?: PlanTier): boolean {
-  return normalizePlanTier(planTier) === 'business';
+  return planTier === 'business' || planTier === 'pro';
+}
+
+export function hasLoyaltyPlanTier(planTier?: PlanTier): boolean {
+  return planTier === 'pro';
+}
+
+export function isPhysicalShopCategory(category?: string): boolean {
+  if (!category) return false;
+  const lower = category.toLowerCase();
+  if (
+    lower.includes('home baker') ||
+    lower.includes('cater') ||
+    lower.includes('event') ||
+    lower.includes('party') ||
+    lower.includes('freelance') ||
+    lower.includes('private chef') ||
+    lower.includes('tiffin') ||
+    lower.includes('decor') ||
+    lower.includes('dj') ||
+    lower.includes('photo')
+  ) {
+    return false;
+  }
+  return (
+    lower.includes('cafe') ||
+    lower.includes('coffee') ||
+    lower.includes('restaurant') ||
+    lower.includes('hotel') ||
+    lower.includes('dining') ||
+    lower.includes('bakery') ||
+    lower.includes('cake shop') ||
+    lower.includes('juice') ||
+    lower.includes('dessert') ||
+    lower.includes('ice cream') ||
+    lower.includes('sweet') ||
+    lower.includes('quick bite') ||
+    lower.includes('street food') ||
+    lower.includes('outlet') ||
+    lower.includes('shop')
+  );
 }
 
 export function hasActiveBusinessPlan(
@@ -698,8 +764,9 @@ export interface VendorOrderingConfig {
   acceptingOrders?: boolean;
   pickupEnabled?: boolean;
   deliveryEnabled?: boolean;
-  deliveryFeeUsd?: number;
-  freeDeliveryAboveUsd?: number;
+  deliveryFeeUsd?: number; // Stored in internal USD base (1 USD = 84 INR); always rendered in ₹/INR in UI, SSR & JSON-LD
+  freeDeliveryAboveUsd?: number; // Stored in internal USD base; always rendered in ₹/INR
+  minOrderUsd?: number; // Stored in internal USD base matching startingPriceUsd/deliveryFeeUsd for backward compatibility; always displayed in ₹/INR
   minAdvanceHours?: number;
   maxOrdersPerDay?: number;
   blockedDates?: string[];
@@ -725,6 +792,7 @@ export interface VendorOrderingConfig {
   secondaryStartingPriceLabel?: string;
   leadModeEnabled?: boolean;
   shopVisibility?: VendorShopVisibility;
+  stampCardsEnabled?: boolean;
 }
 
 export function isVendorFssaiVerified(
@@ -1063,8 +1131,7 @@ export function vendorMatchesCategory(
   return getVendorAllCategories(vendor).some((c) => c.toLowerCase() === target);
 }
 
-export const DEFAULT_COMMISSION_POLICY_TEXT =
-  'No monthly fee on the Free plan. A small commission applies only to orders paid through FindMyBites checkout.';
+export const DEFAULT_COMMISSION_POLICY_TEXT = APPROVED_OFFER_TEXT;
 
 export interface SiteSettings {
   siteTitle: string;
@@ -1107,13 +1174,13 @@ export interface SiteSettings {
   leadReminderTemplate?: string;
   leadDashboardUrl?: string;
   leadRetentionDays?: number;
+  stampRetentionMonths?: number;
   updatedBy?: string;
   updatedAt?: string;
 }
 
 export function getCommissionPolicyText(siteSettings?: Partial<SiteSettings> | null): string {
-  const custom = (siteSettings?.commissionPolicyText || '').trim();
-  return custom || DEFAULT_COMMISSION_POLICY_TEXT;
+  return normalizeOfferPolicyText(siteSettings?.commissionPolicyText);
 }
 
 export function isVendorLeadModeActive(
@@ -1169,10 +1236,14 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   leadReminderTemplate: DEFAULT_LEAD_REMINDER_TEMPLATE,
   leadDashboardUrl: DEFAULT_LEAD_DASHBOARD_URL,
   leadRetentionDays: DEFAULT_LEAD_RETENTION_DAYS,
+  stampRetentionMonths: 12,
 };
 
 export const FOUNDING_WAITLIST_WHATSAPP_MESSAGE =
-  'Hi, I want the Founding Vendor plan (₹199/mo) on FindMyBites';
+  'Hi, I want the Founding Business Plan (₹199/mo) on FindMyBites';
+
+export const FOUNDING_CAFE_WAITLIST_WHATSAPP_MESSAGE =
+  'Hi, I want the Founding Cafe & Shop Plan (₹249/mo, with Digital Stamp Cards) on FindMyBites';
 
 export function getBusinessWhatsAppDigits(contactPhone?: string): string {
   const raw = (contactPhone || DEFAULT_SITE_SETTINGS.contactPhone || '+91 90526 81374').replace(
@@ -1183,9 +1254,16 @@ export function getBusinessWhatsAppDigits(contactPhone?: string): string {
   return raw || '919052681374';
 }
 
-export function buildFoundingWaitlistWhatsAppUrl(contactPhone?: string): string {
+export function buildFoundingWaitlistWhatsAppUrl(
+  contactPhone?: string,
+  planTier: 'business' | 'pro' = 'business'
+): string {
   const digits = getBusinessWhatsAppDigits(contactPhone);
-  return `https://wa.me/${digits}?text=${encodeURIComponent(FOUNDING_WAITLIST_WHATSAPP_MESSAGE)}`;
+  const message =
+    planTier === 'pro'
+      ? FOUNDING_CAFE_WAITLIST_WHATSAPP_MESSAGE
+      : FOUNDING_WAITLIST_WHATSAPP_MESSAGE;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
 export interface StoreClaim {
@@ -1375,6 +1453,7 @@ export interface CloudVendorMetric {
 export interface SaasPlan {
   id: PlanTier;
   name: string;
+  audience?: string;
   badge: string;
   priceUsdMonthly: number;
   pricesByCurrency: Record<CurrencyCode, number>;
@@ -1393,12 +1472,13 @@ export const SAAS_PLANS: SaasPlan[] = [
   {
     id: 'free',
     name: 'Free Plan',
+    audience: 'Getting started',
     badge: 'Free Forever',
     priceUsdMonthly: 0,
     pricesByCurrency: { INR: 0, AED: 0, LKR: 0, PKR: 0, BDT: 0, NPR: 0, USD: 0 },
     yearlyPricesByCurrency: { INR: 0, AED: 0, LKR: 0, PKR: 0, BDT: 0, NPR: 0, USD: 0 },
     tagline:
-      'Launch your bakery, kitchen, or event storefront free with a Bio-Link and customer quote leads.',
+      'Launch your bakery, kitchen, cafe, or event storefront free with a Bio-Link and customer quote leads.',
     billingNote: 'No monthly fee · Free storefront & QR poster',
     yearlyBillingNote: 'No monthly fee · Free storefront & QR poster',
     features: [
@@ -1412,6 +1492,7 @@ export const SAAS_PLANS: SaasPlan[] = [
   {
     id: 'business',
     name: 'Business Plan',
+    audience: 'Home Bakers, Freelancers, Caterers & Events',
     badge: '30-Day Free Trial · Priority Ranking',
     priceUsdMonthly: 4,
     pricesByCurrency: { INR: 299, AED: 25, LKR: 1690, PKR: 1599, BDT: 699, NPR: 799, USD: 4 },
@@ -1428,7 +1509,7 @@ export const SAAS_PLANS: SaasPlan[] = [
     foundingVendorLimit: 50,
     freeTrialDays: 30,
     tagline:
-      'Turn your storefront into an SEO-optimised store page with custom menu builders, priority ranking, and direct online ordering and payments (launching with online checkout).',
+      'Built for home bakers, caterers, private chefs & event teams who want more bookings, custom menus, and priority local search — without paying for shop loyalty tools.',
     billingNote: 'Founding Vendor ₹199/mo (first 50) · Regular ₹299/mo · 30-day free trial',
     yearlyBillingNote: 'Pay for 10 months — 2 months FREE · 30-day free trial',
     highlighted: true,
@@ -1440,13 +1521,54 @@ export const SAAS_PLANS: SaasPlan[] = [
       'Priority ranking with a "Featured" badge + verified badge',
       'AI product descriptions and Instagram captions',
       'SEO page for your store, recommended by our AI Planner',
-      'Unlimited products, clean QR menu',
+      'Unlimited products & clean QR menu',
+    ],
+  },
+  {
+    id: 'pro',
+    name: 'Cafe & Shop Plan',
+    audience: 'Cafes, Restaurants, Bakeries & Walk-In Shops',
+    badge: 'Includes Digital Stamp Cards',
+    priceUsdMonthly: 5,
+    pricesByCurrency: { INR: 399, AED: 35, LKR: 2290, PKR: 2199, BDT: 949, NPR: 1099, USD: 5 },
+    yearlyPricesByCurrency: {
+      INR: 3990,
+      AED: 350,
+      LKR: 22900,
+      PKR: 21990,
+      BDT: 9490,
+      NPR: 10990,
+      USD: 50,
+    },
+    foundingMonthlyInr: 249,
+    foundingVendorLimit: 50,
+    freeTrialDays: 30,
+    tagline:
+      'Everything in Business Plan plus built-in Digital Stamp Cards & Counter QR Standee to turn daily walk-ins into repeat regulars.',
+    billingNote: 'Founding Shop ₹249/mo (first 50) · Regular ₹399/mo · 30-day free trial',
+    yearlyBillingNote: 'Pay for 10 months — 2 months FREE · Only ₹1,000/yr more than Business',
+    highlighted: false,
+    features: [
+      'Everything in Business Plan (priority ranking, menu builder, order board & analytics)',
+      'Digital Stamp Cards & printable Counter QR Standee (/s/your-shop)',
+      '10-second mobile cashier screen with daily & cooldown anti-abuse rules',
+      'No-app browser stamp card links that stay readable for customers',
+      'Member search, 1-tap reward redemption, link resend & customer data delete',
+      '7-day billing grace period so counter stamping never stops abruptly',
     ],
   },
 ];
 
+export function getFreePlan(): SaasPlan {
+  return SAAS_PLANS.find((p) => p.id === 'free') ?? SAAS_PLANS[0];
+}
+
 export function getBusinessPlan(): SaasPlan {
-  return SAAS_PLANS.find((p) => p.id === 'business') ?? SAAS_PLANS[SAAS_PLANS.length - 1];
+  return SAAS_PLANS.find((p) => p.id === 'business') ?? SAAS_PLANS[1] ?? SAAS_PLANS[0];
+}
+
+export function getCafeShopPlan(): SaasPlan {
+  return SAAS_PLANS.find((p) => p.id === 'pro') ?? SAAS_PLANS[SAAS_PLANS.length - 1];
 }
 
 export const HERO_FOOD_IMAGE = '/src/assets/images/hero_findmybites_feast_1795190930696.webp';
@@ -1478,6 +1600,7 @@ export interface CategoryMeta {
 export const FOOD_CATEGORIES = [
   'Bakers & Cakes',
   'Home Bakers & Cloud Kitchens',
+  'Home Food & Cloud Kitchens',
   'Live Counters & Food Stalls',
   'Catering Services',
   'Private Chefs & Home Dining',
@@ -1520,10 +1643,18 @@ export const CATEGORY_CARDS: CategoryMeta[] = [
   {
     id: 'Home Bakers & Cloud Kitchens',
     label: 'Home Bakers & Cloud Kitchens',
-    subtitle: 'Bento cakes, brownies & home chefs',
+    subtitle: 'Bento cakes, brownies & home bakers',
     ecosystem: 'food',
     image: IMG_DESSERTS,
     accent: 'from-orange-400 to-amber-500',
+  },
+  {
+    id: 'Home Food & Cloud Kitchens',
+    label: 'Home Food & Cloud Kitchens',
+    subtitle: 'Biryani, home-cooked meals & tiffins',
+    ecosystem: 'food',
+    image: IMG_CATERING,
+    accent: 'from-amber-500 to-orange-600',
   },
   {
     id: 'Live Counters & Food Stalls',

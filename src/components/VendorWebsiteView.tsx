@@ -68,6 +68,7 @@ import {
 import {
   createReviewInCloud,
   deleteReviewInCloud,
+  replyToReviewInCloud,
   reportStoreInCloud,
   subscribeVendorMetric,
   subscribeVendorReviews,
@@ -80,6 +81,11 @@ import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
 import { VendorCustomBoxBuilder } from './VendorCustomBoxBuilder';
 import { humanizeSeoSegment, slugifySeoSegment } from '../utils/seoDirectory';
+import {
+  getEffectiveVendorDescription,
+  getSpecificServiceAreas,
+} from '../utils/vendorCatalogRules';
+import { normalizeLocationDisplay } from '../utils/locationNormalization';
 
 const STATE_SLUGS_SKIP_LOCALITY = new Set([
   'telangana',
@@ -188,12 +194,22 @@ export function VendorWebsiteView({
 
   // Cloud reviews & live metrics
   const [cloudReviews, setCloudReviews] = useState<VendorReview[]>([]);
+  const [reviewsLoaded, setReviewsLoaded] = useState(false);
   const [cloudMetric, setCloudMetric] = useState<CloudVendorMetric | null>(null);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewEventType, setReviewEventType] = useState('Birthday Party');
+  const [reviewOrderRef, setReviewOrderRef] = useState('');
+  const [reviewToken, setReviewToken] = useState('');
+  const [reviewAuthorName, setReviewAuthorName] = useState('');
+  const [reviewAuthorPhone, setReviewAuthorPhone] = useState('');
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [replyingReviewId, setReplyingReviewId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState('');
+  const [submittingReply, setSubmittingReply] = useState(false);
+  const [replyFeedback, setReplyFeedback] = useState<Record<string, string>>({});
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState<string>(STORE_REPORT_REASONS[0]);
   const [reportDetails, setReportDetails] = useState('');
@@ -245,8 +261,17 @@ export function VendorWebsiteView({
       setSubmittedRef(null);
       setCopiedLink(false);
       setNotes('');
+      const reviewRefParam = params?.get('reviewRef')?.trim() || '';
+      const reviewTokenParam = params?.get('reviewToken')?.trim() || '';
       setReviewComment('');
+      setReviewOrderRef(reviewRefParam);
+      setReviewToken(reviewTokenParam);
+      setReviewAuthorName('');
       setReviewStatus(null);
+      setReviewError(null);
+      setReplyingReviewId(null);
+      setReplyDraft('');
+      setReplyFeedback({});
       setReportOpen(false);
       setReportReason(STORE_REPORT_REASONS[0]);
       setReportDetails('');
@@ -259,6 +284,13 @@ export function VendorWebsiteView({
           const el = document.getElementById(`vendor-product-${deepLinkedProduct.id}`);
           el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 220);
+        return () => window.clearTimeout(scrollTimer);
+      }
+      if (reviewTokenParam || (typeof window !== 'undefined' && window.location.hash === '#reviews')) {
+        const scrollTimer = window.setTimeout(() => {
+          const el = document.getElementById('reviews');
+          el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 260);
         return () => window.clearTimeout(scrollTimer);
       }
     }
@@ -281,10 +313,15 @@ export function VendorWebsiteView({
   useEffect(() => {
     if (!vendor) {
       setCloudReviews([]);
+      setReviewsLoaded(false);
       setCloudMetric(null);
       return;
     }
-    const unsubRev = subscribeVendorReviews(vendor.id, setCloudReviews);
+    setReviewsLoaded(false);
+    const unsubRev = subscribeVendorReviews(vendor.id, (rows) => {
+      setCloudReviews(rows);
+      setReviewsLoaded(true);
+    });
     const unsubMet = subscribeVendorMetric(vendor.id, setCloudMetric);
     return () => {
       unsubRev();
@@ -551,24 +588,63 @@ export function VendorWebsiteView({
 
   const handleReviewSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!user) {
+    const hasInviteToken = reviewToken.trim().length > 0;
+    if (!user && !hasInviteToken) {
       await onSignIn?.();
       return;
     }
-    if (reviewComment.trim().length < 5) return;
+    if (hasInviteToken) {
+      const resolvedAuthor = (reviewAuthorName || user?.displayName || '').trim();
+      if (resolvedAuthor.length < 2) {
+        setReviewError('Please enter your name (at least 2 characters) to submit a review.');
+        return;
+      }
+      const phoneDigits = reviewAuthorPhone.replace(/\D+/g, '');
+      if (phoneDigits.length < 10 || phoneDigits.length > 15) {
+        setReviewError(
+          'Please enter the 10-digit mobile / WhatsApp number used for your order (kept private for moderation only).'
+        );
+        return;
+      }
+    }
+    if (!hasInviteToken && reviewOrderRef.trim().length < 3) {
+      setReviewError(
+        'Please enter your FindMyBites order or booking reference (or open the verified review link sent after your order).'
+      );
+      return;
+    }
+    if (reviewComment.trim().length < 10) {
+      setReviewError('Please write at least 10 characters about your order experience.');
+      return;
+    }
     setSubmittingReview(true);
     setReviewStatus(null);
+    setReviewError(null);
     try {
-      await createReviewInCloud(vendor.id, user, {
+      await createReviewInCloud(vendor.id, user ?? null, {
         rating: reviewRating,
         eventType: reviewEventType,
         comment: reviewComment.trim(),
+        orderReference: reviewOrderRef.trim() || undefined,
+        reviewToken: hasInviteToken ? reviewToken.trim() : undefined,
+        authorName: reviewAuthorName.trim() || (!user ? undefined : user.displayName || undefined),
+        reviewerPhone: hasInviteToken ? reviewAuthorPhone.trim() : undefined,
       });
       setReviewComment('');
       setReviewRating(5);
-      setReviewStatus('Thank you! Your verified review is now live in the cloud.');
-    } catch {
-      setReviewStatus('Could not save review right now. Please try again.');
+      setReviewAuthorPhone('');
+      if (!hasInviteToken) {
+        setReviewOrderRef('');
+      }
+      setReviewStatus(
+        'Submitted for moderation — your customer review will appear publicly once approved by FindMyBites.'
+      );
+    } catch (err) {
+      setReviewError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not submit review right now. Please check your order reference and try again.'
+      );
     } finally {
       setSubmittingReview(false);
     }
@@ -579,17 +655,43 @@ export function VendorWebsiteView({
     setReviewStatus('Review removed.');
   };
 
-  const mergedReviews = [...cloudReviews, ...vendor.reviews];
-  const effectiveReviewCount = vendor.reviewCount + cloudReviews.length;
+  const handleReplySubmit = async (e: FormEvent, reviewId: string) => {
+    e.preventDefault();
+    const trimmed = replyDraft.trim();
+    if (trimmed.length < 3) return;
+    setSubmittingReply(true);
+    try {
+      await replyToReviewInCloud(reviewId, trimmed);
+      setReplyingReviewId(null);
+      setReplyDraft('');
+      setReplyFeedback((prev) => ({
+        ...prev,
+        [reviewId]: 'Your public reply has been posted.',
+      }));
+    } catch (err) {
+      setReplyFeedback((prev) => ({
+        ...prev,
+        [reviewId]:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not post reply right now. Please try again.',
+      }));
+    } finally {
+      setSubmittingReply(false);
+    }
+  };
+
+  // Use approved cloud reviews as the single authoritative source once loaded (prevents double-counting)
+  const approvedCloudReviews = cloudReviews.filter((r) => !r.status || r.status === 'approved');
+  const mergedReviews = approvedCloudReviews;
+  const effectiveReviewCount = reviewsLoaded ? approvedCloudReviews.length : vendor.reviewCount;
   const effectiveRating =
     effectiveReviewCount === 0
       ? 0
-      : cloudReviews.length > 0
+      : reviewsLoaded
         ? Number(
             (
-              ((vendor.reviewCount > 0 ? vendor.rating : 0) * vendor.reviewCount +
-                cloudReviews.reduce((s, r) => s + r.rating, 0)) /
-              effectiveReviewCount
+              approvedCloudReviews.reduce((s, r) => s + r.rating, 0) / approvedCloudReviews.length
             ).toFixed(2)
           )
         : vendor.rating;
@@ -878,8 +980,10 @@ export function VendorWebsiteView({
         <div className="relative mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
           {/* Semantic Breadcrumb Navigation (mirrors BreadcrumbList JSON-LD) */}
           {(() => {
-            const citySlug = slugifySeoSegment(vendor.city);
-            const areaSlug = slugifySeoSegment(vendor.area || '');
+            const cityDisplay = humanizeSeoSegment(vendor.city || 'Hyderabad');
+            const areaDisplay = humanizeSeoSegment(vendor.area || '');
+            const citySlug = slugifySeoSegment(cityDisplay);
+            const areaSlug = slugifySeoSegment(areaDisplay);
             const catSlug = slugifySeoSegment(vendor.category);
             const isBaker =
               vendor.marketplace !== 'party' &&
@@ -890,8 +994,6 @@ export function VendorWebsiteView({
               areaSlug && areaSlug !== citySlug && !STATE_SLUGS_SKIP_LOCALITY.has(areaSlug)
                 ? `/${citySlug}/${areaSlug}/${isBaker ? 'custom-cakes' : catSlug}`
                 : null;
-            const areaDisplay = humanizeSeoSegment(vendor.area || '');
-            const cityDisplay = humanizeSeoSegment(vendor.city || 'Hyderabad');
 
             return (
               <nav
@@ -973,7 +1075,7 @@ export function VendorWebsiteView({
               {vendor.claimStatus === 'pending' && (
                 <div className="inline-flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white/90 backdrop-blur-md">
-                    Listing created by FindMyBites · Owner claim pending
+                    Unclaimed listing · Owner claim pending
                   </span>
                   {onClaimStore && (
                     <button
@@ -991,7 +1093,7 @@ export function VendorWebsiteView({
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1">
                 <MapPin className="size-3.5" aria-hidden="true" />
-                {vendor.area}, {vendor.city}, {vendor.state} · {vendor.country}
+                {humanizeSeoSegment(vendor.area || '')}, {humanizeSeoSegment(vendor.city || '')}, {humanizeSeoSegment(vendor.state || '')} · {vendor.country}
               </span>
               {(() => {
                 const covBadge = getVendorCoverageLabel(vendor, effectiveLocationLabel);
@@ -1008,7 +1110,7 @@ export function VendorWebsiteView({
               {vendor.logo && (
                 <img
                   src={vendor.logo}
-                  alt={`${vendor.name} logo - ${vendor.category} in ${vendor.area}, ${vendor.city}`}
+                  alt={`${vendor.name} logo - ${vendor.category} in ${humanizeSeoSegment(vendor.area || '')}, ${humanizeSeoSegment(vendor.city || '')}`}
                   width={64}
                   height={64}
                   decoding="async"
@@ -1024,15 +1126,15 @@ export function VendorWebsiteView({
                   className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-100 backdrop-blur-md"
                   title={
                     isVendorFssaiVerified(vendor)
-                      ? `Phone Verified · FSSAI Lic. ${vendor.orderingConfig?.fssaiNumber}`
-                      : 'Verified vendor'
+                      ? `Identity, menu & FSSAI Lic. ${vendor.orderingConfig?.fssaiNumber} confirmed by FindMyBites`
+                      : 'Identity & menu confirmed by FindMyBites'
                   }
                 >
                   <BadgeCheck className="size-4 shrink-0 text-[#25D366]" aria-hidden="true" />
                   <span>
                     {isVendorFssaiVerified(vendor)
-                      ? `Verified · FSSAI ${vendor.orderingConfig?.fssaiNumber}`
-                      : 'Verified'}
+                      ? `Verified · FSSAI ${vendor.orderingConfig?.fssaiNumber} · Identity & menu confirmed`
+                      : 'Verified · Identity & menu confirmed by FindMyBites'}
                   </span>
                 </span>
               )}
@@ -1065,11 +1167,14 @@ export function VendorWebsiteView({
                 <span className="inline-flex items-center gap-1.5">
                   <Star className="size-4 fill-amber-400 text-amber-400" aria-hidden="true" />
                   <strong className="font-mono text-white">{effectiveRating.toFixed(2)}</strong>
-                  <span>({effectiveReviewCount} verified reviews)</span>
+                  <span>
+                    ({effectiveReviewCount} verified{' '}
+                    {effectiveReviewCount === 1 ? 'review' : 'reviews'})
+                  </span>
                 </span>
               ) : (
                 <span className="inline-flex items-center rounded-full border border-emerald-300/45 bg-emerald-500/25 px-2.5 py-0.5 text-xs font-bold text-emerald-100">
-                  New
+                  New on FindMyBites
                 </span>
               )}
               <span className="inline-flex items-center gap-1.5">
@@ -1190,8 +1295,45 @@ export function VendorWebsiteView({
           <div className="lg:col-span-8">
             <h2 className="text-xl font-extrabold text-foreground">About {vendor.name}</h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground sm:text-base">
-              {vendor.description}
+              {getEffectiveVendorDescription(vendor)}
             </p>
+            {(() => {
+              const oc = vendor.orderingConfig;
+              const pills: string[] = [];
+              if (typeof oc?.minAdvanceHours === 'number' && oc.minAdvanceHours > 0) {
+                pills.push(`Pre-order: ${oc.minAdvanceHours}h advance notice`);
+              }
+              if (typeof oc?.deliveryFeeUsd === 'number') {
+                pills.push(
+                  oc.deliveryFeeUsd === 0
+                    ? 'Free local delivery'
+                    : `Delivery fee: ${formatMoney(oc.deliveryFeeUsd, currency)}`
+                );
+              }
+              if (typeof oc?.minOrderUsd === 'number' && oc.minOrderUsd > 0) {
+                pills.push(`Min. order: ${formatMoney(oc.minOrderUsd, currency)}`);
+              }
+              if (oc?.pickupEnabled !== false && oc?.deliveryEnabled !== false) {
+                pills.push('Delivery & Pickup');
+              } else if (oc?.pickupEnabled !== false) {
+                pills.push('Pickup only');
+              } else if (oc?.deliveryEnabled !== false) {
+                pills.push('Delivery available');
+              }
+              if (pills.length === 0) return null;
+              return (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {pills.map((label) => (
+                    <span
+                      key={label}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/50 px-2.5 py-1 text-xs font-semibold text-foreground"
+                    >
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              );
+            })()}
             {getVendorAllCategories(vendor).length > 1 && (
               <div className="mt-4 flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-semibold text-foreground">Categories:</span>
@@ -1311,10 +1453,19 @@ export function VendorWebsiteView({
 
             <div className="rounded-2xl border border-border bg-card p-5">
               <h3 className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                Areas We Serve in {vendor.city}
+                Areas We Serve in {normalizeLocationDisplay(vendor.city)}
               </h3>
               <p className="mt-2.5 text-sm leading-relaxed text-foreground">
-                {vendor.serviceAreas.join(' · ')}
+                {(() => {
+                  const specific = getSpecificServiceAreas(vendor);
+                  if (specific.length > 0) return specific.join(' · ');
+                  return [
+                    normalizeLocationDisplay(vendor.area),
+                    normalizeLocationDisplay(vendor.city),
+                  ]
+                    .filter(Boolean)
+                    .join(', ');
+                })()}
               </p>
               {(vendor.allStatesCoverage || (vendor.serviceStates && vendor.serviceStates.length > 0)) && (
                 <div className="mt-4 border-t border-border pt-3.5">
@@ -2471,10 +2622,10 @@ export function VendorWebsiteView({
             )}
           </div>
 
-          <div className="lg:col-span-5">
+          <div id="reviews" className="lg:col-span-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xl font-extrabold text-foreground">
-                Verified Reviews ({effectiveReviewCount})
+                Customer Reviews ({effectiveReviewCount})
               </h2>
               <div className="flex items-center gap-2.5">
                 {safeGoogleReviewUrl && (
@@ -2489,20 +2640,35 @@ export function VendorWebsiteView({
                     <ExternalLink className="size-3" aria-hidden="true" />
                   </a>
                 )}
-                <span className="inline-flex items-center gap-1 font-mono text-sm font-bold text-amber-500">
-                  <Star className="size-4 fill-amber-400 text-amber-400" aria-hidden="true" />
-                  {effectiveRating.toFixed(1)}
-                </span>
+                {effectiveReviewCount > 0 && (
+                  <span className="inline-flex items-center gap-1 font-mono text-sm font-bold text-amber-500">
+                    <Star className="size-4 fill-amber-400 text-amber-400" aria-hidden="true" />
+                    {effectiveRating.toFixed(1)}
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* Write a Verified Cloud Review */}
+            {/* Write a Verified Customer Review */}
             <div className="mt-4 rounded-2xl border border-border bg-card p-4">
-              <p className="text-xs font-bold text-foreground">Write a Customer Review</p>
-              {!user ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-foreground">Write a Verified Customer Review</p>
+                <span className="text-[10px] font-medium text-muted-foreground">
+                  Moderated before publishing
+                </span>
+              </div>
+
+              {reviewToken && (
+                <div className="mt-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Verified post-order review link active
+                  {reviewOrderRef ? ` for Ref ${reviewOrderRef}` : ''}. One review per order.
+                </div>
+              )}
+
+              {!user && !reviewToken ? (
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs text-muted-foreground">
-                    Sign in or create a free account to leave a verified rating.
+                    Reviews require a real FindMyBites booking/quote reference or a post-order review link. Sign in to review a past order.
                   </p>
                   <button
                     type="button"
@@ -2548,26 +2714,99 @@ export function VendorWebsiteView({
                       <option value="Festival / Gifting">Festival / Gifting</option>
                     </select>
                   </div>
+
+                  {!reviewToken && (
+                    <div>
+                      <label
+                        htmlFor="review-order-ref"
+                        className="block text-[11px] font-semibold text-foreground"
+                      >
+                        Booking / Quote Reference *
+                      </label>
+                      <input
+                        id="review-order-ref"
+                        type="text"
+                        required
+                        value={reviewOrderRef}
+                        onChange={(e) => setReviewOrderRef(e.target.value)}
+                        placeholder="e.g. FMB-2026-1042 or your booking reference"
+                        className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-1.5 font-mono text-xs text-foreground placeholder:font-sans focus:border-brand focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {reviewToken && (
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="review-author-name"
+                          className="block text-[11px] font-semibold text-foreground"
+                        >
+                          Your Name *
+                        </label>
+                        <input
+                          id="review-author-name"
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={80}
+                          value={reviewAuthorName || (user?.displayName ?? '')}
+                          onChange={(e) => setReviewAuthorName(e.target.value)}
+                          placeholder="e.g. Priya R."
+                          className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="review-author-phone"
+                          className="block text-[11px] font-semibold text-foreground"
+                        >
+                          Order Mobile / WhatsApp *
+                        </label>
+                        <input
+                          id="review-author-phone"
+                          type="tel"
+                          required
+                          inputMode="tel"
+                          maxLength={20}
+                          value={reviewAuthorPhone}
+                          onChange={(e) => setReviewAuthorPhone(e.target.value)}
+                          placeholder="10-digit mobile number"
+                          className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
+                        />
+                        <p className="mt-0.5 text-[10px] text-muted-foreground">
+                          Your phone number is only used to verify this review and is never shown publicly.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   <textarea
                     rows={2}
                     required
-                    minLength={5}
-                    maxLength={600}
+                    minLength={10}
+                    maxLength={800}
                     value={reviewComment}
                     onChange={(e) => setReviewComment(e.target.value)}
-                    placeholder={`Share your experience with ${vendor.name} (taste, punctuality, presentation)...`}
+                    placeholder={`Share your experience with ${vendor.name} (taste, punctuality, presentation — min 10 characters)...`}
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
                   />
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] text-muted-foreground">
-                      Posting as <strong className="text-foreground">{user.displayName || 'Customer'}</strong>
+                      {user ? (
+                        <>
+                          Posting as <strong className="text-foreground">{user.displayName || 'Customer'}</strong>
+                        </>
+                      ) : (
+                        <>Verified via post-order invite link</>
+                      )}
                     </span>
                     <button
                       type="submit"
                       disabled={submittingReview}
                       className="cursor-pointer rounded-lg bg-brand px-3.5 py-1.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
                     >
-                      {submittingReview ? 'Posting…' : 'Post Review'}
+                      {submittingReview ? 'Submitting…' : 'Submit Review'}
                     </button>
                   </div>
                 </form>
@@ -2577,22 +2816,27 @@ export function VendorWebsiteView({
                   {reviewStatus}
                 </p>
               )}
+              {reviewError && (
+                <p className="mt-2 text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {reviewError}
+                </p>
+              )}
             </div>
 
             <div className="mt-4 space-y-3">
               {mergedReviews.length === 0 ? (
                 <p className="rounded-2xl border border-dashed border-border p-5 text-center text-xs text-muted-foreground">
-                  No reviews yet — be the first to review {vendor.name}!
+                  New on FindMyBites — no verified customer reviews yet.
                 </p>
               ) : (
                 mergedReviews.map((rev) => (
                   <div key={rev.id} className="rounded-2xl border border-border bg-card p-4">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-bold text-foreground">{rev.author}</span>
                         {rev.isCloud && (
-                          <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-600">
-                            Verified
+                          <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-600 dark:text-emerald-400">
+                            {rev.orderReference ? 'Verified Order' : 'Verified'}
                           </span>
                         )}
                       </div>
@@ -2618,6 +2862,81 @@ export function VendorWebsiteView({
                     <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                       “{rev.comment}”
                     </p>
+
+                    {/* Public Vendor Reply */}
+                    {rev.vendorReply && (
+                      <div className="mt-3 rounded-xl border border-border/80 bg-muted/40 p-3">
+                        <p className="text-[11px] font-bold text-foreground">
+                          Response from {vendor.name}
+                          {rev.vendorRepliedAt ? (
+                            <span className="ml-1.5 font-normal text-muted-foreground">
+                              · {rev.vendorRepliedAt.slice(0, 10)}
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                          {rev.vendorReply}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Single Public Reply Control for Store Owner (no edit/delete of customer review) */}
+                    {canEdit && rev.isCloud && !rev.vendorReply && (
+                      <div className="mt-3 border-t border-border/60 pt-2.5">
+                        {replyingReviewId === rev.id ? (
+                          <form
+                            onSubmit={(e) => void handleReplySubmit(e, rev.id)}
+                            className="space-y-2"
+                          >
+                            <textarea
+                              rows={2}
+                              required
+                              minLength={3}
+                              maxLength={600}
+                              value={replyDraft}
+                              onChange={(e) => setReplyDraft(e.target.value)}
+                              placeholder="Write one public reply to this customer review..."
+                              className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
+                            />
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplyingReviewId(null);
+                                  setReplyDraft('');
+                                }}
+                                className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={submittingReply}
+                                className="cursor-pointer rounded-md bg-brand px-3 py-1 text-[11px] font-bold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
+                              >
+                                {submittingReply ? 'Posting…' : 'Post Public Reply'}
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplyingReviewId(rev.id);
+                              setReplyDraft('');
+                            }}
+                            className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+                          >
+                            Reply publicly (1 reply allowed)
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {replyFeedback[rev.id] && (
+                      <p className="mt-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                        {replyFeedback[rev.id]}
+                      </p>
+                    )}
                   </div>
                 ))
               )}

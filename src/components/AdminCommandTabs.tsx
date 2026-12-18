@@ -40,6 +40,7 @@ import {
   TrendingUp,
   Upload,
   X,
+  XCircle,
 } from 'lucide-react';
 import { compressImageFile } from '../utils/imageUpload';
 import {
@@ -58,7 +59,6 @@ import {
   getVendorCoverageLabel,
   isPaidPlanTier,
   normalizePhoneDigits,
-  normalizePlanTier,
   suggestBuilderModeForCategory,
 } from '../data/vendors';
 import {
@@ -73,16 +73,20 @@ import {
 import {
   AdminAuditLogEntry,
   AdminReviewRecord,
+  CampaignAnalyticsSummary,
   adminDeleteBookingInCloud,
   adminDeleteEventRequestInCloud,
   adminUpdateEventRequestStatus,
   deleteReviewInCloud,
   deleteVendorInCloud,
   fetchAdminAuditLog,
+  fetchCampaignAnalyticsInCloud,
+  moderateReviewInCloud,
   saveSiteSettingsInCloud,
   updateBookingStatusInCloud,
   updateVendorInCloud,
 } from '../services/firestoreService';
+import { formatUtmBadgeLabel } from '../utils/utmAttribution';
 import {
   PRIORITY_SEO_CITY_SLUGS,
   SEO_CATEGORIES,
@@ -186,8 +190,26 @@ export function AdminOverviewTab({
     }
   };
 
+  const [campaignAnalytics, setCampaignAnalytics] = useState<CampaignAnalyticsSummary | null>(null);
+  const [campaignLoading, setCampaignLoading] = useState(false);
+  const [campaignError, setCampaignError] = useState<string | null>(null);
+
+  const loadCampaignAnalytics = async () => {
+    setCampaignLoading(true);
+    setCampaignError(null);
+    try {
+      const data = await fetchCampaignAnalyticsInCloud(adminUser);
+      setCampaignAnalytics(data);
+    } catch (err) {
+      setCampaignError(err instanceof Error ? err.message : 'Could not load campaign funnel analytics.');
+    } finally {
+      setCampaignLoading(false);
+    }
+  };
+
   useEffect(() => {
     void loadAuditLog(1);
+    void loadCampaignAnalytics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adminUser?.uid]);
 
@@ -410,6 +432,151 @@ export function AdminOverviewTab({
         )}
       </div>
 
+      {/* Campaign Funnel & UTM Attribution (Server Event Log) */}
+      <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-foreground">
+              <Megaphone className="size-4 text-brand" />
+              Campaign Funnel &amp; UTM Attribution
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Tracks /for-bakers views, CTA clicks, onboarding starts, and published listings by UTM source/campaign.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadCampaignAnalytics()}
+            disabled={campaignLoading}
+            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand disabled:opacity-50"
+          >
+            <RefreshCw className={`size-3.5 ${campaignLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+
+        {campaignError ? (
+          <p className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+            {campaignError}
+          </p>
+        ) : !campaignAnalytics ? (
+          <p className="mt-3 text-xs text-muted-foreground">Loading campaign funnel analytics…</p>
+        ) : (
+          <div className="mt-4 space-y-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+              {(
+                [
+                  ['landing_page_view', 'Page Views'],
+                  ['cta_list_free_click', 'List Free Clicks'],
+                  ['cta_whatsapp_help_click', 'WA Help Clicks'],
+                  ['onboarding_started', 'Started Form'],
+                  ['onboarding_step_completed', 'Steps Done'],
+                  ['listing_submitted', 'Submitted'],
+                  ['listing_published', 'Published'],
+                ] as const
+              ).map(([key, label]) => (
+                <div
+                  key={key}
+                  className="rounded-xl border border-border bg-muted/40 px-2.5 py-2 text-center"
+                >
+                  <p className="font-mono text-base font-extrabold text-foreground">
+                    {campaignAnalytics.countsByEvent[key] ?? 0}
+                  </p>
+                  <p className="text-[10px] font-semibold text-muted-foreground">{label}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-border bg-background p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Events by UTM Source
+                </p>
+                {Object.keys(campaignAnalytics.countsBySource).length === 0 ? (
+                  <p className="mt-1.5 text-xs text-muted-foreground">No events logged yet.</p>
+                ) : (
+                  <ul className="mt-2 space-y-1 text-xs">
+                    {Object.entries(campaignAnalytics.countsBySource)
+                      .sort((a, b) => b[1] - a[1])
+                      .slice(0, 6)
+                      .map(([src, cnt]) => (
+                        <li key={src} className="flex items-center justify-between font-mono">
+                          <span className="truncate text-foreground">{src}</span>
+                          <span className="font-bold text-brand">{cnt}</span>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-border bg-background p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Events by UTM Campaign
+                </p>
+                {Object.keys(campaignAnalytics.countsByCampaign).length === 0 ? (
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    No tagged campaigns logged yet (share /bio or /fb links).
+                  </p>
+                ) : (
+                  <ul className="mt-2 space-y-1 text-xs">
+                    {Object.entries(campaignAnalytics.countsByCampaign)
+                      .sort((a, b) => b[1] - a[1])
+                      .slice(0, 6)
+                      .map(([camp, cnt]) => (
+                        <li key={camp} className="flex items-center justify-between font-mono">
+                          <span className="truncate text-foreground">{camp}</span>
+                          <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                            {cnt}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            {campaignAnalytics.recentEvents.length > 0 && (
+              <div className="rounded-xl border border-border bg-background p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Recent Funnel Events ({campaignAnalytics.recentEvents.length} shown ·{' '}
+                  {campaignAnalytics.totalEvents} total)
+                </p>
+                <div className="mt-2 max-h-48 divide-y divide-border overflow-y-auto text-xs">
+                  {campaignAnalytics.recentEvents.slice(0, 15).map((evt) => {
+                    const utmLabel = [evt.utm_source, evt.utm_medium, evt.utm_campaign]
+                      .filter(Boolean)
+                      .join(' / ');
+                    return (
+                      <div
+                        key={evt.id}
+                        className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-bold text-foreground">
+                            {evt.event_name}
+                          </span>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {evt.path}
+                          </span>
+                          {utmLabel && (
+                            <span className="rounded bg-brand-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-brand">
+                              {utmLabel}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          {new Date(evt.created_at).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Recent Admin Activity Log (Server-Recorded) */}
       <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -545,7 +712,7 @@ export function AdminApprovalsTab({
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'pending_review' | 'active' | 'paused' | 'christmas'
   >(() => (allCloudVendors.some((v) => v.status === 'pending_review') ? 'pending_review' : 'all'));
-  const [planFilter, setPlanFilter] = useState<'all' | 'free' | 'business'>('all');
+  const [planFilter, setPlanFilter] = useState<'all' | 'free' | 'business' | 'pro'>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 20;
@@ -553,7 +720,7 @@ export function AdminApprovalsTab({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pendingPlanChange, setPendingPlanChange] = useState<{
     vendorId: string;
-    nextPlan: 'free' | 'business';
+    nextPlan: 'free' | 'business' | 'pro';
   } | null>(null);
   const [revealedPhoneIds, setRevealedPhoneIds] = useState<Record<string, boolean>>({});
   const [transferTarget, setTransferTarget] = useState<Vendor | null>(null);
@@ -616,9 +783,10 @@ export function AdminApprovalsTab({
       if (statusFilter === 'active' && v.status !== 'active') return false;
       if (statusFilter === 'paused' && v.status !== 'paused') return false;
       if (statusFilter === 'christmas' && !v.christmasSpecial) return false;
-      const tier = normalizePlanTier(v.planTier);
+      const tier = v.planTier === 'pro' ? 'pro' : v.planTier === 'business' ? 'business' : 'free';
       if (planFilter === 'free' && tier !== 'free') return false;
-      if (planFilter === 'business' && !isPaidPlanTier(tier)) return false;
+      if (planFilter === 'business' && tier !== 'business') return false;
+      if (planFilter === 'pro' && tier !== 'pro') return false;
       if (q) {
         const hay = `${v.name} ${v.city} ${v.area} ${getVendorAllCategories(v).join(' ')} ${v.whatsappNumber}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -894,12 +1062,13 @@ export function AdminApprovalsTab({
           <select
             aria-label="Filter by plan tier"
             value={planFilter}
-            onChange={(e) => setPlanFilter(e.target.value as 'all' | 'free' | 'business')}
+            onChange={(e) => setPlanFilter(e.target.value as 'all' | 'free' | 'business' | 'pro')}
             className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-bold text-foreground focus:border-brand focus:outline-none"
           >
             <option value="all">All Plans</option>
             <option value="free">Free Plan</option>
             <option value="business">Business Plan</option>
+            <option value="pro">Cafe &amp; Shop Plan</option>
           </select>
 
           <div className="relative sm:w-60">
@@ -1023,7 +1192,11 @@ export function AdminApprovalsTab({
                             : 'bg-muted text-muted-foreground'
                         }`}
                       >
-                        {normalizePlanTier(v.planTier)}
+                        {v.planTier === 'pro'
+                          ? 'cafe & shop'
+                          : v.planTier === 'business'
+                            ? 'business'
+                            : 'free'}
                       </span>
                       {v.leadTermsAcceptedAt ? (
                         <span
@@ -1035,6 +1208,18 @@ export function AdminApprovalsTab({
                       ) : (
                         <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
                           Lead Terms: Pending
+                        </span>
+                      )}
+                      {formatUtmBadgeLabel(v.utmAttribution) && (
+                        <span
+                          title={
+                            v.utmAttribution?.utm_content
+                              ? `Campaign content: ${v.utmAttribution.utm_content}`
+                              : 'Captured signup campaign UTM source'
+                          }
+                          className="rounded-full bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-sky-800 dark:text-sky-300"
+                        >
+                          UTM: {formatUtmBadgeLabel(v.utmAttribution)}
                         </span>
                       )}
                     </div>
@@ -1069,9 +1254,11 @@ export function AdminApprovalsTab({
                     {pendingPlanChange?.vendorId === v.id && (
                       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
                         <span className="font-semibold text-amber-900 dark:text-amber-200">
-                          {pendingPlanChange.nextPlan === 'business'
-                            ? `Grant Business Plan to "${v.name}" without Razorpay billing?`
-                            : `Downgrade "${v.name}" to Free Plan? This also turns off Custom Builder.`}
+                          {pendingPlanChange.nextPlan === 'pro'
+                            ? `Grant Cafe & Shop Plan (includes Digital Stamp Cards) to "${v.name}" without Razorpay billing?`
+                            : pendingPlanChange.nextPlan === 'business'
+                              ? `Grant Business Plan to "${v.name}" without Razorpay billing?`
+                              : `Downgrade "${v.name}" to Free Plan? This also turns off Custom Builder.`}
                         </span>
                         <div className="flex items-center gap-1.5">
                           <button
@@ -1083,19 +1270,27 @@ export function AdminApprovalsTab({
                                 v,
                                 {
                                   planTier: targetPlan,
+                                  monthlyAutoPay: false,
                                   ...(targetPlan === 'free'
-                                    ? { customBuilderEnabled: false, monthlyAutoPay: false }
+                                    ? { customBuilderEnabled: false }
                                     : {}),
                                 },
-                                targetPlan === 'business'
-                                  ? `Granted Business Plan to ${v.name}.`
-                                  : `Downgraded ${v.name} to Free Plan.`
+                                targetPlan === 'pro'
+                                  ? `Granted Cafe & Shop Plan to ${v.name}.`
+                                  : targetPlan === 'business'
+                                    ? `Granted Business Plan to ${v.name}.`
+                                    : `Downgraded ${v.name} to Free Plan.`
                               );
                               setPendingPlanChange(null);
                             }}
                             className="min-h-[44px] sm:min-h-[34px] cursor-pointer rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
                           >
-                            Confirm {pendingPlanChange.nextPlan === 'business' ? 'Grant Business' : 'Downgrade Free'}
+                            Confirm{' '}
+                            {pendingPlanChange.nextPlan === 'pro'
+                              ? 'Grant Cafe & Shop'
+                              : pendingPlanChange.nextPlan === 'business'
+                                ? 'Grant Business'
+                                : 'Downgrade Free'}
                           </button>
                           <button
                             type="button"
@@ -1300,6 +1495,36 @@ export function AdminApprovalsTab({
 
                       <button
                         type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          const nextEnabled = v.orderingConfig?.stampCardsEnabled !== true;
+                          void handleUpdate(
+                            v,
+                            {
+                              orderingConfig: {
+                                ...(v.orderingConfig ?? { enabled: true }),
+                                stampCardsEnabled: nextEnabled,
+                              },
+                            },
+                            nextEnabled
+                              ? `Stamp Cards pilot enabled for ${v.name}.`
+                              : `Stamp Cards pilot disabled for ${v.name}.`
+                          );
+                        }}
+                        className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
+                          v.orderingConfig?.stampCardsEnabled
+                            ? 'border-brand bg-brand text-white'
+                            : 'border-border bg-background text-muted-foreground hover:border-brand hover:text-foreground'
+                        }`}
+                      >
+                        <Sparkles className="size-3" />
+                        {v.orderingConfig?.stampCardsEnabled
+                          ? 'Stamp Cards pilot: ON'
+                          : 'Stamp Cards pilot'}
+                      </button>
+
+                      <button
+                        type="button"
                         disabled={isBusy || !isPaidPlanTier(v.planTier)}
                         title={
                           isPaidPlanTier(v.planTier)
@@ -1399,24 +1624,54 @@ export function AdminApprovalsTab({
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() =>
-                          setPendingPlanChange({
-                            vendorId: v.id,
-                            nextPlan: isPaid ? 'free' : 'business',
-                          })
-                        }
-                        className={`inline-flex min-h-[44px] sm:min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
-                          isPaid
-                            ? 'border-amber-500/50 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
-                            : 'border-border bg-background text-foreground hover:border-amber-500'
-                        }`}
-                      >
-                        <CreditCard className="size-3" />
-                        {isPaid ? 'Downgrade Free' : 'Grant Business'}
-                      </button>
+                      {v.planTier !== 'business' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setPendingPlanChange({
+                              vendorId: v.id,
+                              nextPlan: 'business',
+                            })
+                          }
+                          className="inline-flex min-h-[44px] sm:min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground hover:border-amber-500"
+                        >
+                          <CreditCard className="size-3" />
+                          Grant Business
+                        </button>
+                      )}
+                      {v.planTier !== 'pro' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setPendingPlanChange({
+                              vendorId: v.id,
+                              nextPlan: 'pro',
+                            })
+                          }
+                          className="inline-flex min-h-[44px] sm:min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-brand/50 bg-brand-soft/40 px-2.5 py-1.5 text-[11px] font-bold text-brand hover:bg-brand-soft"
+                        >
+                          <CreditCard className="size-3" />
+                          Grant Cafe &amp; Shop
+                        </button>
+                      )}
+                      {isPaid && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setPendingPlanChange({
+                              vendorId: v.id,
+                              nextPlan: 'free',
+                            })
+                          }
+                          className="inline-flex min-h-[44px] sm:min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+                        >
+                          <CreditCard className="size-3" />
+                          Downgrade Free
+                        </button>
+                      )}
 
                       {confirmDeleteId === v.id ? (
                         <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500 bg-rose-500/15 px-2 py-1 text-[11px] font-bold text-rose-700 dark:text-rose-300">
@@ -2065,6 +2320,9 @@ export function AdminModerationTab({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [ratingFilter, setRatingFilter] = useState<'all' | 'low'>('all');
+  const [reviewStatusFilter, setReviewStatusFilter] = useState<
+    'all' | 'pending' | 'approved' | 'rejected'
+  >('all');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<string>('all');
   const [requestStatusFilter, setRequestStatusFilter] = useState<
     'all' | 'open' | 'closed' | 'store_reports'
@@ -2076,15 +2334,21 @@ export function AdminModerationTab({
     () => eventRequests.filter((r) => r.occasion === 'Store Report' && r.status === 'open').length,
     [eventRequests]
   );
+  const pendingReviewCount = useMemo(
+    () => reviews.filter((r) => (r.status || 'approved') === 'pending').length,
+    [reviews]
+  );
 
   const [confirmDeleteReviewId, setConfirmDeleteReviewId] = useState<string | null>(null);
+  const [rejectingReviewId, setRejectingReviewId] = useState<string | null>(null);
+  const [rejectReasonInput, setRejectReasonInput] = useState('');
   const [confirmDeleteBookingId, setConfirmDeleteBookingId] = useState<string | null>(null);
   const [confirmDeleteRequestId, setConfirmDeleteRequestId] = useState<string | null>(null);
   const [revealedBookingIds, setRevealedBookingIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setPage(1);
-  }, [subTab, search, ratingFilter, bookingStatusFilter, requestStatusFilter]);
+  }, [subTab, search, ratingFilter, reviewStatusFilter, bookingStatusFilter, requestStatusFilter]);
 
   const vendorNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -2095,14 +2359,16 @@ export function AdminModerationTab({
   const filteredReviews = useMemo(() => {
     const q = search.trim().toLowerCase();
     return reviews.filter((r) => {
+      const st = r.status || 'approved';
+      if (reviewStatusFilter !== 'all' && st !== reviewStatusFilter) return false;
       if (ratingFilter === 'low' && r.rating > 3) return false;
       if (q) {
-        const hay = `${r.authorName} ${r.comment} ${vendorNameById.get(r.vendorId) || r.vendorId}`.toLowerCase();
+        const hay = `${r.authorName} ${r.comment} ${r.orderReference || ''} ${vendorNameById.get(r.vendorId) || r.vendorId}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [reviews, ratingFilter, search, vendorNameById]);
+  }, [reviews, reviewStatusFilter, ratingFilter, search, vendorNameById]);
 
   const filteredBookings = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -2158,6 +2424,11 @@ export function AdminModerationTab({
         >
           <Star className="size-3.5" />
           Customer Reviews ({reviews.length})
+          {pendingReviewCount > 0 && (
+            <span className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-black leading-none text-neutral-950">
+              {pendingReviewCount} pending
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -2200,7 +2471,7 @@ export function AdminModerationTab({
             onChange={(e) => setSearch(e.target.value)}
             placeholder={
               subTab === 'reviews'
-                ? 'Search reviewer, comment, or vendor...'
+                ? 'Search reviewer, order ref, comment, or vendor...'
                 : subTab === 'bookings'
                   ? 'Search booking ref, customer, or store...'
                   : 'Search occasion, city, or details...'
@@ -2209,15 +2480,32 @@ export function AdminModerationTab({
           />
         </div>
         {subTab === 'reviews' && (
-          <select
-            aria-label="Filter reviews by rating"
-            value={ratingFilter}
-            onChange={(e) => setRatingFilter(e.target.value as 'all' | 'low')}
-            className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
-          >
-            <option value="all">All Ratings</option>
-            <option value="low">3 Stars &amp; Below</option>
-          </select>
+          <>
+            <select
+              aria-label="Filter reviews by moderation status"
+              value={reviewStatusFilter}
+              onChange={(e) =>
+                setReviewStatusFilter(
+                  e.target.value as 'all' | 'pending' | 'approved' | 'rejected'
+                )
+              }
+              className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
+            >
+              <option value="all">All Statuses ({reviews.length})</option>
+              <option value="pending">Pending Approval ({pendingReviewCount})</option>
+              <option value="approved">Approved Only</option>
+              <option value="rejected">Rejected Only</option>
+            </select>
+            <select
+              aria-label="Filter reviews by rating"
+              value={ratingFilter}
+              onChange={(e) => setRatingFilter(e.target.value as 'all' | 'low')}
+              className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold"
+            >
+              <option value="all">All Ratings</option>
+              <option value="low">3 Stars &amp; Below</option>
+            </select>
+          </>
         )}
         {subTab === 'bookings' && (
           <select
@@ -2259,64 +2547,212 @@ export function AdminModerationTab({
               {reviews.length === 0 ? 'No cloud reviews submitted yet.' : 'No reviews match your filter.'}
             </p>
           ) : (
-            filteredReviews.slice(pageStart, pageStart + PAGE_SIZE).map((r) => (
-              <div
-                key={r.id}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-border bg-card p-3.5 sm:p-4"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-extrabold text-foreground">{r.authorName}</span>
-                    <span className="font-mono font-bold text-amber-500">★ {r.rating}/5</span>
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                      {vendorNameById.get(r.vendorId) || r.vendorId}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">{r.createdAt}</span>
+            filteredReviews.slice(pageStart, pageStart + PAGE_SIZE).map((r) => {
+              const revStatus = r.status || 'approved';
+              return (
+                <div
+                  key={r.id}
+                  className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-3.5 sm:p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-extrabold text-foreground">{r.authorName}</span>
+                        <span className="font-mono font-bold text-amber-500">★ {r.rating}/5</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            revStatus === 'approved'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : revStatus === 'rejected'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                          }`}
+                        >
+                          {revStatus}
+                        </span>
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                          {vendorNameById.get(r.vendorId) || r.vendorId}
+                        </span>
+                        {r.orderReference && (
+                          <span className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+                            Ref: {r.orderReference}
+                          </span>
+                        )}
+                        {r.orderVerifiedInFindMyBites ? (
+                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            Order verified in FindMyBites
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                            Vendor-invited, order not verified in FindMyBites
+                          </span>
+                        )}
+                        {r.reviewerPhone && (
+                          <span className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            Reviewer phone: {r.reviewerPhone}
+                          </span>
+                        )}
+                        {r.verificationSource && (
+                          <span className="text-[10px] text-muted-foreground">
+                            via {r.verificationSource}
+                          </span>
+                        )}
+                        <span className="text-[11px] text-muted-foreground">{r.createdAt}</span>
+                      </div>
+                      {r.suspectedSelfReview && (
+                        <div className="mt-2 rounded-lg border border-rose-500/50 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-bold text-rose-800 dark:text-rose-200">
+                          SUSPECTED SELF-REVIEW — Reviewer phone matches vendor WhatsApp number. Verify independently before approving.
+                        </div>
+                      )}
+                      <p className="mt-1.5 break-words text-xs leading-relaxed text-foreground/85">
+                        {r.comment}
+                      </p>
+                      {r.moderationReason && (
+                        <p className="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          Moderation note: {r.moderationReason}
+                        </p>
+                      )}
+                      {r.vendorReply && (
+                        <div className="mt-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                          <strong className="text-foreground">Vendor reply:</strong> {r.vendorReply}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {revStatus !== 'approved' && (
+                        <button
+                          type="button"
+                          disabled={busyId === r.id}
+                          onClick={async () => {
+                            setBusyId(r.id);
+                            try {
+                              await moderateReviewInCloud(r.id, { status: 'approved' });
+                              onToast('Review approved and vendor rating updated.');
+                            } catch (err) {
+                              onToast(
+                                err instanceof Error ? err.message : 'Could not approve review.'
+                              );
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="size-3.5" />
+                          Approve
+                        </button>
+                      )}
+
+                      {revStatus !== 'rejected' && (
+                        <button
+                          type="button"
+                          disabled={busyId === r.id}
+                          onClick={() => {
+                            setRejectingReviewId(rejectingReviewId === r.id ? null : r.id);
+                            setRejectReasonInput('');
+                          }}
+                          className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-500/20 dark:text-amber-200 disabled:opacity-50"
+                        >
+                          <XCircle className="size-3.5" />
+                          Reject
+                        </button>
+                      )}
+
+                      {confirmDeleteReviewId === r.id ? (
+                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            disabled={busyId === r.id}
+                            onClick={async () => {
+                              setBusyId(r.id);
+                              try {
+                                await deleteReviewInCloud(r.id);
+                                setConfirmDeleteReviewId(null);
+                                onToast('Review removed and vendor rating updated.');
+                              } catch {
+                                onToast('Could not delete review.');
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="min-h-[44px] sm:min-h-[32px] cursor-pointer rounded bg-rose-600 px-2.5 py-1 text-white hover:bg-rose-700 disabled:opacity-50"
+                          >
+                            Confirm Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteReviewId(null)}
+                            className="min-h-[44px] sm:min-h-[32px] cursor-pointer px-2 text-foreground"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyId === r.id}
+                          onClick={() => setConfirmDeleteReviewId(r.id)}
+                          className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
+                        >
+                          <Trash2 className="size-3.5" />
+                          Delete
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <p className="mt-1.5 break-words text-xs leading-relaxed text-foreground/85">{r.comment}</p>
+
+                  {rejectingReviewId === r.id && (
+                    <div className="flex flex-col gap-2 rounded-xl border border-amber-500/35 bg-amber-500/5 p-3 sm:flex-row sm:items-center">
+                      <input
+                        type="text"
+                        value={rejectReasonInput}
+                        onChange={(e) => setRejectReasonInput(e.target.value)}
+                        placeholder="Required rejection reason (e.g. unverified order, spam, abusive language)..."
+                        className="flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyId === r.id || rejectReasonInput.trim().length < 3}
+                          onClick={async () => {
+                            setBusyId(r.id);
+                            try {
+                              await moderateReviewInCloud(r.id, {
+                                status: 'rejected',
+                                reason: rejectReasonInput.trim(),
+                              });
+                              setRejectingReviewId(null);
+                              setRejectReasonInput('');
+                              onToast('Review rejected and hidden from storefront.');
+                            } catch (err) {
+                              onToast(
+                                err instanceof Error ? err.message : 'Could not reject review.'
+                              );
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="cursor-pointer rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                        >
+                          Confirm Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectingReviewId(null);
+                            setRejectReasonInput('');
+                          }}
+                          className="cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                {confirmDeleteReviewId === r.id ? (
-                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] font-bold">
-                    <button
-                      type="button"
-                      disabled={busyId === r.id}
-                      onClick={async () => {
-                        setBusyId(r.id);
-                        try {
-                          await deleteReviewInCloud(r.id);
-                          setConfirmDeleteReviewId(null);
-                          onToast('Review removed from platform.');
-                        } catch {
-                          onToast('Could not delete review.');
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="min-h-[44px] sm:min-h-[32px] cursor-pointer rounded bg-rose-600 px-2.5 py-1 text-white hover:bg-rose-700 disabled:opacity-50"
-                    >
-                      Confirm Delete
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteReviewId(null)}
-                      className="min-h-[44px] sm:min-h-[32px] cursor-pointer px-2 text-foreground"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busyId === r.id}
-                    onClick={() => setConfirmDeleteReviewId(r.id)}
-                    className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
-                  >
-                    <Trash2 className="size-3.5" />
-                    Delete
-                  </button>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -2702,6 +3138,9 @@ export function AdminCampaignsTab({
   const [leadRetentionDays, setLeadRetentionDays] = useState(
     String(siteSettings.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS)
   );
+  const [stampRetentionMonths, setStampRetentionMonths] = useState(
+    String(siteSettings.stampRetentionMonths ?? 12)
+  );
   const [saving, setSaving] = useState(false);
   const [confirmRazorpayOn, setConfirmRazorpayOn] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -2751,6 +3190,7 @@ export function AdminCampaignsTab({
     );
     setLeadDashboardUrl(siteSettings.leadDashboardUrl || DEFAULT_LEAD_DASHBOARD_URL);
     setLeadRetentionDays(String(siteSettings.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS));
+    setStampRetentionMonths(String(siteSettings.stampRetentionMonths ?? 12));
   }, [siteSettings]);
 
   const validateDecimalRange = (
@@ -2839,6 +3279,15 @@ export function AdminCampaignsTab({
     const parsedRetention = Number(leadRetentionDays.trim() || DEFAULT_LEAD_RETENTION_DAYS);
     if (!Number.isInteger(parsedRetention) || parsedRetention < 7 || parsedRetention > 3650) {
       setValidationError('Lead personal data retention must be a whole number between 7 and 3650 days.');
+      return;
+    }
+    const parsedStampRetentionMonths = Number(stampRetentionMonths.trim() || 12);
+    if (
+      !Number.isInteger(parsedStampRetentionMonths) ||
+      parsedStampRetentionMonths < 1 ||
+      parsedStampRetentionMonths > 60
+    ) {
+      setValidationError('Stamp card retention must be a whole number between 1 and 60 months.');
       return;
     }
     const parsedAutoSendMinutes = Number(
@@ -2968,6 +3417,7 @@ export function AdminCampaignsTab({
           leadReminderTemplate: trimmedReminderTpl,
           leadDashboardUrl: trimmedDashboardUrl,
           leadRetentionDays: parsedRetention,
+          stampRetentionMonths: parsedStampRetentionMonths,
         },
         adminUser.uid
       );
@@ -3401,6 +3851,23 @@ export function AdminCampaignsTab({
             />
             <p className="mt-1 text-[11px] text-muted-foreground">
               Default: 180 days · Used by Retention Purge in Admin &gt; Leads.
+            </p>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-foreground">
+              Delete Inactive Stamp Card Members After (Months)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={60}
+              step={1}
+              value={stampRetentionMonths}
+              onChange={(e) => setStampRetentionMonths(e.target.value)}
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Default: 12 months · Daily retention cron removes inactive stamp members and their history.
             </p>
           </div>
         </div>

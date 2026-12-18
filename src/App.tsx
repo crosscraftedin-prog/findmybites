@@ -43,6 +43,8 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { trackEvent } from './utils/analytics';
+import { captureUtmParamsFromUrl } from './utils/utmAttribution';
+import { selectRealHyderabadExampleBaker } from './data/forBakersContent';
 import {
   buildHomepageFaqs,
   validateGoogleBusinessProfileUrl,
@@ -62,7 +64,24 @@ import { VendorCard } from './components/VendorCard';
 import type { VendorMetrics } from './components/VendorWebsiteView';
 import { BOXBITE_IMAGES } from './data/boxAndBiteCatalog';
 import { BOX_AND_BITE_CONFIG } from './data/boxAndBiteConfig';
-import { buildShopProductSlug, isProductShownInShop } from './utils/shopVisibility';
+import {
+  buildShopProductSlug,
+  findShopProductBySlug,
+  isProductShownInShop,
+} from './utils/shopVisibility';
+import {
+  HYDERABAD_LOCALITY_COORDS,
+  computeReliableDistanceKm,
+  doesVendorExplicitlyServeLocality,
+  getCanonicalLocationRedirectPath,
+  isVendorInCity,
+  isVendorLocatedInLocality,
+  normalizeLocationDisplay,
+} from './utils/locationNormalization';
+import {
+  isActualCakeOrBakeryVendor,
+  vendorMatchesSeoCategoryStrict,
+} from './utils/vendorCatalogRules';
 
 // Lazy-load heavy campaign sections, modals & portals so the initial customer storefront loads fast
 const ChristmasSpotlightSection = lazy(() =>
@@ -131,6 +150,9 @@ const BoxBitePortal = lazy(() =>
 const ForBakersPage = lazy(() =>
   import('./components/ForBakersPage').then((m) => ({ default: m.ForBakersPage }))
 );
+const ProductDetailPage = lazy(() =>
+  import('./components/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage }))
+);
 const LeadQuoteModal = lazy(() =>
   import('./components/LeadQuoteModal').then((m) => ({ default: m.LeadQuoteModal }))
 );
@@ -168,7 +190,18 @@ import {
   type OutletLoyaltyConfig,
   type YearlyPlanDefinition,
 } from './data/loyalty';
-import { fetchLoyaltyPublicSummary } from './services/loyaltyService';
+const PublicStampJoinPage = lazy(() =>
+  import('./components/stamps/PublicStampJoinPage').then((m) => ({
+    default: m.PublicStampJoinPage,
+  }))
+);
+const CustomerStampCardPage = lazy(() =>
+  import('./components/stamps/CustomerStampCardPage').then((m) => ({
+    default: m.CustomerStampCardPage,
+  }))
+);
+import { fetchLoyaltyPublicSummary, fetchPlatformFeatures } from './services/loyaltyService';
+import { fetchStampCardsFeatureFlag } from './services/stampCardsService';
 import {
   AdminTransferRecord,
   BookingEnquiry,
@@ -253,6 +286,7 @@ import {
   LEGAL_ENTITY_INFO,
   LEGAL_POLICY_PATHS,
   PRIVACY_LEADS_SECTION_ID,
+  PRIVACY_STAMPS_SECTION_ID,
   resolveLegalTabFromPath,
   type LegalPolicyTab,
 } from './components/LegalPoliciesModal';
@@ -382,8 +416,8 @@ function buildSeoFaqs(commissionPolicyText: string) {
         'Tap Get quote on any vendor card or storefront product to share your date, area, and requirements. FindMyBites matches your request with suitable local vendors so they can reply with pricing and availability.',
     },
     {
-      question: 'How much does it cost for bakers and event vendors to list their business?',
-      answer: `Start free forever on our Free Plan (₹0) with your free one-page storefront, bio-link, free printable QR poster, and customer quote requests. Upgrade anytime to the Business Plan at ₹299/month (Founding Vendor offer: ₹199/month for the first 50 vendors) or ₹2,990/year (2 months free) — including a 30-day free trial — for Online Ordering, UPI checkout, Live Order Board, Promo Codes, and top search ranking. ${commissionPolicyText}`,
+      question: 'How much does it cost for bakers, cafes, and event vendors to list their business?',
+      answer: `Start free forever on our Free Plan (₹0) with your free one-page storefront, bio-link, free printable QR poster, and customer quote requests. Home bakers, caterers & event teams can upgrade to the Business Plan at ₹299/month (Founding price ₹199/month) or ₹2,990/year (2 months free). Cafes, restaurants, bakeries & walk-in shops can choose the Cafe & Shop Plan at ₹399/month (Founding price ₹249/month) or ₹3,990/year (2 months free), which includes everything in Business Plan plus Digital Stamp Cards & a Counter QR Standee. Both paid plans include a 30-day free trial, and the Founding offer applies to the first 50 paid stores shared across Business and Cafe & Shop plans for as long as the subscription stays active. ${commissionPolicyText}`,
     },
     {
       question: 'Which cities does FindMyBites × PimpMyParty serve?',
@@ -450,7 +484,7 @@ const TRUST_ITEMS = [
 const VENDOR_BENEFITS = [
   {
     icon: Crown,
-    title: 'Paid listings rank #1 on top',
+    title: 'Paid listings appear first in search',
     desc: 'Business Plan monthly auto-pay partners appear above Free Plan listings in every search & Near Me.',
   },
   {
@@ -655,6 +689,7 @@ export default function App() {
   const [razorpayCheckoutState, setRazorpayCheckoutState] = useState<{
     vendor: Vendor;
     billingCycle: BillingCycle;
+    planTier: 'business' | 'pro';
   } | null>(null);
   const [legalPolicyTab, setLegalPolicyTab] = useState<LegalPolicyTab | null>(() =>
     typeof window !== 'undefined' ? resolveLegalTabFromPath(window.location.pathname) : null
@@ -696,6 +731,10 @@ export default function App() {
   } | null>(null);
   const [boxAndBiteOpen, setBoxAndBiteOpen] = useState(false);
   const [boxAndBiteSection, setBoxAndBiteSection] = useState<'top' | 'builder' | 'quote'>('top');
+  const [loyaltyModuleEnabled, setLoyaltyModuleEnabled] = useState(false);
+  const [stampCardsMasterEnabled, setStampCardsMasterEnabled] = useState(false);
+  const [stampJoinSlug, setStampJoinSlug] = useState<string | null>(null);
+  const [stampCardToken, setStampCardToken] = useState<string | null>(null);
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [outletSlug, setOutletSlug] = useState<string | null>(null);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
@@ -748,11 +787,26 @@ export default function App() {
     initialProductId?: string;
   } | null>(null);
   const [dashboardInitialTab, setDashboardInitialTab] = useState<
-    'storefronts' | 'loyalty' | 'growth' | 'board' | 'leads' | null
+    'storefronts' | 'stamp-card' | 'loyalty' | 'growth' | 'board' | 'leads' | null
   >(null);
   const [vendorNewLeadCount, setVendorNewLeadCount] = useState(0);
 
   useEffect(() => {
+    let active = true;
+    Promise.all([fetchPlatformFeatures(), fetchStampCardsFeatureFlag()]).then(
+      ([features, stampsOn]) => {
+        if (!active) return;
+        setLoyaltyModuleEnabled(features.loyaltyModuleEnabled);
+        setStampCardsMasterEnabled(stampsOn);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!loyaltyModuleEnabled) return;
     let active = true;
     fetchLoyaltyPublicSummary()
       .then((res) => {
@@ -768,7 +822,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loyaltyModuleEnabled]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -1287,9 +1341,13 @@ export default function App() {
       setSelectedCountry(resolved.cityEntry.country);
       setCurrency(COUNTRY_DEFAULT_CURRENCY[resolved.cityEntry.country]);
       setSelectedState(resolved.cityEntry.state);
+      const localityCoords =
+        resolved.localitySlug && HYDERABAD_LOCALITY_COORDS[resolved.localitySlug]
+          ? HYDERABAD_LOCALITY_COORDS[resolved.localitySlug]
+          : null;
       setUserCoords({
-        lat: resolved.cityEntry.lat,
-        lng: resolved.cityEntry.lng,
+        lat: localityCoords ? localityCoords.lat : resolved.cityEntry.lat,
+        lng: localityCoords ? localityCoords.lng : resolved.cityEntry.lng,
         label: resolved.localityName
           ? `${resolved.localityName}, ${resolved.cityEntry.city}`
           : `${resolved.cityEntry.city}, ${resolved.cityEntry.state}`,
@@ -1374,7 +1432,20 @@ export default function App() {
     };
 
     const syncRouteFromUrl = (fromPopState: boolean) => {
-      const pathname = window.location.pathname;
+      let pathname = window.location.pathname;
+      const canonicalRedirect = getCanonicalLocationRedirectPath(pathname);
+      if (canonicalRedirect) {
+        pathname = canonicalRedirect;
+        try {
+          window.history.replaceState(
+            window.history.state,
+            '',
+            `${canonicalRedirect}${window.location.search}${window.location.hash}`
+          );
+        } catch {
+          // ignore sandbox history restrictions
+        }
+      }
       const cleanPath = pathname.replace(/\/+$/, '') || '/';
       if (cleanPath === '/discover') {
         setNotFoundPath(null);
@@ -1420,10 +1491,9 @@ export default function App() {
         setHowItWorksOpen(false);
         setWalletOutletSlug(outletParam ? outletParam.trim() : null);
         setWalletOpen(true);
-      } else if (cleanPath.startsWith('/b/')) {
+      } else if (cleanPath === '/b' || cleanPath.startsWith('/b/')) {
         const slugPart = decodeURIComponent(cleanPath.slice(3)).replace(/\/$/, '').toLowerCase();
-        const matched = findVendorBySlugOrAlias(slugPart);
-        if (matched && !matched.isDemo && matched.status !== 'paused' && matched.status !== 'pending_review') {
+        if (!loyaltyModuleEnabled) {
           setNotFoundPath(null);
           setActiveVendor(null);
           setBioVendor(null);
@@ -1436,14 +1506,67 @@ export default function App() {
           setDiscoverOpen(false);
           setHowItWorksOpen(false);
           setWalletOpen(false);
-          setOutletSlug(matched.slug);
-        } else if (cloudVendorsLoaded) {
-          setOutletSlug(null);
-          setNotFoundPath(cleanPath);
-        } else if (slugPart) {
-          setOutletSlug(slugPart);
+          setOutletSlug(slugPart || 'coming-soon');
+        } else {
+          const matched = findVendorBySlugOrAlias(slugPart);
+          if (matched && !matched.isDemo && matched.status !== 'paused' && matched.status !== 'pending_review') {
+            setNotFoundPath(null);
+            setActiveVendor(null);
+            setBioVendor(null);
+            setSeoDirectoryRoute(null);
+            setPricingKitOpen(false);
+            setGrowthHubOpen(false);
+            setBoxAndBiteOpen(false);
+            setForBakersOpen(false);
+            setShopOpen(false);
+            setDiscoverOpen(false);
+            setHowItWorksOpen(false);
+            setWalletOpen(false);
+            setOutletSlug(matched.slug);
+          } else if (cloudVendorsLoaded) {
+            setOutletSlug(null);
+            setNotFoundPath(cleanPath);
+          } else if (slugPart) {
+            setOutletSlug(slugPart);
+          }
         }
+      } else if (cleanPath.startsWith('/s/')) {
+        const slugPart = decodeURIComponent(cleanPath.slice(3)).replace(/\/+$/, '').trim();
+        setNotFoundPath(null);
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setForBakersOpen(false);
+        setShopOpen(false);
+        setDiscoverOpen(false);
+        setOutletSlug(null);
+        setHowItWorksOpen(false);
+        setWalletOpen(false);
+        setStampCardToken(null);
+        setStampJoinSlug(slugPart || 'coming-soon');
+      } else if (cleanPath.startsWith('/c/')) {
+        const tokenPart = decodeURIComponent(cleanPath.slice(3)).replace(/\/+$/, '').trim();
+        setNotFoundPath(null);
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setForBakersOpen(false);
+        setShopOpen(false);
+        setDiscoverOpen(false);
+        setOutletSlug(null);
+        setHowItWorksOpen(false);
+        setWalletOpen(false);
+        setStampJoinSlug(null);
+        setStampCardToken(tokenPart || 'invalid');
       } else if (cleanPath === '/shop' || cleanPath.startsWith('/shop/')) {
+        setStampJoinSlug(null);
+        setStampCardToken(null);
         setDiscoverOpen(false);
         setOutletSlug(null);
         setHowItWorksOpen(false);
@@ -1455,11 +1578,7 @@ export default function App() {
           const pSlug = decodeURIComponent(shopSegs[3]).toLowerCase();
           const matchedVendor = findVendorBySlugOrAlias(vSlug);
           if (matchedVendor) {
-            const matchedProduct = (matchedVendor.products || []).find(
-              (p) =>
-                buildShopProductSlug(p).toLowerCase() === pSlug ||
-                p.id.toLowerCase() === pSlug
-            );
+            const matchedProduct = findShopProductBySlug(matchedVendor.products || [], pSlug);
             if (!matchedProduct || !isProductShownInShop(matchedVendor, matchedProduct)) {
               // Hidden or ineligible Shop item -> redirect cleanly to vendor storefront with a short notice
               setNotFoundPath(null);
@@ -1484,9 +1603,21 @@ export default function App() {
               }
               return;
             }
+            const cleanSlug = buildShopProductSlug(matchedProduct, matchedVendor.products);
+            if (cleanSlug.toLowerCase() !== pSlug) {
+              try {
+                window.history.replaceState(
+                  { shopProduct: cleanSlug },
+                  '',
+                  `/shop/p/${encodeURIComponent(matchedVendor.slug)}/${encodeURIComponent(cleanSlug)}`
+                );
+              } catch {
+                // ignore sandbox history restrictions
+              }
+            }
             setNotFoundPath(null);
             setShopCategorySlug(null);
-            setShopProductTarget({ vendorSlug: matchedVendor.slug, productSlug: pSlug });
+            setShopProductTarget({ vendorSlug: matchedVendor.slug, productSlug: cleanSlug });
           } else if (cloudVendorsLoaded) {
             setShopOpen(false);
             setShopCategorySlug(null);
@@ -1648,6 +1779,8 @@ export default function App() {
             setOutletSlug(null);
             setHowItWorksOpen(false);
             setWalletOpen(false);
+            setStampJoinSlug(null);
+            setStampCardToken(null);
             setSeoDirectoryRoute(null);
           }
         } else {
@@ -1663,6 +1796,8 @@ export default function App() {
           setOutletSlug(null);
           setHowItWorksOpen(false);
           setWalletOpen(false);
+          setStampJoinSlug(null);
+          setStampCardToken(null);
           setSeoDirectoryRoute(null);
           setNotFoundPath(cleanPath);
         }
@@ -1674,7 +1809,7 @@ export default function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allVendors, cloudVendorsLoaded]);
+  }, [allVendors, cloudVendorsLoaded, loyaltyModuleEnabled]);
 
   // Keep browser address bar synced with /fmb/<handle> or /v/<slug> on www.findmybites.com
   useEffect(() => {
@@ -2141,6 +2276,18 @@ export default function App() {
     }
   };
 
+  // Capture campaign UTM parameters (utm_source, utm_medium, utm_campaign, utm_content) on landing
+  useEffect(() => {
+    captureUtmParamsFromUrl();
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('action') === 'list-free') {
+        handleOpenListModal('free');
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Trigger browser's native "Allow location" prompt once when a visitor opens the website
   useEffect(() => {
     if (typeof window === 'undefined' || !navigator.geolocation) return;
@@ -2210,13 +2357,36 @@ export default function App() {
           .filter((t) => t.length >= 2 && !STOP_WORDS.has(t))
       : [];
 
+    const seoCatSlug = seoDirectoryRoute?.categoryEntry?.slug || '';
+    const seoCitySlug = seoDirectoryRoute?.cityEntry?.slug || '';
+    const seoLocalitySlug = seoDirectoryRoute?.localitySlug || '';
+
     const list = activeVendorPool.filter((v) => {
-      if (selectedCategory !== 'All' && !vendorMatchesCategory(v, selectedCategory)) return false;
+      if (selectedCategory !== 'All') {
+        if (seoCatSlug && selectedCategory === seoDirectoryRoute?.categoryEntry?.category) {
+          if (!vendorMatchesSeoCategoryStrict(v, seoCatSlug)) return false;
+        } else if (!vendorMatchesCategory(v, selectedCategory)) {
+          return false;
+        }
+      }
       // Strict country isolation: never mix Pakistan/Nepal/UAE/Sri Lanka/Bangladesh into India or vice versa
       if (selectedCountry !== 'All' && v.country !== selectedCountry) return false;
-      if (selectedState !== 'All' && !vendorCoversState(v, selectedState, selectedCountry)) {
+
+      // On programmatic city / locality SEO pages, strictly isolate vendors to that city
+      // (and locality / explicit delivery area) so out-of-city or Pan-India stores never leak in.
+      if (seoCitySlug) {
+        if (!isVendorInCity(v, seoCitySlug)) return false;
+        if (
+          seoLocalitySlug &&
+          !isVendorLocatedInLocality(v, seoLocalitySlug) &&
+          !doesVendorExplicitlyServeLocality(v, seoLocalitySlug, seoCitySlug)
+        ) {
+          return false;
+        }
+      } else if (selectedState !== 'All' && !vendorCoversState(v, selectedState, selectedCountry)) {
         return false;
       }
+
       if (selectedTierFilter === 'paid' && v.planTier === 'free') return false;
       if (selectedTierFilter === 'free' && v.planTier !== 'free') return false;
       if (selectedQuickTag !== 'All' && !getVendorQuickTags(v).includes(selectedQuickTag)) return false;
@@ -2228,8 +2398,8 @@ export default function App() {
         if (userCoords.country && v.country !== userCoords.country) {
           return false;
         }
-        const d = haversineKm(userCoords.lat, userCoords.lng, v.lat, v.lng);
-        if (d > nearMeRadiusKm) {
+        const d = computeReliableDistanceKm(userCoords, v, seoLocalitySlug);
+        if (d != null && d > nearMeRadiusKm) {
           const coversUserArea =
             (selectedState !== 'All' && vendorCoversState(v, selectedState, selectedCountry)) ||
             (Boolean(userCoords.label) &&
@@ -2279,21 +2449,22 @@ export default function App() {
     const isLiveCloudStore = (v: Vendor) => Boolean(v.isCloud || v.ownerId);
 
     // Real cloud storefronts rank ahead of static demo showcase listings,
-    // locality-matched vendors rank first on /[city]/[locality]/[category] routes,
-    // and paid SaaS listings (Business Spotlight > Pro Partner > Free) ALWAYS rank at the top!
-    const targetLocality = seoDirectoryRoute?.localityName?.toLowerCase() || '';
+    // primary locality vendors rank strictly ahead of delivery-only vendors on /[city]/[locality]/[category],
+    // and paid SaaS listings (Business / Cafe & Shop > Free) rank at the top.
     return [...list].sort((a, b) => {
-      if (targetLocality) {
-        const aLocMatch = vendorCoversLocationQuery(a, targetLocality) ? 1 : 0;
-        const bLocMatch = vendorCoversLocationQuery(b, targetLocality) ? 1 : 0;
-        if (aLocMatch !== bLocMatch) return bLocMatch - aLocMatch;
+      if (seoLocalitySlug) {
+        const aPrimary = isVendorLocatedInLocality(a, seoLocalitySlug) ? 1 : 0;
+        const bPrimary = isVendorLocatedInLocality(b, seoLocalitySlug) ? 1 : 0;
+        if (aPrimary !== bPrimary) return bPrimary - aPrimary;
       }
       const rankDiff = planRankWeight(b.planTier) - planRankWeight(a.planTier);
       const cloudDiff = Number(isLiveCloudStore(b)) - Number(isLiveCloudStore(a));
 
       if (sortBy === 'nearest' && userCoords) {
-        const distA = haversineKm(userCoords.lat, userCoords.lng, a.lat, a.lng);
-        const distB = haversineKm(userCoords.lat, userCoords.lng, b.lat, b.lng);
+        const distA =
+          computeReliableDistanceKm(userCoords, a, seoLocalitySlug) ?? Number.POSITIVE_INFINITY;
+        const distB =
+          computeReliableDistanceKm(userCoords, b, seoLocalitySlug) ?? Number.POSITIVE_INFINITY;
         const localA = distA <= 60 ? 1 : 0;
         const localB = distB <= 60 ? 1 : 0;
         if (localA !== localB) return localB - localA;
@@ -2327,15 +2498,52 @@ export default function App() {
     seoDirectoryRoute,
   ]);
 
-  const activeSeoView: ActiveStandaloneSeoView = notFoundPath
-    ? 'not-found'
-    : shopOpen
-      ? 'shop'
-      : forBakersOpen
-        ? 'for-bakers'
-        : boxAndBiteOpen
-          ? 'box-and-bite'
-          : legalPolicyTab ?? 'home';
+  const localityVendorSections = useMemo(() => {
+    const locSlug = seoDirectoryRoute?.localitySlug;
+    if (!locSlug) return null;
+    const primary: Vendor[] = [];
+    const delivery: Vendor[] = [];
+    for (const v of filteredVendors) {
+      if (isVendorLocatedInLocality(v, locSlug)) {
+        primary.push(v);
+      } else {
+        delivery.push(v);
+      }
+    }
+    return { primary, delivery };
+  }, [filteredVendors, seoDirectoryRoute]);
+
+  const cityElsewhereVendors = useMemo(() => {
+    const locSlug = seoDirectoryRoute?.localitySlug;
+    const citySlug = seoDirectoryRoute?.cityEntry?.slug;
+    if (!locSlug || !citySlug || filteredVendors.length > 0) return [];
+    const catSlug = seoDirectoryRoute?.categoryEntry?.slug || '';
+    return activeVendorPool.filter((v) => {
+      if (!isVendorInCity(v, citySlug)) return false;
+      if (catSlug && !vendorMatchesSeoCategoryStrict(v, catSlug)) return false;
+      return true;
+    });
+  }, [activeVendorPool, filteredVendors.length, seoDirectoryRoute]);
+
+  const isLoyaltyRouteActive = Boolean(discoverOpen || outletSlug || howItWorksOpen || walletOpen);
+  const isStampRouteActive = Boolean(stampJoinSlug || stampCardToken);
+  const activeSeoView: ActiveStandaloneSeoView =
+    (!loyaltyModuleEnabled && isLoyaltyRouteActive) ||
+    (!stampCardsMasterEnabled && isStampRouteActive)
+      ? 'coming-soon'
+      : stampJoinSlug
+        ? 'stamp-join'
+        : stampCardToken
+          ? 'stamp-card'
+          : notFoundPath
+            ? 'not-found'
+            : shopOpen
+              ? 'shop'
+              : forBakersOpen
+                ? 'for-bakers'
+                : boxAndBiteOpen
+                  ? 'box-and-bite'
+                  : legalPolicyTab ?? 'home';
 
   useSeoMeta({
     activeVendor: resolvedActiveVendor ?? resolvedBioVendor,
@@ -2508,12 +2716,16 @@ export default function App() {
       !isAdminUser &&
       dashboardVendors.length > 0
     ) {
+      const targetPlan: 'business' | 'pro' = plan === 'pro' ? 'pro' : 'business';
       const targetVendor =
-        dashboardVendors.find((v) => v.planTier !== 'business' && v.planTier !== 'pro') ||
+        (targetPlan === 'pro'
+          ? dashboardVendors.find((v) => v.planTier !== 'pro')
+          : dashboardVendors.find((v) => v.planTier !== 'business' && v.planTier !== 'pro')) ||
         dashboardVendors[0];
       setRazorpayCheckoutState({
         vendor: targetVendor,
         billingCycle: pricingBillingCycle,
+        planTier: targetPlan,
       });
       return;
     }
@@ -2548,7 +2760,12 @@ export default function App() {
     setLegalPolicySection(null);
     try {
       if (resolveLegalTabFromPath(window.location.pathname)) {
-        window.history.pushState({}, '', '/');
+        const restorePath = stampJoinSlug
+          ? `/s/${stampJoinSlug}`
+          : stampCardToken
+            ? `/c/${stampCardToken}`
+            : '/';
+        window.history.pushState({}, '', restorePath);
       }
     } catch {
       // ignore
@@ -2565,6 +2782,7 @@ export default function App() {
     vendor: Vendor,
     options?: {
       wantsBusinessCheckout?: boolean;
+      requestedPlanTier?: 'business' | 'pro';
       billingCycle?: BillingCycle;
       legalConsentAccepted?: boolean;
       leadTermsAccepted?: boolean;
@@ -2598,22 +2816,29 @@ export default function App() {
     const liveUrl = `findmybites.com/v/${savedVendor.slug}`;
 
     if (razorpayLive && authUser && !isAdminUser && options?.wantsBusinessCheckout) {
+      const checkoutPlanTier: 'business' | 'pro' =
+        options.requestedPlanTier === 'pro' || vendor.planTier === 'pro' ? 'pro' : 'business';
+      const checkoutPlanName =
+        checkoutPlanTier === 'pro' ? 'Cafe & Shop Plan' : 'Business Plan';
       setRazorpayCheckoutState({
         vendor: savedVendor,
         billingCycle: options.billingCycle || 'monthly',
+        planTier: checkoutPlanTier,
       });
       setNotice(
-        `${savedVendor.name} created! Complete Razorpay Auto-Pay below to activate your Business Plan.`
+        `${savedVendor.name} created! Complete Razorpay Auto-Pay below to activate your ${checkoutPlanName}.`
       );
       return savedVendor;
     }
 
+    const savedPlanName =
+      savedVendor.planTier === 'pro' ? 'Cafe & Shop Plan' : 'Business Plan';
     setNotice(
       savedVendor.status === 'pending_review'
         ? `"${savedVendor.name}" submitted for Admin Review! Your link (${liveUrl}) will go live once approved.`
         : savedVendor.planTier === 'free'
           ? `${savedVendor.name} is LIVE at ${liveUrl}! Share your link or QR poster below.`
-          : `${savedVendor.name} is LIVE at ${liveUrl} on the Business Plan!`
+          : `${savedVendor.name} is LIVE at ${liveUrl} on the ${savedPlanName}!`
     );
     return savedVendor;
   };
@@ -2662,30 +2887,49 @@ export default function App() {
   }, [activeNonDemoVendors]);
 
   const hero = HERO_META[ecosystem];
+  // Compute hero counts from the exact same data used to render the vendor cards below
+  // (no inflated "+" suffixes and never count unclaimed listings as Verified).
+  const visibleListedVendorCount = filteredVendors.length;
+  const visibleVerifiedVendorCount = filteredVendors.filter(
+    (v) => v.claimStatus !== 'pending' && Boolean(v.verified)
+  ).length;
   const heroStats = [
     {
-      label: 'Verified Vendors',
-      value: activeNonDemoVendors.length,
-      suffix: activeNonDemoVendors.length >= 10 ? '+' : '',
+      label: 'Local Vendors',
+      value: visibleListedVendorCount,
+      suffix: '',
       icon: Users,
     },
+    ...(visibleVerifiedVendorCount > 0
+      ? [
+          {
+            label: 'Verified Vendors',
+            value: visibleVerifiedVendorCount,
+            suffix: '',
+            icon: ShieldCheck,
+          },
+        ]
+      : []),
     ...(activeHyderabadLocalityCount > 0
       ? [
           {
             label: 'Hyderabad Areas',
             value: activeHyderabadLocalityCount,
-            suffix: activeHyderabadLocalityCount >= 10 ? '+' : '',
+            suffix: '',
             icon: MapPin,
           },
         ]
       : []),
-    { label: 'Verified Quotes', value: 100, suffix: '%', icon: MessageCircle },
-    {
-      label: 'AI Plans Built',
-      value: effectiveBookings.length,
-      suffix: effectiveBookings.length >= 10 ? '+' : '',
-      icon: Sparkles,
-    },
+    ...(effectiveBookings.length > 0
+      ? [
+          {
+            label: 'AI Plans Built',
+            value: effectiveBookings.length,
+            suffix: '',
+            icon: Sparkles,
+          },
+        ]
+      : []),
   ];
 
   const sidebarCategories = nearMeAllEcosystems
@@ -2724,6 +2968,7 @@ export default function App() {
           setClaimModalOpen(true);
         }}
         onOpenShop={openShop}
+        loyaltyEnabled={loyaltyModuleEnabled}
         onOpenDiscover={openDiscover}
         onOpenWallet={() => openWallet()}
         onOpenHowItWorks={openHowItWorks}
@@ -2954,6 +3199,7 @@ export default function App() {
             <CityCategorySeoBanner
               route={seoDirectoryRoute}
               matchingCount={filteredVendors.length}
+              isLoading={!cloudVendorsLoaded}
               matchingVendors={filteredVendors}
               allActiveVendors={activeNonDemoVendors}
               currency={currency}
@@ -2965,7 +3211,9 @@ export default function App() {
           </div>
         )}
 
-        {/* 1. EXACT PREMIUM HERO FROM WWW.FINDMYBITES.COM */}
+        {/* 1. EXACT PREMIUM HERO FROM WWW.FINDMYBITES.COM — hidden on focused category/locality pages */}
+        {!seoDirectoryRoute && (
+        <>
         <section className="relative overflow-hidden border-b border-border">
           <div className="absolute inset-0">
             {!heroImgFailed ? (
@@ -3039,14 +3287,16 @@ export default function App() {
 
               {/* Primary Discovery & Campaign CTAs */}
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={openDiscover}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-extrabold text-neutral-950 shadow-xl transition-transform hover:scale-[1.02] hover:bg-amber-300"
-                >
-                  <Gift className="size-4" aria-hidden="true" />
-                  Discover Cafes &amp; Rewards
-                </button>
+                {loyaltyModuleEnabled && (
+                  <button
+                    type="button"
+                    onClick={openDiscover}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-extrabold text-neutral-950 shadow-xl transition-transform hover:scale-[1.02] hover:bg-amber-300"
+                  >
+                    <Gift className="size-4" aria-hidden="true" />
+                    Discover Cafes &amp; Rewards
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -3226,50 +3476,70 @@ export default function App() {
               </div>
 
               {/* Translucent stats cards inside hero */}
-              <div
-                className={`mt-8 grid grid-cols-2 gap-3 ${
-                  heroStats.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
-                } sm:gap-4`}
-              >
-                {heroStats.map((s) => {
-                  const Icon = s.icon;
-                  return (
-                    <div
-                      key={s.label}
-                      className="flex items-center justify-center gap-2.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2.5 backdrop-blur-md"
-                    >
-                      <Icon className="size-4 shrink-0 text-white/80" aria-hidden="true" />
-                      <div className="text-left">
-                        <p className="font-mono text-lg font-extrabold leading-none tabular-nums text-white sm:text-xl">
-                          {s.value.toLocaleString()}
-                          {s.suffix}
-                        </p>
-                        <p className="mt-0.5 text-[10px] text-white/75">{s.label}</p>
+              {cloudVendorsLoaded ? (
+                <div
+                  className={`mt-8 grid grid-cols-2 gap-3 ${
+                    heroStats.length <= 2
+                      ? 'sm:grid-cols-2 max-w-md mx-auto'
+                      : heroStats.length === 3
+                        ? 'sm:grid-cols-3'
+                        : 'sm:grid-cols-4'
+                  } sm:gap-4`}
+                >
+                  {heroStats.map((s) => {
+                    const Icon = s.icon;
+                    return (
+                      <div
+                        key={s.label}
+                        className="flex items-center justify-center gap-2.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2.5 backdrop-blur-md"
+                      >
+                        <Icon className="size-4 shrink-0 text-white/80" aria-hidden="true" />
+                        <div className="text-left">
+                          <p className="font-mono text-lg font-extrabold leading-none tabular-nums text-white sm:text-xl">
+                            {s.value.toLocaleString()}
+                            {s.suffix}
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-white/75">{s.label}</p>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  className="mt-8 mx-auto grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4"
+                  aria-busy="true"
+                >
+                  {Array.from({ length: 3 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-14 rounded-xl border border-white/15 bg-white/10 animate-pulse backdrop-blur-md"
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </section>
 
         {/* 1A. INTERACTIVE QR LOYALTY, STAMP CARDS, SCRATCH CARDS & AI DIGITAL MENU SHOWCASE */}
-        <Suspense fallback={null}>
-          <QrLoyaltyShowcaseSection
-            onLaunchLoyalty={() => {
-              if (authUser) {
-                setDashboardInitialTab('loyalty');
-                setDashboardOpen(true);
-              } else {
-                handleOpenListModal('free');
-              }
-            }}
-            onOpenWallet={() => openWallet()}
-            onOpenDiscover={openDiscover}
-            onOpenHowItWorks={openHowItWorks}
-          />
-        </Suspense>
+        {loyaltyModuleEnabled && (
+          <Suspense fallback={null}>
+            <QrLoyaltyShowcaseSection
+              onLaunchLoyalty={() => {
+                if (authUser) {
+                  setDashboardInitialTab('loyalty');
+                  setDashboardOpen(true);
+                } else {
+                  handleOpenListModal('free');
+                }
+              }}
+              onOpenWallet={() => openWallet()}
+              onOpenDiscover={openDiscover}
+              onOpenHowItWorks={openHowItWorks}
+            />
+          </Suspense>
+        )}
 
         {/* 1B. CHRISTMAS SPOTLIGHT (code-split) */}
         <Suspense fallback={null}>
@@ -3514,9 +3784,13 @@ export default function App() {
                         <PartyPopper className="size-4" aria-hidden="true" />
                       )}
                     </div>
-                    <div className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-md">
-                      {cat.count} {cat.count === 1 ? 'vendor' : 'vendors'}
-                    </div>
+                    {cloudVendorsLoaded ? (
+                      <div className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-md">
+                        {cat.count} {cat.count === 1 ? 'vendor' : 'vendors'}
+                      </div>
+                    ) : (
+                      <div className="absolute right-3 top-3 h-5 w-14 rounded-full bg-black/40 animate-pulse backdrop-blur-md" />
+                    )}
                     <div className="absolute inset-x-0 bottom-0 p-3">
                       <p className="text-sm font-bold leading-tight text-white">{cat.label}</p>
                       <p className="mt-1 line-clamp-1 text-[11px] text-white/80">{cat.subtitle}</p>
@@ -3622,6 +3896,8 @@ export default function App() {
             </div>
           </section>
         )}
+        </>
+        )}
 
         {/* 5. THE MARKETPLACE + INSTANT NEAR ME DISCOVERY BAR */}
         <section id="explore" className="border-b border-border bg-background">
@@ -3637,8 +3913,10 @@ export default function App() {
                     : 'Explore vendors across 6 launch countries'}
                 </h2>
                 <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                  Paid monthly SaaS partners appear first, followed by Free listings. Click any card
-                  to open the vendor&apos;s one-page website or request a quote.
+                  Paid monthly SaaS partners appear first, followed by Free listings. Verified means
+                  identity &amp; menu confirmed by FindMyBites; unclaimed listings are clearly
+                  labelled. Click any card to open the vendor&apos;s one-page website or request a
+                  quote.
                 </p>
               </div>
 
@@ -3665,7 +3943,9 @@ export default function App() {
                   )}
                 </button>
                 <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {filteredVendors.length} {filteredVendors.length === 1 ? 'vendor' : 'vendors'}
+                  {cloudVendorsLoaded
+                    ? `${filteredVendors.length} ${filteredVendors.length === 1 ? 'vendor' : 'vendors'}`
+                    : 'Loading…'}
                 </span>
                 <select
                   aria-label="Currency selector"
@@ -3685,9 +3965,9 @@ export default function App() {
                   onChange={(e) => setSortBy(e.target.value as SortOption)}
                   className="cursor-pointer rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
                 >
-                  <option value="featured">Sort: Paid on Top + Rating</option>
+                  <option value="featured">Sort: Paid on Top</option>
                   {userCoords && <option value="nearest">Sort: Near Me (Paid first)</option>}
-                  <option value="rating">Sort: Highest rated</option>
+                  <option value="rating">Sort: Customer reviews</option>
                   <option value="price-asc">Sort: Price low to high</option>
                 </select>
               </div>
@@ -3831,8 +4111,11 @@ export default function App() {
                 )}
               </button>
               <span className="text-xs font-semibold text-muted-foreground">
-                {filteredVendors.length} {filteredVendors.length === 1 ? 'store' : 'stores'}
-                {selectedCountry !== 'All' ? ` · ${selectedCountry}` : ''}
+                {cloudVendorsLoaded
+                  ? `${filteredVendors.length} ${filteredVendors.length === 1 ? 'store' : 'stores'}${
+                      selectedCountry !== 'All' ? ` · ${selectedCountry}` : ''
+                    }`
+                  : 'Loading stores…'}
               </span>
             </div>
 
@@ -3917,7 +4200,9 @@ export default function App() {
                       }`}
                     >
                       <span>All categories</span>
-                      <span className="font-mono tabular-nums">({sidebarCategoryCounts.total})</span>
+                      <span className="font-mono tabular-nums">
+                        {cloudVendorsLoaded ? `(${sidebarCategoryCounts.total})` : '…'}
+                      </span>
                     </button>
                     {sidebarCategories.map((cat) => {
                       const count = sidebarCategoryCounts.map.get(cat) ?? 0;
@@ -3936,7 +4221,9 @@ export default function App() {
                           }`}
                         >
                           <span>{cat}</span>
-                          <span className="font-mono tabular-nums">({count})</span>
+                          <span className="font-mono tabular-nums">
+                            {cloudVendorsLoaded ? `(${count})` : '…'}
+                          </span>
                         </button>
                       );
                     })}
@@ -4042,69 +4329,364 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="border-t border-border pt-5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Minimum rating
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {[
-                      { label: 'Any', value: 0 },
-                      { label: '4.5+', value: 4.5 },
-                      { label: '4.8+', value: 4.8 },
-                      { label: '4.9+', value: 4.9 },
-                    ].map((r) => (
-                      <button
-                        key={r.label}
-                        type="button"
-                        onClick={() => setMinRating(r.value)}
-                        className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                          minRating === r.value
-                            ? 'border-brand bg-brand text-brand-foreground'
-                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {r.label}
-                      </button>
-                    ))}
+                {activeVendorPool.some((v) => v.reviewCount > 0 && v.rating > 0) && (
+                  <div className="border-t border-border pt-5">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Minimum rating
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {[
+                        { label: 'Any', value: 0 },
+                        { label: '4.5+', value: 4.5 },
+                        { label: '4.8+', value: 4.8 },
+                        { label: '4.9+', value: 4.9 },
+                      ].map((r) => (
+                        <button
+                          key={r.label}
+                          type="button"
+                          onClick={() => setMinRating(r.value)}
+                          className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                            minRating === r.value
+                              ? 'border-brand bg-brand text-brand-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {r.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
               </aside>
 
               {/* Main Marketplace Grid */}
               <div className="lg:col-span-9">
-                {filteredVendors.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card px-6 py-16 text-center">
-                    <h3 className="text-lg font-bold text-foreground">
-                      No vendors found within these filters
-                    </h3>
-                    <p className="mt-1 max-w-md text-sm text-muted-foreground">
-                      Expand your Near Me radius to All, switch cities, or click Plan your Event to
-                      get matched with nearby options.
-                    </p>
-                    <div className="mt-5 flex flex-wrap justify-center gap-3">
-                      <button
-                        type="button"
-                        onClick={resetFilters}
-                        className="cursor-pointer rounded-full bg-brand px-5 py-2 text-xs font-semibold text-brand-foreground"
+                {!cloudVendorsLoaded && filteredVendors.length === 0 ? (
+                  <div
+                    className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3"
+                    aria-busy="true"
+                  >
+                    {Array.from({ length: 6 }).map((_, idx) => (
+                      <div
+                        key={idx}
+                        className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs animate-pulse"
                       >
-                        Reset filters
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAiPlannerOpen(true)}
-                        className="cursor-pointer rounded-full bg-[#FF6B35] px-5 py-2 text-xs font-semibold text-white"
-                      >
-                        Plan your Event
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenListModal('pro')}
-                        className="cursor-pointer rounded-full border border-border bg-background px-5 py-2 text-xs font-semibold text-foreground hover:bg-accent"
-                      >
-                        List your business here
-                      </button>
-                    </div>
+                        <div className="aspect-[16/10] w-full bg-muted" />
+                        <div className="space-y-2.5 p-4">
+                          <div className="h-4 w-3/4 rounded bg-muted" />
+                          <div className="h-3 w-full rounded bg-muted" />
+                          <div className="h-3 w-1/2 rounded bg-muted" />
+                          <div className="mt-4 grid grid-cols-2 gap-2">
+                            <div className="h-9 rounded-lg bg-muted" />
+                            <div className="h-9 rounded-lg bg-muted" />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
+                ) : filteredVendors.length === 0 ? (
+                  <div className="space-y-8">
+                    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card px-6 py-12 text-center">
+                      <h3 className="text-lg font-bold text-foreground">
+                        {seoDirectoryRoute?.localityName
+                          ? `No active ${
+                              seoDirectoryRoute.categoryEntry?.shortLabel?.toLowerCase() || 'vendors'
+                            } listed in ${seoDirectoryRoute.localityName} yet`
+                          : seoDirectoryRoute?.categoryEntry
+                            ? `No confirmed ${
+                                seoDirectoryRoute.categoryEntry.shortLabel?.toLowerCase() ||
+                                seoDirectoryRoute.categoryEntry.category.toLowerCase()
+                              } listed yet`
+                            : 'No vendors found within these filters'}
+                      </h3>
+                      <p className="mt-1 max-w-md text-sm text-muted-foreground">
+                        {seoDirectoryRoute?.localityName && seoDirectoryRoute.cityEntry
+                          ? cityElsewhereVendors.length > 0
+                            ? `We do not have a confirmed baker in ${seoDirectoryRoute.localityName} yet. You can browse verified kitchens elsewhere in ${seoDirectoryRoute.cityEntry.city} below.`
+                            : `Browse all ${seoDirectoryRoute.cityEntry.city} listings or list your bakery free.`
+                          : 'Expand your Near Me radius to All, switch cities, or click Plan your Event to get matched with nearby options.'}
+                      </p>
+                      <div className="mt-5 flex flex-wrap justify-center gap-3">
+                        {seoDirectoryRoute?.cityEntry ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleNavigateSeoPath(
+                                seoDirectoryRoute.categoryEntry
+                                  ? `/${seoDirectoryRoute.cityEntry!.slug}/${seoDirectoryRoute.categoryEntry.slug}`
+                                  : `/city/${seoDirectoryRoute.cityEntry!.slug}`
+                              )
+                            }
+                            className="cursor-pointer rounded-full bg-brand px-5 py-2 text-xs font-semibold text-brand-foreground"
+                          >
+                            Browse all {seoDirectoryRoute.cityEntry.city} listings
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={resetFilters}
+                            className="cursor-pointer rounded-full bg-brand px-5 py-2 text-xs font-semibold text-brand-foreground"
+                          >
+                            Reset filters
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenListModal('free')}
+                          className="cursor-pointer rounded-full border border-border bg-background px-5 py-2 text-xs font-semibold text-foreground hover:bg-accent"
+                        >
+                          Be the first, list free
+                        </button>
+                      </div>
+                    </div>
+
+                    {cityElsewhereVendors.length > 0 && seoDirectoryRoute?.cityEntry && (
+                      <div className="border-t border-border pt-6">
+                        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                          <h3 className="text-lg font-extrabold text-foreground">
+                            {seoDirectoryRoute.categoryEntry?.marketplace === 'party'
+                              ? `${
+                                  seoDirectoryRoute.categoryEntry.shortLabel ||
+                                  seoDirectoryRoute.categoryEntry.category
+                                } elsewhere in ${seoDirectoryRoute.cityEntry.city}`
+                              : `Bakers elsewhere in ${seoDirectoryRoute.cityEntry.city}`}{' '}
+                            <span className="font-mono text-sm font-semibold text-muted-foreground">
+                              ({cityElsewhereVendors.length})
+                            </span>
+                          </h3>
+                        </div>
+                        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                          {cityElsewhereVendors.map((vendor) => (
+                            <VendorCard
+                              key={vendor.id}
+                              vendor={vendor}
+                              currency={currency}
+                              isSaved={savedIds.includes(vendor.id)}
+                              isRecentlyShared={recentlySharedVendorId === vendor.id}
+                              distanceKm={
+                                userCoords
+                                  ? computeReliableDistanceKm(
+                                      userCoords,
+                                      vendor,
+                                      seoDirectoryRoute.localitySlug
+                                    )
+                                  : null
+                              }
+                              browsingState={selectedState !== 'All' ? selectedState : undefined}
+                              browsingCity={activeSelectedCity}
+                              canEdit={canEditVendor(vendor)}
+                              onToggleSave={toggleSave}
+                              onSelect={setActiveVendor}
+                              onEdit={handleEditStorefront}
+                              onShare={setShareVendor}
+                              onTrackWhatsAppClick={trackWhatsAppClick}
+                              leadModeActive={isVendorLeadModeActive(vendor, siteSettings)}
+                              onGetQuote={(v) =>
+                                setLeadQuoteTarget({ vendor: v, initialItem: v.category })
+                              }
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : localityVendorSections && seoDirectoryRoute?.localityName ? (
+                  <div className="space-y-8">
+                    <div>
+                      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="text-lg font-extrabold text-foreground">
+                          {seoDirectoryRoute.categoryEntry?.shortLabel ||
+                            seoDirectoryRoute.categoryEntry?.displayLabel ||
+                            seoDirectoryRoute.categoryEntry?.category ||
+                            'Vendors'}{' '}
+                          in {seoDirectoryRoute.localityName}{' '}
+                          <span className="font-mono text-sm font-semibold text-muted-foreground">
+                            ({localityVendorSections.primary.length})
+                          </span>
+                        </h3>
+                      </div>
+                      {localityVendorSections.primary.length > 0 ? (
+                        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                          {localityVendorSections.primary.map((vendor) => (
+                            <VendorCard
+                              key={vendor.id}
+                              vendor={vendor}
+                              currency={currency}
+                              isSaved={savedIds.includes(vendor.id)}
+                              isRecentlyShared={recentlySharedVendorId === vendor.id}
+                              distanceKm={
+                                userCoords
+                                  ? computeReliableDistanceKm(
+                                      userCoords,
+                                      vendor,
+                                      seoDirectoryRoute.localitySlug
+                                    )
+                                  : null
+                              }
+                              browsingState={selectedState !== 'All' ? selectedState : undefined}
+                              browsingCity={activeSelectedCity}
+                              canEdit={canEditVendor(vendor)}
+                              onToggleSave={toggleSave}
+                              onSelect={setActiveVendor}
+                              onEdit={handleEditStorefront}
+                              onShare={setShareVendor}
+                              onTrackWhatsAppClick={trackWhatsAppClick}
+                              leadModeActive={isVendorLeadModeActive(vendor, siteSettings)}
+                              onGetQuote={(v) =>
+                                setLeadQuoteTarget({ vendor: v, initialItem: v.category })
+                              }
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="rounded-xl border border-dashed border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+                          No vendors are currently located directly inside{' '}
+                          {seoDirectoryRoute.localityName}. See nearby kitchens below that deliver
+                          to {seoDirectoryRoute.localityName}.
+                        </p>
+                      )}
+                    </div>
+
+                    {localityVendorSections.delivery.length > 0 && (
+                      <div className="border-t border-border pt-6">
+                        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                          <h3 className="text-lg font-extrabold text-foreground">
+                            {seoDirectoryRoute.categoryEntry?.marketplace === 'party'
+                              ? seoDirectoryRoute.categoryEntry.shortLabel ||
+                                seoDirectoryRoute.categoryEntry.category
+                              : 'Bakers'}{' '}
+                            who deliver to {seoDirectoryRoute.localityName}{' '}
+                            <span className="font-mono text-sm font-semibold text-muted-foreground">
+                              ({localityVendorSections.delivery.length})
+                            </span>
+                          </h3>
+                        </div>
+                        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                          {localityVendorSections.delivery.map((vendor) => (
+                            <VendorCard
+                              key={vendor.id}
+                              vendor={vendor}
+                              currency={currency}
+                              isSaved={savedIds.includes(vendor.id)}
+                              isRecentlyShared={recentlySharedVendorId === vendor.id}
+                              distanceKm={
+                                userCoords
+                                  ? computeReliableDistanceKm(
+                                      userCoords,
+                                      vendor,
+                                      seoDirectoryRoute.localitySlug
+                                    )
+                                  : null
+                              }
+                              browsingState={selectedState !== 'All' ? selectedState : undefined}
+                              browsingCity={activeSelectedCity}
+                              canEdit={canEditVendor(vendor)}
+                              onToggleSave={toggleSave}
+                              onSelect={setActiveVendor}
+                              onEdit={handleEditStorefront}
+                              onShare={setShareVendor}
+                              onTrackWhatsAppClick={trackWhatsAppClick}
+                              leadModeActive={isVendorLeadModeActive(vendor, siteSettings)}
+                              onGetQuote={(v) =>
+                                setLeadQuoteTarget({ vendor: v, initialItem: v.category })
+                              }
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : seoDirectoryRoute && !seoDirectoryRoute.cityEntry ? (
+                  (() => {
+                    const groups = new Map<string, Vendor[]>();
+                    for (const v of filteredVendors) {
+                      const cityLabel = isVendorInCity(v, 'hyderabad')
+                        ? 'Hyderabad'
+                        : normalizeLocationDisplay(v.city || 'Other Cities') || 'Other Cities';
+                      const list = groups.get(cityLabel) || [];
+                      list.push(v);
+                      groups.set(cityLabel, list);
+                    }
+                    const sortedGroups = Array.from(groups.entries()).sort(([a], [b]) => {
+                      if (a === 'Hyderabad') return -1;
+                      if (b === 'Hyderabad') return 1;
+                      return a.localeCompare(b);
+                    });
+                    const catHeading =
+                      seoDirectoryRoute.categoryEntry?.shortLabel ||
+                      seoDirectoryRoute.categoryEntry?.displayLabel ||
+                      seoDirectoryRoute.categoryEntry?.category ||
+                      'Vendors';
+                    const hydHref = seoDirectoryRoute.categoryEntry
+                      ? `/hyderabad/${seoDirectoryRoute.categoryEntry.slug}`
+                      : null;
+
+                    return (
+                      <div className="space-y-8">
+                        {hydHref && groups.has('Hyderabad') && sortedGroups.length > 1 && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-border bg-brand-soft/40 px-4 py-2.5 text-xs">
+                            <span className="font-medium text-foreground">
+                              Showing {catHeading.toLowerCase()} grouped by city across active locations.
+                            </span>
+                            <a
+                              href={hydHref}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                handleNavigateSeoPath(hydHref);
+                              }}
+                              className="font-bold text-brand hover:underline"
+                            >
+                              Browse Hyderabad-only {catHeading} →
+                            </a>
+                          </div>
+                        )}
+                        {sortedGroups.map(([cityLabel, cityVendors]) => (
+                          <div key={cityLabel}>
+                            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                              <h3 className="text-lg font-extrabold text-foreground">
+                                {catHeading} in {cityLabel}{' '}
+                                <span className="font-mono text-sm font-semibold text-muted-foreground">
+                                  ({cityVendors.length})
+                                </span>
+                              </h3>
+                            </div>
+                            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                              {cityVendors.map((vendor) => (
+                                <VendorCard
+                                  key={vendor.id}
+                                  vendor={vendor}
+                                  currency={currency}
+                                  isSaved={savedIds.includes(vendor.id)}
+                                  isRecentlyShared={recentlySharedVendorId === vendor.id}
+                                  distanceKm={
+                                    userCoords
+                                      ? computeReliableDistanceKm(
+                                          userCoords,
+                                          vendor,
+                                          seoDirectoryRoute?.localitySlug
+                                        )
+                                      : null
+                                  }
+                                  browsingState={selectedState !== 'All' ? selectedState : undefined}
+                                  browsingCity={activeSelectedCity}
+                                  canEdit={canEditVendor(vendor)}
+                                  onToggleSave={toggleSave}
+                                  onSelect={setActiveVendor}
+                                  onEdit={handleEditStorefront}
+                                  onShare={setShareVendor}
+                                  onTrackWhatsAppClick={trackWhatsAppClick}
+                                  leadModeActive={isVendorLeadModeActive(vendor, siteSettings)}
+                                  onGetQuote={(v) =>
+                                    setLeadQuoteTarget({ vendor: v, initialItem: v.category })
+                                  }
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
                     {filteredVendors.map((vendor) => (
@@ -4116,7 +4698,11 @@ export default function App() {
                         isRecentlyShared={recentlySharedVendorId === vendor.id}
                         distanceKm={
                           userCoords
-                            ? haversineKm(userCoords.lat, userCoords.lng, vendor.lat, vendor.lng)
+                            ? computeReliableDistanceKm(
+                                userCoords,
+                                vendor,
+                                seoDirectoryRoute?.localitySlug
+                              )
                             : null
                         }
                         browsingState={selectedState !== 'All' ? selectedState : undefined}
@@ -4140,7 +4726,9 @@ export default function App() {
           </div>
         </section>
 
-        {/* 6. LAUNCHING IN HYDERABAD */}
+        {/* 6. LAUNCHING IN HYDERABAD — homepage-only sections hidden on category/locality pages */}
+        {!seoDirectoryRoute && (
+        <>
         <section className="border-b border-border bg-muted/30">
           <div className="mx-auto max-w-4xl px-4 py-14 text-center sm:px-6 lg:px-8 lg:py-20">
             <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-brand">
@@ -4186,21 +4774,21 @@ export default function App() {
           </div>
         </section>
 
-        {/* 7. SIMPLE 2-PLAN PRICING (FREE + BUSINESS · MONTHLY AUTO-PAY OR YEARLY 2 MONTHS FREE) */}
+        {/* 7. SIMPLE 3-PLAN PRICING (FREE + BUSINESS + CAFE & SHOP) */}
         <section id="pricing" className="border-b border-border bg-background">
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
             <div className="mx-auto max-w-2xl text-center">
               <p className="inline-flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-brand">
-                <RefreshCw className="size-4" aria-hidden="true" /> Simple 2-Plan Pricing · Free Storefronts &amp; QR Posters
+                <RefreshCw className="size-4" aria-hidden="true" /> Simple Pricing · Free Storefronts &amp; QR Posters
               </p>
               <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
                 {currency === 'INR'
-                  ? 'Start Free forever. Unlock Business Plan tools from ₹199/mo'
-                  : `Start Free forever. Unlock Business Plan tools from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo`}
+                  ? 'Start Free forever. Business from ₹199/mo · Cafe & Shop with Stamp Cards from ₹249/mo'
+                  : `Start Free forever. Business from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo · Cafe & Shop with Stamp Cards from ${formatPlanPrice(SAAS_PLANS.find((p) => p.id === 'pro') ?? getBusinessPlan(), currency, 'monthly')}/mo`}
               </h2>
               <p className="mt-2 text-muted-foreground">
                 {commissionPolicyText} Pay monthly with simple auto-pay or pay yearly for 10 months
-                and get 2 months free.
+                and get 2 months free. First 50 paid stores (shared across Business &amp; Cafe plans) get Founding pricing for as long as their subscription stays active.
               </p>
 
               {!razorpayLive && (
@@ -4236,18 +4824,19 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mx-auto mt-10 grid max-w-4xl grid-cols-1 gap-6 md:grid-cols-2">
+            <div className="mx-auto mt-10 grid max-w-6xl grid-cols-1 gap-6 md:grid-cols-3">
               {SAAS_PLANS.map((plan) => {
-                const isBusiness = plan.id === 'business';
+                const isPaid = plan.id !== 'free';
+                const isPro = plan.id === 'pro';
                 const showFoundingInr =
-                  isBusiness &&
+                  isPaid &&
                   currency === 'INR' &&
                   pricingBillingCycle === 'monthly' &&
                   typeof plan.foundingMonthlyInr === 'number';
                 const displayPrice = formatPlanPrice(
                   plan,
                   currency,
-                  isBusiness ? pricingBillingCycle : 'monthly'
+                  isPaid ? pricingBillingCycle : 'monthly'
                 );
                 const headlinePrice = showFoundingInr
                   ? `₹${plan.foundingMonthlyInr!.toLocaleString('en-IN')}`
@@ -4258,22 +4847,35 @@ export default function App() {
                     className={`flex flex-col rounded-2xl border p-6 transition-all sm:p-7 ${
                       plan.highlighted
                         ? 'border-brand bg-brand-soft/35 shadow-xl ring-2 ring-brand/20'
-                        : 'border-border bg-card shadow-sm'
+                        : isPro
+                          ? 'border-emerald-500/50 bg-card shadow-lg ring-1 ring-emerald-500/20'
+                          : 'border-border bg-card shadow-sm'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xl font-extrabold text-foreground">{plan.name}</h3>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        {plan.audience && (
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-brand">
+                            {plan.audience}
+                          </p>
+                        )}
+                        <h3 className="mt-0.5 text-xl font-extrabold text-foreground">
+                          {plan.name}
+                        </h3>
+                      </div>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                           plan.id === 'free'
                             ? 'bg-muted text-muted-foreground'
-                            : 'bg-brand text-brand-foreground'
+                            : isPro
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-brand text-brand-foreground'
                         }`}
                       >
-                        {isBusiness && pricingBillingCycle === 'annual'
+                        {isPaid && pricingBillingCycle === 'annual'
                           ? '2 Months Free'
                           : showFoundingInr
-                            ? `Founding Offer · First ${plan.foundingVendorLimit ?? 50}`
+                            ? `Founding · First ${plan.foundingVendorLimit ?? 50}`
                             : plan.badge}
                       </span>
                     </div>
@@ -4295,19 +4897,20 @@ export default function App() {
                             : '/ month'}
                       </span>
                     </div>
-                    {isBusiness && !razorpayLive ? (
+                    {isPaid && !razorpayLive ? (
                       <p className="mt-1.5 inline-flex w-fit items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
-                        Founding Vendor ₹199/mo for the first 50 vendors. Payments opening soon.
+                        Founding Offer ₹{plan.foundingMonthlyInr ?? 199}/mo for the first{' '}
+                        {plan.foundingVendorLimit ?? 50} shops. Payments opening soon.
                       </p>
                     ) : showFoundingInr ? (
                       <p className="mt-1.5 inline-flex w-fit items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
-                        Founding Vendor Price: ₹{plan.foundingMonthlyInr}/mo for the first{' '}
-                        {plan.foundingVendorLimit ?? 50} vendors (Regular {displayPrice}/mo) ·
-                        30-day free trial
+                        Founding Price: ₹{plan.foundingMonthlyInr}/mo for the first{' '}
+                        {plan.foundingVendorLimit ?? 50} (Regular {displayPrice}/mo) · 30-day free
+                        trial
                       </p>
                     ) : (
                       <p className="mt-1.5 text-xs font-semibold text-brand">
-                        {isBusiness && pricingBillingCycle === 'annual'
+                        {isPaid && pricingBillingCycle === 'annual'
                           ? plan.yearlyBillingNote
                           : plan.billingNote}
                       </p>
@@ -4323,24 +4926,29 @@ export default function App() {
                       ))}
                     </ul>
 
-                    {isBusiness && !razorpayLive ? (
+                    {isPaid && !razorpayLive ? (
                       <a
-                        href={foundingWaitlistHref}
+                        href={buildFoundingWaitlistWhatsAppUrl(
+                          siteSettings.contactPhone,
+                          plan.id === 'pro' ? 'pro' : 'business'
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#1ebe5d]"
                       >
                         <MessageCircle className="size-4" aria-hidden="true" />
-                        Join the Founding Vendor waitlist
+                        Join Founding {plan.name} waitlist
                       </a>
                     ) : (
                       <button
                         type="button"
                         onClick={() => handleOpenListModal(plan.id)}
                         className={`mt-6 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-colors ${
-                          plan.highlighted || isBusiness
-                            ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
-                            : 'border border-border bg-background text-foreground hover:border-brand hover:text-brand'
+                          isPro
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : plan.highlighted || isPaid
+                              ? 'bg-brand text-brand-foreground hover:bg-brand-hover'
+                              : 'border border-border bg-background text-foreground hover:border-brand hover:text-brand'
                         }`}
                       >
                         {plan.id === 'free'
@@ -4359,32 +4967,34 @@ export default function App() {
             </div>
 
             {/* Food & Cafe Digital Loyalty Yearly Plans, ROI Calculator & Growth Add-On Boosters */}
-            <div className="mt-16 border-t border-border pt-14">
-              <Suspense fallback={null}>
-                <YearlyPricingRoiSection
-                  plans={loyaltyPlans}
-                  addons={loyaltyAddons}
-                  onSelectPlan={() => {
-                    if (authUser) {
-                      setDashboardInitialTab('loyalty');
-                      setDashboardOpen(true);
-                    } else {
-                      handleOpenListModal('free');
-                    }
-                  }}
-                  onSelectAddon={() => {
-                    if (authUser) {
-                      setDashboardInitialTab('loyalty');
-                      setDashboardOpen(true);
-                    } else {
-                      setClaimHintSlug(null);
-                      setClaimModalTab('login');
-                      setClaimModalOpen(true);
-                    }
-                  }}
-                />
-              </Suspense>
-            </div>
+            {loyaltyModuleEnabled && (
+              <div className="mt-16 border-t border-border pt-14">
+                <Suspense fallback={null}>
+                  <YearlyPricingRoiSection
+                    plans={loyaltyPlans}
+                    addons={loyaltyAddons}
+                    onSelectPlan={() => {
+                      if (authUser) {
+                        setDashboardInitialTab('loyalty');
+                        setDashboardOpen(true);
+                      } else {
+                        handleOpenListModal('free');
+                      }
+                    }}
+                    onSelectAddon={() => {
+                      if (authUser) {
+                        setDashboardInitialTab('loyalty');
+                        setDashboardOpen(true);
+                      } else {
+                        setClaimHintSlug(null);
+                        setClaimModalTab('login');
+                        setClaimModalOpen(true);
+                      }
+                    }}
+                  />
+                </Suspense>
+              </div>
+            )}
 
             {/* Vendor CTA Grid */}
             <div className="mt-14 overflow-hidden rounded-3xl border border-brand-border bg-gradient-to-br from-brand-soft via-background to-brand-soft p-6 sm:p-10 lg:p-12">
@@ -4538,7 +5148,7 @@ export default function App() {
                 Explore bakers, caterers &amp; event vendors by city
               </h2>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-                Jump directly to top-rated home bakers, caterers, and party professionals in
+                Jump directly to local home bakers, caterers, and party professionals in
                 Hyderabad and other cities.
               </p>
 
@@ -4589,6 +5199,8 @@ export default function App() {
             </div>
           </div>
         </section>
+        </>
+        )}
 
         {/* Visible Homepage Frequently Asked Questions — 1:1 parity with FAQPage JSON-LD & crawler HTML */}
         {!seoDirectoryRoute && (
@@ -4636,10 +5248,10 @@ export default function App() {
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 py-8 text-center sm:px-6 lg:flex-row lg:px-8 lg:text-left">
             <div>
               <h3 className="text-xl font-bold tracking-tight text-foreground">
-                Ready to get verified customer quote requests in your city?
+                Ready to list your bakery or party business in Hyderabad?
               </h3>
               <p className="mt-1 text-sm text-muted-foreground">
-                Launch your one-page vendor storefront free or upgrade to monthly auto-pay to rank #1 on top.
+                {commissionPolicyText}
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
@@ -4653,11 +5265,11 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => handleOpenListModal('pro')}
+                onClick={() => handleOpenListModal('free')}
                 className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-brand px-6 py-3 text-sm font-semibold text-brand-foreground shadow-sm transition-transform hover:scale-105 hover:bg-brand-hover whitespace-nowrap"
               >
                 <Crown className="size-4" aria-hidden="true" />
-                List your business
+                List your business free
               </button>
             </div>
           </div>
@@ -4864,13 +5476,17 @@ export default function App() {
                   Popular Cities &amp; Localities — Order Cakes Direct from Home Bakers
                 </h3>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Explore trusted local home bakers, eggless birthday cakes, bento cakes &amp; custom cakes in Hyderabad and active cities.
+                  Explore trusted local home bakers, custom birthday cakes, bento cakes &amp; fresh bakes in Hyderabad and active cities.
                 </p>
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
                 {TOP_CAKE_SEO_CATEGORY_SLUGS.map((catSlug) => {
                   const cat = SEO_CATEGORIES.find((c) => c.slug === catSlug);
                   if (!cat) return null;
+                  const hasLiveMatches = activeNonDemoVendors.some((v) =>
+                    vendorMatchesSeoCategoryStrict(v, cat.slug)
+                  );
+                  if (!hasLiveMatches) return null;
                   const path = `/category/${cat.slug}`;
                   return (
                     <a
@@ -4905,18 +5521,25 @@ export default function App() {
               const countVendorsInCity = (cityName: string, citySlug: string) =>
                 activeNonDemoVendors.filter(
                   (v) =>
-                    v.city.toLowerCase().includes(cityName.toLowerCase()) ||
-                    (citySlug === 'secunderabad' && v.city.toLowerCase().includes('hyderabad'))
+                    isVendorInCity(v, citySlug) ||
+                    v.city.toLowerCase().includes(cityName.toLowerCase())
                 ).length;
 
-              const countVendorsInLocality = (cityName: string, locName: string) =>
-                activeNonDemoVendors.filter(
+              const activeHydLocalities = hydCoreLocalities.filter((loc) => {
+                const locSlug = slugifySeoSegment(loc);
+                if (locSlug === 'secunderabad') {
+                  return activeNonDemoVendors.some(
+                    (v) => isActualCakeOrBakeryVendor(v) && isVendorInCity(v, 'secunderabad')
+                  );
+                }
+                return activeNonDemoVendors.some(
                   (v) =>
-                    (v.city.toLowerCase().includes(cityName.toLowerCase()) ||
-                      v.city.toLowerCase().includes('hyderabad') ||
-                      v.city.toLowerCase().includes('secunderabad')) &&
-                    vendorCoversLocationQuery(v, locName)
-                ).length;
+                    isActualCakeOrBakeryVendor(v) &&
+                    isVendorInCity(v, 'hyderabad') &&
+                    (isVendorLocatedInLocality(v, locSlug) ||
+                      doesVendorExplicitlyServeLocality(v, locSlug, 'hyderabad'))
+                );
+              });
 
               const otherActiveCities = TOP_INDIA_SEO_CITY_SLUGS.filter(
                 (s) => s !== 'hyderabad' && s !== 'secunderabad'
@@ -4926,43 +5549,74 @@ export default function App() {
                   if (!cityEntry) return null;
                   const cityCount = countVendorsInCity(cityEntry.city, citySlug);
                   if (cityCount === 0) return null;
-                  const activeLocs = (POPULAR_LOCALITIES_BY_CITY[citySlug] || []).filter((loc) =>
-                    activeNonDemoVendors.some(
-                      (v) =>
-                        v.city.toLowerCase().includes(cityEntry.city.toLowerCase()) &&
-                        vendorCoversLocationQuery(v, loc)
-                    )
+                  const hasEggless = activeNonDemoVendors.some(
+                    (v) =>
+                      isVendorInCity(v, citySlug) &&
+                      vendorMatchesSeoCategoryStrict(v, 'eggless-cakes')
                   );
-                  return { citySlug, cityEntry, activeLocs };
+                  const activeLocs = (POPULAR_LOCALITIES_BY_CITY[citySlug] || []).filter((loc) => {
+                    const locSlug = slugifySeoSegment(loc);
+                    return activeNonDemoVendors.some(
+                      (v) =>
+                        isActualCakeOrBakeryVendor(v) &&
+                        isVendorInCity(v, citySlug) &&
+                        (isVendorLocatedInLocality(v, locSlug) ||
+                          doesVendorExplicitlyServeLocality(v, locSlug, citySlug))
+                    );
+                  });
+                  return { citySlug, cityEntry, activeLocs, hasEggless };
                 })
                 .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
               return (
                 <div className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-                  {/* Hyderabad & Secunderabad localities always shown — with 'Be the first baker here, list free' when empty */}
+                  {/* Only link Hyderabad & Secunderabad localities that currently have active bakers */}
                   <div className="sm:col-span-2 space-y-2">
                     <h4 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
                       <a
-                        href="/hyderabad/home-bakers"
+                        href="/hyderabad/bakers-and-cakes"
                         onClick={(e) => {
                           e.preventDefault();
-                          handleNavigateSeoPath('/hyderabad/home-bakers');
+                          handleNavigateSeoPath('/hyderabad/bakers-and-cakes');
                         }}
                         className="hover:text-brand"
                       >
-                        Hyderabad &amp; Secunderabad Localities
+                        Active Hyderabad &amp; Secunderabad Localities
                       </a>
                     </h4>
                     <ul className="grid grid-cols-1 gap-1.5 text-xs text-muted-foreground sm:grid-cols-2">
-                      {hydCoreLocalities.map((loc) => {
+                      <li>
+                        <a
+                          href="/hyderabad/bakers-and-cakes"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handleNavigateSeoPath('/hyderabad/bakers-and-cakes');
+                          }}
+                          className="font-medium text-foreground hover:text-brand"
+                        >
+                          Bakers &amp; Cakes in Hyderabad
+                        </a>
+                      </li>
+                      <li>
+                        <a
+                          href="/hyderabad/custom-cakes"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handleNavigateSeoPath('/hyderabad/custom-cakes');
+                          }}
+                          className="font-medium text-foreground hover:text-brand"
+                        >
+                          Custom Cakes in Hyderabad
+                        </a>
+                      </li>
+                      {activeHydLocalities.map((loc) => {
                         const locSlug = slugifySeoSegment(loc);
                         const isSec = locSlug === 'secunderabad';
                         const locPath = isSec
-                          ? '/secunderabad/home-bakers'
+                          ? '/secunderabad/bakers-and-cakes'
                           : `/hyderabad/${locSlug}/custom-cakes`;
-                        const locCount = countVendorsInLocality('Hyderabad', loc);
                         return (
-                          <li key={locSlug} className="flex flex-wrap items-center gap-x-1.5">
+                          <li key={locSlug}>
                             <a
                               href={locPath}
                               onClick={(e) => {
@@ -4973,23 +5627,23 @@ export default function App() {
                             >
                               {isSec ? 'Secunderabad' : loc}
                             </a>
-                            {locCount === 0 && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenListModal('free')}
-                                className="cursor-pointer text-[11px] text-brand hover:underline"
-                              >
-                                — Be the first baker here, list free
-                              </button>
-                            )}
                           </li>
                         );
                       })}
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenListModal('free')}
+                          className="cursor-pointer font-semibold text-brand hover:underline"
+                        >
+                          + Baker in another area? List free
+                        </button>
+                      </li>
                     </ul>
                   </div>
 
                   {/* Other cities only appear when they have >= 1 active non-demo vendor */}
-                  {otherActiveCities.map(({ citySlug, cityEntry, activeLocs }) => (
+                  {otherActiveCities.map(({ citySlug, cityEntry, activeLocs, hasEggless }) => (
                     <div key={citySlug} className="space-y-1.5">
                       <h4 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
                         <a
@@ -5004,18 +5658,20 @@ export default function App() {
                         </a>
                       </h4>
                       <ul className="space-y-1 text-xs text-muted-foreground">
-                        <li>
-                          <a
-                            href={`/${citySlug}/eggless-cakes`}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              handleNavigateSeoPath(`/${citySlug}/eggless-cakes`);
-                            }}
-                            className="hover:text-brand"
-                          >
-                            Eggless Cakes in {cityEntry.city}
-                          </a>
-                        </li>
+                        {hasEggless && (
+                          <li>
+                            <a
+                              href={`/${citySlug}/eggless-cakes`}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                handleNavigateSeoPath(`/${citySlug}/eggless-cakes`);
+                              }}
+                              className="hover:text-brand"
+                            >
+                              Eggless Cakes in {cityEntry.city}
+                            </a>
+                          </li>
+                        )}
                         {activeLocs.slice(0, 4).map((loc) => {
                           const locSlug = slugifySeoSegment(loc);
                           const locPath = `/${citySlug}/${locSlug}/custom-cakes`;
@@ -5467,6 +6123,8 @@ export default function App() {
             openEventRequests={openEventRequests}
             currency={currency}
             razorpayLive={razorpayLive}
+            loyaltyEnabled={loyaltyModuleEnabled}
+            stampCardsEnabled={stampCardsMasterEnabled}
             leadModeMasterEnabled={siteSettings.leadModeMasterEnabled !== false}
             businessPhone={siteSettings.contactPhone}
             commissionPolicyText={commissionPolicyText}
@@ -5510,6 +6168,7 @@ export default function App() {
             vendor={razorpayCheckoutState.vendor}
             user={authUser}
             initialBillingCycle={razorpayCheckoutState.billingCycle}
+            initialPlanTier={razorpayCheckoutState.planTier}
             onClose={() => {
               const createdVendor = razorpayCheckoutState.vendor;
               setRazorpayCheckoutState(null);
@@ -5534,6 +6193,7 @@ export default function App() {
             grievanceOfficerName={siteSettings.grievanceOfficerName}
             grievanceOfficerAddress={siteSettings.grievanceOfficerAddress}
             leadRetentionDays={siteSettings.leadRetentionDays}
+            stampRetentionMonths={siteSettings.stampRetentionMonths}
             onSelectTab={(tab) => openLegalPolicy(tab)}
             onClose={closeLegalPolicy}
           />
@@ -5592,6 +6252,7 @@ export default function App() {
             leadSoundEnabled={adminLeadSoundEnabled}
             onToggleLeadSound={setAdminLeadSoundEnabled}
             onPendingLeadCountChange={setAdminPendingLeadCount}
+            loyaltyEnabled={loyaltyModuleEnabled}
           />
         )}
 
@@ -5732,57 +6393,19 @@ export default function App() {
 
         {shopOpen && (
           <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
-            <ShopMarketplaceView
-              vendors={allVendors.filter(
-                (v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review'
-              )}
-              currency={currency}
-              onChangeCurrency={setCurrency}
-              siteSettings={siteSettings}
-              userCoords={userCoords}
-              initialQuery={searchQuery}
-              initialCategorySlug={shopCategorySlug}
-              initialProductTarget={shopProductTarget}
-              onClose={closeShop}
-              onSelectVendor={(vendor) => {
-                closeShop();
-                setActiveVendor(vendor);
-              }}
-              onGetQuote={(vendor, itemName, productId) => {
-                setLeadQuoteTarget({
-                  vendor,
-                  initialItem: itemName,
-                  initialProductId: productId,
-                });
-              }}
-              onOpenListBusiness={() => handleOpenListModal('free')}
-              onOpenCateringDirectory={() => {
-                closeShop();
-                handleNavigateSeoPath('/hyderabad/catering-services');
-              }}
-              onSelectCategorySlug={(catSlug) => {
-                setShopCategorySlug(catSlug);
-                setShopProductTarget(null);
-                try {
-                  window.history.pushState(
-                    { shop: true, catSlug },
-                    '',
-                    catSlug ? `/shop/category/${encodeURIComponent(catSlug)}` : '/shop'
-                  );
-                } catch {
-                  // ignore sandbox history restrictions
-                }
-              }}
-              onProductPreviewChange={(target) => {
-                try {
-                  if (target) {
-                    const pSlug = buildShopProductSlug(target.product);
-                    window.history.pushState(
-                      { shopProduct: pSlug },
-                      '',
-                      `/shop/p/${encodeURIComponent(target.vendor.slug)}/${encodeURIComponent(pSlug)}`
-                    );
-                  } else if (window.location.pathname.startsWith('/shop/p/')) {
+            {shopProductTarget ? (
+              <ProductDetailPage
+                vendors={allVendors.filter(
+                  (v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review'
+                )}
+                vendorSlug={shopProductTarget.vendorSlug}
+                productSlug={shopProductTarget.productSlug}
+                isLoading={!cloudVendorsLoaded}
+                currency={currency}
+                siteSettings={siteSettings}
+                onBackToShop={() => {
+                  setShopProductTarget(null);
+                  try {
                     window.history.pushState(
                       { shop: true },
                       '',
@@ -5790,12 +6413,110 @@ export default function App() {
                         ? `/shop/category/${encodeURIComponent(shopCategorySlug)}`
                         : '/shop'
                     );
+                  } catch {
+                    // ignore sandbox history restrictions
                   }
-                } catch {
-                  // ignore sandbox history restrictions
-                }
-              }}
-            />
+                }}
+                onNavigateCategory={(catSlug) => {
+                  setShopProductTarget(null);
+                  closeShop();
+                  handleNavigateSeoPath(`/category/${catSlug}`);
+                }}
+                onSelectVendor={(vendor) => {
+                  setShopProductTarget(null);
+                  closeShop();
+                  setActiveVendor(vendor);
+                }}
+                onSelectProduct={(vSlug, pSlug) => {
+                  setShopProductTarget({ vendorSlug: vSlug, productSlug: pSlug });
+                  try {
+                    window.history.pushState(
+                      { shopProduct: pSlug },
+                      '',
+                      `/shop/p/${encodeURIComponent(vSlug)}/${encodeURIComponent(pSlug)}`
+                    );
+                  } catch {
+                    // ignore sandbox history restrictions
+                  }
+                }}
+                onGetQuote={(vendor, itemName, productId) => {
+                  setLeadQuoteTarget({
+                    vendor,
+                    initialItem: itemName,
+                    initialProductId: productId,
+                  });
+                }}
+                onNotify={setNotice}
+              />
+            ) : (
+              <ShopMarketplaceView
+                vendors={allVendors.filter(
+                  (v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review'
+                )}
+                isLoading={!cloudVendorsLoaded}
+                currency={currency}
+                onChangeCurrency={setCurrency}
+                siteSettings={siteSettings}
+                userCoords={userCoords}
+                initialQuery={searchQuery}
+                initialCategorySlug={shopCategorySlug}
+                initialProductTarget={null}
+                onClose={closeShop}
+                onSelectVendor={(vendor) => {
+                  closeShop();
+                  setActiveVendor(vendor);
+                }}
+                onGetQuote={(vendor, itemName, productId) => {
+                  setLeadQuoteTarget({
+                    vendor,
+                    initialItem: itemName,
+                    initialProductId: productId,
+                  });
+                }}
+                onOpenListBusiness={() => handleOpenListModal('free')}
+                onOpenCateringDirectory={() => {
+                  closeShop();
+                  handleNavigateSeoPath('/hyderabad/catering-services');
+                }}
+                onSelectCategorySlug={(catSlug) => {
+                  setShopCategorySlug(catSlug);
+                  setShopProductTarget(null);
+                  try {
+                    window.history.pushState(
+                      { shop: true, catSlug },
+                      '',
+                      catSlug ? `/shop/category/${encodeURIComponent(catSlug)}` : '/shop'
+                    );
+                  } catch {
+                    // ignore sandbox history restrictions
+                  }
+                }}
+                onProductPreviewChange={(target) => {
+                  try {
+                    if (target) {
+                      const pSlug = buildShopProductSlug(target.product, target.vendor.products);
+                      setShopProductTarget({ vendorSlug: target.vendor.slug, productSlug: pSlug });
+                      window.history.pushState(
+                        { shopProduct: pSlug },
+                        '',
+                        `/shop/p/${encodeURIComponent(target.vendor.slug)}/${encodeURIComponent(pSlug)}`
+                      );
+                    } else if (window.location.pathname.startsWith('/shop/p/')) {
+                      setShopProductTarget(null);
+                      window.history.pushState(
+                        { shop: true },
+                        '',
+                        shopCategorySlug
+                          ? `/shop/category/${encodeURIComponent(shopCategorySlug)}`
+                          : '/shop'
+                      );
+                    }
+                  } catch {
+                    // ignore sandbox history restrictions
+                  }
+                }}
+              />
+            )}
           </div>
         )}
 
@@ -5806,10 +6527,14 @@ export default function App() {
               contactPhone={siteSettings.contactPhone}
               contactEmail={siteSettings.contactEmail}
               commissionPolicyText={commissionPolicyText}
+              exampleVendor={selectRealHyderabadExampleBaker(allVendors)}
               onClose={closeForBakers}
               onStartFreeListing={() => {
                 closeForBakers();
                 handleOpenListModal('free');
+              }}
+              onOpenVendor={(vendor) => {
+                setActiveVendor(vendor);
               }}
               onNavigateSeoPath={handleNavigateSeoPath}
             />
@@ -5829,7 +6554,85 @@ export default function App() {
           />
         )}
 
-        {discoverOpen && (
+        {((!loyaltyModuleEnabled && isLoyaltyRouteActive) ||
+          (!stampCardsMasterEnabled && isStampRouteActive)) && (
+          <div className="fixed inset-0 z-[57] flex items-center justify-center bg-background px-6 text-center">
+            <div className="max-w-md space-y-4">
+              <h1 className="text-3xl font-extrabold tracking-tight text-foreground">Coming soon</h1>
+              <p className="text-sm text-muted-foreground">
+                This section is not available yet. Please check back later.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setDiscoverOpen(false);
+                  setOutletSlug(null);
+                  setHowItWorksOpen(false);
+                  setWalletOpen(false);
+                  setStampJoinSlug(null);
+                  setStampCardToken(null);
+                  try {
+                    window.history.pushState({}, '', '/');
+                  } catch {
+                    // ignore sandbox history restrictions
+                  }
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl bg-brand px-5 text-sm font-bold text-brand-foreground hover:bg-brand-hover"
+              >
+                Back to Home
+              </button>
+            </div>
+          </div>
+        )}
+
+        {stampCardsMasterEnabled && stampJoinSlug && (
+          <div className="fixed inset-0 z-[57] overflow-y-auto bg-background">
+            <PublicStampJoinPage
+              vendorSlug={stampJoinSlug}
+              onOpenCardPath={(cardPath) => {
+                const token = cardPath.replace(/^\/c\//, '').trim();
+                setStampJoinSlug(null);
+                setStampCardToken(token);
+                try {
+                  window.history.pushState({}, '', `/c/${token}`);
+                } catch {
+                  // ignore sandbox history restrictions
+                }
+              }}
+              onOpenStampPrivacy={() =>
+                openLegalPolicy('privacy', PRIVACY_STAMPS_SECTION_ID)
+              }
+              onBackHome={() => {
+                setStampJoinSlug(null);
+                setStampCardToken(null);
+                try {
+                  window.history.pushState({}, '', '/');
+                } catch {
+                  // ignore sandbox history restrictions
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {stampCardsMasterEnabled && stampCardToken && (
+          <div className="fixed inset-0 z-[57] overflow-y-auto bg-background">
+            <CustomerStampCardPage
+              token={stampCardToken}
+              onBackHome={() => {
+                setStampJoinSlug(null);
+                setStampCardToken(null);
+                try {
+                  window.history.pushState({}, '', '/');
+                } catch {
+                  // ignore sandbox history restrictions
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {loyaltyModuleEnabled && discoverOpen && (
           <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
             <FoodDiscoverPage
               vendors={allVendors}
@@ -5847,7 +6650,7 @@ export default function App() {
           </div>
         )}
 
-        {outletSlug && (() => {
+        {loyaltyModuleEnabled && outletSlug && (() => {
           const matchedOutlet = allVendors.find(
             (v) =>
               !v.isDemo &&
@@ -5877,7 +6680,7 @@ export default function App() {
           );
         })()}
 
-        {howItWorksOpen && (
+        {loyaltyModuleEnabled && howItWorksOpen && (
           <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
             <HowItWorksPage
               plans={loyaltyPlans}
@@ -5898,7 +6701,7 @@ export default function App() {
           </div>
         )}
 
-        {walletOpen && (
+        {loyaltyModuleEnabled && walletOpen && (
           <div className="fixed inset-0 z-[57] overflow-y-auto bg-background">
             <CustomerWalletPage
               vendors={allVendors}
@@ -5940,6 +6743,8 @@ export default function App() {
             outletSlug ||
             howItWorksOpen ||
             walletOpen ||
+            stampJoinSlug ||
+            stampCardToken ||
             shareVendor ||
             promoStoryVendor
         )}

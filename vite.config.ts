@@ -115,6 +115,12 @@ export default defineConfig(() => {
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
+        buildStart(): void {
+          const publicAiStudio = path.resolve(import.meta.dirname, 'public/assets/aistudio');
+          if (fs.existsSync(publicAiStudio)) {
+            fs.rmSync(publicAiStudio, { recursive: true, force: true });
+          }
+        },
         closeBundle(error?: Error): void {
           if (error) {
             return;

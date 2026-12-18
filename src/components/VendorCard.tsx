@@ -2,11 +2,13 @@ import { useState } from 'react';
 import {
   BadgeCheck,
   Check,
+  Clock,
   Crown,
   Edit3,
   ExternalLink,
   Globe2,
   Heart,
+  Leaf,
   MapPin,
   MessageCircle,
   MessageSquareQuote,
@@ -30,6 +32,8 @@ import {
   isVendorFssaiVerified,
   suggestBuilderModeForCategory,
 } from '../data/vendors';
+import { normalizeLocationDisplay } from '../utils/locationNormalization';
+import { vendorHasConfirmedEggless } from '../utils/vendorCatalogRules';
 
 interface VendorCardProps {
   vendor: Vendor;
@@ -71,11 +75,25 @@ export function VendorCard({
   const isPaid = hasActiveBusinessPlan(vendor);
   const showFeaturedBadge = isPaid && !isUnclaimed;
   const showVerifiedBadge = !isUnclaimed && (vendor.verified || isVendorFssaiVerified(vendor));
+  const areaDisplay = normalizeLocationDisplay(vendor.area || '');
+  const cityDisplay = normalizeLocationDisplay(vendor.city || '');
+  const stateDisplay = normalizeLocationDisplay(vendor.state || '');
   const coverageLabel = getVendorCoverageLabel(vendor, browsingState, browsingCity);
   const isMultiState = Boolean(coverageLabel);
   const isDifferentCity = Boolean(
-    browsingCity && vendor.city.trim().toLowerCase() !== browsingCity.trim().toLowerCase()
+    browsingCity && cityDisplay.trim().toLowerCase() !== browsingCity.trim().toLowerCase()
   );
+  const reliableDistanceKm =
+    typeof distanceKm === 'number' && Number.isFinite(distanceKm) && distanceKm >= 0.1
+      ? distanceKm
+      : null;
+  const confirmedLeadTimeHours =
+    typeof vendor.orderingConfig?.minAdvanceHours === 'number' &&
+    Number.isFinite(vendor.orderingConfig.minAdvanceHours) &&
+    vendor.orderingConfig.minAdvanceHours > 0
+      ? Math.round(vendor.orderingConfig.minAdvanceHours)
+      : null;
+  const confirmedEggless = vendorHasConfirmedEggless(vendor);
   const hasCustomBuilder = isCustomBuilderActive(vendor);
   const builderModeConfig = hasCustomBuilder
     ? getCustomBuilderModeConfig(
@@ -99,7 +117,7 @@ export function VendorCard({
         {!imgFailed ? (
           <img
             src={vendor.image}
-            alt={`${vendor.name} - ${vendor.category} in ${vendor.area}, ${vendor.city}`}
+            alt={`${vendor.name} - ${vendor.category} in ${areaDisplay || cityDisplay}${areaDisplay && cityDisplay && areaDisplay.toLowerCase() !== cityDisplay.toLowerCase() ? `, ${cityDisplay}` : ''}`}
             width={640}
             height={400}
             loading="lazy"
@@ -121,12 +139,20 @@ export function VendorCard({
 
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
 
-        {/* Top-Left Card Badges: DEMO Label + Paid Priority Featured Label + Custom Box / Plate Builder Highlight */}
-        {(vendor.isDemo || showFeaturedBadge || builderModeConfig) && (
+        {/* Top-Left Card Badges: DEMO Label + Unclaimed Listing + Paid Priority Featured Label + Custom Box / Plate Builder Highlight */}
+        {(vendor.isDemo || isUnclaimed || showFeaturedBadge || builderModeConfig) && (
           <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
             {vendor.isDemo && (
               <div className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-neutral-950 shadow-md">
                 DEMO
+              </div>
+            )}
+            {isUnclaimed && (
+              <div
+                className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-neutral-900/85 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-md backdrop-blur-md"
+                title="Listing created from public information and not yet claimed or verified by the business owner"
+              >
+                Unclaimed listing
               </div>
             )}
             {showFeaturedBadge && (
@@ -190,13 +216,13 @@ export function VendorCard({
           </button>
         </div>
 
-        {distanceKm != null ? (
+        {reliableDistanceKm != null ? (
           <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white backdrop-blur-md">
-            {isMultiState && (distanceKm > 60 || isDifferentCity) ? (
+            {isMultiState && (reliableDistanceKm > 60 || isDifferentCity) ? (
               <>
                 <Globe2 className="size-3 text-emerald-400" aria-hidden="true" />
                 {browsingCity && isDifferentCity
-                  ? `Delivers to ${browsingCity}`
+                  ? `Delivers to ${browsingCity} from ${cityDisplay}`
                   : vendor.allStatesCoverage
                     ? vendor.country === 'India'
                       ? 'Pan-India Delivery'
@@ -206,16 +232,18 @@ export function VendorCard({
             ) : (
               <>
                 <MapPin className="size-3 text-brand" aria-hidden="true" />
-                {distanceKm < 1
-                  ? `${Math.round(distanceKm * 1000)} m away`
-                  : `${distanceKm < 50 ? distanceKm.toFixed(1) : Math.round(distanceKm).toLocaleString()} km away`}
+                {reliableDistanceKm < 1
+                  ? `${Math.round(reliableDistanceKm * 1000)} m away`
+                  : `${reliableDistanceKm < 50 ? reliableDistanceKm.toFixed(1) : Math.round(reliableDistanceKm).toLocaleString()} km away`}
               </>
             )}
           </div>
         ) : coverageLabel ? (
           <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-full bg-indigo-600/90 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-md">
             <Globe2 className="size-3" aria-hidden="true" />
-            {browsingCity && isDifferentCity ? `Delivers to ${browsingCity}` : coverageLabel}
+            {browsingCity && isDifferentCity
+              ? `Delivers to ${browsingCity} from ${cityDisplay}`
+              : coverageLabel}
           </div>
         ) : null}
 
@@ -265,16 +293,26 @@ export function VendorCard({
                 {vendor.name}
               </h3>
             </div>
-            {showVerifiedBadge && (
-              <BadgeCheck
-                className="size-4 shrink-0 text-brand"
-                aria-label={
+            {showVerifiedBadge ? (
+              <span
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
+                title={
                   isVendorFssaiVerified(vendor)
-                    ? 'Verified vendor (Phone & FSSAI)'
-                    : 'Verified vendor'
+                    ? `Verified — Identity, menu & FSSAI Lic. ${vendor.orderingConfig?.fssaiNumber} confirmed by FindMyBites`
+                    : 'Verified — Identity & menu confirmed by FindMyBites'
                 }
-              />
-            )}
+              >
+                <BadgeCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span>Verified</span>
+              </span>
+            ) : isUnclaimed ? (
+              <span
+                className="inline-flex shrink-0 items-center rounded-md border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
+                title="Unclaimed listing — not yet claimed or verified by the business owner"
+              >
+                Unclaimed
+              </span>
+            ) : null}
           </div>
 
           <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{vendor.tagline}</p>
@@ -282,12 +320,31 @@ export function VendorCard({
           <div className="mt-2.5 flex items-center gap-1.5 text-xs text-muted-foreground">
             <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">
-              {vendor.area}, {vendor.city} · {vendor.state}, {vendor.country}
+              {areaDisplay && areaDisplay.toLowerCase() !== cityDisplay.toLowerCase()
+                ? `${areaDisplay}, ${cityDisplay}`
+                : cityDisplay || areaDisplay}
+              {stateDisplay ? ` · ${stateDisplay}, ${vendor.country}` : ` · ${vendor.country}`}
             </span>
           </div>
 
-          {(coverageLabel || builderModeConfig) && (
+          {(coverageLabel || builderModeConfig || confirmedLeadTimeHours !== null || confirmedEggless) && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {confirmedLeadTimeHours !== null && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[10px] font-semibold text-foreground">
+                  <Clock className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span>
+                    {confirmedLeadTimeHours >= 48 && confirmedLeadTimeHours % 24 === 0
+                      ? `${confirmedLeadTimeHours / 24}d notice`
+                      : `${confirmedLeadTimeHours}h notice`}
+                  </span>
+                </span>
+              )}
+              {confirmedEggless && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <Leaf className="size-3 shrink-0" aria-hidden="true" />
+                  <span>Eggless options</span>
+                </span>
+              )}
               {builderModeConfig && (
                 <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-brand-border bg-brand-soft px-2 py-0.5 text-[11px] font-bold text-brand">
                   <Package className="size-3 shrink-0" aria-hidden="true" />
@@ -301,6 +358,12 @@ export function VendorCard({
                 </span>
               )}
             </div>
+          )}
+
+          {showVerifiedBadge && (
+            <p className="mt-1.5 text-[10px] text-emerald-700/90 dark:text-emerald-300/90">
+              Identity &amp; menu confirmed by FindMyBites
+            </p>
           )}
 
           <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -334,16 +397,19 @@ export function VendorCard({
                 </span>
               );
             })()}
-            {vendor.reviewCount > 0 ? (
+            {vendor.reviewCount > 0 && vendor.rating > 0 ? (
               <span className="inline-flex items-center gap-1 shrink-0">
                 <Star className="size-3.5 fill-amber-400 text-amber-400" aria-hidden="true" />
                 <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {vendor.rating.toFixed(2)}
+                  {vendor.rating.toFixed(1)}
                 </span>
                 <span className="tabular-nums">({vendor.reviewCount})</span>
               </span>
             ) : (
-              <span className="inline-flex shrink-0 items-center rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+              <span
+                className="inline-flex shrink-0 items-center rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
+                title="New on FindMyBites — no verified customer reviews yet"
+              >
                 New
               </span>
             )}

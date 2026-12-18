@@ -23,7 +23,6 @@ import {
   formatMoney,
   getVendorAllCategories,
   hasActiveBusinessPlan,
-  haversineKm,
   isVendorLeadModeActive,
   planRankWeight,
   usdToLocal,
@@ -31,15 +30,18 @@ import {
 import {
   applyShopAntiFlooding,
   buildShopProductSlug,
+  findShopProductBySlug,
   formatPerGuestPriceLabel,
   getProductShopEligibility,
   isCateringOrLiveCounterVendor,
   isLiveNonDemoVendor,
 } from '../utils/shopVisibility';
 import { slugifySeoSegment } from '../utils/seoDirectory';
+import { computeReliableDistanceKm } from '../utils/locationNormalization';
 
 interface ShopMarketplaceViewProps {
   vendors: Vendor[];
+  isLoading?: boolean;
   currency: CurrencyCode;
   onChangeCurrency: (next: CurrencyCode) => void;
   siteSettings: SiteSettings;
@@ -154,6 +156,7 @@ export function ShopMarketplaceView({
   initialQuery = '',
   initialCategorySlug = null,
   initialProductTarget = null,
+  isLoading = false,
   onClose,
   onSelectVendor,
   onGetQuote,
@@ -198,10 +201,9 @@ export function ShopMarketplaceView({
       if (!isLiveNonDemoVendor(vendor)) continue;
       const products = Array.isArray(vendor.products) ? vendor.products : [];
       const categories = getVendorAllCategories(vendor);
-      const distanceKm =
-        userCoords && Number.isFinite(vendor.lat) && Number.isFinite(vendor.lng)
-          ? haversineKm(userCoords.lat, userCoords.lng, vendor.lat, vendor.lng)
-          : null;
+      const distanceKm = userCoords
+        ? computeReliableDistanceKm(userCoords, vendor)
+        : null;
 
       for (const product of products) {
         if (!product) continue;
@@ -292,12 +294,20 @@ export function ShopMarketplaceView({
     if (!initialProductTarget) return;
     const vSlug = initialProductTarget.vendorSlug.toLowerCase();
     const pSlug = initialProductTarget.productSlug.toLowerCase();
-    const matched = allEntries.find(
-      (e) =>
-        e.vendor.slug.toLowerCase() === vSlug &&
-        (buildShopProductSlug(e.product).toLowerCase() === pSlug ||
-          e.product.id.toLowerCase() === pSlug)
+    const vendorEntries = allEntries.filter(
+      (e) => e.vendor.slug.toLowerCase() === vSlug
     );
+    const matchedVendor = vendorEntries[0]?.vendor;
+    const matchedProduct = matchedVendor
+      ? findShopProductBySlug(matchedVendor.products || [], pSlug)
+      : undefined;
+    const matched = matchedProduct
+      ? vendorEntries.find((e) => e.product.id === matchedProduct.id)
+      : vendorEntries.find(
+          (e) =>
+            buildShopProductSlug(e.product, e.vendor.products).toLowerCase() === pSlug ||
+            e.product.id.toLowerCase() === pSlug
+        );
     if (matched) {
       setPreviewEntry(matched);
     }
@@ -470,14 +480,20 @@ export function ShopMarketplaceView({
                 Shop All Products
               </h1>
               <p className="hidden text-[11px] text-muted-foreground sm:block">
-                <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {allEntries.length}
-                </span>{' '}
-                {allEntries.length === 1 ? 'item' : 'items'} across{' '}
-                <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {activeVendorCount}
-                </span>{' '}
-                {activeVendorCount === 1 ? 'store' : 'stores'}
+                {isLoading && allEntries.length === 0 ? (
+                  <span>Loading local menus &amp; stores…</span>
+                ) : (
+                  <>
+                    <span className="font-mono font-semibold tabular-nums text-foreground">
+                      {allEntries.length}
+                    </span>{' '}
+                    {allEntries.length === 1 ? 'item' : 'items'} across{' '}
+                    <span className="font-mono font-semibold tabular-nums text-foreground">
+                      {activeVendorCount}
+                    </span>{' '}
+                    {activeVendorCount === 1 ? 'store' : 'stores'}
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -698,17 +714,24 @@ export function ShopMarketplaceView({
         {/* Results Count Line */}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <p>
-            Showing{' '}
-            <span className="font-mono font-semibold tabular-nums text-foreground">
-              {filteredEntries.length}
-            </span>{' '}
-            {filteredEntries.length === 1 ? 'product' : 'products'}
-            {query.trim() ? (
+            {isLoading && filteredEntries.length === 0 ? (
+              <span>Loading products…</span>
+            ) : (
               <>
-                {' '}
-                matching <span className="font-semibold text-foreground">&ldquo;{query.trim()}&rdquo;</span>
+                Showing{' '}
+                <span className="font-mono font-semibold tabular-nums text-foreground">
+                  {filteredEntries.length}
+                </span>{' '}
+                {filteredEntries.length === 1 ? 'product' : 'products'}
+                {query.trim() ? (
+                  <>
+                    {' '}
+                    matching{' '}
+                    <span className="font-semibold text-foreground">&ldquo;{query.trim()}&rdquo;</span>
+                  </>
+                ) : null}
               </>
-            ) : null}
+            )}
           </p>
           {userCoords && (
             <p className="inline-flex items-center gap-1">
@@ -770,8 +793,24 @@ export function ShopMarketplaceView({
           </div>
         )}
 
-        {/* Product Grid or Honest Empty State */}
-        {visibleEntries.length === 0 ? (
+        {/* Product Grid, Loading Skeleton, or Honest Empty State */}
+        {isLoading && visibleEntries.length === 0 ? (
+          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-busy="true">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs animate-pulse"
+              >
+                <div className="aspect-[16/10] w-full bg-muted" />
+                <div className="space-y-2.5 p-4">
+                  <div className="h-4 w-3/4 rounded bg-muted" />
+                  <div className="h-3 w-1/2 rounded bg-muted" />
+                  <div className="h-8 w-full rounded-lg bg-muted" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : visibleEntries.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-dashed border-border bg-card px-6 py-14 text-center">
             <Package className="mx-auto size-10 text-muted-foreground/60" aria-hidden="true" />
             <h2 className="mt-3 text-lg font-bold text-foreground">

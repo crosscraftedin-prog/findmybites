@@ -1,4 +1,5 @@
-# Exclude AI Studio chat attachment screenshots from Vercel uploads
+# Exclude AI Studio local metadata & chat attachment screenshots from Vercel uploads
+.aistudio/
 public/assets/aistudio/
 .env
 .env.*

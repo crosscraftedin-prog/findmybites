@@ -826,7 +826,11 @@ export function BusinessLoyaltyHubTab({
                 vendorGstin: billingGstin.trim() || undefined,
                 vendorState: billingState.trim() || 'Telangana',
               });
-              onToast(`Payment verified! GST Invoice ${verified.invoice.invoiceNumber} issued.`);
+              onToast(
+                verified.invoice
+                  ? `Payment verified! GST Invoice ${verified.invoice.invoiceNumber} issued.`
+                  : verified.invoiceNotice || 'Payment verified and plan activated!'
+              );
               await loadHub(activeVendor.id);
             } catch (verErr) {
               onToast(verErr instanceof Error ? verErr.message : 'Payment verification failed.');

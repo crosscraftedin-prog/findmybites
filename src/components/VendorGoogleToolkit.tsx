@@ -6,6 +6,8 @@ import {
   Copy,
   ExternalLink,
   Globe2,
+  Link2,
+  Loader2,
   MapPin,
   MessageCircle,
   Navigation,
@@ -18,7 +20,10 @@ import {
   normalizePhoneDigits,
   sanitizeSafeHttpUrl,
 } from '../data/vendors';
-import { updateVendorInCloud } from '../services/firestoreService';
+import {
+  createReviewInviteLinkInCloud,
+  updateVendorInCloud,
+} from '../services/firestoreService';
 
 const CANONICAL_ORIGIN = 'https://www.findmybites.com';
 
@@ -46,17 +51,23 @@ const CATEGORY_TO_GOOGLE_CATEGORY: Record<string, string> = {
   'Return Gifts & Favors': 'Gift Shop',
 };
 
-function buildDefaultReviewMessage(vendor: Vendor, reviewUrl: string | null): string {
-  const storefrontUrl = `${CANONICAL_ORIGIN}/v/${vendor.slug}`;
+function buildDefaultReviewMessage(
+  vendor: Vendor,
+  googleReviewUrl: string | null,
+  verifiedFindMyBitesUrl?: string | null,
+  customerName?: string
+): string {
+  const storefrontUrl = verifiedFindMyBitesUrl || `${CANONICAL_ORIGIN}/v/${vendor.slug}#reviews`;
+  const greeting = customerName?.trim() ? `Hi ${customerName.trim()}!` : 'Hi!';
   const lines = [
-    `Hi! Thank you so much for ordering from ${vendor.name}. We hope everyone loved it!`,
+    `${greeting} Thank you so much for ordering from ${vendor.name}. We hope everyone loved it!`,
     ``,
-    `If you have 30 seconds, a quick review really helps our small business grow:`,
+    `If you have 30 seconds, a quick verified review really helps our small business grow:`,
     ``,
-    `1. FindMyBites Storefront Review: ${storefrontUrl}`,
+    `1. FindMyBites Verified Review: ${storefrontUrl}`,
   ];
-  if (reviewUrl) {
-    lines.push(`2. Google Review: ${reviewUrl}`);
+  if (googleReviewUrl) {
+    lines.push(`2. Google Review: ${googleReviewUrl}`);
   }
   lines.push(``, `Thank you for supporting local makers — we look forward to serving you again!`);
   return lines.join('\n');
@@ -79,6 +90,10 @@ export function VendorGoogleToolkit({
 
   // Post-order Review Booster state
   const [customerPhone, setCustomerPhone] = useState('');
+  const [orderRefInput, setOrderRefInput] = useState('');
+  const [customerNameInput, setCustomerNameInput] = useState('');
+  const [generatingInvite, setGeneratingInvite] = useState(false);
+  const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(null);
   const [reviewMessage, setReviewMessage] = useState('');
 
   useEffect(() => {
@@ -91,6 +106,7 @@ export function VendorGoogleToolkit({
     if (!selectedVendor) return;
     setMapsInput(selectedVendor.googleMapsUrl || '');
     setReviewInput(selectedVendor.googleReviewUrl || '');
+    setGeneratedInviteUrl(null);
     const safeRev = selectedVendor.googleReviewUrl
       ? sanitizeSafeHttpUrl(selectedVendor.googleReviewUrl)
       : null;
@@ -181,6 +197,44 @@ export function VendorGoogleToolkit({
       onNotify('Could not save Google links right now. Please try again.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleGenerateVerifiedInvite = async () => {
+    const cleanRef = orderRefInput.trim();
+    if (cleanRef.length < 3) {
+      onNotify('Enter an order reference (e.g. ORD-1042) to create a verified review link.');
+      return;
+    }
+    setGeneratingInvite(true);
+    try {
+      const result = await createReviewInviteLinkInCloud({
+        vendorId: selectedVendor.id,
+        orderReference: cleanRef,
+        customerName: customerNameInput.trim() || undefined,
+      });
+      setGeneratedInviteUrl(result.reviewUrl);
+      setReviewMessage(
+        buildDefaultReviewMessage(
+          selectedVendor,
+          savedReviewHref,
+          result.reviewUrl,
+          customerNameInput.trim()
+        )
+      );
+      onNotify(
+        result.orderVerifiedInFindMyBites
+          ? `Generated single-use verified review link for ${result.orderReference} (order matched in FindMyBites, valid 30 days).`
+          : `Generated single-use review link for ${result.orderReference} (valid 30 days; admin will see it as vendor-invited until moderated).`
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not generate verified review link right now.'
+      );
+    } finally {
+      setGeneratingInvite(false);
     }
   };
 
@@ -454,30 +508,75 @@ export function VendorGoogleToolkit({
         </p>
 
         <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-12">
-          <div className="sm:col-span-5">
-            <label
-              htmlFor="booster-customer-phone"
-              className="block text-xs font-semibold text-foreground"
-            >
-              Customer WhatsApp Number (Optional)
-            </label>
-            <input
-              id="booster-customer-phone"
-              type="tel"
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="e.g. 919876543210 (leave blank to pick chat)"
-              className="mt-1.5 w-full rounded-lg border border-border bg-card px-3 py-2 font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground focus:border-brand focus:outline-none"
-            />
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              Leave empty to choose the customer inside WhatsApp directly.
-            </p>
-            {!savedReviewHref && (
-              <p className="mt-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                Save your Google Review Link in Step 01 above to automatically include it in this
-                message.
+          <div className="space-y-3 sm:col-span-5">
+            <div className="rounded-xl border border-brand-border bg-brand-soft/40 p-3">
+              <p className="text-[11px] font-bold text-foreground">
+                Verified Post-Order Review Link (1 per order)
               </p>
-            )}
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Create a tamper-proof link tied to a real delivered order. Reviews are moderated by FindMyBites before publishing.
+              </p>
+              <div className="mt-2 space-y-2">
+                <input
+                  type="text"
+                  value={orderRefInput}
+                  onChange={(e) => setOrderRefInput(e.target.value)}
+                  placeholder="Order Ref * (e.g. ORD-2026-104)"
+                  className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:font-sans focus:border-brand focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={customerNameInput}
+                  onChange={(e) => setCustomerNameInput(e.target.value)}
+                  placeholder="Customer First Name (optional)"
+                  className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={generatingInvite}
+                  onClick={() => void handleGenerateVerifiedInvite()}
+                  className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
+                >
+                  {generatingInvite ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Link2 className="size-3.5" aria-hidden="true" />
+                  )}
+                  {generatingInvite ? 'Generating Link…' : 'Generate Verified Review Link'}
+                </button>
+              </div>
+              {generatedInviteUrl && (
+                <p className="mt-2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  Signed link added to your WhatsApp message below.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="booster-customer-phone"
+                className="block text-xs font-semibold text-foreground"
+              >
+                Customer WhatsApp Number (Optional)
+              </label>
+              <input
+                id="booster-customer-phone"
+                type="tel"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="e.g. 919876543210 (leave blank to pick chat)"
+                className="mt-1.5 w-full rounded-lg border border-border bg-card px-3 py-2 font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground focus:border-brand focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Leave empty to choose the customer inside WhatsApp directly.
+              </p>
+              {!savedReviewHref && (
+                <p className="mt-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  Save your Google Review Link in Step 01 above to automatically include it in this
+                  message.
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="sm:col-span-7">
@@ -489,7 +588,7 @@ export function VendorGoogleToolkit({
             </label>
             <textarea
               id="booster-message"
-              rows={5}
+              rows={8}
               value={reviewMessage}
               onChange={(e) => setReviewMessage(e.target.value)}
               className="mt-1.5 w-full rounded-lg border border-border bg-card px-3 py-2 text-xs leading-relaxed text-foreground focus:border-brand focus:outline-none"

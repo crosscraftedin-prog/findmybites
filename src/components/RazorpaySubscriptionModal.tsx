@@ -13,7 +13,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { Vendor } from '../data/vendors';
+import { isPhysicalShopCategory, type Vendor } from '../data/vendors';
 import {
   cancelRazorpaySubscription,
   createRazorpaySubscription,
@@ -23,6 +23,7 @@ import {
   verifyRazorpaySubscription,
   type RazorpayBillingCycle,
   type RazorpayConfigResponse,
+  type RazorpayPaidPlanTier,
   type RazorpaySubscriptionRecord,
 } from '../services/razorpayService';
 
@@ -30,6 +31,7 @@ interface RazorpaySubscriptionModalProps {
   isOpen: boolean;
   vendor: Vendor | null;
   user: User | null;
+  initialPlanTier?: RazorpayPaidPlanTier;
   initialBillingCycle?: RazorpayBillingCycle;
   onClose: () => void;
   onSubscriptionUpdated: () => Promise<void> | void;
@@ -46,11 +48,15 @@ export function RazorpaySubscriptionModal({
   isOpen,
   vendor,
   user,
+  initialPlanTier,
   initialBillingCycle = 'monthly',
   onClose,
   onSubscriptionUpdated,
   onNotify,
 }: RazorpaySubscriptionModalProps) {
+  const [selectedPlanTier, setSelectedPlanTier] = useState<RazorpayPaidPlanTier>(
+    initialPlanTier ?? 'business'
+  );
   const [billingCycle, setBillingCycle] = useState<RazorpayBillingCycle>(initialBillingCycle);
   const [foundingOffer, setFoundingOffer] = useState(true);
   const [freeTrial, setFreeTrial] = useState(true);
@@ -72,6 +78,10 @@ export function RazorpaySubscriptionModal({
 
   useEffect(() => {
     if (!isOpen || !vendor) return;
+    const defaultTier: RazorpayPaidPlanTier =
+      initialPlanTier ??
+      (vendor.planTier === 'pro' || isPhysicalShopCategory(vendor.category) ? 'pro' : 'business');
+    setSelectedPlanTier(defaultTier);
     setBillingCycle(initialBillingCycle);
     setCustomerName(user?.displayName || vendor.name || '');
     setCustomerEmail(user?.email || '');
@@ -113,15 +123,23 @@ export function RazorpaySubscriptionModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, vendor, user, initialBillingCycle]);
+  }, [isOpen, vendor, user, initialPlanTier, initialBillingCycle]);
 
   if (!isOpen || !vendor) return null;
 
-  const monthlyInr = config?.plans.monthlyInr ?? 299;
-  const foundingMonthlyInr = config?.plans.foundingMonthlyInr ?? 199;
+  const isProTier = selectedPlanTier === 'pro';
+  const selectedPlanName = isProTier ? 'Cafe & Shop Plan' : 'Business Plan';
+  const monthlyInr = isProTier
+    ? (config?.plans.proMonthlyInr ?? 399)
+    : (config?.plans.monthlyInr ?? 299);
+  const foundingMonthlyInr = isProTier
+    ? (config?.plans.proFoundingMonthlyInr ?? 249)
+    : (config?.plans.foundingMonthlyInr ?? 199);
   const foundingVendorLimit = config?.plans.foundingVendorLimit ?? 50;
   const foundingSpotsRemaining = config?.plans.foundingSpotsRemaining ?? foundingVendorLimit;
-  const annualInr = config?.plans.annualInr ?? 2990;
+  const annualInr = isProTier
+    ? (config?.plans.proAnnualInr ?? 3990)
+    : (config?.plans.annualInr ?? 2990);
   const freeTrialDays = config?.plans.freeTrialDays ?? 30;
   const foundingAvailable = foundingSpotsRemaining > 0;
   const useFoundingRate = billingCycle === 'monthly' && foundingOffer && foundingAvailable;
@@ -201,6 +219,7 @@ export function RazorpaySubscriptionModal({
       const created = await createRazorpaySubscription(
         {
           vendorId: vendor.id,
+          planTier: selectedPlanTier,
           billingCycle,
           foundingOffer: useFoundingRate,
           freeTrial,
@@ -219,13 +238,13 @@ export function RazorpaySubscriptionModal({
       const checkoutRes = await launchRazorpaySubscriptionCheckout({
         keyId: created.keyId,
         subscriptionId: created.subscriptionId,
-        name: 'FindMyBites Business Plan',
+        name: `FindMyBites ${selectedPlanName}`,
         description:
           billingCycle === 'annual'
-            ? `${vendor.name} · Annual Plan (₹${annualInr}/yr)${trialLabel}`
+            ? `${vendor.name} · ${selectedPlanName} Annual (₹${annualInr}/yr)${trialLabel}`
             : useFoundingRate
-              ? `${vendor.name} · Founding Vendor Monthly (₹${foundingMonthlyInr}/mo)${trialLabel}`
-              : `${vendor.name} · Monthly Auto-Pay (₹${monthlyInr}/mo)${trialLabel}`,
+              ? `${vendor.name} · ${selectedPlanName} Founding Monthly (₹${foundingMonthlyInr}/mo)${trialLabel}`
+              : `${vendor.name} · ${selectedPlanName} Monthly Auto-Pay (₹${monthlyInr}/mo)${trialLabel}`,
         customerName: customerName.trim(),
         customerEmail: customerEmail.trim(),
         customerPhone: cleanPhone.slice(-10),
@@ -311,11 +330,13 @@ export function RazorpaySubscriptionModal({
             )}
           </div>
           <h2 id="rzp-sub-modal-title" className="mt-2 text-lg font-extrabold text-foreground">
-            Business Plan Subscription
+            {selectedPlanName} Subscription
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Storefront: <strong className="text-foreground">{vendor.name}</strong> · Online
-            ordering, UPI checkout &amp; priority ranking.
+            Storefront: <strong className="text-foreground">{vendor.name}</strong> ·{' '}
+            {isProTier
+              ? 'Full storefront + Digital Stamp Cards & Counter QR Standee.'
+              : 'Priority ranking, custom menu builder & quote/order board.'}
           </p>
         </div>
 
@@ -431,6 +452,37 @@ export function RazorpaySubscriptionModal({
             {/* Checkout Form */}
             {!isAlreadyActive && (
               <>
+                <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted/60 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlanTier('business')}
+                    className={`cursor-pointer rounded-lg px-2.5 py-2 text-left transition-colors ${
+                      !isProTier
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <p className="text-xs font-extrabold">Business Plan</p>
+                    <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground">
+                      Home bakers, caterers &amp; events
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlanTier('pro')}
+                    className={`cursor-pointer rounded-lg px-2.5 py-2 text-left transition-colors ${
+                      isProTier
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <p className="text-xs font-extrabold">Cafe &amp; Shop Plan</p>
+                    <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground">
+                      Includes Digital Stamp Cards
+                    </p>
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
@@ -617,7 +669,7 @@ export function RazorpaySubscriptionModal({
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
                     <RefreshCw className={`size-3.5 ${verifying ? 'animate-spin' : ''}`} />
-                    {verifying ? 'Verifying with Razorpay…' : 'Verify & Activate Business Plan'}
+                    {verifying ? 'Verifying with Razorpay…' : `Verify & Activate ${selectedPlanName}`}
                   </button>
                   {pendingShortUrl && /^https:\/\//i.test(pendingShortUrl) && (
                     <a
