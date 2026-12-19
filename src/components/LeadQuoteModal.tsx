@@ -70,7 +70,6 @@ export function LeadQuoteModal({
   const [itemNeeded, setItemNeeded] = useState('');
   const [dateNeeded, setDateNeeded] = useState(getDefaultDateIso);
   const [locality, setLocality] = useState('');
-  const [showOptional, setShowOptional] = useState(false);
   const [budgetInr, setBudgetInr] = useState('');
   const [guestCount, setGuestCount] = useState('');
   const [notes, setNotes] = useState('');
@@ -106,7 +105,6 @@ export function LeadQuoteModal({
     setItemNeeded(initialItem?.trim() || vendor.category || '');
     setDateNeeded(getDefaultDateIso());
     setLocality(defaultLocality?.trim() || [vendor.area, vendor.city].filter(Boolean).join(', '));
-    setShowOptional(false);
     setBudgetInr('');
     setGuestCount(
       matchedProd && isPerGuestPriced(matchedProd) && matchedProd.minOrderQty && matchedProd.minOrderQty > 1
@@ -499,51 +497,38 @@ export function LeadQuoteModal({
                 </div>
               </div>
 
-              {/* Optional: Budget & Notes */}
-              <div className="rounded-xl border border-border/80 bg-muted/30 p-3">
-                <button
-                  type="button"
-                  onClick={() => setShowOptional((prev) => !prev)}
-                  className="flex w-full cursor-pointer items-center justify-between text-xs font-bold text-foreground"
-                >
-                  <span>Optional: Budget &amp; Notes</span>
-                  <span className="text-[11px] font-semibold text-brand">
-                    {showOptional ? 'Hide' : '+ Add'}
-                  </span>
-                </button>
-                {showOptional && (
-                  <div className="mt-2.5 space-y-2.5">
-                    <div>
-                      <label htmlFor="lead-budget" className="block text-[11px] font-semibold text-muted-foreground">
-                        Approximate Budget (₹)
-                      </label>
-                      <input
-                        id="lead-budget"
-                        type="number"
-                        min={0}
-                        max={10000000}
-                        value={budgetInr}
-                        onChange={(e) => setBudgetInr(e.target.value)}
-                        placeholder="e.g. 2500"
-                        className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="lead-notes" className="block text-[11px] font-semibold text-muted-foreground">
-                        Notes (eggless, theme, message on cake, guest count)
-                      </label>
-                      <textarea
-                        id="lead-notes"
-                        rows={2}
-                        maxLength={500}
-                        value={notes}
-                        onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Share flavor preferences, eggless requirement, or timing..."
-                        className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                )}
+              {/* 6. Details / Message & Optional Budget (visible by default so bakers get real requirements) */}
+              <div className="space-y-3 rounded-xl border border-border/80 bg-muted/25 p-3">
+                <div>
+                  <label htmlFor="lead-notes" className="block text-xs font-bold text-foreground">
+                    6. Quantity, Flavour or Details{' '}
+                    <span className="font-normal text-muted-foreground">(Helpful for accurate quotes)</span>
+                  </label>
+                  <textarea
+                    id="lead-notes"
+                    rows={2}
+                    maxLength={500}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="e.g. Need 1 kg / 2 boxes, eggless, delivery time, message on cake, or any question..."
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="lead-budget" className="block text-[11px] font-semibold text-muted-foreground">
+                    Approximate Budget in ₹ (optional)
+                  </label>
+                  <input
+                    id="lead-budget"
+                    type="number"
+                    min={0}
+                    max={10000000}
+                    value={budgetInr}
+                    onChange={(e) => setBudgetInr(e.target.value)}
+                    placeholder="e.g. 1500"
+                    className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                  />
+                </div>
               </div>
 
               {/* Required Consent Checkbox */}

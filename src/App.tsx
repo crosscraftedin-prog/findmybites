@@ -1,4 +1,5 @@
-import { FormEvent, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -84,101 +85,101 @@ import {
 } from './utils/vendorCatalogRules';
 
 // Lazy-load heavy campaign sections, modals & portals so the initial customer storefront loads fast
-const ChristmasSpotlightSection = lazy(() =>
+const ChristmasSpotlightSection = lazyWithRetry(() =>
   import('./components/ChristmasSpotlightSection').then((m) => ({
     default: m.ChristmasSpotlightSection,
   }))
 );
-const JoshPlannerDrawer = lazy(() =>
+const JoshPlannerDrawer = lazyWithRetry(() =>
   import('./components/JoshPlannerDrawer').then((m) => ({
     default: m.JoshPlannerDrawer,
   }))
 );
-const AdminPanelModal = lazy(() =>
+const AdminPanelModal = lazyWithRetry(() =>
   import('./components/AdminPanelModal').then((m) => ({ default: m.AdminPanelModal }))
 );
 import type { AdminTab } from './components/AdminPanelModal';
-const CakePricingKitModal = lazy(() =>
+const CakePricingKitModal = lazyWithRetry(() =>
   import('./components/CakePricingKitModal').then((m) => ({ default: m.CakePricingKitModal }))
 );
-const ClaimStoreModal = lazy(() =>
+const ClaimStoreModal = lazyWithRetry(() =>
   import('./components/ClaimStoreModal').then((m) => ({ default: m.ClaimStoreModal }))
 );
-const RazorpaySubscriptionModal = lazy(() =>
+const RazorpaySubscriptionModal = lazyWithRetry(() =>
   import('./components/RazorpaySubscriptionModal').then((m) => ({
     default: m.RazorpaySubscriptionModal,
   }))
 );
-const LegalPoliciesModal = lazy(() =>
+const LegalPoliciesModal = lazyWithRetry(() =>
   import('./components/LegalPoliciesModal').then((m) => ({
     default: m.LegalPoliciesModal,
   }))
 );
-const ListBusinessModal = lazy(() =>
+const ListBusinessModal = lazyWithRetry(() =>
   import('./components/ListBusinessModal').then((m) => ({ default: m.ListBusinessModal }))
 );
-const LocationPickerModal = lazy(() =>
+const LocationPickerModal = lazyWithRetry(() =>
   import('./components/LocationPickerModal').then((m) => ({ default: m.LocationPickerModal }))
 );
-const PostEventRequestModal = lazy(() =>
+const PostEventRequestModal = lazyWithRetry(() =>
   import('./components/PostEventRequestModal').then((m) => ({ default: m.PostEventRequestModal }))
 );
-const PromoCardModal = lazy(() =>
+const PromoCardModal = lazyWithRetry(() =>
   import('./components/PromoCardModal').then((m) => ({ default: m.PromoCardModal }))
 );
-const SavedBookingsDrawer = lazy(() =>
+const SavedBookingsDrawer = lazyWithRetry(() =>
   import('./components/SavedBookingsDrawer').then((m) => ({ default: m.SavedBookingsDrawer }))
 );
-const VendorBioLinkView = lazy(() =>
+const VendorBioLinkView = lazyWithRetry(() =>
   import('./components/VendorBioLinkView').then((m) => ({ default: m.VendorBioLinkView }))
 );
-const VendorDashboardModal = lazy(() =>
+const VendorDashboardModal = lazyWithRetry(() =>
   import('./components/VendorDashboardModal').then((m) => ({ default: m.VendorDashboardModal }))
 );
-const VendorGrowthHubModal = lazy(() =>
+const VendorGrowthHubModal = lazyWithRetry(() =>
   import('./components/VendorGrowthHubModal').then((m) => ({ default: m.VendorGrowthHubModal }))
 );
-const VendorShareModal = lazy(() =>
+const VendorShareModal = lazyWithRetry(() =>
   import('./components/VendorShareModal').then((m) => ({ default: m.VendorShareModal }))
 );
-const VendorWebsiteView = lazy(() =>
+const VendorWebsiteView = lazyWithRetry(() =>
   import('./components/VendorWebsiteView').then((m) => ({ default: m.VendorWebsiteView }))
 );
-const BoxBitePortal = lazy(() =>
+const BoxBitePortal = lazyWithRetry(() =>
   import('./components/boxbite/BoxBitePortal').then((m) => ({ default: m.BoxBitePortal }))
 );
-const ForBakersPage = lazy(() =>
+const ForBakersPage = lazyWithRetry(() =>
   import('./components/ForBakersPage').then((m) => ({ default: m.ForBakersPage }))
 );
-const ProductDetailPage = lazy(() =>
+const ProductDetailPage = lazyWithRetry(() =>
   import('./components/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage }))
 );
-const LeadQuoteModal = lazy(() =>
+const LeadQuoteModal = lazyWithRetry(() =>
   import('./components/LeadQuoteModal').then((m) => ({ default: m.LeadQuoteModal }))
 );
-const ShopMarketplaceView = lazy(() =>
+const ShopMarketplaceView = lazyWithRetry(() =>
   import('./components/ShopMarketplaceView').then((m) => ({ default: m.ShopMarketplaceView }))
 );
-const FoodDiscoverPage = lazy(() =>
+const FoodDiscoverPage = lazyWithRetry(() =>
   import('./components/loyalty/FoodDiscoverPage').then((m) => ({ default: m.FoodDiscoverPage }))
 );
-const OutletPublicPage = lazy(() =>
+const OutletPublicPage = lazyWithRetry(() =>
   import('./components/loyalty/OutletPublicPage').then((m) => ({ default: m.OutletPublicPage }))
 );
-const HowItWorksPage = lazy(() =>
+const HowItWorksPage = lazyWithRetry(() =>
   import('./components/loyalty/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage }))
 );
-const CustomerWalletPage = lazy(() =>
+const CustomerWalletPage = lazyWithRetry(() =>
   import('./components/loyalty/CustomerWalletPage').then((m) => ({
     default: m.CustomerWalletPage,
   }))
 );
-const QrLoyaltyShowcaseSection = lazy(() =>
+const QrLoyaltyShowcaseSection = lazyWithRetry(() =>
   import('./components/loyalty/QrLoyaltyShowcaseSection').then((m) => ({
     default: m.QrLoyaltyShowcaseSection,
   }))
 );
-const YearlyPricingRoiSection = lazy(() =>
+const YearlyPricingRoiSection = lazyWithRetry(() =>
   import('./components/loyalty/YearlyPricingRoiSection').then((m) => ({
     default: m.YearlyPricingRoiSection,
   }))
@@ -190,12 +191,12 @@ import {
   type OutletLoyaltyConfig,
   type YearlyPlanDefinition,
 } from './data/loyalty';
-const PublicStampJoinPage = lazy(() =>
+const PublicStampJoinPage = lazyWithRetry(() =>
   import('./components/stamps/PublicStampJoinPage').then((m) => ({
     default: m.PublicStampJoinPage,
   }))
 );
-const CustomerStampCardPage = lazy(() =>
+const CustomerStampCardPage = lazyWithRetry(() =>
   import('./components/stamps/CustomerStampCardPage').then((m) => ({
     default: m.CustomerStampCardPage,
   }))

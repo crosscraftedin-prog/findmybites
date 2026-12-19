@@ -108,14 +108,13 @@ export function ClaimStoreModal({
   const [resetMessage, setResetMessage] = useState<string | null>(null);
   const [showPhoneResetHelp, setShowPhoneResetHelp] = useState(false);
 
-  // Sign Up Tab (Google, Email + Password, or Phone + Password)
-  const [signupMethod, setSignupMethod] = useState<AuthMethod>('email');
+  // Sign Up Tab (Google, Phone + Password, or Email + Password)
+  const [signupMethod, setSignupMethod] = useState<AuthMethod>('phone');
   const [signupName, setSignupName] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const signupDialCode = INDIA_DIAL_CODE;
   const [signupPhone, setSignupPhone] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
-  const [signupConfirmPassword, setSignupConfirmPassword] = useState('');
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [signingUp, setSigningUp] = useState(false);
 
@@ -133,7 +132,6 @@ export function ClaimStoreModal({
       setConfirmPassword('');
       setLoginPassword('');
       setSignupPassword('');
-      setSignupConfirmPassword('');
       setClaimLegalAccepted(false);
       setResetMessage(null);
       setShowPhoneResetHelp(false);
@@ -453,15 +451,11 @@ export function ClaimStoreModal({
 
     const trimmedName = signupName.trim();
     if (trimmedName.length < 2) {
-      setError('Please enter your name or business name.');
+      setError('Please enter your name or bakery / business name.');
       return;
     }
     if (signupPassword.length < 6) {
       setError('Password must be at least 6 characters long.');
-      return;
-    }
-    if (signupPassword !== signupConfirmPassword) {
-      setError('Passwords do not match. Please re-enter.');
       return;
     }
 
@@ -477,7 +471,6 @@ export function ClaimStoreModal({
         void ensureUserProfile(user, []).catch(() => {});
         onLoginSuccess(user);
         setSignupPassword('');
-        setSignupConfirmPassword('');
         onClose();
       } catch (err) {
         setError(mapAuthErrorMessage(err));
@@ -489,7 +482,7 @@ export function ClaimStoreModal({
 
     const fullPhone = combinePhone(signupDialCode, signupPhone);
     if (fullPhone.length < 8) {
-      setError('Please enter a valid phone number (select country code + mobile digits).');
+      setError('Please enter your 10-digit WhatsApp / mobile number.');
       return;
     }
     setSigningUp(true);
@@ -498,7 +491,6 @@ export function ClaimStoreModal({
       void ensureUserProfile(user, []).catch(() => {});
       onLoginSuccess(user);
       setSignupPassword('');
-      setSignupConfirmPassword('');
       onClose();
     } catch (err) {
       setError(mapAuthErrorMessage(err));
@@ -553,14 +545,14 @@ export function ClaimStoreModal({
                   ? 'Claim Your Storefront'
                   : tab === 'signup'
                     ? 'Create Free Account'
-                    : 'Sign In to FindMyBites'}
+                    : 'Welcome Back'}
               </h2>
               <p className="text-[11px] text-muted-foreground">
                 {tab === 'claim'
-                  ? 'Enter your WhatsApp secret key & set your password'
+                  ? 'Enter your WhatsApp secret code & set your password'
                   : tab === 'signup'
-                    ? 'Google, Email, or Phone + Password — takes 10 seconds'
-                    : 'Google, Phone + Password, or Email + Password'}
+                    ? '1-tap Google or 10-digit Mobile — takes 10 seconds'
+                    : 'Sign in with Google, Mobile Number, or Email'}
               </p>
             </div>
           </div>
@@ -569,63 +561,64 @@ export function ClaimStoreModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="grid size-8 cursor-pointer place-items-center rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground"
+            className="grid size-9 cursor-pointer place-items-center rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground"
           >
             <X className="size-4" />
           </button>
         </div>
 
-        {/* 3-Tab Mode Switcher */}
-        <div className="grid shrink-0 grid-cols-3 gap-1 border-b border-border bg-muted/40 p-2">
-          <button
-            type="button"
-            onClick={() => {
-              setTab('login');
-              setError(null);
-              setResetMessage(null);
-            }}
-            className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl py-2 text-xs font-bold transition-colors ${
-              tab === 'login'
-                ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <LogIn className="size-3.5 text-brand" />
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('signup');
-              setError(null);
-              setResetMessage(null);
-            }}
-            className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl py-2 text-xs font-bold transition-colors ${
-              tab === 'signup'
-                ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <UserPlus className="size-3.5 text-brand" />
-            Sign Up
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('claim');
-              setError(null);
-              setResetMessage(null);
-            }}
-            className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl py-2 text-xs font-bold transition-colors ${
-              tab === 'claim'
-                ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <KeyRound className="size-3.5 text-brand" />
-            Claim Store
-          </button>
-        </div>
+        {/* Clean Mode Switcher (2 focused tabs for normal auth; back bar when claiming) */}
+        {tab === 'claim' ? (
+          <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/40 px-4 py-2 text-xs">
+            <span className="font-bold text-foreground">Store Ownership Transfer</span>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('login');
+                setError(null);
+                setResetMessage(null);
+              }}
+              className="cursor-pointer font-bold text-brand hover:underline"
+            >
+              ← Back to Sign In
+            </button>
+          </div>
+        ) : (
+          <div className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-border bg-muted/40 p-2">
+            <button
+              type="button"
+              onClick={() => {
+                setTab('login');
+                setError(null);
+                setResetMessage(null);
+              }}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-colors ${
+                tab === 'login'
+                  ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <LogIn className="size-3.5 text-brand" />
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('signup');
+                setError(null);
+                setResetMessage(null);
+              }}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition-colors ${
+                tab === 'signup'
+                  ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <UserPlus className="size-3.5 text-brand" />
+              Create Free Account
+            </button>
+          </div>
+        )}
 
         <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-5">
           {error && (
@@ -950,12 +943,17 @@ export function ClaimStoreModal({
                 type="button"
                 disabled={signingIn}
                 onClick={() => void handleGoogleSignIn()}
-                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-border bg-card py-3 text-sm font-extrabold text-foreground shadow-2xs transition-colors hover:border-brand hover:bg-accent disabled:opacity-60"
+                className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl border border-border bg-card py-3 text-sm font-extrabold text-foreground shadow-2xs transition-colors hover:border-brand hover:bg-accent disabled:opacity-60"
               >
                 {signingIn ? (
                   <Loader2 className="size-4 animate-spin" />
                 ) : (
-                  <ShieldCheck className="size-4 text-brand" />
+                  <svg className="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+                    <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+                  </svg>
                 )}
                 Continue with Google
               </button>
@@ -966,7 +964,7 @@ export function ClaimStoreModal({
                 </div>
                 <div className="relative flex justify-center text-[10px] font-bold uppercase tracking-wider">
                   <span className="bg-background px-2 text-muted-foreground">
-                    or sign in with password
+                    or sign in with mobile / email
                   </span>
                 </div>
               </div>
@@ -981,14 +979,14 @@ export function ClaimStoreModal({
                     setResetMessage(null);
                     setShowPhoneResetHelp(false);
                   }}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
+                  className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
                     loginMethod === 'phone'
                       ? 'bg-background text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   <Phone className="size-3.5 text-brand" />
-                  Phone Number
+                  Mobile Number
                 </button>
                 <button
                   type="button"
@@ -998,14 +996,14 @@ export function ClaimStoreModal({
                     setResetMessage(null);
                     setShowPhoneResetHelp(false);
                   }}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
+                  className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
                     loginMethod === 'email'
                       ? 'bg-background text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   <Mail className="size-3.5 text-brand" />
-                  Email Address
+                  Email
                 </button>
               </div>
 
@@ -1013,23 +1011,24 @@ export function ClaimStoreModal({
                 {loginMethod === 'phone' ? (
                   <div>
                     <label className="mb-1 block text-xs font-bold text-foreground">
-                      Registered Phone Number (India +91)
+                      10-Digit Mobile Number
                     </label>
                     <div className="flex gap-1.5">
                       <div
                         aria-label="Country code +91"
-                        className="flex w-20 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 px-2 py-2.5 font-mono text-sm font-bold text-foreground"
+                        className="flex min-h-[44px] w-16 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 px-2 py-2.5 font-mono text-sm font-bold text-foreground"
                       >
                         +91
                       </div>
                       <input
                         type="tel"
+                        inputMode="numeric"
                         required
                         autoComplete="tel-national"
                         value={loginPhone}
                         onChange={(e) => setLoginPhone(e.target.value)}
-                        placeholder="9876543210"
-                        className="flex-1 rounded-xl border border-border bg-card px-3 py-2.5 font-mono text-sm font-semibold text-foreground focus:border-brand focus:outline-none"
+                        placeholder="98480 12345"
+                        className="min-h-[44px] flex-1 rounded-xl border border-border bg-card px-3 py-2.5 font-mono text-sm font-semibold text-foreground focus:border-brand focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1190,14 +1189,19 @@ export function ClaimStoreModal({
                 type="button"
                 disabled={signingIn || signingUp}
                 onClick={() => void handleGoogleSignIn()}
-                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-border bg-card py-3 text-sm font-extrabold text-foreground shadow-2xs transition-colors hover:border-brand hover:bg-accent disabled:opacity-60"
+                className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl border border-border bg-card py-3 text-sm font-extrabold text-foreground shadow-2xs transition-colors hover:border-brand hover:bg-accent disabled:opacity-60"
               >
                 {signingIn ? (
                   <Loader2 className="size-4 animate-spin" />
                 ) : (
-                  <ShieldCheck className="size-4 text-brand" />
+                  <svg className="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+                    <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+                  </svg>
                 )}
-                Sign Up Instantly with Google
+                Continue with Google (1 Tap)
               </button>
 
               <div className="relative py-1">
@@ -1206,20 +1210,35 @@ export function ClaimStoreModal({
                 </div>
                 <div className="relative flex justify-center text-[10px] font-bold uppercase tracking-wider">
                   <span className="bg-background px-2 text-muted-foreground">
-                    or create account with password
+                    or quick sign up (3 fields)
                   </span>
                 </div>
               </div>
 
-              {/* Email vs Phone Method Switcher */}
+              {/* Phone vs Email Method Switcher */}
               <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/40 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignupMethod('phone');
+                    setError(null);
+                  }}
+                  className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
+                    signupMethod === 'phone'
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Phone className="size-3.5 text-brand" />
+                  Mobile Number
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setSignupMethod('email');
                     setError(null);
                   }}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
+                  className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
                     signupMethod === 'email'
                       ? 'bg-background text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -1228,27 +1247,12 @@ export function ClaimStoreModal({
                   <Mail className="size-3.5 text-brand" />
                   Email
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSignupMethod('phone');
-                    setError(null);
-                  }}
-                  className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
-                    signupMethod === 'phone'
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <Phone className="size-3.5 text-brand" />
-                  Phone Number
-                </button>
               </div>
 
               <form onSubmit={(e) => void handleSignUp(e)} className="space-y-3">
                 <div>
                   <label className="mb-1 block text-xs font-bold text-foreground">
-                    Full Name or Business Name
+                    Your Name or Bakery Name
                   </label>
                   <input
                     type="text"
@@ -1256,8 +1260,8 @@ export function ClaimStoreModal({
                     autoComplete="name"
                     value={signupName}
                     onChange={(e) => setSignupName(e.target.value)}
-                    placeholder="e.g. Priya Sharma or Sweet Crumb Bakery"
-                    className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
+                    placeholder="e.g. Priya's Home Bakery"
+                    className="min-h-[44px] w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
                   />
                 </div>
 
@@ -1275,30 +1279,31 @@ export function ClaimStoreModal({
                         value={signupEmail}
                         onChange={(e) => setSignupEmail(e.target.value)}
                         placeholder="you@example.com"
-                        className="w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-3 text-sm text-foreground focus:border-brand focus:outline-none"
+                        className="min-h-[44px] w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-3 text-sm text-foreground focus:border-brand focus:outline-none"
                       />
                     </div>
                   </div>
                 ) : (
                   <div>
                     <label className="mb-1 block text-xs font-bold text-foreground">
-                      Phone / WhatsApp Number (India +91)
+                      10-Digit Mobile / WhatsApp Number
                     </label>
                     <div className="flex gap-1.5">
                       <div
                         aria-label="Country code +91"
-                        className="flex w-20 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 px-2 py-2.5 font-mono text-sm font-bold text-foreground"
+                        className="flex min-h-[44px] w-16 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 px-2 py-2.5 font-mono text-sm font-bold text-foreground"
                       >
                         +91
                       </div>
                       <input
                         type="tel"
+                        inputMode="numeric"
                         required
                         autoComplete="tel-national"
                         value={signupPhone}
                         onChange={(e) => setSignupPhone(e.target.value)}
-                        placeholder="9876543210"
-                        className="flex-1 rounded-xl border border-border bg-card px-3 py-2.5 font-mono text-sm font-semibold text-foreground focus:border-brand focus:outline-none"
+                        placeholder="98480 12345"
+                        className="min-h-[44px] flex-1 rounded-xl border border-border bg-card px-3 py-2.5 font-mono text-sm font-semibold text-foreground focus:border-brand focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1306,7 +1311,7 @@ export function ClaimStoreModal({
 
                 <div>
                   <label className="mb-1 block text-xs font-bold text-foreground">
-                    Create Password (min 6 characters)
+                    Set a Password (6+ characters)
                   </label>
                   <div className="relative">
                     <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -1317,14 +1322,14 @@ export function ClaimStoreModal({
                       autoComplete="new-password"
                       value={signupPassword}
                       onChange={(e) => setSignupPassword(e.target.value)}
-                      placeholder="Create a strong password"
-                      className="w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-10 text-sm text-foreground focus:border-brand focus:outline-none"
+                      placeholder="Choose an easy-to-remember password"
+                      className="min-h-[44px] w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-11 text-sm text-foreground focus:border-brand focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setShowSignupPassword((p) => !p)}
                       aria-label={showSignupPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                      className="absolute right-2 top-1/2 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground"
                     >
                       {showSignupPassword ? (
                         <EyeOff className="size-4" />
@@ -1333,28 +1338,15 @@ export function ClaimStoreModal({
                       )}
                     </button>
                   </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-foreground">
-                    Confirm Password
-                  </label>
-                  <input
-                    type={showSignupPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    autoComplete="new-password"
-                    value={signupConfirmPassword}
-                    onChange={(e) => setSignupConfirmPassword(e.target.value)}
-                    placeholder="Re-enter your password"
-                    className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
-                  />
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Tap the eye icon to double-check your password before continuing.
+                  </p>
                 </div>
 
                 <button
                   type="submit"
                   disabled={signingUp}
-                  className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-extrabold text-brand-foreground shadow-md hover:bg-brand-hover disabled:opacity-60"
+                  className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-extrabold text-brand-foreground shadow-md hover:bg-brand-hover disabled:opacity-60"
                 >
                   {signingUp ? (
                     <Loader2 className="size-4 animate-spin" />
@@ -1365,19 +1357,34 @@ export function ClaimStoreModal({
                 </button>
               </form>
 
-              <p className="text-center text-xs text-muted-foreground">
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('login');
-                    setError(null);
-                  }}
-                  className="cursor-pointer font-bold text-brand hover:underline"
-                >
-                  Sign in here
-                </button>
-              </p>
+              <div className="space-y-1.5 text-center text-xs text-muted-foreground">
+                <p>
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('login');
+                      setError(null);
+                    }}
+                    className="cursor-pointer font-bold text-brand hover:underline"
+                  >
+                    Sign in here
+                  </button>
+                </p>
+                <p>
+                  Got a FindMyBites claim code on WhatsApp?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('claim');
+                      setError(null);
+                    }}
+                    className="cursor-pointer font-bold text-emerald-600 hover:underline dark:text-emerald-400"
+                  >
+                    Claim your store
+                  </button>
+                </p>
+              </div>
             </div>
           )}
         </div>

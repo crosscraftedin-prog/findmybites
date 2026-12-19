@@ -7828,13 +7828,17 @@ export function createSupabaseApiRouter(): MicroRouter {
     created_at: string;
   }
 
-  function isMissingAnalyticsTableError(err: { code?: string; message?: string } | null): boolean {
+  let loggedAnalyticsTableFallback = false;
+
+  function shouldFallbackFromAnalyticsTable(err: { code?: string; message?: string } | null): boolean {
     if (!err) return false;
     const msg = String(err.message || '');
     return (
       err.code === '42P01' ||
       err.code === 'PGRST205' ||
-      /analytics_events/i.test(msg) && /does not exist|could not find the table/i.test(msg)
+      err.code === '42501' ||
+      /permission denied/i.test(msg) ||
+      (/analytics_events/i.test(msg) && /does not exist|could not find the table/i.test(msg))
     );
   }
 
@@ -7903,12 +7907,19 @@ export function createSupabaseApiRouter(): MicroRouter {
         return res.status(201).json({ ok: true, id: eventRecord.id, storageMode: 'table' });
       }
 
-      if (!isMissingAnalyticsTableError(insertErr)) {
+      if (!shouldFallbackFromAnalyticsTable(insertErr)) {
         console.error('[analytics/event] table insert failed:', insertErr.message);
         return res.status(500).json({ ok: false, error: 'Failed to log analytics event.' });
       }
+      if (!loggedAnalyticsTableFallback) {
+        loggedAnalyticsTableFallback = true;
+        console.warn(
+          '[analytics] Falling back to site_settings log because analytics_events returned:',
+          insertErr.message
+        );
+      }
 
-      // Fallback before SQL migration is run: append to capped ring buffer in site_settings
+      // Fallback before SQL migration/grant is applied: append to capped ring buffer in site_settings
       const { data: existingRow } = await supabase
         .from('site_settings')
         .select('site_keywords')
@@ -7978,7 +7989,14 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       if (!tableErr && Array.isArray(tableRows)) {
         events = tableRows as StoredCampaignEvent[];
-      } else if (isMissingAnalyticsTableError(tableErr)) {
+      } else if (shouldFallbackFromAnalyticsTable(tableErr)) {
+        if (!loggedAnalyticsTableFallback && tableErr) {
+          loggedAnalyticsTableFallback = true;
+          console.warn(
+            '[analytics] Reading from site_settings fallback because analytics_events returned:',
+            tableErr.message
+          );
+        }
         storageMode = 'site_settings_fallback';
         const { data: fallbackRow } = await supabase
           .from('site_settings')

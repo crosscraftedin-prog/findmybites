@@ -103,6 +103,12 @@ import { computeVendorCompleteness } from '../utils/vendorCatalogRules';
 import { FoodTypeIcon } from './FoodTypeBadge';
 import { QrPosterModal } from './QrPosterModal';
 import { StateCoveragePicker } from './StateCoveragePicker';
+import {
+  formatUserDisplayLabel,
+  mapAuthErrorMessage,
+  signInWithGoogle,
+} from '../firebase';
+import { ensureUserProfile } from '../services/firestoreService';
 
 const ONBOARDING_DRAFT_KEY = 'fmb_onboarding_draft_v1';
 
@@ -243,6 +249,8 @@ export function ListBusinessModal({
   const [sharedOnWhatsApp, setSharedOnWhatsApp] = useState(false);
   const [downloadedQr, setDownloadedQr] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [inlineGoogleLoading, setInlineGoogleLoading] = useState(false);
+  const [inlineAuthError, setInlineAuthError] = useState<string | null>(null);
   const [marketplace, setMarketplace] = useState<'food' | 'party'>('food');
   const [name, setName] = useState('');
   const [category, setCategory] = useState<string>(FOOD_CATEGORIES[0]);
@@ -2048,6 +2056,31 @@ export function ListBusinessModal({
                       className="min-h-[44px] w-full rounded-xl border border-border bg-background pl-8 pr-3 py-2 font-mono text-sm font-semibold tabular-nums text-foreground focus:border-brand focus:outline-none"
                     />
                   </div>
+                  {formCurrency === 'INR' && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {[500, 800, 1200, 1500].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setStepError(null);
+                            setProducts((prev) =>
+                              prev.map((item, i) =>
+                                i === 0 ? { ...item, priceLocal: preset } : item
+                              )
+                            );
+                          }}
+                          className={`cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold transition-colors ${
+                            quickProduct.priceLocal === preset
+                              ? 'border-brand bg-brand text-brand-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:border-brand hover:text-foreground'
+                          }`}
+                        >
+                          ₹{preset}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -3841,31 +3874,67 @@ export function ListBusinessModal({
           )}
 
           {!user ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-border bg-brand-soft/40 p-3.5">
+            <div className="space-y-2.5 rounded-2xl border border-brand-border bg-brand-soft/35 p-4">
               <div className="flex items-start gap-2.5 text-xs">
                 <Cloud className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
                 <div>
-                  <p className="font-bold text-foreground">
-                    Sign in to publish &amp; manage your store anytime
+                  <p className="font-extrabold text-foreground">
+                    Almost done! Quick sign in so you can edit your store anytime
                   </p>
                   <p className="mt-0.5 text-muted-foreground">
-                    Google, Phone + Password, or Email — takes 10 seconds.
+                    1-tap Google or 10-digit Mobile Number — your draft stays saved.
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void onSignIn()}
-                className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover whitespace-nowrap"
-              >
-                <LogIn className="size-3.5" aria-hidden="true" />
-                Sign In / Sign Up
-              </button>
+              {inlineAuthError && (
+                <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                  {inlineAuthError}
+                </p>
+              )}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={inlineGoogleLoading}
+                  onClick={async () => {
+                    setInlineAuthError(null);
+                    setInlineGoogleLoading(true);
+                    try {
+                      const signedIn = await signInWithGoogle();
+                      void ensureUserProfile(signedIn, []).catch(() => {});
+                    } catch (err) {
+                      setInlineAuthError(mapAuthErrorMessage(err));
+                    } finally {
+                      setInlineGoogleLoading(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2 text-xs font-extrabold text-foreground shadow-2xs transition-colors hover:border-brand hover:bg-accent disabled:opacity-60 whitespace-nowrap"
+                >
+                  {inlineGoogleLoading ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <svg className="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+                      <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+                    </svg>
+                  )}
+                  Continue with Google
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onSignIn()}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover whitespace-nowrap"
+                >
+                  <LogIn className="size-3.5" aria-hidden="true" />
+                  Use Mobile Number / Email
+                </button>
+              </div>
             </div>
           ) : (
             <p className="inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
               <Cloud className="size-3.5" aria-hidden="true" />
-              Publishing to Cloud as <strong>{user.displayName || user.email}</strong>
+              Signed in as <strong>{formatUserDisplayLabel(user)}</strong> — ready to publish!
             </p>
           )}
 
@@ -3915,7 +3984,7 @@ export function ListBusinessModal({
             </div>
           )}
 
-          <div className="flex flex-col-reverse gap-2.5 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-col-reverse gap-2.5 border-t border-border bg-card/95 px-4 py-3.5 backdrop-blur sm:-mx-6 sm:-mb-6 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <Check className="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
               Free storefront · No monthly fee · Instant share link &amp; QR poster

@@ -1,6 +1,7 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { reportClientError } from '../utils/analytics';
+import { isDynamicImportError, triggerChunkReloadOnce } from '../utils/lazyWithRetry';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -8,19 +9,23 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  isChunkError: boolean;
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, isChunkError: false };
   }
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, isChunkError: isDynamicImportError(error) };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    if (isDynamicImportError(error) && triggerChunkReloadOnce()) {
+      return;
+    }
     console.error('App ErrorBoundary caught:', error, info);
     reportClientError(error, {
       source: 'ErrorBoundary',
@@ -37,10 +42,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               <AlertTriangle className="size-6" aria-hidden="true" />
             </div>
             <h1 className="mt-4 text-lg font-extrabold text-foreground">
-              Something went wrong
+              {this.state.isChunkError ? 'App updated — please reload' : 'Something went wrong'}
             </h1>
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-              Something went wrong. Please refresh or contact us on WhatsApp.
+              {this.state.isChunkError
+                ? 'A fresh update was just loaded. Refresh the page to continue.'
+                : 'Something went wrong. Please refresh or contact us on WhatsApp.'}
             </p>
             <button
               type="button"

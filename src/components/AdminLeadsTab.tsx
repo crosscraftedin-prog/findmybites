@@ -16,6 +16,7 @@ import {
   Flag,
   MapPin,
   MessageCircle,
+  Phone,
   RefreshCw,
   Search,
   Send,
@@ -38,7 +39,7 @@ import {
   formatResponseMinutes,
   isAdminReviewRoutingMode,
 } from '../data/leads';
-import type { SiteSettings, Vendor } from '../data/vendors';
+import { formatMoney, type SiteSettings, type Vendor } from '../data/vendors';
 import {
   type AdminLeadsPagination,
   type AdminVendorLeadTermsRow,
@@ -1335,6 +1336,28 @@ export function AdminLeadsTab({
                         <p className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                           {revealed.customerPhone}
                         </p>
+                        {revealed.customerPhone.replace(/\D/g, '').length >= 10 && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                            <a
+                              href={`https://wa.me/${revealed.customerPhone.replace(/\D/g, '')}?text=${encodeURIComponent(
+                                `Hi ${revealed.customerName || 'there'}, this is FindMyBites following up on your request (${lead.reference}) for "${lead.itemNeeded}" needed on ${lead.dateNeeded}. Could you share the quantity or any details you need?`
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md bg-[#25D366] px-2 py-0.5 text-[10px] font-bold text-white hover:bg-[#1ebe5d]"
+                            >
+                              <MessageCircle className="size-2.5" aria-hidden="true" />
+                              WhatsApp
+                            </a>
+                            <a
+                              href={`tel:${revealed.customerPhone}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[10px] font-bold text-foreground hover:border-brand hover:text-brand"
+                            >
+                              <Phone className="size-2.5" aria-hidden="true" />
+                              Call
+                            </a>
+                          </div>
+                        )}
                       </>
                     ) : (
                       <>
@@ -1439,11 +1462,58 @@ export function AdminLeadsTab({
                   </div>
                 </div>
 
-                {lead.notes && (
-                  <p className="rounded-lg bg-muted/40 px-3 py-1.5 text-xs text-foreground">
-                    <strong className="text-muted-foreground">Notes:</strong> {lead.notes}
-                  </p>
-                )}
+                {/* Clear Customer Request & Message Details */}
+                {(() => {
+                  const matchedVendor = allVendors.find((v) => v.id === lead.vendorId);
+                  const matchedProduct = matchedVendor
+                    ? matchedVendor.products.find(
+                        (p) =>
+                          (lead.productId && p.id === lead.productId) ||
+                          p.name.trim().toLowerCase() === lead.itemNeeded.trim().toLowerCase()
+                      )
+                    : undefined;
+                  return (
+                    <div className="rounded-xl border border-border/80 bg-muted/35 p-3 text-xs">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                        What the customer asked for
+                      </p>
+                      <div className="mt-1.5 flex items-start gap-2.5">
+                        {matchedProduct?.image && (
+                          <img
+                            src={matchedProduct.image}
+                            alt={matchedProduct.name}
+                            width={40}
+                            height={40}
+                            loading="lazy"
+                            decoding="async"
+                            className="size-10 shrink-0 rounded-lg border border-border object-cover"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="font-bold text-foreground">
+                            Item: <span className="text-brand">{lead.itemNeeded}</span>
+                            {matchedProduct && (
+                              <span className="ml-1.5 font-mono text-[11px] font-semibold text-muted-foreground">
+                                ({matchedProduct.priceUsd > 0 ? formatMoney(matchedProduct.priceUsd, 'INR') : 'Price on request'}
+                                {matchedProduct.serves ? ` · ${matchedProduct.serves}` : ''})
+                              </span>
+                            )}
+                          </p>
+                          {lead.notes ? (
+                            <p className="leading-relaxed text-foreground">
+                              <strong className="text-muted-foreground">Customer message:</strong>{' '}
+                              {lead.notes}
+                            </p>
+                          ) : (
+                            <p className="italic text-muted-foreground">
+                              No extra notes or quantity entered by customer — they only submitted the item, date, and locality.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {lead.adminNote && (
                   <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-950 dark:text-amber-100">

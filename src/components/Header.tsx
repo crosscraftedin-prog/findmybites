@@ -271,8 +271,8 @@ export function Header({
             <button
               type="button"
               onClick={onOpenDashboard}
-              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/60 px-2.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand sm:min-h-[36px] sm:min-w-0 sm:px-3 whitespace-nowrap shrink-0"
-              title="Open Vendor Portal & Edit Storefronts"
+              className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/60 px-2.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand sm:min-h-[36px] sm:px-3 whitespace-nowrap shrink-0"
+              title="Open My Store Dashboard"
             >
               {user.photoURL ? (
                 <img
@@ -287,8 +287,8 @@ export function Header({
               ) : (
                 <Store className="size-4 text-brand sm:size-3.5" aria-hidden="true" />
               )}
-              <span className="hidden md:inline">
-                {myVendorCount > 0 ? `Portal (${myVendorCount})` : 'Portal'}
+              <span>
+                {myVendorCount > 0 ? `My Store${myVendorCount > 1 ? ` (${myVendorCount})` : ''}` : 'Dashboard'}
               </span>
               {newLeadCount > 0 && (
                 <span
@@ -305,21 +305,21 @@ export function Header({
                 <button
                   type="button"
                   onClick={onOpenClaimStore}
-                  className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300 sm:inline-flex whitespace-nowrap shrink-0"
+                  className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300 md:inline-flex whitespace-nowrap shrink-0"
                   title="Enter your passcode to claim your pre-built storefront"
                 >
                   <KeyRound className="size-3.5" aria-hidden="true" />
-                  <span className="hidden md:inline">Claim</span>
+                  <span>Claim</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={onSignIn}
                 aria-label="Sign in"
-                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-brand hover:text-brand sm:min-h-[36px] sm:min-w-0 sm:px-3 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:text-brand sm:min-h-[36px] sm:px-3 whitespace-nowrap shrink-0"
               >
-                <LogIn className="size-4 sm:size-3.5" aria-hidden="true" />
-                <span className="hidden md:inline">Sign in</span>
+                <LogIn className="size-3.5 text-brand" aria-hidden="true" />
+                <span>Sign in</span>
               </button>
             </>
           )}
@@ -327,16 +327,24 @@ export function Header({
           <button
             type="button"
             onClick={onOpenListBusiness}
-            className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover sm:inline-flex whitespace-nowrap shrink-0"
+            className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover sm:inline-flex whitespace-nowrap shrink-0"
           >
             <Sparkles className="size-3.5" aria-hidden="true" />
-            <span>List Store</span>
+            <span>List Free</span>
           </button>
         </div>
       </div>
 
       {/* Compact mobile / tablet quick-jump bar (visible below lg) */}
       <div className="flex items-center gap-2 overflow-x-auto border-t border-border/60 bg-background/70 px-3 py-1.5 text-xs lg:hidden">
+        <button
+          type="button"
+          onClick={onOpenListBusiness}
+          className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1 rounded-full bg-brand px-3.5 font-extrabold text-brand-foreground shadow-xs hover:bg-brand-hover sm:hidden"
+        >
+          <Sparkles className="size-3.5" aria-hidden="true" />
+          List Free
+        </button>
         {loyaltyEnabled && (
           <>
             <a
@@ -346,7 +354,7 @@ export function Header({
                 e.preventDefault();
                 onOpenDiscover();
               }}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3.5 font-bold text-brand hover:border-brand"
+              className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-brand/40 bg-brand-soft/60 px-3.5 font-bold text-brand hover:border-brand"
             >
               <Compass className="size-3.5" aria-hidden="true" />
               Discover
@@ -358,7 +366,7 @@ export function Header({
                 e.preventDefault();
                 onOpenWallet();
               }}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
+              className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
             >
               <Wallet className="size-3.5" aria-hidden="true" />
               Wallet
@@ -372,7 +380,7 @@ export function Header({
             e.preventDefault();
             onOpenShop();
           }}
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
           <ShoppingBag className="size-3.5" aria-hidden="true" />
           Shop
@@ -385,7 +393,7 @@ export function Header({
               e.preventDefault();
               onOpenHowItWorks();
             }}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
           >
             <BookOpen className="size-3.5" aria-hidden="true" />
             How It Works
@@ -393,13 +401,13 @@ export function Header({
         )}
         <a
           href="#explore"
-          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
+          className="inline-flex min-h-[40px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
           Explore
         </a>
         <a
           href="#christmas-special"
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
         >
           <Snowflake className="size-3.5" aria-hidden="true" />
           Christmas
@@ -411,7 +419,7 @@ export function Header({
             e.preventDefault();
             onOpenBoxAndBite();
           }}
-          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
+          className="inline-flex min-h-[40px] shrink-0 items-center rounded-full border border-border bg-card px-3.5 font-semibold text-foreground hover:border-brand"
         >
           BOX &amp; BITE
         </a>
@@ -419,7 +427,7 @@ export function Header({
           <button
             type="button"
             onClick={onOpenClaimStore}
-            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300 sm:hidden"
+            className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300 sm:hidden"
           >
             <KeyRound className="size-3.5" aria-hidden="true" />
             Claim Store

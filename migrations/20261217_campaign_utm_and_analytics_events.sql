@@ -28,6 +28,8 @@ CREATE INDEX IF NOT EXISTS idx_analytics_events_utm_source_campaign
 
 -- Lock down table with RLS (only server service-role writes/reads via /api/db/analytics/*)
 ALTER TABLE public.analytics_events ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.analytics_events FROM anon, authenticated;
+GRANT ALL ON TABLE public.analytics_events TO service_role;
 
 -- 2. Optional native UTM columns on vendors for direct SQL reporting (additive only)
 ALTER TABLE public.vendors

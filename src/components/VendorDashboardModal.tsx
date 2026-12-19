@@ -10,6 +10,8 @@ import {
   Check,
   CheckCircle2,
   ChefHat,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CreditCard,
   Crown,
@@ -38,6 +40,7 @@ import {
   Share2,
   ShieldCheck,
   ShoppingBag,
+  SlidersHorizontal,
   Snowflake,
   Sparkles,
   Store,
@@ -143,6 +146,7 @@ import { BusinessLoyaltyHubTab } from './loyalty/BusinessLoyaltyHubTab';
 import { VendorStampCardTab } from './stamps/VendorStampCardTab';
 import type { LeadUnlockMode, PlatformLead } from '../data/leads';
 import { fetchVendorPlatformLeads } from '../services/leadsService';
+import { formatUserDisplayLabel } from '../firebase';
 
 interface VendorDashboardModalProps {
   isOpen: boolean;
@@ -669,6 +673,9 @@ export function VendorDashboardModal({
   const [confirmDeleteProdKey, setConfirmDeleteProdKey] = useState<string | null>(null);
   const [confirmDeleteVendorId, setConfirmDeleteVendorId] = useState<string | null>(null);
   const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
+  const [editSection, setEditSection] = useState<'basics' | 'photos' | 'delivery' | 'more'>('basics');
+  const [moreToolsVendorId, setMoreToolsVendorId] = useState<string | null>(null);
+  const [copiedStoreId, setCopiedStoreId] = useState<string | null>(null);
 
   // Add / Edit product state
   const [prodName, setProdName] = useState('');
@@ -1088,12 +1095,18 @@ export function VendorDashboardModal({
 
   const currencyMeta = CURRENCIES[currency];
 
-  const startEditingVendor = (v: Vendor) => {
-    if (editingVendorId === v.id) {
+  const startEditingVendor = (
+    v: Vendor,
+    section: 'basics' | 'photos' | 'delivery' | 'more' = 'basics'
+  ) => {
+    if (editingVendorId === v.id && editSection === section) {
       setEditingVendorId(null);
       return;
     }
-    populateVendorEditForm(v);
+    setEditSection(section);
+    if (editingVendorId !== v.id) {
+      populateVendorEditForm(v);
+    }
   };
 
   const handleToggleChristmasHighlight = async (v: Vendor) => {
@@ -2305,24 +2318,24 @@ export function VendorDashboardModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-border px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <span className="grid size-9 place-items-center rounded-xl bg-brand text-brand-foreground">
+        <div className="flex items-center justify-between gap-2.5 border-b border-border px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand text-brand-foreground">
               <Store className="size-4" aria-hidden="true" />
             </span>
-            <div>
-              <h2 className="text-base font-extrabold text-foreground">
-                Vendor Cloud Portal, Analytics &amp; Event Board
+            <div className="min-w-0">
+              <h2 className="truncate text-base font-extrabold text-foreground">
+                My Store Dashboard
               </h2>
-              <p className="text-xs text-muted-foreground">
+              <p className="truncate text-xs text-muted-foreground">
                 {user
-                  ? `Signed in as ${user.displayName || user.email}`
-                  : 'Sign in with Google, Phone, or Email to manage storefronts, quote leads & track views'}
+                  ? `Signed in as ${formatUserDisplayLabel(user)}`
+                  : 'Sign in with Google, Mobile Number, or Email'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {user && onOpenGrowthHub && (
               <button
                 type="button"
@@ -2330,7 +2343,7 @@ export function VendorDashboardModal({
                   onClose();
                   onOpenGrowthHub();
                 }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft px-3 py-1.5 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+                className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft px-3 py-1.5 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground md:inline-flex"
               >
                 <BookOpen className="size-3.5" aria-hidden="true" />
                 <span>Growth Tips</span>
@@ -2343,7 +2356,7 @@ export function VendorDashboardModal({
                   onClose();
                   onOpenPricingKit();
                 }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft px-3 py-1.5 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+                className="hidden cursor-pointer items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft px-3 py-1.5 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground md:inline-flex"
               >
                 <Calculator className="size-3.5" aria-hidden="true" />
                 Cake Pricing Kit
@@ -2353,16 +2366,16 @@ export function VendorDashboardModal({
               <button
                 type="button"
                 onClick={() => void onSignOut()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground sm:px-3"
               >
                 <LogOut className="size-3.5" aria-hidden="true" />
-                Sign out
+                <span className="hidden sm:inline">Sign out</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Vendor Dashboard"
+              aria-label="Close Store Dashboard"
               className="grid size-9 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <X className="size-4" aria-hidden="true" />
@@ -2377,19 +2390,19 @@ export function VendorDashboardModal({
               <Store className="size-7" aria-hidden="true" />
             </div>
             <h3 className="mt-4 text-xl font-extrabold text-foreground">
-              Sign in to open your Vendor Portal
+              Sign in to manage your store
             </h3>
             <p className="mt-2 max-w-md text-sm text-muted-foreground">
-              Sign in with Google, Phone + Password, or Email to edit your storefront, upload
-              photos, view real-time analytics, and quote incoming local event requests.
+              Edit menu items &amp; prices, upload photos, reply to customer leads, and share your
+              WhatsApp menu link — with Google, Mobile Number, or Email.
             </p>
             <button
               type="button"
               onClick={() => void onSignIn()}
-              className="mt-6 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-3 text-sm font-bold text-brand-foreground shadow-md transition-transform hover:scale-[1.02] hover:bg-brand-hover"
+              className="mt-6 inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-3 text-sm font-extrabold text-brand-foreground shadow-md transition-transform hover:scale-[1.02] hover:bg-brand-hover"
             >
               <LogIn className="size-4" aria-hidden="true" />
-              Sign In / Vendor Login
+              Sign In / Create Account
             </button>
           </div>
         ) : (
@@ -2452,75 +2465,24 @@ export function VendorDashboardModal({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-6 py-3">
-              <div className="inline-flex flex-wrap rounded-lg bg-muted p-1">
+            <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-2.5 sm:px-6 sm:py-3">
+              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-xl bg-muted p-1">
                 <button
                   type="button"
                   onClick={() => setTab('storefronts')}
-                  className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
                     tab === 'storefronts'
                       ? 'bg-background text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  My Storefronts ({myVendors.length})
-                </button>
-                {showStampCardTab && (
-                  <button
-                    type="button"
-                    onClick={() => setTab('stamp-card')}
-                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      tab === 'stamp-card'
-                        ? 'bg-brand text-brand-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    <QrCode className="size-3.5" aria-hidden="true" />
-                    Stamp Card
-                  </button>
-                )}
-                {loyaltyEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => setTab('loyalty')}
-                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      tab === 'loyalty'
-                        ? 'bg-brand text-brand-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    <QrCode className="size-3.5" aria-hidden="true" />
-                    Loyalty &amp; QR
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setTab('growth')}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    tab === 'growth'
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <Globe2 className="size-3.5 text-brand" aria-hidden="true" />
-                  Google &amp; Growth
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('board')}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    tab === 'board'
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <Megaphone className="size-3.5 text-brand" aria-hidden="true" />
-                  Event Board ({openEventRequests.length})
+                  <Store className="size-3.5 text-brand" aria-hidden="true" />
+                  My Store{myVendors.length > 0 ? ` (${myVendors.length})` : ''}
                 </button>
                 <button
                   type="button"
                   onClick={() => setTab('leads')}
-                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
                     tab === 'leads'
                       ? 'bg-background text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -2534,6 +2496,58 @@ export function VendorDashboardModal({
                     </span>
                   )}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('board')}
+                  className={`inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                    tab === 'board'
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Megaphone className="size-3.5 text-brand" aria-hidden="true" />
+                  Event Board ({openEventRequests.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('growth')}
+                  className={`inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                    tab === 'growth'
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Globe2 className="size-3.5 text-brand" aria-hidden="true" />
+                  Grow &amp; Tools
+                </button>
+                {showStampCardTab && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('stamp-card')}
+                    className={`inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                      tab === 'stamp-card'
+                        ? 'bg-brand text-brand-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <QrCode className="size-3.5" aria-hidden="true" />
+                    Stamp Card
+                  </button>
+                )}
+                {loyaltyEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('loyalty')}
+                    className={`inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                      tab === 'loyalty'
+                        ? 'bg-brand text-brand-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <QrCode className="size-3.5" aria-hidden="true" />
+                    Loyalty &amp; QR
+                  </button>
+                )}
               </div>
 
               <button
@@ -2542,10 +2556,11 @@ export function VendorDashboardModal({
                   onClose();
                   onOpenListModal('free');
                 }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+                className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover whitespace-nowrap"
               >
                 <Plus className="size-3.5" aria-hidden="true" />
-                Publish New Storefront
+                <span className="hidden sm:inline">Add Store</span>
+                <span className="sm:hidden">New</span>
               </button>
             </div>
 
@@ -2573,19 +2588,19 @@ export function VendorDashboardModal({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-6">
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-6">
               {tab === 'storefronts' ? (
                 myVendors.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-border p-10 text-center">
-                    <p className="text-base font-bold text-foreground">
-                      You haven&apos;t published a cloud storefront yet
+                  <div className="rounded-2xl border border-dashed border-border p-8 text-center sm:p-10">
+                    <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-brand-soft text-brand">
+                      <Store className="size-6" aria-hidden="true" />
+                    </div>
+                    <p className="mt-3 text-base font-extrabold text-foreground">
+                      Create your free storefront in 2 minutes
                     </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Start on our Free Plan (₹0 forever) with your free storefront &amp; free QR
-                      poster, Business Plan (₹299/mo · Founding ₹199/mo · ₹2,990/yr), or Cafe &amp;
-                      Shop Plan with Digital Stamp Cards (₹399/mo · Founding ₹249/mo · ₹3,990/yr) —
-                      30-day free trial, 50 Founding slots shared across both paid plans.{' '}
-                      {commissionPolicyText}
+                    <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
+                      Add your bakery name, WhatsApp number, and 1st cake photo to get your own
+                      shareable menu link &amp; free QR poster. {commissionPolicyText}
                     </p>
                     <button
                       type="button"
@@ -2593,10 +2608,10 @@ export function VendorDashboardModal({
                         onClose();
                         onOpenListModal('free');
                       }}
-                      className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-5 py-2.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+                      className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-5 py-2.5 text-sm font-extrabold text-brand-foreground hover:bg-brand-hover"
                     >
                       <Plus className="size-4" aria-hidden="true" />
-                      Create My First Storefront
+                      Create My Free Storefront
                     </button>
                   </div>
                 ) : (
@@ -2605,65 +2620,127 @@ export function VendorDashboardModal({
                       const isBusy = busyId === v.id;
                       const isPaused = v.status === 'paused';
                       const isEditing = editingVendorId === v.id;
+                      const moreToolsOpen = moreToolsVendorId === v.id;
+                      const storeLiveUrl =
+                        typeof window !== 'undefined' && window.location.origin.startsWith('http')
+                          ? `${window.location.origin}/v/${v.slug}`
+                          : `https://www.findmybites.com/v/${v.slug}`;
+                      const waShareUrl = `https://wa.me/?text=${encodeURIComponent(
+                        `Hi! Check out my menu & order fresh from ${v.name} (${v.area || v.city}) on FindMyBites:\n${storeLiveUrl}`
+                      )}`;
                       return (
                         <div
                           key={v.id}
-                          className="rounded-2xl border border-border bg-background p-5"
+                          className="rounded-2xl border border-border bg-background p-4 sm:p-5"
                         >
-                          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="text-base font-extrabold text-foreground">
-                                  {v.name}
-                                </h3>
-                                <span
-                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                    v.status === 'pending_review'
-                                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          {/* Clean Store Header Strip */}
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                            <div className="flex min-w-0 items-start gap-3">
+                              {(v.logo || v.image) && (
+                                <img
+                                  src={v.logo || v.image}
+                                  alt={v.name}
+                                  width={48}
+                                  height={48}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="size-12 shrink-0 rounded-xl border border-border object-cover"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <h3 className="text-base font-extrabold text-foreground">
+                                    {v.name}
+                                  </h3>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                      v.status === 'pending_review'
+                                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                        : isPaused
+                                          ? 'bg-amber-500/15 text-amber-600'
+                                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                    }`}
+                                  >
+                                    {v.status === 'pending_review'
+                                      ? 'Pending Review'
                                       : isPaused
-                                        ? 'bg-amber-500/15 text-amber-600'
-                                        : 'bg-emerald-500/15 text-emerald-600'
-                                  }`}
-                                >
-                                  {v.status === 'pending_review'
-                                    ? 'Pending Admin Review'
-                                    : isPaused
-                                      ? 'Paused'
-                                      : 'Live in Cloud'}
-                                </span>
-                                {v.planTier !== 'free' && (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand">
-                                    <Crown className="size-3" aria-hidden="true" />
-                                    Business Partner
+                                        ? 'Paused'
+                                        : 'Live'}
                                   </span>
-                                )}
-                                {v.customBuilderEnabled && (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-extrabold text-brand-foreground">
-                                    <Package className="size-3" aria-hidden="true" />
-                                    {
-                                      getCustomBuilderModeConfig(
-                                        v.customBuilderMode ??
-                                          suggestBuilderModeForCategory(v.category)
-                                      ).label
-                                    }
+                                  {v.planTier !== 'free' && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand">
+                                      <Crown className="size-3" aria-hidden="true" />
+                                      Business
+                                    </span>
+                                  )}
+                                  {v.customBuilderEnabled && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-extrabold text-brand-foreground">
+                                      <Package className="size-3" aria-hidden="true" />
+                                      {
+                                        getCustomBuilderModeConfig(
+                                          v.customBuilderMode ??
+                                            suggestBuilderModeForCategory(v.category)
+                                        ).label
+                                      }
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                  {v.category} · {v.area ? `${v.area}, ` : ''}
+                                  {v.city} · {v.products.length}{' '}
+                                  {v.products.length === 1 ? 'item' : 'items'}
+                                </p>
+                                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                                  <span className="truncate font-mono font-semibold text-brand">
+                                    findmybites.com/v/{v.slug}
                                   </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(storeLiveUrl).catch(() => {});
+                                      setCopiedStoreId(v.id);
+                                      onNotify(`Copied storefront link for ${v.name}`);
+                                      window.setTimeout(
+                                        () => setCopiedStoreId((cur) => (cur === v.id ? null : cur)),
+                                        2200
+                                      );
+                                    }}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-bold text-foreground hover:border-brand hover:text-brand"
+                                  >
+                                    {copiedStoreId === v.id ? (
+                                      <>
+                                        <Check className="size-3 text-emerald-600" />
+                                        Copied
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="size-3" />
+                                        Copy Link
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                                {v.promoBanner && (
+                                  <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-brand">
+                                    <Sparkles className="size-3" aria-hidden="true" />
+                                    Offer: {v.promoBanner}
+                                  </p>
                                 )}
                               </div>
-                              <p className="mt-1 text-xs text-muted-foreground">
-                                {v.category} · {v.city}, {v.state}, {v.country} · Bio:{' '}
-                                <span className="font-mono font-semibold text-brand">
-                                  findmybites.com/fmb/{getVendorBioHandle(v)}
-                                </span>
-                              </p>
-                              {v.promoBanner && (
-                                <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-brand">
-                                  <Sparkles className="size-3" aria-hidden="true" />
-                                  Offer: {v.promoBanner}
-                                </p>
-                              )}
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  onOpenVendorWebsite(v);
+                                }}
+                                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand hover:text-brand"
+                              >
+                                <ExternalLink className="size-3.5" aria-hidden="true" />
+                                View Live Page
+                              </button>
                               {onOpenBioLink && (
                                 <button
                                   type="button"
@@ -2671,51 +2748,106 @@ export function VendorDashboardModal({
                                     onClose();
                                     onOpenBioLink(v);
                                   }}
-                                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
                                 >
                                   <Link2 className="size-3.5" aria-hidden="true" />
                                   Bio Link
                                 </button>
                               )}
+                            </div>
+                          </div>
+
+                          {/* 4 Everyday Primary Quick Actions */}
+                          <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <button
+                              type="button"
+                              onClick={() => openAddProductForm(v.id, false)}
+                              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2 text-xs font-extrabold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover"
+                            >
+                              <Plus className="size-4 shrink-0" aria-hidden="true" />
+                              Add Menu Item
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEditingVendor(v, 'basics')}
+                              className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition-colors ${
+                                isEditing
+                                  ? 'border-brand bg-brand-soft text-brand'
+                                  : 'border-border bg-card text-foreground hover:border-brand hover:text-brand'
+                              }`}
+                            >
+                              <Edit3 className="size-4 shrink-0 text-brand" aria-hidden="true" />
+                              {isEditing ? 'Close Editor' : 'Edit Store Info'}
+                            </button>
+                            <a
+                              href={waShareUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => onTrackShare?.(v.id)}
+                              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-xs font-extrabold text-white transition-colors hover:bg-[#1ebe5d]"
+                            >
+                              <Share2 className="size-4 shrink-0" aria-hidden="true" />
+                              Share WhatsApp
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => setQrVendor(v)}
+                              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-extrabold text-foreground transition-colors hover:border-brand hover:text-brand"
+                            >
+                              <QrCode className="size-4 shrink-0 text-brand" aria-hidden="true" />
+                              QR Poster
+                            </button>
+                          </div>
+
+                          {/* Quick-Jump Shortcuts + Collapsible More Settings */}
+                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  onClose();
-                                  onOpenVendorWebsite(v);
-                                }}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand"
+                                onClick={() => startEditingVendor(v, 'photos')}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-bold text-foreground hover:border-brand hover:text-brand"
                               >
-                                <ExternalLink className="size-3.5" aria-hidden="true" />
-                                Storefront
+                                <ImagePlus className="size-3.5 text-brand" aria-hidden="true" />
+                                Photos &amp; Cover
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startEditingVendor(v, 'delivery')}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-bold text-foreground hover:border-brand hover:text-brand"
+                              >
+                                <Truck className="size-3.5 text-brand" aria-hidden="true" />
+                                Delivery &amp; UPI
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setPromoVendor(v)}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-brand-border bg-brand-soft/60 px-2.5 py-1.5 text-xs font-bold text-brand hover:bg-brand-soft"
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-brand-border bg-brand-soft/60 px-2.5 py-1 text-[11px] font-bold text-brand hover:bg-brand-soft"
                               >
                                 <Instagram className="size-3.5" aria-hidden="true" />
                                 Story Card
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setQrVendor(v)}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand"
-                              >
-                                <QrCode className="size-3.5" aria-hidden="true" />
-                                QR
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => startEditingVendor(v)}
-                                className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-                                  isEditing
-                                    ? 'border-brand bg-brand text-brand-foreground shadow-xs'
-                                    : 'border-brand bg-brand text-brand-foreground shadow-xs hover:bg-brand-hover'
-                                }`}
-                              >
-                                <Edit3 className="size-3.5" aria-hidden="true" />
-                                {isEditing ? 'Close Editor' : 'Edit Storefront'}
-                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMoreToolsVendorId((cur) => (cur === v.id ? null : v.id))
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-[11px] font-bold text-muted-foreground hover:border-brand/50 hover:text-foreground"
+                            >
+                              <SlidersHorizontal className="size-3" aria-hidden="true" />
+                              More tools
+                              {moreToolsOpen ? (
+                                <ChevronUp className="size-3.5" aria-hidden="true" />
+                              ) : (
+                                <ChevronDown className="size-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+
+                          {/* Collapsible Advanced / Infrequent Store Controls */}
+                          {moreToolsOpen && (
+                            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-muted/25 p-2.5">
                               <button
                                 type="button"
                                 disabled={isBusy}
@@ -2724,7 +2856,7 @@ export function VendorDashboardModal({
                                 className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand disabled:opacity-50"
                               >
                                 <LocateFixed className="size-3.5 text-brand" aria-hidden="true" />
-                                Set GPS
+                                Set GPS Pin
                               </button>
                               <button
                                 type="button"
@@ -2781,7 +2913,7 @@ export function VendorDashboardModal({
                                   className="inline-flex items-center gap-1 rounded-lg bg-[#25D366] px-2.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d]"
                                 >
                                   <MessageCircle className="size-3.5" aria-hidden="true" />
-                                  Join the Founding Vendor waitlist
+                                  Founding Vendor Waitlist
                                 </a>
                               ) : null}
                               <button
@@ -2806,12 +2938,12 @@ export function VendorDashboardModal({
                                 {isPaused ? (
                                   <>
                                     <PlayCircle className="size-3.5 text-emerald-500" />
-                                    Resume
+                                    Resume Store
                                   </>
                                 ) : (
                                   <>
                                     <PauseCircle className="size-3.5 text-amber-500" />
-                                    Pause
+                                    Pause Store
                                   </>
                                 )}
                               </button>
@@ -2823,7 +2955,7 @@ export function VendorDashboardModal({
                                     onClick={() => void handleDeleteVendor(v)}
                                     className="cursor-pointer rounded bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-red-700 disabled:opacity-50"
                                   >
-                                    Delete Store
+                                    Confirm Delete
                                   </button>
                                   <button
                                     type="button"
@@ -2840,18 +2972,19 @@ export function VendorDashboardModal({
                                   onClick={() => setConfirmDeleteVendorId(v.id)}
                                   aria-label={`Delete ${v.name}`}
                                   title="Delete storefront"
-                                  className="grid size-8 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:border-red-500 hover:text-red-500 disabled:opacity-50"
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-muted-foreground hover:border-red-500 hover:text-red-500 disabled:opacity-50"
                                 >
                                   <Trash2 className="size-3.5" aria-hidden="true" />
+                                  Delete
                                 </button>
                               )}
                             </div>
-                          </div>
+                          )}
 
                           {/* Onboarding Setup Checklist (until all 4 milestones complete) */}
                           <StoreOnboardingChecklist
                             vendor={v}
-                            onEditStore={() => startEditingVendor(v)}
+                            onEditStore={() => startEditingVendor(v, 'basics')}
                             onAddProduct={() => openAddProductForm(v.id, false)}
                             onOpenQr={() => setQrVendor(v)}
                             onShared={(vid) => onTrackShare?.(vid)}
@@ -2866,25 +2999,52 @@ export function VendorDashboardModal({
                             onUpgradePlan={(target, plan) => void handleUpgradePlan(target, plan)}
                           />
 
-                          {/* Full Storefront & Gallery Editor */}
+                          {/* Clean 4-Tab Storefront Editor */}
                           {isEditing && (
                             <form
                               onSubmit={(e) => void handleSaveVendorEdit(e, v)}
-                              className="mt-4 space-y-3 rounded-2xl border border-brand-border bg-brand-soft/25 p-4"
+                              className="mt-4 space-y-3.5 rounded-2xl border border-brand-border bg-brand-soft/20 p-3.5 sm:p-4"
                             >
-                              <div className="flex items-center justify-between">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <p className="text-xs font-extrabold uppercase tracking-wide text-brand">
-                                  Edit Storefront, Offer Banner &amp; Portfolio Gallery
+                                  Edit Storefront
                                 </p>
                                 <button
                                   type="button"
                                   onClick={() => setEditingVendorId(null)}
-                                  className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                                  className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
                                 >
-                                  Cancel
+                                  Close
                                 </button>
                               </div>
 
+                              {/* 4-Tab Section Switcher */}
+                              <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-background p-1 sm:grid-cols-4">
+                                {(
+                                  [
+                                    { id: 'basics' as const, label: '1. Store Info' },
+                                    { id: 'photos' as const, label: '2. Photos & Plan' },
+                                    { id: 'delivery' as const, label: '3. Delivery & UPI' },
+                                    { id: 'more' as const, label: '4. Bio Link & Builder' },
+                                  ] as const
+                                ).map((sec) => (
+                                  <button
+                                    key={sec.id}
+                                    type="button"
+                                    onClick={() => setEditSection(sec.id)}
+                                    className={`min-h-[36px] cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                                      editSection === sec.id
+                                        ? 'bg-brand text-brand-foreground shadow-xs'
+                                        : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                                    }`}
+                                  >
+                                    {sec.label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {editSection === 'basics' && (
+                              <div className="space-y-3">
                               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
                                   <label className="block text-[11px] font-semibold text-foreground">
@@ -3316,9 +3476,11 @@ export function VendorDashboardModal({
                                   />
                                 )}
                               </div>
+                              </div>
+                              )}
 
                               {/* Custom Plate / Snack Box / Meal Box Builder Controls (Food Only, Business Plan) */}
-                              {v.marketplace !== 'party' && (
+                              {editSection === 'more' && v.marketplace !== 'party' && (
                               <div className="rounded-xl border border-brand-border bg-card p-3">
                                 {!isPaidPlanTier(editPlanTier) ? (
                                   <div className="flex flex-wrap items-start justify-between gap-2.5">
@@ -3446,6 +3608,7 @@ export function VendorDashboardModal({
                               )}
 
                               {/* Direct Online Ordering, UPI, Time Slots & Promo Codes */}
+                              {editSection === 'delivery' && (
                               <div className="space-y-3 rounded-xl border border-emerald-500/35 bg-card p-3.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div>
@@ -3992,8 +4155,11 @@ export function VendorDashboardModal({
                                   )}
                                 </div>
                               </div>
+                              )}
 
                               {/* Branding + Plan (Free vs Business · Monthly Auto-Pay or Yearly 2 Months Free) */}
+                              {editSection === 'photos' && (
+                              <div className="space-y-4">
                               <div className="flex flex-wrap items-center gap-2">
                                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand">
                                   <ImagePlus className="size-3.5" aria-hidden="true" />
@@ -4131,9 +4297,12 @@ export function VendorDashboardModal({
                                   </div>
                                 )}
                               </div>
+                              </div>
+                              )}
 
                               {/* FMB Bio-Link (Linktree) Settings */}
-                              <div className="space-y-3 border-t border-border pt-3">
+                              {editSection === 'more' && (
+                              <div className="space-y-3 rounded-xl border border-border bg-card p-3.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-brand">
                                     <Link2 className="size-3.5" aria-hidden="true" />
@@ -4302,6 +4471,7 @@ export function VendorDashboardModal({
                                   )}
                                 </div>
                               </div>
+                              )}
 
                               {editSaveError && (
                                 <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
@@ -4309,13 +4479,20 @@ export function VendorDashboardModal({
                                 </p>
                               )}
 
-                              <div className="flex justify-end">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingVendorId(null)}
+                                  className="min-h-[40px] cursor-pointer rounded-xl border border-border bg-background px-4 py-2 text-xs font-bold text-muted-foreground hover:text-foreground"
+                                >
+                                  Cancel
+                                </button>
                                 <button
                                   type="submit"
                                   disabled={isBusy}
-                                  className="cursor-pointer rounded-lg bg-brand px-4 py-2 text-xs font-bold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
+                                  className="min-h-[40px] cursor-pointer rounded-xl bg-brand px-5 py-2 text-xs font-extrabold text-brand-foreground shadow-xs hover:bg-brand-hover disabled:opacity-50"
                                 >
-                                  {isBusy ? 'Saving…' : 'Save Storefront Updates'}
+                                  {isBusy ? 'Saving…' : 'Save Changes'}
                                 </button>
                               </div>
                             </form>
@@ -5789,22 +5966,64 @@ export function VendorDashboardModal({
                   onToast={onNotify}
                 />
               ) : tab === 'growth' ? (
-                <VendorGoogleToolkit
-                  vendors={myVendors}
-                  onNotify={onNotify}
-                  onOpenGrowthHub={
-                    onOpenGrowthHub
-                      ? () => {
-                          onClose();
-                          onOpenGrowthHub();
-                        }
-                      : undefined
-                  }
-                  onOpenVendorWebsite={(vendor) => {
-                    onClose();
-                    onOpenVendorWebsite(vendor);
-                  }}
-                />
+                <div className="space-y-4">
+                  {(onOpenGrowthHub || onOpenPricingKit) && (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {onOpenGrowthHub && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenGrowthHub();
+                          }}
+                          className="flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border border-brand-border bg-brand-soft/45 px-4 py-3 text-left transition-colors hover:bg-brand-soft"
+                        >
+                          <BookOpen className="size-5 shrink-0 text-brand" aria-hidden="true" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-foreground">Baker Growth Tips</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              WhatsApp scripts &amp; Instagram guides to get more orders
+                            </p>
+                          </div>
+                        </button>
+                      )}
+                      {onOpenPricingKit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenPricingKit();
+                          }}
+                          className="flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border border-brand-border bg-brand-soft/45 px-4 py-3 text-left transition-colors hover:bg-brand-soft"
+                        >
+                          <Calculator className="size-5 shrink-0 text-brand" aria-hidden="true" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-foreground">Cake Pricing Kit</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              Calculate ingredient costs &amp; fair cake margins in seconds
+                            </p>
+                          </div>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <VendorGoogleToolkit
+                    vendors={myVendors}
+                    onNotify={onNotify}
+                    onOpenGrowthHub={
+                      onOpenGrowthHub
+                        ? () => {
+                            onClose();
+                            onOpenGrowthHub();
+                          }
+                        : undefined
+                    }
+                    onOpenVendorWebsite={(vendor) => {
+                      onClose();
+                      onOpenVendorWebsite(vendor);
+                    }}
+                  />
+                </div>
               ) : tab === 'board' ? (
                 openEventRequests.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-border p-10 text-center">
