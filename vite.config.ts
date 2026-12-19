@@ -29,7 +29,7 @@ export default defineConfig(() => {
           theme_color: '#ef6c22',
           background_color: '#ffffff',
           display: 'standalone',
-          orientation: 'portrait-primary',
+          orientation: 'any',
           start_url: '/',
           scope: '/',
           icons: [
@@ -54,10 +54,19 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^v$/],
           maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/sitemap\.xml$/,
+            /^\/robots\.txt$/,
+            /^\/llms\.txt$/,
+            /^\/BingSiteAuth\.xml$/i,
+            /^\/assets\/aistudio\//,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

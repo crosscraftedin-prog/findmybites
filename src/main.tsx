@@ -29,6 +29,19 @@ const updateSW = registerSW({
   onNeedRefresh() {
     notifySwUpdateAvailable();
   },
+  onRegisteredSW(_swUrl, registration) {
+    if (!registration) return;
+    let lastCheckedAt = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastCheckedAt < 15 * 60 * 1000) return;
+      lastCheckedAt = now;
+      void registration.update().catch(() => {
+        // ignore offline update checks
+      });
+    });
+  },
   onRegisterError(err) {
     console.warn('[PWA] Service worker registration skipped:', err);
   },

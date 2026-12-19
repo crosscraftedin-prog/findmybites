@@ -88,7 +88,7 @@ export function Header({
     .join(' · ');
   return (
     <header className="sticky top-0 z-50 w-full overflow-x-clip border-b border-border bg-background/90 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-3 sm:h-16 sm:gap-4 sm:px-5 lg:px-8">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-1.5 px-2.5 sm:h-16 sm:gap-4 sm:px-5 lg:px-8">
         {/* Exact FindMyBites × PimpMyParty dual-badge brand mark */}
         <a
           href="#top"
@@ -191,7 +191,7 @@ export function Header({
         </nav>
 
         {/* Right controls: EcosystemToggle + Dark mode + Auth/Portal + List your business */}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
           <div
             role="tablist"
             aria-label="Switch marketplace ecosystem"
@@ -202,7 +202,7 @@ export function Header({
               role="tab"
               aria-selected={ecosystem === 'FINDMYBITES'}
               onClick={() => onChangeEcosystem('FINDMYBITES')}
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:text-xs whitespace-nowrap shrink-0 ${
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:text-xs whitespace-nowrap shrink-0 ${
                 ecosystem === 'FINDMYBITES'
                   ? 'bg-brand text-brand-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
@@ -216,7 +216,7 @@ export function Header({
               role="tab"
               aria-selected={ecosystem === 'PIMPMYPARTY'}
               onClick={() => onChangeEcosystem('PIMPMYPARTY')}
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:text-xs whitespace-nowrap shrink-0 ${
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition-all sm:px-3 sm:text-xs whitespace-nowrap shrink-0 ${
                 ecosystem === 'PIMPMYPARTY'
                   ? 'bg-brand text-brand-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
@@ -227,7 +227,7 @@ export function Header({
             </button>
           </div>
 
-          <div className="hidden 2xl:block">
+          <div className="hidden xl:block">
             <PWAHeaderInstallButton onInstalledToast={onNotice} />
           </div>
 
@@ -235,7 +235,7 @@ export function Header({
             type="button"
             onClick={onToggleDarkMode}
             aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="grid size-11 cursor-pointer place-items-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:size-9 shrink-0"
+            className="grid size-9 cursor-pointer place-items-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground shrink-0"
           >
             {darkMode ? (
               <Sun className="size-4" aria-hidden="true" />
@@ -248,7 +248,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenAdminPanel}
-              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-neutral-950 px-2.5 text-xs font-extrabold text-amber-300 shadow-sm transition-colors hover:bg-neutral-900 dark:bg-amber-500/15 dark:text-amber-300 sm:min-h-[36px] sm:min-w-0 sm:gap-1.5 sm:px-3 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-neutral-950 px-2 text-xs font-extrabold text-amber-300 shadow-sm transition-colors hover:bg-neutral-900 dark:bg-amber-500/15 dark:text-amber-300 sm:min-h-[36px] sm:min-w-0 sm:gap-1.5 sm:px-3 whitespace-nowrap shrink-0"
               title={adminBadgeTooltip ? `Admin Panel · ${adminBadgeTooltip}` : 'Open Admin Concierge Panel'}
             >
               <ShieldCheck className="size-4 shrink-0 sm:size-3.5" aria-hidden="true" />
@@ -271,7 +271,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenDashboard}
-              className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/60 px-2.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand sm:min-h-[36px] sm:px-3 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-brand-border bg-brand-soft/60 px-2 text-xs font-bold text-foreground transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand sm:min-h-[36px] sm:gap-1.5 sm:px-3 whitespace-nowrap shrink-0"
               title="Open My Store Dashboard"
             >
               {user.photoURL ? (
@@ -285,10 +285,17 @@ export function Header({
                   className="size-5 rounded-full object-cover"
                 />
               ) : (
-                <Store className="size-4 text-brand sm:size-3.5" aria-hidden="true" />
+                <Store className="size-3.5 text-brand" aria-hidden="true" />
               )}
               <span>
-                {myVendorCount > 0 ? `My Store${myVendorCount > 1 ? ` (${myVendorCount})` : ''}` : 'Dashboard'}
+                {myVendorCount > 0 ? (
+                  <>
+                    <span className="sm:hidden">Store{myVendorCount > 1 ? ` (${myVendorCount})` : ''}</span>
+                    <span className="hidden sm:inline">My Store{myVendorCount > 1 ? ` (${myVendorCount})` : ''}</span>
+                  </>
+                ) : (
+                  'Dashboard'
+                )}
               </span>
               {newLeadCount > 0 && (
                 <span
@@ -316,7 +323,7 @@ export function Header({
                 type="button"
                 onClick={onSignIn}
                 aria-label="Sign in"
-                className="inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:text-brand sm:min-h-[36px] sm:px-3 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-border bg-card px-2 text-xs font-bold text-foreground transition-colors hover:border-brand hover:text-brand sm:min-h-[36px] sm:gap-1.5 sm:px-3 whitespace-nowrap shrink-0"
               >
                 <LogIn className="size-3.5 text-brand" aria-hidden="true" />
                 <span>Sign in</span>
@@ -433,6 +440,7 @@ export function Header({
             Claim Store
           </button>
         )}
+        <PWAHeaderInstallButton variant="mobile-pill" onInstalledToast={onNotice} />
       </div>
     </header>
   );

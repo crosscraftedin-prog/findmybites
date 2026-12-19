@@ -2938,7 +2938,10 @@ export default function App() {
     : ecoCategories;
 
   return (
-    <div id="top" className="flex min-h-screen flex-col overflow-x-clip bg-background text-foreground pb-16 lg:pb-0">
+    <div
+      id="top"
+      className="flex min-h-screen flex-col overflow-x-clip bg-background text-foreground pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0"
+    >
       <PWAInstallBanner onInstalledToast={setNotice} />
       <Header
         ecosystem={ecosystem}
@@ -3058,7 +3061,7 @@ export default function App() {
       {notice ? (
         <div
           role="status"
-          className="fixed bottom-[72px] left-3 right-3 z-50 rounded-xl border border-border bg-foreground px-3.5 py-2.5 text-xs font-medium text-background shadow-xl sm:left-auto sm:right-4 sm:max-w-sm lg:bottom-6"
+          className="fixed bottom-[calc(72px+env(safe-area-inset-bottom))] left-3 right-3 z-50 rounded-xl border border-border bg-foreground px-3.5 py-2.5 text-xs font-medium text-background shadow-xl sm:left-auto sm:right-4 sm:max-w-sm lg:bottom-6"
         >
           {notice}
         </div>
@@ -3070,7 +3073,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-[72px] left-3 right-3 z-50 flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/40 bg-card px-3 py-2 text-foreground shadow-2xl sm:left-auto sm:right-4 sm:max-w-sm lg:bottom-6"
+          className="fixed bottom-[calc(72px+env(safe-area-inset-bottom))] left-3 right-3 z-50 flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/40 bg-card px-3 py-2 text-foreground shadow-2xl sm:left-auto sm:right-4 sm:max-w-sm lg:bottom-6"
         >
           <div className="flex min-w-0 items-center gap-2">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#25D366]/15 text-[#25D366]">
@@ -5883,7 +5886,7 @@ export default function App() {
             )}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="fixed bottom-[64px] left-3 right-3 z-40 flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-lg ring-1 ring-white/25 transition-colors hover:bg-[#1ebe5d] lg:hidden"
+            className="fixed bottom-[calc(64px+env(safe-area-inset-bottom))] left-3 right-3 z-40 flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-lg ring-1 ring-white/25 transition-colors hover:bg-[#1ebe5d] lg:hidden"
           >
             <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
             <span>WhatsApp for Christmas Orders</span>
@@ -5893,7 +5896,7 @@ export default function App() {
       {/* Mobile Bottom Nav */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t border-border bg-card/95 py-1.5 backdrop-blur lg:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t border-border bg-card/95 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden"
       >
         <a
           href="#top"

@@ -281,7 +281,7 @@ function InstallGuideModal({
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 border-t border-border bg-muted/30 px-5 py-3">
+        <div className="shrink-0 border-t border-border bg-muted/30 px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {!isIosGuide && isInstallable && onNativeInstall ? (
             <button
               type="button"
@@ -463,7 +463,10 @@ export function PWAInstallBanner({ onInstalledToast }: PWAInstallBannerProps) {
  * Compact header button so users on Android, iPhone, or Desktop Chrome can still install
  * the app even after closing the top banner.
  */
-export function PWAHeaderInstallButton({ onInstalledToast }: PWAInstallBannerProps) {
+export function PWAHeaderInstallButton({
+  onInstalledToast,
+  variant = 'header',
+}: PWAInstallBannerProps & { variant?: 'header' | 'mobile-pill' }) {
   const { isInstallable, isInstalled, isIOS, isIOSSafari, isAndroid, isInAppBrowser, install } =
     usePWAInstall();
   const [guideMode, setGuideMode] = useState<GuideMode>(null);
@@ -506,14 +509,20 @@ export function PWAHeaderInstallButton({ onInstalledToast }: PWAInstallBannerPro
         onClick={() => void handleClick()}
         aria-label={isIOS ? 'Install iOS App' : 'Get FindMyBites App'}
         title={isIOS ? 'How to install FindMyBites on iPhone' : 'Install FindMyBites App'}
-        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/70 px-2.5 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground sm:min-h-[36px] sm:min-w-0 sm:px-2.5 whitespace-nowrap shrink-0"
+        className={
+          variant === 'mobile-pill'
+            ? 'inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft/75 px-3.5 font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground whitespace-nowrap'
+            : 'inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft/70 px-2.5 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground sm:min-h-[36px] sm:min-w-0 sm:px-2.5 whitespace-nowrap shrink-0'
+        }
       >
         {isIOS ? (
-          <Smartphone className="size-4 shrink-0 sm:size-3.5" aria-hidden="true" />
+          <Smartphone className="size-3.5 shrink-0" aria-hidden="true" />
         ) : (
-          <Download className="size-4 shrink-0 sm:size-3.5" aria-hidden="true" />
+          <Download className="size-3.5 shrink-0" aria-hidden="true" />
         )}
-        <span className="hidden 2xl:inline">{isIOS ? 'iOS App' : 'Get App'}</span>
+        <span className={variant === 'mobile-pill' ? 'inline' : 'hidden 2xl:inline'}>
+          {isIOS ? 'iPhone App' : 'Install App'}
+        </span>
       </button>
 
       <InstallGuideModal
@@ -574,7 +583,7 @@ export function PWAUpdatePrompt({
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-[72px] left-3 right-3 z-50 mx-auto flex max-w-md items-center justify-between gap-2 rounded-xl border border-brand/40 bg-foreground px-3.5 py-2 text-xs font-semibold text-background shadow-2xl sm:left-auto sm:right-6 lg:bottom-6"
+      className="fixed bottom-[calc(72px+env(safe-area-inset-bottom))] left-3 right-3 z-50 mx-auto flex max-w-md items-center justify-between gap-2 rounded-xl border border-brand/40 bg-foreground px-3.5 py-2 text-xs font-semibold text-background shadow-2xl sm:left-auto sm:right-6 lg:bottom-6"
     >
       <div className="flex min-w-0 items-center gap-2">
         <RefreshCw className="size-4 shrink-0 text-brand" aria-hidden="true" />

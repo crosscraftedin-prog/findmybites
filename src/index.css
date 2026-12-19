@@ -106,10 +106,20 @@
     scroll-behavior: smooth;
     color: var(--foreground);
     background-color: var(--background);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-x: none;
+  }
+
+  body {
+    overscroll-behavior-x: none;
   }
 
   h1, h2 {
     text-wrap: balance;
+  }
+
+  button, a {
+    touch-action: manipulation;
   }
 
   button, a, input, select, textarea {

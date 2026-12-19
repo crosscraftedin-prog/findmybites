@@ -528,7 +528,20 @@ async function startServer() {
       app.use('/src/assets/images', express.static(srcImagesDir, { maxAge: '7d' }));
     }
     const distIndexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
-    app.use(express.static(distDir, { index: false }));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('/sw.js') || filePath.endsWith('/registerSW.js')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Service-Worker-Allowed', '/');
+          } else if (filePath.endsWith('/manifest.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', async (req, res) => {
       if (!isHtmlDocumentRequest(req)) {
         return res.status(404).end();

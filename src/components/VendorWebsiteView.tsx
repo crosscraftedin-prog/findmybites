@@ -3101,7 +3101,7 @@ export function VendorWebsiteView({
       </main>
 
       {/* Sticky Bottom WhatsApp Bar + Expandable Multi-Item Order Basket */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-card/95 backdrop-blur-md">
+      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
         {allowDirectOrder && basketItems.length > 0 && basketExpanded && (
           <div className="border-b border-border bg-background/95">
             <div className="mx-auto max-w-6xl px-4 py-3 sm:px-6 lg:px-8">
@@ -3142,28 +3142,28 @@ export function VendorWebsiteView({
                           disabled={isAtMin}
                           title={isAtMin ? `Minimum order is ${minQty}` : undefined}
                           onClick={() => updateBasketQty(key, -1)}
-                          className="grid size-5 cursor-pointer place-items-center rounded border border-border hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
+                          className="grid size-7 cursor-pointer place-items-center rounded border border-border hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 sm:size-6"
                           aria-label={`Decrease ${displayName}`}
                         >
-                          <Minus className="size-3" />
+                          <Minus className="size-3.5 sm:size-3" />
                         </button>
                         <button
                           type="button"
                           onClick={() => updateBasketQty(key, 1)}
-                          className="grid size-5 cursor-pointer place-items-center rounded border border-border hover:bg-accent"
+                          className="grid size-7 cursor-pointer place-items-center rounded border border-border hover:bg-accent sm:size-6"
                           aria-label={`Increase ${displayName}`}
                         >
-                          <Plus className="size-3" />
+                          <Plus className="size-3.5 sm:size-3" />
                         </button>
                         {minQty > 1 && (
                           <button
                             type="button"
                             onClick={() => removeBasketItem(key)}
-                            className="grid size-5 cursor-pointer place-items-center rounded border border-border text-muted-foreground hover:border-rose-500/50 hover:text-rose-600"
+                            className="grid size-7 cursor-pointer place-items-center rounded border border-border text-muted-foreground hover:border-rose-500/50 hover:text-rose-600 sm:size-6"
                             aria-label={`Remove ${displayName}`}
                             title="Remove from basket"
                           >
-                            <Trash2 className="size-3" />
+                            <Trash2 className="size-3.5 sm:size-3" />
                           </button>
                         )}
                       </div>

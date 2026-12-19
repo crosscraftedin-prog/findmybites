@@ -1379,7 +1379,7 @@ export function ListBusinessModal({
         onClick={onClose}
       >
         <div
-          className="max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl sm:p-6"
+          className="max-h-[94dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl sm:p-6"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-start justify-between gap-3">
@@ -1579,7 +1579,7 @@ export function ListBusinessModal({
       onClick={onClose}
     >
       <div
-        className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
+        className="max-h-[94dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sticky top-0 z-10 border-b border-border bg-card/95 px-4 py-3.5 backdrop-blur sm:px-6 sm:py-4">
@@ -3984,7 +3984,7 @@ export function ListBusinessModal({
             </div>
           )}
 
-          <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-col-reverse gap-2.5 border-t border-border bg-card/95 px-4 py-3.5 backdrop-blur sm:-mx-6 sm:-mb-6 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-col-reverse gap-2.5 border-t border-border bg-card/95 px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] backdrop-blur sm:-mx-6 sm:-mb-6 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:pb-3.5">
             <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <Check className="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
               Free storefront · No monthly fee · Instant share link &amp; QR poster

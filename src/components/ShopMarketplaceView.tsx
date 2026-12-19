@@ -1054,7 +1054,7 @@ export function ShopMarketplaceView({
           onClick={() => openPreview(null)}
         >
           <div
-            className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
+            className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="relative aspect-[16/10] w-full overflow-hidden bg-muted">
