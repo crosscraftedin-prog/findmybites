@@ -529,6 +529,8 @@ export async function createDirectOrderInCloud(
     fulfillment?: 'delivery' | 'pickup';
     timeSlot?: string;
     promoCode?: string;
+    customerPhone?: string;
+    whatsappOptIn?: boolean;
   }
 ): Promise<BookingEnquiry & { postOrderVendorWhatsapp?: string }> {
   const res = await apiFetch<{ booking: BookingEnquiry; vendorWhatsapp?: string }>('/orders/direct', {
@@ -1550,6 +1552,118 @@ export async function fetchCampaignAnalyticsInCloud(
     recentEvents: Array.isArray(res.recentEvents) ? res.recentEvents : [],
   };
 }
+
+// ============================================================================
+// ADMIN WHATSAPP CLOUD API SETTINGS (/api/db/admin/whatsapp-settings)
+// Never returns or exposes token/secret values.
+// ============================================================================
+
+export type WhatsAppTriggerKey =
+  | 'admin_new_listing'
+  | 'vendor_welcome'
+  | 'vendor_new_order_or_lead'
+  | 'customer_confirmation'
+  | 'review_invite';
+
+export type ManualTemplateApprovalStatus =
+  | 'not_submitted'
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'paused';
+
+export interface AdminWhatsAppTriggerConfig {
+  enabled: boolean;
+  templateName: string;
+  languageCode: string;
+  manualApprovalStatus: ManualTemplateApprovalStatus;
+  lastMetaStatusEvent?: string;
+  lastMetaStatusAtIso?: string;
+}
+
+export interface AdminWhatsAppWebhookEvent {
+  id: string;
+  receivedAtIso: string;
+  kind: 'message' | 'status' | 'template_update' | 'unknown';
+  status?: string;
+  messageId?: string;
+  templateName?: string;
+  templateEvent?: string;
+  fromLast4?: string;
+  optOutAction?: 'opted_out' | 'opted_in';
+}
+
+export interface AdminWhatsAppSendAudit {
+  id: string;
+  sentAtIso: string;
+  trigger?: WhatsAppTriggerKey | 'direct';
+  templateName: string;
+  toLast4: string;
+  paramCount: number;
+  ok: boolean;
+  reason?: string;
+  httpStatus?: number;
+  messageId?: string;
+}
+
+export interface AdminWhatsAppSettingsData {
+  config: {
+    configured: boolean;
+    sendingConfigured: boolean;
+    webhookVerifyConfigured: boolean;
+    webhookSignatureConfigured: boolean;
+    checks: {
+      accessToken: boolean;
+      phoneNumberId: boolean;
+      wabaId: boolean;
+      webhookVerifyToken: boolean;
+      appSecret: boolean;
+    };
+  };
+  webhookUrl: string;
+  adminAlertPhone: string;
+  lastWebhookAtIso: string | null;
+  optOutCount: number;
+  triggers: Record<WhatsAppTriggerKey, AdminWhatsAppTriggerConfig>;
+  recentWebhookEvents: AdminWhatsAppWebhookEvent[];
+  recentSendAudit: AdminWhatsAppSendAudit[];
+  updatedAtIso: string;
+}
+
+export async function fetchAdminWhatsAppSettings(
+  user?: User | null
+): Promise<AdminWhatsAppSettingsData> {
+  return apiFetch<AdminWhatsAppSettingsData>('/admin/whatsapp-settings', {
+    requireAuth: true,
+    authUser: user,
+  });
+}
+
+export async function saveAdminWhatsAppSettings(
+  payload: {
+    adminAlertPhone?: string;
+    triggers?: Partial<
+      Record<
+        WhatsAppTriggerKey,
+        {
+          enabled?: boolean;
+          templateName?: string;
+          languageCode?: string;
+          manualApprovalStatus?: ManualTemplateApprovalStatus;
+        }
+      >
+    >;
+  },
+  user?: User | null
+): Promise<AdminWhatsAppSettingsData> {
+  return apiFetch<AdminWhatsAppSettingsData>('/admin/whatsapp-settings', {
+    method: 'PUT',
+    requireAuth: true,
+    authUser: user,
+    body: payload,
+  });
+}
+
 
 
 

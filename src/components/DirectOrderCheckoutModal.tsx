@@ -226,6 +226,7 @@ export function DirectOrderCheckoutModal({
   const [timeSlot, setTimeSlot] = useState(timeSlots[0] || DEFAULT_ORDERING_TIME_SLOTS[0]);
   const [customerName, setCustomerName] = useState(defaultCustomerName);
   const [customerPhone, setCustomerPhone] = useState(defaultCustomerContact);
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [cakeMessage, setCakeMessage] = useState('');
 
@@ -647,6 +648,8 @@ export function DirectOrderCheckoutModal({
         fulfillment,
         timeSlot,
         promoCode: appliedPromo?.code,
+        customerPhone: customerPhone.trim(),
+        whatsappOptIn,
       });
     } catch (cloudErr) {
       const msg = cloudErr instanceof Error ? cloudErr.message : '';
@@ -1524,6 +1527,20 @@ export function DirectOrderCheckoutModal({
                   />
                 </div>
               </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/70 bg-muted/20 p-2.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={whatsappOptIn}
+                  onChange={(e) => setWhatsappOptIn(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 accent-[#16a34a]"
+                />
+                <span className="leading-relaxed text-muted-foreground">
+                  <strong className="text-foreground">Optional:</strong> Send me WhatsApp order
+                  confirmation &amp; post-order review invite updates (reply <strong>STOP</strong>{' '}
+                  anytime to opt out).
+                </span>
+              </label>
 
               {fulfillment === 'delivery' && (
                 <div>

@@ -43,6 +43,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { compressImageFile } from '../utils/imageUpload';
+import { AdminWhatsAppSettingsCard } from './AdminWhatsAppSettingsCard';
 import {
   AdminTransferRecord,
   BookingEnquiry,
@@ -3437,7 +3438,8 @@ export function AdminCampaignsTab({
   };
 
   return (
-    <form onSubmit={(e) => void handleSave(e)} className="mx-auto max-w-3xl space-y-5">
+    <div className="mx-auto max-w-3xl space-y-6">
+    <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
       {validationError && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300">
           {validationError}
@@ -4357,5 +4359,8 @@ export function AdminCampaignsTab({
         </button>
       </div>
     </form>
+
+    <AdminWhatsAppSettingsCard adminUser={adminUser} onToast={onToast} />
+    </div>
   );
 }

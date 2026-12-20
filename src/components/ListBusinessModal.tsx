@@ -239,6 +239,7 @@ export function ListBusinessModal({
   } | null>(null);
   const [legalConsentAccepted, setLegalConsentAccepted] = useState(false);
   const [leadTermsAccepted, setLeadTermsAccepted] = useState(false);
+  const [whatsappNotificationsOptIn, setWhatsappNotificationsOptIn] = useState(false);
   const [showOptionalDetails, setShowOptionalDetails] = useState(
     Boolean(initialChristmasSpecial)
   );
@@ -1177,6 +1178,7 @@ export function ListBusinessModal({
         deliveryEnabled: true,
         pickupEnabled: true,
         codEnabled: true,
+        whatsappNotificationsOptIn,
         billingCycle,
         ...(minAdvanceHoursInput.trim() !== '' &&
         Number.isFinite(Number(minAdvanceHoursInput)) &&
@@ -3868,6 +3870,20 @@ export function ListBusinessModal({
                     Vendor responsibilities for leads
                   </button>{' '}
                   in the Terms.
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 border-t border-border/60 pt-2.5 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={whatsappNotificationsOptIn}
+                  onChange={(e) => setWhatsappNotificationsOptIn(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 accent-[#16a34a]"
+                />
+                <span className="leading-relaxed text-muted-foreground">
+                  <strong className="text-foreground">Optional:</strong> Send me WhatsApp alerts
+                  when my store is published and when new orders or leads arrive (reply{' '}
+                  <strong>STOP</strong> anytime to opt out).
                 </span>
               </label>
             </div>

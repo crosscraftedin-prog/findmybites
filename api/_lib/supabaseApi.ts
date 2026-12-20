@@ -22,6 +22,11 @@ import {
 import { checkServerlessRateLimit, extractClientIp, hashRateLimitKey } from './rateLimit.ts';
 import { sendAdminAlert } from './alerts.ts';
 import {
+  getAdminWhatsAppSettings,
+  notifyWhatsAppTrigger,
+  updateAdminWhatsAppSettings,
+} from './whatsappCloudApi.ts';
+import {
   findPhoneOrContactMatch,
   formatVendorContactBlockMessage,
   isBlockedContactCustomLinkUrl,
@@ -1147,6 +1152,7 @@ interface StoredOrderingConfig {
   leadModeEnabled?: boolean;
   shopVisibility?: 'selected_items' | 'hide_all';
   stampCardsEnabled?: boolean;
+  whatsappNotificationsOptIn?: boolean;
 }
 
 function sanitizeOrderingConfig(
@@ -1332,6 +1338,13 @@ function sanitizeOrderingConfig(
         ? { shopVisibility: opts.existing.shopVisibility }
         : {}),
     ...(resolvedStampCardsEnabled === true ? { stampCardsEnabled: true } : {}),
+    ...(o.whatsappNotificationsOptIn === true
+      ? { whatsappNotificationsOptIn: true }
+      : o.whatsappNotificationsOptIn === false
+        ? { whatsappNotificationsOptIn: false }
+        : opts?.existing?.whatsappNotificationsOptIn === true
+          ? { whatsappNotificationsOptIn: true }
+          : {}),
   };
 }
 
@@ -3285,6 +3298,26 @@ export function createSupabaseApiRouter(): MicroRouter {
           ],
           url: 'https://www.findmybites.com/?admin=approvals',
         });
+
+        // WhatsApp Cloud API Trigger #1: Admin alert on new listing
+        void notifyWhatsAppTrigger(supabase, 'admin_new_listing', {
+          params: [row.name, `${row.area}, ${resolvedCity}`, resolvedCategory, resolvedStatus],
+          optedIn: true,
+        });
+
+        // WhatsApp Cloud API Trigger #2: Vendor welcome on immediate publish (opt-in required)
+        const vendorWaOptIn =
+          req.body?.whatsappOptIn === true ||
+          (vendor.orderingConfig &&
+            typeof vendor.orderingConfig === 'object' &&
+            (vendor.orderingConfig as Record<string, unknown>).whatsappNotificationsOptIn === true);
+        if (resolvedStatus === 'active' && vendorWaOptIn) {
+          void notifyWhatsAppTrigger(supabase, 'vendor_welcome', {
+            to: String(row.whatsapp_number || ''),
+            params: [row.name, storefrontUrl],
+            optedIn: true,
+          });
+        }
       }
 
       res.status(201).json({
@@ -3649,6 +3682,22 @@ export function createSupabaseApiRouter(): MicroRouter {
           targetLabel: String((data as Record<string, unknown>)?.name || vendorId),
           details: detailParts.join(' · '),
         });
+
+        // WhatsApp Cloud API Trigger #2: Vendor welcome when admin publishes a pending listing (opt-in required)
+        if (existing.status !== 'active' && patch.status === 'active') {
+          const updatedRow = data as Record<string, unknown>;
+          const effectiveOrdering = extractGbpAndCustomLinks(
+            updatedRow.custom_links ?? existing.custom_links
+          ).orderingConfig;
+          const storefrontUrl = `https://www.findmybites.com/v/${encodeURIComponent(
+            String(updatedRow.slug || vendorId)
+          )}`;
+          void notifyWhatsAppTrigger(supabase, 'vendor_welcome', {
+            to: String(updatedRow.whatsapp_number || ''),
+            params: [String(updatedRow.name || 'Partner'), storefrontUrl],
+            optedIn: effectiveOrdering?.whatsappNotificationsOptIn === true,
+          });
+        }
       }
       res.json({ vendor: rowToVendor(data as Record<string, unknown>) });
     } catch (err) {
@@ -4327,6 +4376,12 @@ export function createSupabaseApiRouter(): MicroRouter {
       if (typeof b.notes === 'string') {
         assertCleanUserText(b.notes, 'Order notes');
       }
+      const customerWhatsappOptIn = b.whatsappOptIn === true;
+      const rawCleanNotes =
+        typeof b.notes === 'string' ? stripHtmlAndControl(b.notes).slice(0, 1180) : '';
+      const storedNotes = customerWhatsappOptIn
+        ? `${rawCleanNotes}${rawCleanNotes ? ' ' : ''}[WA_OPT_IN]`.slice(0, 1200)
+        : rawCleanNotes;
       const row = {
         id: orderId,
         reference: orderRef,
@@ -4347,7 +4402,7 @@ export function createSupabaseApiRouter(): MicroRouter {
           160,
           'guest-order'
         ),
-        notes: typeof b.notes === 'string' ? stripHtmlAndControl(b.notes).slice(0, 1200) : '',
+        notes: storedNotes,
         status: 'New Order',
         created_at: nowIso,
         updated_at: nowIso,
@@ -4366,6 +4421,27 @@ export function createSupabaseApiRouter(): MicroRouter {
         ],
         url: 'https://www.findmybites.com/?admin=leads',
       });
+
+      // WhatsApp Cloud API Trigger #3: Vendor alert on new direct order (opt-in required)
+      if (vendorRow?.whatsapp_number) {
+        void notifyWhatsAppTrigger(supabase, 'vendor_new_order_or_lead', {
+          to: String(vendorRow.whatsapp_number),
+          params: [row.reference, row.package_name, row.event_date],
+          optedIn: oc?.whatsappNotificationsOptIn === true,
+        });
+      }
+
+      // WhatsApp Cloud API Trigger #4: Customer confirmation (explicit opt-in required)
+      const directCustomerPhone =
+        typeof b.customerPhone === 'string' ? b.customerPhone.trim() : '';
+      if (customerWhatsappOptIn && directCustomerPhone) {
+        void notifyWhatsAppTrigger(supabase, 'customer_confirmation', {
+          to: directCustomerPhone,
+          params: [row.customer_name, row.vendor_name, row.reference],
+          optedIn: true,
+        });
+      }
+
       res.status(201).json({
         booking: rowToBooking(data as Record<string, unknown>),
         ...(storeLeadModeOn ? {} : { vendorWhatsapp: sanitizeDigits(vendorRow?.whatsapp_number) }),
@@ -4403,7 +4479,9 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const { data: existing } = await supabase
         .from('bookings')
-        .select('customer_id, vendor_owner_id, status')
+        .select(
+          'customer_id, vendor_owner_id, vendor_id, vendor_name, reference, customer_name, customer_email, notes, status'
+        )
         .eq('id', bookingId)
         .maybeSingle();
       if (!existing) return res.status(404).json({ error: 'Booking not found.' });
@@ -4433,6 +4511,57 @@ export function createSupabaseApiRouter(): MicroRouter {
           details: `status=${nextStatus}`,
         });
       }
+
+      // WhatsApp Cloud API Trigger #5: Review invite after order completion (explicit customer opt-in required)
+      if (existing.status !== 'Completed' && nextStatus === 'Completed' && existing.vendor_id) {
+        const customerOptedIn =
+          String(existing.notes || '').includes('[WA_OPT_IN]') ||
+          req.body?.customerWhatsappOptIn === true;
+        const candidatePhone =
+          typeof req.body?.customerPhone === 'string' && req.body.customerPhone.trim()
+            ? req.body.customerPhone.trim()
+            : String(existing.customer_email || '').trim();
+        if (customerOptedIn && candidatePhone && !candidatePhone.includes('@')) {
+          void (async () => {
+            try {
+              resolveReviewTokenSecret();
+              const { data: vRow } = await supabase
+                .from('vendors')
+                .select('id, slug, name')
+                .eq('id', existing.vendor_id)
+                .maybeSingle();
+              if (!vRow) return;
+              const exp = Date.now() + 30 * 24 * 60 * 60 * 1000;
+              const orderRef = String(existing.reference || bookingId);
+              const { token } = signReviewInviteToken({
+                vendorId: String(vRow.id),
+                orderReference: orderRef,
+                orderVerifiedInFindMyBites: true,
+                inviteSource: 'booking',
+                ...(existing.customer_name
+                  ? { customerName: String(existing.customer_name).slice(0, 60) }
+                  : {}),
+                exp,
+              });
+              const origin =
+                process.env.APP_URL?.trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
+              const reviewUrl = `${origin}/v/${encodeURIComponent(String(vRow.slug))}?reviewRef=${encodeURIComponent(orderRef)}&reviewToken=${encodeURIComponent(token)}#reviews`;
+              await notifyWhatsAppTrigger(supabase, 'review_invite', {
+                to: candidatePhone,
+                params: [
+                  String(existing.customer_name || 'Customer'),
+                  String(vRow.name || existing.vendor_name || 'FindMyBites'),
+                  reviewUrl,
+                ],
+                optedIn: true,
+              });
+            } catch {
+              // Non-blocking: never fail order completion if review secret or WhatsApp config is absent
+            }
+          })();
+        }
+      }
+
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to update booking status.');
@@ -4689,6 +4818,20 @@ export function createSupabaseApiRouter(): MicroRouter {
 
       const origin = process.env.APP_URL?.trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
       const reviewUrl = `${origin}/v/${encodeURIComponent(String(vendor.slug))}?reviewRef=${encodeURIComponent(normalizedOrderRef)}&reviewToken=${encodeURIComponent(token)}#reviews`;
+
+      // WhatsApp Cloud API Trigger #5: Review invite after order (opt-in required)
+      if (
+        req.body?.sendViaWhatsApp === true &&
+        req.body?.customerWhatsappOptIn === true &&
+        typeof req.body?.customerPhone === 'string' &&
+        req.body.customerPhone.trim()
+      ) {
+        void notifyWhatsAppTrigger(supabase, 'review_invite', {
+          to: req.body.customerPhone.trim(),
+          params: [customerName || 'Customer', String(vendor.name || 'FindMyBites'), reviewUrl],
+          optedIn: true,
+        });
+      }
 
       res.json({
         ok: true,
@@ -6309,6 +6452,45 @@ export function createSupabaseApiRouter(): MicroRouter {
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, 'Failed to save site settings.');
+    }
+  });
+
+  // --- ADMIN WHATSAPP CLOUD API SETTINGS (No secrets/tokens ever returned) ---
+  router.get('/admin/whatsapp-settings', requireAdmin, async (_req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const settings = await getAdminWhatsAppSettings(supabase);
+      res.json(settings);
+    } catch (err) {
+      handleApiError(res, err, 'Failed to load WhatsApp Cloud API settings.');
+    }
+  });
+
+  router.put('/admin/whatsapp-settings', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const updated = await updateAdminWhatsAppSettings(supabase, {
+        ...(typeof body.adminAlertPhone === 'string'
+          ? { adminAlertPhone: body.adminAlertPhone }
+          : {}),
+        ...(body.triggers && typeof body.triggers === 'object'
+          ? { triggers: body.triggers as Parameters<typeof updateAdminWhatsAppSettings>[1]['triggers'] }
+          : {}),
+      });
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'whatsapp_settings_updated',
+        targetType: 'site_settings',
+        targetId: 'whatsapp_cloud_state',
+        targetLabel: 'WhatsApp Cloud API Settings',
+        details: `configured=${updated.config.configured} · enabledTriggers=${Object.values(updated.triggers).filter((t) => t.enabled).length}/5`,
+      });
+      res.json(updated);
+    } catch (err) {
+      handleApiError(res, err, 'Failed to save WhatsApp Cloud API settings.');
     }
   });
 

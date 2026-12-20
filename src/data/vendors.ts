@@ -793,6 +793,7 @@ export interface VendorOrderingConfig {
   leadModeEnabled?: boolean;
   shopVisibility?: VendorShopVisibility;
   stampCardsEnabled?: boolean;
+  whatsappNotificationsOptIn?: boolean;
 }
 
 export function isVendorFssaiVerified(

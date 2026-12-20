@@ -1,0 +1,1158 @@
+import crypto from 'crypto';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { checkServerlessRateLimit, hashRateLimitKey } from './rateLimit.ts';
+
+export const WHATSAPP_CLOUD_SETTINGS_ROW_ID = 'whatsapp_cloud_state';
+const GRAPH_API_VERSION = 'v21.0';
+const SEND_TIMEOUT_MS = 6000;
+const MAX_WEBHOOK_EVENT_LOGS = 100;
+const MAX_SEND_AUDIT_LOGS = 100;
+const MAX_OPT_OUT_RECORDS = 5000;
+
+export const REQUIRED_WHATSAPP_ENV_VARS = [
+  'WHATSAPP_ACCESS_TOKEN',
+  'WHATSAPP_PHONE_NUMBER_ID',
+  'WHATSAPP_WABA_ID',
+  'WHATSAPP_WEBHOOK_VERIFY_TOKEN',
+  'WHATSAPP_APP_SECRET',
+] as const;
+
+export type WhatsAppTriggerKey =
+  | 'admin_new_listing'
+  | 'vendor_welcome'
+  | 'vendor_new_order_or_lead'
+  | 'customer_confirmation'
+  | 'review_invite';
+
+export const ALLOWED_WHATSAPP_TRIGGERS: readonly WhatsAppTriggerKey[] = [
+  'admin_new_listing',
+  'vendor_welcome',
+  'vendor_new_order_or_lead',
+  'customer_confirmation',
+  'review_invite',
+] as const;
+
+export type ManualTemplateApprovalStatus =
+  | 'not_submitted'
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'paused';
+
+export const ALLOWED_MANUAL_TEMPLATE_STATUSES: readonly ManualTemplateApprovalStatus[] = [
+  'not_submitted',
+  'pending',
+  'approved',
+  'rejected',
+  'paused',
+] as const;
+
+export interface WhatsAppTriggerConfig {
+  enabled: boolean;
+  templateName: string;
+  languageCode: string;
+  manualApprovalStatus: ManualTemplateApprovalStatus;
+  lastMetaStatusEvent?: string;
+  lastMetaStatusAtIso?: string;
+}
+
+export interface WhatsAppWebhookEventEntry {
+  id: string;
+  receivedAtIso: string;
+  kind: 'message' | 'status' | 'template_update' | 'unknown';
+  status?: string;
+  messageId?: string;
+  templateName?: string;
+  templateEvent?: string;
+  fromLast4?: string;
+  optOutAction?: 'opted_out' | 'opted_in';
+}
+
+export interface WhatsAppSendAuditEntry {
+  id: string;
+  sentAtIso: string;
+  trigger?: WhatsAppTriggerKey | 'direct';
+  templateName: string;
+  toLast4: string;
+  paramCount: number;
+  ok: boolean;
+  reason?: string;
+  httpStatus?: number;
+  messageId?: string;
+}
+
+export interface WhatsAppOptOutRecord {
+  phoneHash: string;
+  phoneLast4: string;
+  optedOutAtIso: string;
+  source: 'webhook_stop' | 'admin';
+}
+
+export interface WhatsAppCloudStoredState {
+  version: number;
+  adminAlertPhone: string;
+  triggers: Record<WhatsAppTriggerKey, WhatsAppTriggerConfig>;
+  lastWebhookAtIso: string | null;
+  optOuts: Record<string, WhatsAppOptOutRecord>;
+  webhookEvents: WhatsAppWebhookEventEntry[];
+  sendAuditLog: WhatsAppSendAuditEntry[];
+  updatedAtIso: string;
+}
+
+export interface WhatsAppEnvConfigStatus {
+  configured: boolean;
+  sendingConfigured: boolean;
+  webhookVerifyConfigured: boolean;
+  webhookSignatureConfigured: boolean;
+  checks: {
+    accessToken: boolean;
+    phoneNumberId: boolean;
+    wabaId: boolean;
+    webhookVerifyToken: boolean;
+    appSecret: boolean;
+  };
+  envFlags: {
+    WHATSAPP_ACCESS_TOKEN: boolean;
+    WHATSAPP_PHONE_NUMBER_ID: boolean;
+    WHATSAPP_WABA_ID: boolean;
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: boolean;
+    WHATSAPP_APP_SECRET: boolean;
+  };
+  missingEnvVars: string[];
+}
+
+export interface SendWhatsAppTemplateOptions {
+  languageCode?: string;
+  optedIn?: boolean;
+  trigger?: WhatsAppTriggerKey | 'direct';
+  supabase?: SupabaseClient | null;
+  fetchImpl?: typeof fetch;
+  skipOptInCheck?: boolean;
+  skipRateLimit?: boolean;
+  skipAuditLog?: boolean;
+}
+
+export interface SendWhatsAppTemplateResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?:
+    | 'not_configured'
+    | 'invalid_phone'
+    | 'invalid_template'
+    | 'not_opted_in'
+    | 'opted_out'
+    | 'rate_limited'
+    | 'trigger_disabled'
+    | 'template_not_approved'
+    | 'graph_error'
+    | 'network_error';
+  messageId?: string;
+  httpStatus?: number;
+  error?: string;
+}
+
+// In-memory state fallback / cache (primarily for tests or before Supabase is configured)
+let memoryState: WhatsAppCloudStoredState | null = null;
+const memoryOptOuts = new Set<string>();
+
+function createDefaultTriggerConfig(): WhatsAppTriggerConfig {
+  return {
+    enabled: false,
+    templateName: '',
+    languageCode: 'en',
+    manualApprovalStatus: 'not_submitted',
+  };
+}
+
+export function createDefaultWhatsAppCloudState(): WhatsAppCloudStoredState {
+  return {
+    version: 1,
+    adminAlertPhone: '',
+    triggers: {
+      admin_new_listing: createDefaultTriggerConfig(),
+      vendor_welcome: createDefaultTriggerConfig(),
+      vendor_new_order_or_lead: createDefaultTriggerConfig(),
+      customer_confirmation: createDefaultTriggerConfig(),
+      review_invite: createDefaultTriggerConfig(),
+    },
+    lastWebhookAtIso: null,
+    optOuts: {},
+    webhookEvents: [],
+    sendAuditLog: [],
+    updatedAtIso: new Date().toISOString(),
+  };
+}
+
+export function resetWhatsAppMemoryStateForTests(): void {
+  memoryState = null;
+  memoryOptOuts.clear();
+}
+
+function getEnvValue(name: (typeof REQUIRED_WHATSAPP_ENV_VARS)[number]): string {
+  return String(process.env[name] || '').trim();
+}
+
+/**
+ * Returns non-secret boolean status of WhatsApp Cloud API env vars.
+ * Never returns any secret or token value.
+ */
+export function getWhatsAppConfigStatus(): WhatsAppEnvConfigStatus {
+  const envFlags = {
+    WHATSAPP_ACCESS_TOKEN: Boolean(getEnvValue('WHATSAPP_ACCESS_TOKEN')),
+    WHATSAPP_PHONE_NUMBER_ID: Boolean(getEnvValue('WHATSAPP_PHONE_NUMBER_ID')),
+    WHATSAPP_WABA_ID: Boolean(getEnvValue('WHATSAPP_WABA_ID')),
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: Boolean(getEnvValue('WHATSAPP_WEBHOOK_VERIFY_TOKEN')),
+    WHATSAPP_APP_SECRET: Boolean(getEnvValue('WHATSAPP_APP_SECRET')),
+  };
+
+  const missingEnvVars = REQUIRED_WHATSAPP_ENV_VARS.filter((k) => !envFlags[k]);
+  const sendingConfigured =
+    envFlags.WHATSAPP_ACCESS_TOKEN &&
+    envFlags.WHATSAPP_PHONE_NUMBER_ID &&
+    envFlags.WHATSAPP_WABA_ID;
+  const webhookVerifyConfigured = envFlags.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
+  const webhookSignatureConfigured = envFlags.WHATSAPP_APP_SECRET;
+
+  return {
+    configured: missingEnvVars.length === 0,
+    sendingConfigured,
+    webhookVerifyConfigured,
+    webhookSignatureConfigured,
+    checks: {
+      accessToken: envFlags.WHATSAPP_ACCESS_TOKEN,
+      phoneNumberId: envFlags.WHATSAPP_PHONE_NUMBER_ID,
+      wabaId: envFlags.WHATSAPP_WABA_ID,
+      webhookVerifyToken: envFlags.WHATSAPP_WEBHOOK_VERIFY_TOKEN,
+      appSecret: envFlags.WHATSAPP_APP_SECRET,
+    },
+    envFlags,
+    missingEnvVars,
+  };
+}
+
+/**
+ * Strips any accidental occurrence of configured WhatsApp secrets from text before logging/returning.
+ */
+export function scrubWhatsAppSecrets(raw: string): string {
+  let out = String(raw || '');
+  for (const key of [
+    'WHATSAPP_ACCESS_TOKEN',
+    'WHATSAPP_APP_SECRET',
+    'WHATSAPP_WEBHOOK_VERIFY_TOKEN',
+  ] as const) {
+    const val = getEnvValue(key);
+    if (val && val.length >= 6 && out.includes(val)) {
+      out = out.split(val).join('[REDACTED]');
+    }
+  }
+  // Also redact Bearer tokens defensively
+  out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]');
+  return out;
+}
+
+/**
+ * Strict E.164 normalization & validation for Indian mobile numbers (+91[6-9]XXXXXXXXX).
+ * Accepts: "9848012345", "09848012345", "919848012345", "+91 98480-12345".
+ * Rejects non-Indian numbers, landlines, short/long numbers, and invalid prefixes (<6).
+ */
+export function normalizeIndianE164(
+  rawPhone: unknown
+): { ok: true; e164: string; graphDigits: string; last4: string } | { ok: false; error: string } {
+  const raw = String(rawPhone ?? '').trim();
+  if (!raw) {
+    return { ok: false, error: 'Phone number is required.' };
+  }
+  // Reject non-Indian international prefixes explicitly (e.g. +1..., +44...)
+  if (raw.startsWith('+') && !raw.replace(/[\s()-]/g, '').startsWith('+91')) {
+    return { ok: false, error: 'Only Indian E.164 mobile numbers (+91) are supported.' };
+  }
+
+  let digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('0091') && digits.length === 14) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('0') && digits.length === 11) {
+    digits = `91${digits.slice(1)}`;
+  } else if (digits.length === 10) {
+    digits = `91${digits}`;
+  }
+
+  if (!/^91[6-9]\d{9}$/.test(digits)) {
+    return {
+      ok: false,
+      error: 'Invalid Indian mobile number. Expected 10-digit mobile starting with 6-9 (+91).',
+    };
+  }
+
+  return {
+    ok: true,
+    e164: `+${digits}`,
+    graphDigits: digits,
+    last4: digits.slice(-4),
+  };
+}
+
+export function hashPhoneForOptOut(e164: string): string {
+  const salt = getEnvValue('WHATSAPP_APP_SECRET') || 'findmybites-wa-optout-v1';
+  return crypto.createHmac('sha256', salt).update(e164).digest('hex').slice(0, 32);
+}
+
+/**
+ * Verifies Meta X-Hub-Signature-256 HMAC-SHA256 signature using constant-time comparison.
+ * Fails closed when appSecret is missing or signature header is malformed.
+ */
+export function verifyWhatsAppWebhookSignature(
+  rawBody: string | Buffer,
+  signatureHeader: string | undefined | null,
+  appSecretOverride?: string
+): boolean {
+  const secret = (appSecretOverride ?? getEnvValue('WHATSAPP_APP_SECRET')).trim();
+  if (!secret || !signatureHeader) return false;
+  const trimmedSig = signatureHeader.trim();
+  if (!trimmedSig.startsWith('sha256=')) return false;
+  const providedHex = trimmedSig.slice('sha256='.length).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(providedHex)) return false;
+
+  const expectedHex = crypto
+    .createHmac('sha256', secret)
+    .update(rawBody)
+    .digest('hex')
+    .toLowerCase();
+
+  const a = Buffer.from(providedHex, 'hex');
+  const b = Buffer.from(expectedHex, 'hex');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Verifies Meta GET webhook challenge with constant-time token comparison.
+ * Fails closed (503) if verify token env var is missing.
+ */
+export function verifyWhatsAppWebhookChallenge(
+  mode: string | null | undefined,
+  verifyToken: string | null | undefined,
+  challenge: string | null | undefined,
+  expectedTokenOverride?: string
+): { status: 200; challenge: string } | { status: 403 | 503; error: string } {
+  const expected = (expectedTokenOverride ?? getEnvValue('WHATSAPP_WEBHOOK_VERIFY_TOKEN')).trim();
+  if (!expected) {
+    return { status: 503, error: 'WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured.' };
+  }
+  const cleanMode = String(mode || '').trim();
+  const cleanToken = String(verifyToken || '').trim();
+  const cleanChallenge = String(challenge || '').replace(/[\r\n]/g, '').slice(0, 256);
+
+  const a = Buffer.from(cleanToken, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (cleanMode === 'subscribe' && a.length === b.length && crypto.timingSafeEqual(a, b)) {
+    return { status: 200, challenge: cleanChallenge };
+  }
+  return { status: 403, error: 'Webhook verification failed.' };
+}
+
+export function sanitizeTemplateName(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 128);
+  return /^[a-z][a-z0-9_]{1,127}$/.test(cleaned) ? cleaned : '';
+}
+
+export function sanitizeLanguageCode(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 16);
+  return cleaned || 'en';
+}
+
+export function sanitizeTemplateParam(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
+
+const STOP_KEYWORDS = new Set([
+  'stop',
+  'stopall',
+  'stop all',
+  'unsubscribe',
+  'cancel',
+  'end',
+  'quit',
+  'opt out',
+  'optout',
+  'opt-out',
+  'dont message',
+  "don't message",
+]);
+
+const RESUBSCRIBE_KEYWORDS = new Set(['start', 'unstop', 'subscribe', 'opt in', 'optin', 'opt-in']);
+
+export function detectOptOutKeyword(text: unknown): 'stop' | 'start' | null {
+  const normalized = String(text ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[!.,?]+$/g, '')
+    .replace(/\s+/g, ' ');
+  if (!normalized || normalized.length > 40) return null;
+  if (STOP_KEYWORDS.has(normalized)) return 'stop';
+  if (RESUBSCRIBE_KEYWORDS.has(normalized)) return 'start';
+  return null;
+}
+
+function hydrateStoredState(raw: unknown): WhatsAppCloudStoredState {
+  const defaults = createDefaultWhatsAppCloudState();
+  if (!raw || typeof raw !== 'object') return defaults;
+  const obj = raw as Record<string, unknown>;
+
+  const triggers = { ...defaults.triggers };
+  if (obj.triggers && typeof obj.triggers === 'object') {
+    const rawTriggers = obj.triggers as Record<string, unknown>;
+    for (const key of ALLOWED_WHATSAPP_TRIGGERS) {
+      const entry = rawTriggers[key];
+      if (entry && typeof entry === 'object') {
+        const e = entry as Record<string, unknown>;
+        const rawStatus = String(e.manualApprovalStatus || 'not_submitted');
+        const manualApprovalStatus: ManualTemplateApprovalStatus =
+          ALLOWED_MANUAL_TEMPLATE_STATUSES.includes(rawStatus as ManualTemplateApprovalStatus)
+            ? (rawStatus as ManualTemplateApprovalStatus)
+            : 'not_submitted';
+        triggers[key] = {
+          enabled: Boolean(e.enabled),
+          templateName: typeof e.templateName === 'string' ? sanitizeTemplateName(e.templateName) : '',
+          languageCode: sanitizeLanguageCode(e.languageCode || 'en'),
+          manualApprovalStatus,
+          ...(typeof e.lastMetaStatusEvent === 'string' && e.lastMetaStatusEvent
+            ? { lastMetaStatusEvent: e.lastMetaStatusEvent.slice(0, 64) }
+            : {}),
+          ...(typeof e.lastMetaStatusAtIso === 'string' && e.lastMetaStatusAtIso
+            ? { lastMetaStatusAtIso: e.lastMetaStatusAtIso.slice(0, 40) }
+            : {}),
+        };
+      }
+    }
+  }
+
+  const optOuts: Record<string, WhatsAppOptOutRecord> = {};
+  if (obj.optOuts && typeof obj.optOuts === 'object') {
+    for (const [k, v] of Object.entries(obj.optOuts as Record<string, unknown>).slice(
+      0,
+      MAX_OPT_OUT_RECORDS
+    )) {
+      if (v && typeof v === 'object') {
+        const rec = v as Record<string, unknown>;
+        if (typeof rec.phoneHash === 'string' && typeof rec.optedOutAtIso === 'string') {
+          optOuts[k] = {
+            phoneHash: rec.phoneHash.slice(0, 64),
+            phoneLast4: String(rec.phoneLast4 || '****').slice(0, 8),
+            optedOutAtIso: rec.optedOutAtIso.slice(0, 40),
+            source: rec.source === 'admin' ? 'admin' : 'webhook_stop',
+          };
+        }
+      }
+    }
+  }
+
+  const webhookEvents = Array.isArray(obj.webhookEvents)
+    ? (obj.webhookEvents as WhatsAppWebhookEventEntry[]).slice(0, MAX_WEBHOOK_EVENT_LOGS)
+    : [];
+  const sendAuditLog = Array.isArray(obj.sendAuditLog)
+    ? (obj.sendAuditLog as WhatsAppSendAuditEntry[]).slice(0, MAX_SEND_AUDIT_LOGS)
+    : [];
+
+  return {
+    version: 1,
+    adminAlertPhone: typeof obj.adminAlertPhone === 'string' ? obj.adminAlertPhone.slice(0, 32) : '',
+    triggers,
+    lastWebhookAtIso: typeof obj.lastWebhookAtIso === 'string' ? obj.lastWebhookAtIso : null,
+    optOuts,
+    webhookEvents,
+    sendAuditLog,
+    updatedAtIso: typeof obj.updatedAtIso === 'string' ? obj.updatedAtIso : defaults.updatedAtIso,
+  };
+}
+
+export async function loadWhatsAppCloudState(
+  supabase: SupabaseClient | null
+): Promise<WhatsAppCloudStoredState> {
+  if (!supabase) {
+    if (!memoryState) memoryState = createDefaultWhatsAppCloudState();
+    return memoryState;
+  }
+  try {
+    const { data, error } = await supabase
+      .from('site_settings')
+      .select('site_keywords')
+      .eq('id', WHATSAPP_CLOUD_SETTINGS_ROW_ID)
+      .maybeSingle();
+    if (!error && data && typeof data.site_keywords === 'string' && data.site_keywords.trim()) {
+      const hydrated = hydrateStoredState(JSON.parse(data.site_keywords));
+      memoryState = hydrated;
+      return hydrated;
+    }
+  } catch (err) {
+    console.warn(
+      '[WhatsAppCloud] State load fallback:',
+      scrubWhatsAppSecrets(err instanceof Error ? err.message : String(err))
+    );
+  }
+  if (!memoryState) memoryState = createDefaultWhatsAppCloudState();
+  return memoryState;
+}
+
+export async function saveWhatsAppCloudState(
+  supabase: SupabaseClient | null,
+  state: WhatsAppCloudStoredState
+): Promise<void> {
+  const nextState: WhatsAppCloudStoredState = {
+    ...state,
+    webhookEvents: state.webhookEvents.slice(0, MAX_WEBHOOK_EVENT_LOGS),
+    sendAuditLog: state.sendAuditLog.slice(0, MAX_SEND_AUDIT_LOGS),
+    updatedAtIso: new Date().toISOString(),
+  };
+  memoryState = nextState;
+
+  if (!supabase) return;
+  try {
+    const { error } = await supabase.from('site_settings').upsert(
+      {
+        id: WHATSAPP_CLOUD_SETTINGS_ROW_ID,
+        require_vendor_approval: false,
+        snowfall_enabled: false,
+        promo_enabled: false,
+        promo_text: '',
+        promo_cta_label: '',
+        site_keywords: JSON.stringify(nextState),
+        updated_at: nextState.updatedAtIso,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      console.warn('[WhatsAppCloud] State persist warning:', scrubWhatsAppSecrets(error.message));
+    }
+  } catch (err) {
+    console.warn(
+      '[WhatsAppCloud] State persist exception:',
+      scrubWhatsAppSecrets(err instanceof Error ? err.message : String(err))
+    );
+  }
+}
+
+export async function isPhoneOptedOut(
+  supabase: SupabaseClient | null,
+  e164: string
+): Promise<boolean> {
+  const hash = hashPhoneForOptOut(e164);
+  if (memoryOptOuts.has(hash)) return true;
+  const state = await loadWhatsAppCloudState(supabase);
+  return Boolean(state.optOuts[hash]);
+}
+
+export async function setPhoneOptOut(
+  supabase: SupabaseClient | null,
+  rawPhone: string,
+  optedOut: boolean,
+  source: 'webhook_stop' | 'admin' = 'webhook_stop'
+): Promise<{ ok: boolean; e164?: string; last4?: string }> {
+  const parsed = normalizeIndianE164(rawPhone);
+  if (!parsed.ok) return { ok: false };
+  const hash = hashPhoneForOptOut(parsed.e164);
+  const state = await loadWhatsAppCloudState(supabase);
+  if (optedOut) {
+    memoryOptOuts.add(hash);
+    state.optOuts[hash] = {
+      phoneHash: hash,
+      phoneLast4: parsed.last4,
+      optedOutAtIso: new Date().toISOString(),
+      source,
+    };
+  } else {
+    memoryOptOuts.delete(hash);
+    delete state.optOuts[hash];
+  }
+  await saveWhatsAppCloudState(supabase, state);
+  return { ok: true, e164: parsed.e164, last4: parsed.last4 };
+}
+
+async function appendSendAudit(
+  supabase: SupabaseClient | null,
+  entry: Omit<WhatsAppSendAuditEntry, 'id' | 'sentAtIso'>
+): Promise<void> {
+  const state = await loadWhatsAppCloudState(supabase);
+  state.sendAuditLog.unshift({
+    id: `wa_send_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    sentAtIso: new Date().toISOString(),
+    ...entry,
+  });
+  state.sendAuditLog = state.sendAuditLog.slice(0, MAX_SEND_AUDIT_LOGS);
+  await saveWhatsAppCloudState(supabase, state);
+}
+
+/**
+ * Server-only WhatsApp Cloud API template sender using Meta Graph API.
+ * - Fails closed if WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, or WHATSAPP_WABA_ID are missing.
+ * - Validates Indian E.164 numbers (+91[6-9]XXXXXXXXX).
+ * - Enforces opt-in flag & STOP opt-out registry.
+ * - Applies per-recipient & global rate limits.
+ * - Writes minimal audit log WITHOUT message body/parameter secrets or tokens.
+ * - Never logs access tokens.
+ */
+export async function sendWhatsAppTemplate(
+  to: string,
+  template: string,
+  params: Array<string | number> = [],
+  options: SendWhatsAppTemplateOptions = {}
+): Promise<SendWhatsAppTemplateResult> {
+  const {
+    languageCode = 'en',
+    optedIn = true,
+    trigger = 'direct',
+    supabase = null,
+    fetchImpl = fetch,
+    skipOptInCheck = false,
+    skipRateLimit = false,
+    skipAuditLog = false,
+  } = options;
+
+  const accessToken = getEnvValue('WHATSAPP_ACCESS_TOKEN');
+  const phoneNumberId = getEnvValue('WHATSAPP_PHONE_NUMBER_ID');
+  const wabaId = getEnvValue('WHATSAPP_WABA_ID');
+
+  // Fail closed when env vars are missing
+  if (!accessToken || !phoneNumberId || !wabaId) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'not_configured',
+      error: 'WhatsApp Cloud API is not configured.',
+    };
+  }
+
+  const cleanTemplate = sanitizeTemplateName(template);
+  if (!cleanTemplate) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'invalid_template',
+      error: 'Invalid WhatsApp template name.',
+    };
+  }
+
+  const parsedPhone = normalizeIndianE164(to);
+  if (!parsedPhone.ok) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'invalid_phone',
+      error: parsedPhone.error,
+    };
+  }
+
+  if (!skipOptInCheck && optedIn !== true) {
+    if (!skipAuditLog) {
+      await appendSendAudit(supabase, {
+        trigger,
+        templateName: cleanTemplate,
+        toLast4: parsedPhone.last4,
+        paramCount: params.length,
+        ok: false,
+        reason: 'not_opted_in',
+      });
+    }
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'not_opted_in',
+      error: 'Recipient has not opted in to WhatsApp notifications.',
+    };
+  }
+
+  if (await isPhoneOptedOut(supabase, parsedPhone.e164)) {
+    if (!skipAuditLog) {
+      await appendSendAudit(supabase, {
+        trigger,
+        templateName: cleanTemplate,
+        toLast4: parsedPhone.last4,
+        paramCount: params.length,
+        ok: false,
+        reason: 'opted_out',
+      });
+    }
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'opted_out',
+      error: 'Recipient opted out via STOP.',
+    };
+  }
+
+  if (!skipRateLimit) {
+    const [recipientRl, globalRl] = await Promise.all([
+      checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('wa-cloud-rcpt-hr', parsedPhone.e164),
+        60 * 60,
+        5
+      ),
+      checkServerlessRateLimit(supabase, 'wa-cloud-global-min', 60, 60),
+    ]);
+    if (!recipientRl.allowed || !globalRl.allowed) {
+      if (!skipAuditLog) {
+        await appendSendAudit(supabase, {
+          trigger,
+          templateName: cleanTemplate,
+          toLast4: parsedPhone.last4,
+          paramCount: params.length,
+          ok: false,
+          reason: 'rate_limited',
+        });
+      }
+      return {
+        ok: false,
+        skipped: true,
+        reason: 'rate_limited',
+        error: 'WhatsApp notification rate limit reached.',
+      };
+    }
+  }
+
+  const cleanParams = params
+    .slice(0, 10)
+    .map((p) => sanitizeTemplateParam(p) || '-');
+
+  const bodyPayload: Record<string, unknown> = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: parsedPhone.graphDigits,
+    type: 'template',
+    template: {
+      name: cleanTemplate,
+      language: { code: sanitizeLanguageCode(languageCode) },
+      ...(cleanParams.length > 0
+        ? {
+            components: [
+              {
+                type: 'body',
+                parameters: cleanParams.map((text) => ({ type: 'text', text })),
+              },
+            ],
+          }
+        : {}),
+    },
+  };
+
+  const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
+
+  try {
+    const response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(bodyPayload),
+      signal: controller.signal,
+    });
+
+    let responseJson: Record<string, unknown> = {};
+    try {
+      responseJson = (await response.json()) as Record<string, unknown>;
+    } catch {
+      responseJson = {};
+    }
+
+    if (!response.ok) {
+      const errObj = responseJson.error as { code?: unknown; type?: unknown } | undefined;
+      const safeErrCode = errObj?.code ? `Graph HTTP ${response.status} (code ${String(errObj.code)})` : `Graph HTTP ${response.status}`;
+      if (!skipAuditLog) {
+        await appendSendAudit(supabase, {
+          trigger,
+          templateName: cleanTemplate,
+          toLast4: parsedPhone.last4,
+          paramCount: cleanParams.length,
+          ok: false,
+          reason: 'graph_error',
+          httpStatus: response.status,
+        });
+      }
+      console.warn(`[WhatsAppCloud] Send failed for template="${cleanTemplate}": ${scrubWhatsAppSecrets(safeErrCode)}`);
+      return {
+        ok: false,
+        reason: 'graph_error',
+        httpStatus: response.status,
+        error: safeErrCode,
+      };
+    }
+
+    const messagesArr = Array.isArray(responseJson.messages)
+      ? (responseJson.messages as Array<{ id?: unknown }>)
+      : [];
+    const messageId =
+      typeof messagesArr[0]?.id === 'string' ? messagesArr[0].id.slice(0, 120) : undefined;
+
+    if (!skipAuditLog) {
+      await appendSendAudit(supabase, {
+        trigger,
+        templateName: cleanTemplate,
+        toLast4: parsedPhone.last4,
+        paramCount: cleanParams.length,
+        ok: true,
+        httpStatus: response.status,
+        messageId,
+      });
+    }
+
+    return {
+      ok: true,
+      httpStatus: response.status,
+      messageId,
+    };
+  } catch (err) {
+    if (!skipAuditLog) {
+      await appendSendAudit(supabase, {
+        trigger,
+        templateName: cleanTemplate,
+        toLast4: parsedPhone.last4,
+        paramCount: cleanParams.length,
+        ok: false,
+        reason: 'network_error',
+      });
+    }
+    const safeMsg = scrubWhatsAppSecrets(err instanceof Error ? err.message : 'Network error');
+    console.warn(`[WhatsAppCloud] Network error for template="${cleanTemplate}":`, safeMsg);
+    return {
+      ok: false,
+      reason: 'network_error',
+      error: safeMsg,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * High-level trigger dispatcher enforcing the strict 5-trigger allowlist,
+ * manual admin template approval status, opt-in flags, and STOP opt-outs.
+ * Never throws so core order/listing/lead endpoints stay fast and reliable.
+ */
+export async function notifyWhatsAppTrigger(
+  supabase: SupabaseClient | null,
+  trigger: WhatsAppTriggerKey,
+  input: {
+    to?: string | null;
+    params: Array<string | number>;
+    optedIn: boolean;
+    fetchImpl?: typeof fetch;
+  }
+): Promise<SendWhatsAppTemplateResult> {
+  try {
+    if (!ALLOWED_WHATSAPP_TRIGGERS.includes(trigger)) {
+      return { ok: false, skipped: true, reason: 'trigger_disabled' };
+    }
+    const cfgStatus = getWhatsAppConfigStatus();
+    if (!cfgStatus.sendingConfigured) {
+      return { ok: false, skipped: true, reason: 'not_configured' };
+    }
+
+    const state = await loadWhatsAppCloudState(supabase);
+    const triggerCfg = state.triggers[trigger];
+    if (!triggerCfg || !triggerCfg.enabled) {
+      return { ok: false, skipped: true, reason: 'trigger_disabled' };
+    }
+    if (!triggerCfg.templateName || triggerCfg.manualApprovalStatus !== 'approved') {
+      return { ok: false, skipped: true, reason: 'template_not_approved' };
+    }
+
+    const recipientPhone =
+      trigger === 'admin_new_listing'
+        ? (input.to || state.adminAlertPhone || '').trim()
+        : String(input.to || '').trim();
+    if (!recipientPhone) {
+      return { ok: false, skipped: true, reason: 'invalid_phone' };
+    }
+
+    return await sendWhatsAppTemplate(recipientPhone, triggerCfg.templateName, input.params, {
+      languageCode: triggerCfg.languageCode || 'en',
+      optedIn: trigger === 'admin_new_listing' ? true : input.optedIn,
+      skipOptInCheck: trigger === 'admin_new_listing',
+      trigger,
+      supabase,
+      fetchImpl: input.fetchImpl,
+    });
+  } catch (err) {
+    console.warn(
+      `[WhatsAppCloud] Trigger "${trigger}" skipped:`,
+      scrubWhatsAppSecrets(err instanceof Error ? err.message : String(err))
+    );
+    return { ok: false, skipped: true, reason: 'network_error' };
+  }
+}
+
+/**
+ * Processes verified Meta WhatsApp Cloud API webhook payloads:
+ * - messages (handles STOP / START opt-out keywords without storing raw message body text)
+ * - statuses (delivered / read / failed delivery receipts)
+ * - message_template_status_update (records Meta status event without fabricating approval)
+ * Persists a minimal, non-sensitive event log and updates lastWebhookAtIso.
+ */
+export async function processWhatsAppWebhookPayload(
+  supabase: SupabaseClient | null,
+  payload: unknown
+): Promise<{ eventsRecorded: number; optOutsUpdated: number; lastWebhookAtIso: string }> {
+  const nowIso = new Date().toISOString();
+  const state = await loadWhatsAppCloudState(supabase);
+  state.lastWebhookAtIso = nowIso;
+
+  const newEvents: WhatsAppWebhookEventEntry[] = [];
+  let optOutsUpdated = 0;
+
+  const entries =
+    payload &&
+    typeof payload === 'object' &&
+    Array.isArray((payload as { entry?: unknown }).entry)
+      ? ((payload as { entry: unknown[] }).entry as Array<Record<string, unknown>>)
+      : [];
+
+  for (const entry of entries.slice(0, 20)) {
+    const changes = Array.isArray(entry?.changes)
+      ? (entry.changes as Array<Record<string, unknown>>)
+      : [];
+
+    for (const change of changes.slice(0, 20)) {
+      const field = typeof change?.field === 'string' ? change.field : '';
+      const value =
+        change?.value && typeof change.value === 'object'
+          ? (change.value as Record<string, unknown>)
+          : {};
+
+      // 1. Template status updates from Meta
+      if (field === 'message_template_status_update') {
+        const templateName = sanitizeTemplateName(value.message_template_name);
+        const templateEvent = String(value.event || 'UNKNOWN')
+          .replace(/[^A-Za-z0-9_ -]/g, '')
+          .slice(0, 64);
+
+        newEvents.push({
+          id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+          receivedAtIso: nowIso,
+          kind: 'template_update',
+          templateName: templateName || undefined,
+          templateEvent,
+        });
+
+        // Attach observed Meta event metadata to matching configured trigger (without fabricating approval)
+        if (templateName) {
+          for (const key of ALLOWED_WHATSAPP_TRIGGERS) {
+            if (state.triggers[key].templateName === templateName) {
+              state.triggers[key].lastMetaStatusEvent = templateEvent;
+              state.triggers[key].lastMetaStatusAtIso = nowIso;
+            }
+          }
+        }
+        continue;
+      }
+
+      // 2. Delivery / Read / Failed message statuses
+      if (Array.isArray(value.statuses)) {
+        for (const st of (value.statuses as Array<Record<string, unknown>>).slice(0, 30)) {
+          const recipientRaw = typeof st.recipient_id === 'string' ? st.recipient_id : '';
+          const parsedRecipient = normalizeIndianE164(recipientRaw);
+          newEvents.push({
+            id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+            receivedAtIso: nowIso,
+            kind: 'status',
+            status: typeof st.status === 'string' ? st.status.slice(0, 32) : 'unknown',
+            messageId: typeof st.id === 'string' ? st.id.slice(0, 120) : undefined,
+            fromLast4: parsedRecipient.ok ? parsedRecipient.last4 : undefined,
+          });
+        }
+      }
+
+      // 3. Incoming user messages (opt-out STOP / resubscribe START handling ONLY — never store message body!)
+      if (Array.isArray(value.messages)) {
+        for (const msg of (value.messages as Array<Record<string, unknown>>).slice(0, 30)) {
+          const fromRaw = typeof msg.from === 'string' ? msg.from : '';
+          const parsedFrom = normalizeIndianE164(fromRaw);
+          const msgType = typeof msg.type === 'string' ? msg.type : 'unknown';
+
+          let inboundText = '';
+          if (msgType === 'text' && msg.text && typeof msg.text === 'object') {
+            inboundText = String((msg.text as { body?: unknown }).body || '');
+          } else if (msgType === 'button' && msg.button && typeof msg.button === 'object') {
+            inboundText = String(
+              (msg.button as { text?: unknown; payload?: unknown }).text ||
+                (msg.button as { payload?: unknown }).payload ||
+                ''
+            );
+          }
+
+          const keywordAction = detectOptOutKeyword(inboundText);
+          let optOutAction: 'opted_out' | 'opted_in' | undefined;
+
+          if (parsedFrom.ok && keywordAction === 'stop') {
+            const hash = hashPhoneForOptOut(parsedFrom.e164);
+            memoryOptOuts.add(hash);
+            state.optOuts[hash] = {
+              phoneHash: hash,
+              phoneLast4: parsedFrom.last4,
+              optedOutAtIso: nowIso,
+              source: 'webhook_stop',
+            };
+            optOutAction = 'opted_out';
+            optOutsUpdated += 1;
+          } else if (parsedFrom.ok && keywordAction === 'start') {
+            const hash = hashPhoneForOptOut(parsedFrom.e164);
+            memoryOptOuts.delete(hash);
+            delete state.optOuts[hash];
+            optOutAction = 'opted_in';
+            optOutsUpdated += 1;
+          }
+
+          newEvents.push({
+            id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+            receivedAtIso: nowIso,
+            kind: 'message',
+            messageId: typeof msg.id === 'string' ? msg.id.slice(0, 120) : undefined,
+            fromLast4: parsedFrom.ok ? parsedFrom.last4 : undefined,
+            optOutAction,
+          });
+        }
+      }
+    }
+  }
+
+  if (newEvents.length === 0) {
+    newEvents.push({
+      id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      receivedAtIso: nowIso,
+      kind: 'unknown',
+    });
+  }
+
+  state.webhookEvents = [...newEvents, ...state.webhookEvents].slice(0, MAX_WEBHOOK_EVENT_LOGS);
+  await saveWhatsAppCloudState(supabase, state);
+
+  return {
+    eventsRecorded: newEvents.length,
+    optOutsUpdated,
+    lastWebhookAtIso: nowIso,
+  };
+}
+
+export interface AdminWhatsAppSettingsResponse {
+  config: WhatsAppEnvConfigStatus;
+  webhookUrl: string;
+  adminAlertPhone: string;
+  lastWebhookAtIso: string | null;
+  optOutCount: number;
+  triggers: Record<WhatsAppTriggerKey, WhatsAppTriggerConfig>;
+  recentWebhookEvents: WhatsAppWebhookEventEntry[];
+  recentSendAudit: WhatsAppSendAuditEntry[];
+  updatedAtIso: string;
+}
+
+export async function getAdminWhatsAppSettings(
+  supabase: SupabaseClient | null
+): Promise<AdminWhatsAppSettingsResponse> {
+  const state = await loadWhatsAppCloudState(supabase);
+  const origin =
+    (process.env.APP_URL || '').trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
+  return {
+    config: getWhatsAppConfigStatus(),
+    webhookUrl: `${origin}/api/whatsapp/webhook`,
+    adminAlertPhone: state.adminAlertPhone,
+    lastWebhookAtIso: state.lastWebhookAtIso,
+    optOutCount: Object.keys(state.optOuts).length,
+    triggers: state.triggers,
+    recentWebhookEvents: state.webhookEvents.slice(0, 25),
+    recentSendAudit: state.sendAuditLog.slice(0, 25),
+    updatedAtIso: state.updatedAtIso,
+  };
+}
+
+export async function updateAdminWhatsAppSettings(
+  supabase: SupabaseClient | null,
+  input: {
+    adminAlertPhone?: string;
+    triggers?: Partial<
+      Record<
+        WhatsAppTriggerKey,
+        {
+          enabled?: boolean;
+          templateName?: string;
+          languageCode?: string;
+          manualApprovalStatus?: ManualTemplateApprovalStatus;
+        }
+      >
+    >;
+  }
+): Promise<AdminWhatsAppSettingsResponse> {
+  const state = await loadWhatsAppCloudState(supabase);
+
+  if (typeof input.adminAlertPhone === 'string') {
+    const trimmed = input.adminAlertPhone.trim();
+    if (!trimmed) {
+      state.adminAlertPhone = '';
+    } else {
+      const parsed = normalizeIndianE164(trimmed);
+      if (!parsed.ok) {
+        throw Object.assign(new Error(`Admin WhatsApp alert number: ${parsed.error}`), {
+          status: 400,
+        });
+      }
+      state.adminAlertPhone = parsed.e164;
+    }
+  }
+
+  if (input.triggers && typeof input.triggers === 'object') {
+    for (const key of ALLOWED_WHATSAPP_TRIGGERS) {
+      const patch = input.triggers[key];
+      if (!patch || typeof patch !== 'object') continue;
+      const current = state.triggers[key];
+      const nextTemplateName =
+        typeof patch.templateName === 'string'
+          ? patch.templateName.trim()
+            ? sanitizeTemplateName(patch.templateName)
+            : ''
+          : current.templateName;
+
+      if (typeof patch.templateName === 'string' && patch.templateName.trim() && !nextTemplateName) {
+        throw Object.assign(
+          new Error(
+            `Template name for "${key}" must use lowercase letters, numbers, and underscores only (e.g. fmb_vendor_welcome).`
+          ),
+          { status: 400 }
+        );
+      }
+
+      const nextStatus: ManualTemplateApprovalStatus =
+        typeof patch.manualApprovalStatus === 'string' &&
+        ALLOWED_MANUAL_TEMPLATE_STATUSES.includes(
+          patch.manualApprovalStatus as ManualTemplateApprovalStatus
+        )
+          ? (patch.manualApprovalStatus as ManualTemplateApprovalStatus)
+          : current.manualApprovalStatus;
+
+      state.triggers[key] = {
+        ...current,
+        enabled: typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled,
+        templateName: nextTemplateName,
+        languageCode:
+          typeof patch.languageCode === 'string'
+            ? sanitizeLanguageCode(patch.languageCode)
+            : current.languageCode,
+        manualApprovalStatus: nextStatus,
+      };
+    }
+  }
+
+  await saveWhatsAppCloudState(supabase, state);
+  return getAdminWhatsAppSettings(supabase);
+}

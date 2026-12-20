@@ -16,6 +16,7 @@ import {
   DEFAULT_STAMP_RETENTION_MONTHS,
   runStampRetentionPurge,
 } from './stampCardsApi.ts';
+import { notifyWhatsAppTrigger } from './whatsappCloudApi.ts';
 
 export const LEAD_NOTE_PREFIX = '[FMB_LEAD_V1]';
 export const LEAD_POLICY_VERSION = '2026-12-07';
@@ -80,6 +81,7 @@ interface StoredLeadEnvelope {
   notes?: string;
   consentAcceptedAt: string;
   consentPolicyVersion: string;
+  whatsappOptIn?: boolean;
   seenAtIso?: string;
   acceptedAtIso?: string;
   repliedAtIso?: string;
@@ -855,6 +857,19 @@ function extractVendorLeadModeFromCustomLinks(rawCustomLinks: unknown): boolean 
   return true;
 }
 
+function extractVendorWhatsappOptInFromCustomLinks(rawCustomLinks: unknown): boolean {
+  if (!Array.isArray(rawCustomLinks)) return false;
+  for (const item of rawCustomLinks) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (obj.id === '__fmb_ordering_config__' && obj.config && typeof obj.config === 'object') {
+      const cfg = obj.config as Record<string, unknown>;
+      return cfg.whatsappNotificationsOptIn === true;
+    }
+  }
+  return false;
+}
+
 function formatReminderMessageServer(
   template: string,
   params: { vendorName: string; itemNeeded: string; dateNeeded: string; dashboardUrl: string }
@@ -1065,7 +1080,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
 
       const { data: vendorRow, error: vendorErr } = await supabase
         .from('vendors')
-        .select('id, owner_id, name, slug, city, category, status, custom_links')
+        .select('id, owner_id, name, slug, city, category, status, whatsapp_number, custom_links')
         .eq('id', vendorId)
         .maybeSingle();
       if (vendorErr) throw new Error(vendorErr.message);
@@ -1147,6 +1162,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         ...(notes ? { notes } : {}),
         consentAcceptedAt: nowIso,
         consentPolicyVersion: LEAD_POLICY_VERSION,
+        ...(body.whatsappOptIn === true ? { whatsappOptIn: true } : {}),
         reminderCount: 0,
         assignedVendorIds: [String(vendorRow.id)],
       };
@@ -1222,6 +1238,24 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         ],
         url: 'https://www.findmybites.com/?admin=leads',
       });
+
+      // WhatsApp Cloud API Trigger #3: Vendor alert on new direct lead (opt-in required)
+      if (!isAdminFirst && vendorRow.whatsapp_number) {
+        void notifyWhatsAppTrigger(supabase, 'vendor_new_order_or_lead', {
+          to: String(vendorRow.whatsapp_number),
+          params: [reference, itemNeeded, dateNeeded],
+          optedIn: extractVendorWhatsappOptInFromCustomLinks(vendorRow.custom_links),
+        });
+      }
+
+      // WhatsApp Cloud API Trigger #4: Customer confirmation (explicit opt-in required)
+      if (body.whatsappOptIn === true) {
+        void notifyWhatsAppTrigger(supabase, 'customer_confirmation', {
+          to: phoneCheck.normalized,
+          params: [customerName, isAdminFirst ? 'FindMyBites' : String(vendorRow.name), reference],
+          optedIn: true,
+        });
+      }
 
       // Return ONLY non-PII confirmation fields; in admin modes omit vendorName and avgReplyHours
       res.status(201).json({
@@ -1976,7 +2010,9 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
 
       const { data: targetVendorsRaw, error: vErr } = await supabase
         .from('vendors')
-        .select('id, owner_id, name, slug, city, category, status, plan_tier, whatsapp_number')
+        .select(
+          'id, owner_id, name, slug, city, category, status, plan_tier, whatsapp_number, custom_links'
+        )
         .in('id', targetIds);
       if (vErr) throw new Error(vErr.message);
       const targetVendors = (targetVendorsRaw || []) as Array<Record<string, unknown>>;
@@ -2051,6 +2087,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
           ...(sourceEnv.notes ? { notes: sourceEnv.notes } : {}),
           consentAcceptedAt: sourceEnv.consentAcceptedAt,
           consentPolicyVersion: sourceEnv.consentPolicyVersion,
+          ...(sourceEnv.whatsappOptIn ? { whatsappOptIn: true } : {}),
           reminderCount: 0,
           reassignedFromLeadId: leadId,
           assignedVendorIds: allAssignedIds,
@@ -2100,6 +2137,18 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         targetLabel: `${String(sourceRow.reference)} -> ${orderedVendors.map((v) => String(v.name)).join(', ')}`,
         details: `Admin routed pending lead (${mode}) to ${orderedVendors.length}/3 vendor(s).`,
       });
+
+      // WhatsApp Cloud API Trigger #3: Vendor alert for routed lead(s) (opt-in required per vendor)
+      for (let i = 0; i < orderedVendors.length; i += 1) {
+        const tv = orderedVendors[i];
+        if (!tv.whatsapp_number) continue;
+        const vendorRef = i === 0 ? String(sourceRow.reference) : `${String(sourceRow.reference)}-R${i}`;
+        void notifyWhatsAppTrigger(supabase, 'vendor_new_order_or_lead', {
+          to: String(tv.whatsapp_number),
+          params: [vendorRef, sourceEnv.itemNeeded, sourceEnv.dateNeeded],
+          optedIn: extractVendorWhatsappOptInFromCustomLinks(tv.custom_links),
+        });
+      }
 
       return res.json({
         ok: true,
