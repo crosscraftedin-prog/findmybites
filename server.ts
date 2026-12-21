@@ -381,10 +381,19 @@ app.post('/api/ai/event-planner', async (req, res) => {
     const result = await runJoshEventPlanner(guarded.data);
     return res.json(result);
   } catch (err: unknown) {
-    console.error('AI event planner error:', err);
-    return res.status(503).json({
-      error: 'Event Planner could not generate a plan right now. Please try again.',
-    });
+    console.error('AI event planner error:', err instanceof Error ? err.message : err);
+    const plannerErr = err as { httpStatus?: number; userMessage?: string };
+    const status =
+      typeof plannerErr?.httpStatus === 'number' &&
+      plannerErr.httpStatus >= 400 &&
+      plannerErr.httpStatus < 600
+        ? plannerErr.httpStatus
+        : 503;
+    const message =
+      typeof plannerErr?.userMessage === 'string' && plannerErr.userMessage.trim()
+        ? plannerErr.userMessage
+        : 'Event Planner could not generate a plan right now. Please try again.';
+    return res.status(status).json({ error: message });
   }
 });
 

@@ -209,6 +209,17 @@ function getDefaultEventDateIso(daysAhead = 14): string {
   return d.toISOString().slice(0, 10);
 }
 
+async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
+  const raw = await res.text();
+  if (!raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 function formatInrAmount(amount: number): string {
   return `₹${Math.round(amount).toLocaleString('en-IN')}`;
 }
@@ -367,8 +378,11 @@ export function JoshPlannerDrawer({
   const [eventDate, setEventDate] = useState(() => getDefaultEventDateIso(14));
   const [timeSlot, setTimeSlot] = useState(TIME_SLOT_OPTIONS[2]);
   const [locality, setLocality] = useState(() => userLocationLabel?.trim() || 'Hyderabad');
+  const [localityTouched, setLocalityTouched] = useState(false);
   const [guestCount, setGuestCount] = useState(40);
+  const [guestCountInput, setGuestCountInput] = useState('40');
   const [budgetInr, setBudgetInr] = useState(OCCASION_PRESETS[0].defaultBudget);
+  const [budgetInrInput, setBudgetInrInput] = useState(String(OCCASION_PRESETS[0].defaultBudget));
   const [dietary, setDietary] = useState(DIETARY_OPTIONS[0]);
   const [venueType, setVenueType] = useState(VENUE_OPTIONS[0]);
   const [selectedServices, setSelectedServices] = useState<string[]>(
@@ -452,12 +466,30 @@ export function JoshPlannerDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onOpenChange]);
 
+  useEffect(() => {
+    if (!localityTouched && userLocationLabel?.trim()) {
+      setLocality(userLocationLabel.trim());
+    }
+  }, [userLocationLabel, localityTouched]);
+
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.length === 1 && prev[0].id === 'welcome-planner') {
+        return createInitialMessages(selectedCountry, userLocationLabel);
+      }
+      return prev;
+    });
+  }, [selectedCountry, userLocationLabel]);
+
+  const todayIso = getDefaultEventDateIso(0);
+
   const buildApiCatalogPayload = () => {
     const vendorPayload = publicVendors
       .filter((v) => v.status !== 'paused' && v.status !== 'pending_review')
+      .slice(0, 100)
       .map((v) => ({
         id: v.id,
-        name: v.name,
+        name: v.name.slice(0, 90),
         slug: v.slug,
         bioHandle: getVendorBioHandle(v),
         marketplace: v.marketplace,
@@ -467,22 +499,22 @@ export function JoshPlannerDrawer({
         state: v.state,
         country: v.country,
         allStatesCoverage: v.allStatesCoverage,
-        serviceStates: v.serviceStates,
-        serviceAreas: v.serviceAreas,
+        serviceStates: v.serviceStates?.slice(0, 5),
+        serviceAreas: v.serviceAreas?.slice(0, 6),
         planTier: v.planTier,
         startingPriceUsd: v.startingPriceUsd,
         rating: v.rating,
         reviewCount: v.reviewCount,
-        tagline: v.tagline,
-        specialties: v.specialties,
+        tagline: v.tagline?.slice(0, 120),
+        specialties: v.specialties?.slice(0, 5),
         christmasSpecial: v.christmasSpecial,
-        christmasOffer: v.christmasOffer,
-        products: (v.products || []).slice(0, 8).map((p) => ({
-          name: p.name,
+        christmasOffer: v.christmasOffer?.slice(0, 100),
+        products: (v.products || []).slice(0, 6).map((p) => ({
+          name: p.name.slice(0, 80),
           priceUsd: p.priceUsd,
           unit: p.serves,
           foodType: p.foodType,
-          dietaryTags: p.dietaryTags,
+          dietaryTags: p.dietaryTags?.slice(0, 3),
           variants: (p.variants || []).slice(0, 3).map((vr) => `${vr.label}`),
         })),
       }));
@@ -510,6 +542,7 @@ export function JoshPlannerDrawer({
     setOccasion(preset.label);
     setSelectedServices(preset.defaultServices);
     setBudgetInr(preset.defaultBudget);
+    setBudgetInrInput(String(preset.defaultBudget));
   };
 
   const handleToggleService = (serviceId: string) => {
@@ -540,14 +573,21 @@ export function JoshPlannerDrawer({
       return;
     }
 
+    const parsedGuests = Math.max(5, Math.min(5000, Math.round(Number(guestCountInput) || guestCount) || 30));
+    const parsedBudget = Math.max(1000, Math.min(10000000, Math.round(Number(budgetInrInput) || budgetInr) || 20000));
+    setGuestCount(parsedGuests);
+    setGuestCountInput(String(parsedGuests));
+    setBudgetInr(parsedBudget);
+    setBudgetInrInput(String(parsedBudget));
+
     const cleanLocality = locality.trim() || userLocationLabel?.trim() || 'Hyderabad';
     const brief: WholeEventBrief = {
       occasion,
       eventDate,
       timeSlot,
       locality: cleanLocality,
-      guestCount: Math.max(5, Math.min(5000, Math.round(guestCount) || 30)),
-      budgetInr: Math.max(1000, Math.min(10000000, Math.round(budgetInr) || 20000)),
+      guestCount: parsedGuests,
+      budgetInr: parsedBudget,
       dietary,
       venueType,
       services: selectedServices,
@@ -579,9 +619,13 @@ export function JoshPlannerDrawer({
         }),
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        throw new Error(data.error || 'Could not generate your event plan right now.');
+        throw new Error(
+          typeof data.error === 'string' && data.error.trim()
+            ? data.error
+            : 'Could not generate your event plan right now. Please try again.'
+        );
       }
       if (!data.eventBlueprint) {
         throw new Error('Could not build the full event breakdown. Please try again.');
@@ -590,12 +634,13 @@ export function JoshPlannerDrawer({
       setGeneratedPlan({
         brief,
         blueprint: data.eventBlueprint as WholeEventBlueprint,
-        checklist: Array.isArray(data.checklist) ? data.checklist : [],
-        summaryReply: data.reply || '',
+        checklist: Array.isArray(data.checklist) ? (data.checklist as string[]) : [],
+        summaryReply: typeof data.reply === 'string' ? data.reply : '',
         recommendedVendorIds: Array.isArray(data.recommendedVendorIds)
-          ? data.recommendedVendorIds
+          ? (data.recommendedVendorIds as string[])
           : [],
-        suggestedAction: data.suggestedAction || 'none',
+        suggestedAction:
+          (data.suggestedAction as GeneratedBlueprintState['suggestedAction']) || 'none',
       });
       setCheckedTasks({});
       trackEvent('whole_event_plan_generated', {
@@ -724,6 +769,7 @@ export function JoshPlannerDrawer({
     if (!quoteLocality) {
       setQuoteLocality(userLocationLabel?.trim() || 'Hyderabad');
     }
+    setQuoteBudget('');
     setQuoteItem(summary);
     setQuoteNotes(noteParts.join(' | ').slice(0, 450));
     setQuoteError(null);
@@ -828,21 +874,25 @@ export function JoshPlannerDrawer({
         }),
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        throw new Error(data.error || 'Could not reach the Event Planner right now.');
+        throw new Error(
+          typeof data.error === 'string' && data.error.trim()
+            ? data.error
+            : 'Could not reach the Event Planner right now.'
+        );
       }
 
       const aiMsg: ChatMessage = {
         id: `planner-${Date.now()}`,
         role: 'assistant',
-        text: data.reply || 'Here is your personalized plan!',
+        text: typeof data.reply === 'string' && data.reply.trim() ? data.reply : 'Here is your personalized plan!',
         recommendedVendorIds: Array.isArray(data.recommendedVendorIds)
-          ? data.recommendedVendorIds
+          ? (data.recommendedVendorIds as string[])
           : [],
-        estimatedBudget: data.estimatedBudget,
-        checklist: Array.isArray(data.checklist) ? data.checklist : [],
-        suggestedAction: data.suggestedAction || 'none',
+        estimatedBudget: typeof data.estimatedBudget === 'string' ? data.estimatedBudget : undefined,
+        checklist: Array.isArray(data.checklist) ? (data.checklist as string[]) : [],
+        suggestedAction: (data.suggestedAction as ChatMessage['suggestedAction']) || 'none',
       };
       setMessages((prev) => [...prev, aiMsg]);
     } catch (err) {
@@ -1062,6 +1112,7 @@ export function JoshPlannerDrawer({
                 <input
                   id="planner-q-date"
                   type="date"
+                  min={todayIso}
                   required
                   value={quoteDate}
                   onChange={(e) => setQuoteDate(e.target.value)}
@@ -1567,7 +1618,8 @@ export function JoshPlannerDrawer({
                   /* =====================================================
                      WHOLE-EVENT GUIDED BUILDER FORM
                      ===================================================== */
-                  <form onSubmit={(e) => void handleGenerateWholeEvent(e)} className="space-y-6 pb-4">
+                  <div className="space-y-4 pb-4">
+                  <form onSubmit={(e) => void handleGenerateWholeEvent(e)} className="space-y-6">
                     <div>
                       <h3 className="text-base font-bold text-foreground [text-wrap:balance] sm:text-lg">
                         Plan your entire celebration in 60 seconds
@@ -1617,6 +1669,7 @@ export function JoshPlannerDrawer({
                           <input
                             id="whole-event-date"
                             type="date"
+                            min={todayIso}
                             required
                             value={eventDate}
                             onChange={(e) => setEventDate(e.target.value)}
@@ -1659,7 +1712,10 @@ export function JoshPlannerDrawer({
                           type="text"
                           required
                           value={locality}
-                          onChange={(e) => setLocality(e.target.value)}
+                          onChange={(e) => {
+                            setLocalityTouched(true);
+                            setLocality(e.target.value);
+                          }}
                           placeholder="e.g. Kukatpally, Hyderabad"
                           className="mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm text-foreground focus:border-brand focus:outline-none"
                         />
@@ -1668,7 +1724,10 @@ export function JoshPlannerDrawer({
                             <button
                               key={area}
                               type="button"
-                              onClick={() => setLocality(`${area}, Hyderabad`)}
+                              onClick={() => {
+                                setLocalityTouched(true);
+                                setLocality(`${area}, Hyderabad`);
+                              }}
                               className={`cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                                 locality.toLowerCase().includes(area.toLowerCase())
                                   ? 'border-brand bg-brand/10 text-foreground'
@@ -1700,11 +1759,22 @@ export function JoshPlannerDrawer({
                           <input
                             id="whole-event-guests"
                             type="number"
+                            inputMode="numeric"
                             min={5}
                             max={5000}
                             required
-                            value={guestCount}
-                            onChange={(e) => setGuestCount(Number(e.target.value) || 0)}
+                            value={guestCountInput}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setGuestCountInput(raw);
+                              const num = Number(raw);
+                              if (Number.isFinite(num) && num > 0) setGuestCount(Math.round(num));
+                            }}
+                            onBlur={() => {
+                              const clamped = Math.max(5, Math.min(5000, Math.round(Number(guestCountInput) || guestCount) || 30));
+                              setGuestCount(clamped);
+                              setGuestCountInput(String(clamped));
+                            }}
                             className="mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 font-mono text-sm tabular-nums text-foreground focus:border-brand focus:outline-none"
                           />
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -1712,7 +1782,10 @@ export function JoshPlannerDrawer({
                               <button
                                 key={g}
                                 type="button"
-                                onClick={() => setGuestCount(g)}
+                                onClick={() => {
+                                  setGuestCount(g);
+                                  setGuestCountInput(String(g));
+                                }}
                                 className={`cursor-pointer rounded-lg border px-2 py-1 font-mono text-[11px] tabular-nums transition-colors ${
                                   guestCount === g
                                     ? 'border-brand bg-brand/10 font-semibold text-foreground'
@@ -1735,12 +1808,23 @@ export function JoshPlannerDrawer({
                           <input
                             id="whole-event-budget"
                             type="number"
+                            inputMode="numeric"
                             min={1000}
                             max={10000000}
                             step={500}
                             required
-                            value={budgetInr}
-                            onChange={(e) => setBudgetInr(Number(e.target.value) || 0)}
+                            value={budgetInrInput}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setBudgetInrInput(raw);
+                              const num = Number(raw);
+                              if (Number.isFinite(num) && num > 0) setBudgetInr(Math.round(num));
+                            }}
+                            onBlur={() => {
+                              const clamped = Math.max(1000, Math.min(10000000, Math.round(Number(budgetInrInput) || budgetInr) || 20000));
+                              setBudgetInr(clamped);
+                              setBudgetInrInput(String(clamped));
+                            }}
                             className="mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 font-mono text-sm tabular-nums text-foreground focus:border-brand focus:outline-none"
                           />
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -1748,7 +1832,10 @@ export function JoshPlannerDrawer({
                               <button
                                 key={b}
                                 type="button"
-                                onClick={() => setBudgetInr(b)}
+                                onClick={() => {
+                                  setBudgetInr(b);
+                                  setBudgetInrInput(String(b));
+                                }}
                                 className={`cursor-pointer rounded-lg border px-2 py-1 font-mono text-[11px] tabular-nums transition-colors ${
                                   budgetInr === b
                                     ? 'border-brand bg-brand/10 font-semibold text-foreground'
@@ -1908,9 +1995,9 @@ export function JoshPlannerDrawer({
                         Or send this brief straight to FindMyBites Concierge
                       </button>
                     </div>
-
-                    {renderInlineQuoteCard()}
                   </form>
+                  {renderInlineQuoteCard()}
+                  </div>
                 )
               ) : (
                 /* =====================================================

@@ -33,9 +33,18 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const result = await runJoshEventPlanner(guarded.data);
     return res.status(200).json(result);
   } catch (err) {
-    console.error('[/api/ai/event-planner] Error:', err);
-    return res.status(500).json({
-      error: 'Event Planner could not generate a plan right now. Please try again.',
-    });
+    console.error('[/api/ai/event-planner] Error:', err instanceof Error ? err.message : err);
+    const plannerErr = err as { httpStatus?: number; userMessage?: string };
+    const status =
+      typeof plannerErr?.httpStatus === 'number' &&
+      plannerErr.httpStatus >= 400 &&
+      plannerErr.httpStatus < 600
+        ? plannerErr.httpStatus
+        : 503;
+    const message =
+      typeof plannerErr?.userMessage === 'string' && plannerErr.userMessage.trim()
+        ? plannerErr.userMessage
+        : 'Event Planner could not generate a plan right now. Please try again.';
+    return res.status(status).json({ error: message });
   }
 }

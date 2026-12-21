@@ -1,4 +1,16 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
+
+export class JoshPlannerError extends Error {
+  readonly httpStatus: number;
+  readonly userMessage: string;
+
+  constructor(httpStatus: number, userMessage: string, internalMessage?: string) {
+    super(internalMessage || userMessage);
+    this.name = 'JoshPlannerError';
+    this.httpStatus = httpStatus;
+    this.userMessage = userMessage;
+  }
+}
 
 export interface JoshVendorProductContext {
   name: string;
@@ -289,8 +301,175 @@ function createGeminiClient(apiKey: string): GoogleGenAI {
   });
 }
 
-function resolveModelId(): string {
-  return (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim() || 'gemini-4-hydrogen';
+const PRIMARY_DEFAULT_MODEL = 'gemini-helium';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const INTERACTION_TIMEOUT_MS = 22_000;
+
+function resolveCandidateModels(): string[] {
+  const configured = (process.env.GEMINI_MODEL || '').trim();
+  const candidates = [
+    ...(configured ? [configured] : []),
+    PRIMARY_DEFAULT_MODEL,
+    FALLBACK_MODEL,
+  ];
+  return Array.from(new Set(candidates));
+}
+
+function resolveThinkingLevelForModel(modelId: string): 'minimal' | 'low' | undefined {
+  const lower = modelId.toLowerCase();
+  if (lower === 'gemini-helium' || lower === 'gemini-3.5-flash-lite') {
+    return 'minimal';
+  }
+  if (/^gemini-4-/i.test(lower)) {
+    return 'low';
+  }
+  return undefined;
+}
+
+function classifyGeminiError(err: unknown): {
+  retryable: boolean;
+  httpStatus: number;
+  userMessage: string;
+  detail: string;
+} {
+  const rawStatus =
+    typeof (err as { status?: unknown })?.status === 'number'
+      ? Number((err as { status: number }).status)
+      : 0;
+  const rawMessage = err instanceof Error ? err.message : String(err || 'Unknown Gemini error');
+  const upper = rawMessage.toUpperCase();
+
+  if (
+    rawStatus === 401 ||
+    rawStatus === 403 ||
+    upper.includes('API_KEY_INVALID') ||
+    upper.includes('PERMISSION_DENIED') ||
+    upper.includes('INVALID_API_KEY')
+  ) {
+    return {
+      retryable: false,
+      httpStatus: 503,
+      userMessage: 'Event Planner AI service is temporarily unavailable. Please try again later.',
+      detail: `auth_error(${rawStatus || '403'}): ${rawMessage.slice(0, 240)}`,
+    };
+  }
+
+  if (rawStatus === 429 || upper.includes('RESOURCE_EXHAUSTED')) {
+    return {
+      retryable: true,
+      httpStatus: 429,
+      userMessage: 'Event Planner is busy right now. Please wait a few seconds and try again.',
+      detail: `rate_limit(429): ${rawMessage.slice(0, 240)}`,
+    };
+  }
+
+  if (
+    rawStatus === 503 ||
+    rawStatus === 502 ||
+    rawStatus === 504 ||
+    rawStatus === 500 ||
+    upper.includes('UNAVAILABLE') ||
+    upper.includes('DEADLINE_EXCEEDED') ||
+    upper.includes('TIMEOUT') ||
+    upper.includes('TIMED OUT') ||
+    upper.includes('ECONNRESET') ||
+    upper.includes('FETCH FAILED')
+  ) {
+    return {
+      retryable: true,
+      httpStatus: 503,
+      userMessage: 'Event Planner is experiencing high demand right now. Please try again in a moment.',
+      detail: `upstream_unavailable(${rawStatus || 'timeout'}): ${rawMessage.slice(0, 240)}`,
+    };
+  }
+
+  if (rawStatus === 404 || upper.includes('NOT_FOUND')) {
+    return {
+      retryable: true,
+      httpStatus: 503,
+      userMessage: 'Event Planner could not reach the AI model right now. Please try again.',
+      detail: `model_not_found(404): ${rawMessage.slice(0, 240)}`,
+    };
+  }
+
+  return {
+    retryable: false,
+    httpStatus: 503,
+    userMessage: 'Event Planner could not generate a plan right now. Please try again.',
+    detail: `error(${rawStatus || 'unknown'}): ${rawMessage.slice(0, 240)}`,
+  };
+}
+
+async function runStructuredJsonInteraction(params: {
+  apiKey: string;
+  systemInstruction: string;
+  userPrompt: string;
+  schema: Record<string, unknown>;
+  modeLabel: 'full_event' | 'chat';
+}): Promise<{ jsonText: string; model: string }> {
+  const ai = createGeminiClient(params.apiKey);
+  const models = resolveCandidateModels();
+  let lastClassified: ReturnType<typeof classifyGeminiError> | null = null;
+
+  for (let idx = 0; idx < models.length; idx += 1) {
+    const modelId = models[idx];
+    const thinkingLevel = resolveThinkingLevelForModel(modelId);
+    const maxAttemptsForModel = idx === 0 ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttemptsForModel; attempt += 1) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const interactionPromise = ai.interactions.create({
+          model: modelId,
+          input: params.userPrompt,
+          system_instruction: params.systemInstruction,
+          ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: params.schema,
+          },
+          store: false,
+        });
+
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Gemini interaction timed out after ${INTERACTION_TIMEOUT_MS}ms`));
+          }, INTERACTION_TIMEOUT_MS);
+        });
+
+        const interaction = await Promise.race([interactionPromise, timeoutPromise]);
+        const outputText = stripJsonFences(interaction.output_text || '');
+        if (!outputText) {
+          throw new Error(`Empty JSON output from model ${modelId}`);
+        }
+        // Validate JSON parses cleanly before accepting
+        JSON.parse(outputText);
+        return { jsonText: outputText, model: modelId };
+      } catch (err) {
+        const classified = classifyGeminiError(err);
+        lastClassified = classified;
+        console.warn(
+          `[JoshPlanner:${params.modeLabel}] model=${modelId} attempt=${attempt}/${maxAttemptsForModel} failed: ${classified.detail}`
+        );
+        if (!classified.retryable) {
+          throw new JoshPlannerError(classified.httpStatus, classified.userMessage, classified.detail);
+        }
+        if (attempt < maxAttemptsForModel) {
+          await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+  }
+
+  throw new JoshPlannerError(
+    lastClassified?.httpStatus || 503,
+    lastClassified?.userMessage ||
+      'Event Planner could not generate a plan right now. Please try again.',
+    lastClassified?.detail || 'All Gemini model attempts failed'
+  );
 }
 
 function filterValidVendorIds(
@@ -395,100 +574,101 @@ Act like a seasoned Hyderabad event & celebration planner (similar to an end-to-
 - Selected Services Needed: ${brief.services.join(', ')}
 ${brief.themeNotes ? `- Theme & Special Notes: ${brief.themeNotes}` : ''}`;
 
-  const modelId = resolveModelId();
-  const supportsThinkingLevel = /^gemini-(3|4)/i.test(modelId);
-  const ai = createGeminiClient(apiKey);
-
-  const response = await ai.models.generateContent({
-    model: modelId,
-    contents: userPrompt,
-    config: {
-      systemInstruction,
-      ...(supportsThinkingLevel ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          headline: {
-            type: Type.STRING,
-            description: 'Crisp title for the event plan, e.g. "Pastel Birthday Plan for 40 Guests in Kukatpally".',
-          },
-          reply: {
-            type: Type.STRING,
-            description: 'Short 2-sentence warm concierge overview of how the whole event comes together.',
-          },
-          styleDirection: {
-            type: Type.STRING,
-            description: '2–3 practical sentences describing the event vibe, decor flow, and guest experience.',
-          },
-          foodAndCakeGuide: {
-            type: Type.STRING,
-            description: 'Exact practical cake weight, menu item count, and portion guidance for the guest count and dietary preference.',
-          },
-          budgetBreakdown: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                service: { type: Type.STRING, description: 'Name of the selected service.' },
-                estimatedInr: { type: Type.INTEGER, description: 'Allocated INR amount for this service.' },
-                sharePercent: { type: Type.INTEGER, description: 'Percentage of total budget (1–100).' },
-                recommendation: {
-                  type: Type.STRING,
-                  description: 'Specific what-to-book recommendation for this service (1–2 crisp sentences).',
-                },
-                matchedVendorIds: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                  description: '0 to 2 exact matching vendor IDs from the live catalog for this service only.',
-                },
+  const { jsonText, model: modelId } = await runStructuredJsonInteraction({
+    apiKey,
+    systemInstruction,
+    userPrompt,
+    modeLabel: 'full_event',
+    schema: {
+      type: 'object',
+      properties: {
+        headline: {
+          type: 'string',
+          description:
+            'Crisp title for the event plan, e.g. "Pastel Birthday Plan for 40 Guests in Kukatpally".',
+        },
+        reply: {
+          type: 'string',
+          description:
+            'Short 2-sentence warm concierge overview of how the whole event comes together.',
+        },
+        styleDirection: {
+          type: 'string',
+          description:
+            '2–3 practical sentences describing the event vibe, decor flow, and guest experience.',
+        },
+        foodAndCakeGuide: {
+          type: 'string',
+          description:
+            'Exact practical cake weight, menu item count, and portion guidance for the guest count and dietary preference.',
+        },
+        budgetBreakdown: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              service: { type: 'string', description: 'Name of the selected service.' },
+              estimatedInr: { type: 'integer', description: 'Allocated INR amount for this service.' },
+              sharePercent: { type: 'integer', description: 'Percentage of total budget (1–100).' },
+              recommendation: {
+                type: 'string',
+                description:
+                  'Specific what-to-book recommendation for this service (1–2 crisp sentences).',
               },
-              required: ['service', 'estimatedInr', 'sharePercent', 'recommendation', 'matchedVendorIds'],
-            },
-          },
-          timeline: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                timing: { type: Type.STRING, description: 'Milestone timing, e.g. "14 Days Before" or "Event Day · 4:00 PM".' },
-                title: { type: Type.STRING, description: 'Short milestone title.' },
-                detail: { type: Type.STRING, description: 'Specific action to complete at this milestone.' },
+              matchedVendorIds: {
+                type: 'array',
+                items: { type: 'string' },
+                description:
+                  '0 to 2 exact matching vendor IDs from the live catalog for this service only.',
               },
-              required: ['timing', 'title', 'detail'],
             },
-          },
-          moneySavingTips: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '2 to 3 concise, practical ways to save money or avoid last-minute stress.',
-          },
-          checklist: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '4 to 6 crisp, actionable tasks the customer can tick off.',
-          },
-          suggestedAction: {
-            type: Type.STRING,
-            description: 'One of: none, box_and_bite, list_business, christmas_menu',
+            required: ['service', 'estimatedInr', 'sharePercent', 'recommendation', 'matchedVendorIds'],
           },
         },
-        required: [
-          'headline',
-          'reply',
-          'styleDirection',
-          'foodAndCakeGuide',
-          'budgetBreakdown',
-          'timeline',
-          'moneySavingTips',
-          'checklist',
-        ],
+        timeline: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              timing: {
+                type: 'string',
+                description: 'Milestone timing, e.g. "14 Days Before" or "Event Day · 4:00 PM".',
+              },
+              title: { type: 'string', description: 'Short milestone title.' },
+              detail: { type: 'string', description: 'Specific action to complete at this milestone.' },
+            },
+            required: ['timing', 'title', 'detail'],
+          },
+        },
+        moneySavingTips: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '2 to 3 concise, practical ways to save money or avoid last-minute stress.',
+        },
+        checklist: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '4 to 6 crisp, actionable tasks the customer can tick off.',
+        },
+        suggestedAction: {
+          type: 'string',
+          description: 'One of: none, box_and_bite, list_business, christmas_menu',
+        },
       },
+      required: [
+        'headline',
+        'reply',
+        'styleDirection',
+        'foodAndCakeGuide',
+        'budgetBreakdown',
+        'timeline',
+        'moneySavingTips',
+        'checklist',
+      ],
     },
   });
 
-  const rawText = stripJsonFences(response.text || '{}');
-  const parsed = JSON.parse(rawText) as {
+  const parsed = JSON.parse(jsonText) as {
     headline?: string;
     reply?: string;
     styleDirection?: string;
@@ -501,7 +681,7 @@ ${brief.themeNotes ? `- Theme & Special Notes: ${brief.themeNotes}` : ''}`;
   };
 
   const rawBreakdown = Array.isArray(parsed.budgetBreakdown) ? parsed.budgetBreakdown : [];
-  const budgetBreakdown: EventBudgetAllocationItem[] = rawBreakdown
+  const prelimBreakdown: EventBudgetAllocationItem[] = rawBreakdown
     .filter((item) => item && typeof item.service === 'string' && item.service.trim())
     .slice(0, 10)
     .map((item) => ({
@@ -518,8 +698,18 @@ ${brief.themeNotes ? `- Theme & Special Notes: ${brief.themeNotes}` : ''}`;
       ),
     }));
 
-  const totalEstimatedInr =
-    budgetBreakdown.reduce((sum, b) => sum + b.estimatedInr, 0) || brief.budgetInr;
+  const summedEstimatedInr = prelimBreakdown.reduce((sum, b) => sum + b.estimatedInr, 0);
+  const totalEstimatedInr = summedEstimatedInr > 0 ? summedEstimatedInr : brief.budgetInr;
+  const budgetBreakdown: EventBudgetAllocationItem[] =
+    summedEstimatedInr > 0
+      ? prelimBreakdown.map((item) => ({
+          ...item,
+          sharePercent: Math.max(
+            1,
+            Math.min(100, Math.round((item.estimatedInr / summedEstimatedInr) * 100))
+          ),
+        }))
+      : prelimBreakdown;
 
   const allMatchedIds = Array.from(
     new Set(budgetBreakdown.flatMap((b) => b.matchedVendorIds))
@@ -602,7 +792,7 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
 
   const trimmedMessage = String(message).trim();
   if (mode !== 'full_event' && !trimmedMessage) {
-    throw new Error('Message is required');
+    throw new JoshPlannerError(400, 'Please type a message to ask the Event Planner.');
   }
 
   const combinedUserText = [
@@ -632,8 +822,10 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error(
-      'AI Event Planner is temporarily unavailable because GEMINI_API_KEY is not configured.'
+    throw new JoshPlannerError(
+      503,
+      'AI Event Planner is temporarily unavailable right now. You can still send your event brief directly to FindMyBites Concierge below.',
+      'GEMINI_API_KEY is not configured'
     );
   }
 
@@ -705,51 +897,45 @@ export async function runJoshEventPlanner(body: JoshPlannerRequest): Promise<Jos
 
   const userPrompt = `${conversationLines ? `Recent conversation:\n${conversationLines}\n\n` : ''}Customer's latest message: ${trimmedMessage}`;
 
-  const modelId = resolveModelId();
-  const supportsThinkingLevel = /^gemini-(3|4)/i.test(modelId);
-  const ai = createGeminiClient(apiKey);
-
-  const response = await ai.models.generateContent({
-    model: modelId,
-    contents: userPrompt,
-    config: {
-      systemInstruction,
-      ...(supportsThinkingLevel ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          reply: {
-            type: Type.STRING,
-            description:
-              'Warm, detailed, actionable answer referencing real local vendors, specific products/dietary options, or platform features. Use concise formatting.',
-          },
-          recommendedVendorIds: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: 'Up to 4 exact vendor IDs from the live catalog matching the customer country & request.',
-          },
-          estimatedBudget: {
-            type: Type.STRING,
-            description: 'Realistic estimated budget range in the user currency (or "Free to start" for vendor listing queries).',
-          },
-          checklist: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '3 to 5 crisp, actionable next steps.',
-          },
-          suggestedAction: {
-            type: Type.STRING,
-            description: 'One of: none, box_and_bite, list_business, christmas_menu',
-          },
+  const { jsonText, model: modelId } = await runStructuredJsonInteraction({
+    apiKey,
+    systemInstruction,
+    userPrompt,
+    modeLabel: 'chat',
+    schema: {
+      type: 'object',
+      properties: {
+        reply: {
+          type: 'string',
+          description:
+            'Warm, detailed, actionable answer referencing real local vendors, specific products/dietary options, or platform features. Use concise formatting.',
         },
-        required: ['reply', 'recommendedVendorIds', 'estimatedBudget', 'checklist'],
+        recommendedVendorIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Up to 4 exact vendor IDs from the live catalog matching the customer country & request.',
+        },
+        estimatedBudget: {
+          type: 'string',
+          description:
+            'Realistic estimated budget range in the user currency (or "Free to start" for vendor listing queries).',
+        },
+        checklist: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '3 to 5 crisp, actionable next steps.',
+        },
+        suggestedAction: {
+          type: 'string',
+          description: 'One of: none, box_and_bite, list_business, christmas_menu',
+        },
       },
+      required: ['reply', 'recommendedVendorIds', 'estimatedBudget', 'checklist'],
     },
   });
 
-  const rawText = stripJsonFences(response.text || '{}');
-  const parsed = JSON.parse(rawText) as Partial<JoshPlannerResult>;
+  const parsed = JSON.parse(jsonText) as Partial<JoshPlannerResult>;
 
   const filteredIds = filterValidVendorIds(
     parsed.recommendedVendorIds,
