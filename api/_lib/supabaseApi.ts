@@ -25,6 +25,7 @@ import {
   exportCustomerMarketingOptInsCsv,
   getAdminWhatsAppSettings,
   getCustomerMarketingSegments,
+  manageWabaAppSubscription,
   notifyWhatsAppTrigger,
   recordCustomerMarketingOptIn,
   sendManualMarketingCampaign,
@@ -6913,6 +6914,48 @@ export function createSupabaseApiRouter(): MicroRouter {
         });
       } catch (err) {
         handleApiError(res, err, 'Failed to sign WhatsApp Flow public key.');
+      }
+    }
+  );
+
+  router.get(
+    '/admin/whatsapp/waba-subscription',
+    requireAdmin,
+    async (_req: AuthedRequest, res) => {
+      try {
+        res.setHeader?.('Cache-Control', 'no-store');
+        const result = await manageWabaAppSubscription({ subscribeIfMissing: false });
+        if (!result.ok) {
+          return res.status(result.httpStatus >= 400 ? result.httpStatus : 502).json(result);
+        }
+        res.status(200).json(result);
+      } catch (err) {
+        handleApiError(res, err, 'Failed to check WABA app subscription status.');
+      }
+    }
+  );
+
+  router.post(
+    '/admin/whatsapp/waba-subscription',
+    requireAdmin,
+    async (req: AuthedRequest, res) => {
+      try {
+        res.setHeader?.('Cache-Control', 'no-store');
+        const supabase = getSupabase();
+        const result = await manageWabaAppSubscription({ subscribeIfMissing: true });
+        await recordAdminAuditLog(supabase, req.user, {
+          action: 'whatsapp_waba_subscribe_app',
+          targetType: 'whatsapp_waba',
+          targetId: `waba_${result.diagnostics.wabaIdLast4}`,
+          targetLabel: 'WABA Subscribe to Meta App',
+          details: `ok=${result.ok} · http=${result.httpStatus} · postPerformed=${result.postPerformed} · targetSubscribed=${result.targetAppSubscribed} · apps=${result.subscribedApps.length} · altOverride=${Boolean(result.webhookConfiguration?.hasAlternateCallbackOverride)} · metaCode=${result.metaError?.code ?? 'none'} · metaSubcode=${result.metaError?.error_subcode ?? 'none'}`,
+        });
+        if (!result.ok) {
+          return res.status(result.httpStatus >= 400 ? result.httpStatus : 502).json(result);
+        }
+        res.status(200).json(result);
+      } catch (err) {
+        handleApiError(res, err, 'Failed to subscribe WABA to Meta app.');
       }
     }
   );

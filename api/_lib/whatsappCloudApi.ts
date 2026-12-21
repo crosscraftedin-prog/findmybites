@@ -2458,3 +2458,412 @@ export async function updateAdminWhatsAppSettings(
   return getAdminWhatsAppSettings(supabase);
 }
 
+// ============================================================================
+// ADMIN-ONLY WABA -> APP SUBSCRIPTION (subscribed_apps + webhook_configuration)
+// ============================================================================
+
+export interface WabaSubscribedAppInfo {
+  id: string;
+  name: string;
+}
+
+export interface WabaScrubbedMetaError {
+  message?: string;
+  type?: string;
+  code?: number | string;
+  error_subcode?: number | string;
+  details?: string;
+  fbtrace_id?: string;
+}
+
+export interface PhoneWebhookConfigInfo {
+  checked: boolean;
+  hasAlternateCallbackOverride: boolean;
+  phoneNumberOverridePresent: boolean;
+  wabaOverridePresent: boolean;
+  applicationCallbackPresent: boolean;
+  phoneNumberOverrideUrl?: string;
+  wabaOverrideUrl?: string;
+  applicationCallbackUrl?: string;
+  metaError?: WabaScrubbedMetaError;
+}
+
+export interface ManageWabaSubscriptionResult {
+  ok: boolean;
+  httpStatus: number;
+  mode: 'check' | 'subscribe';
+  targetAppIdSuffix: string;
+  targetAppSubscribed: boolean;
+  alreadySubscribed: boolean;
+  postPerformed: boolean;
+  subscribedApps: WabaSubscribedAppInfo[];
+  webhookConfiguration?: PhoneWebhookConfigInfo;
+  error?: string;
+  metaError?: WabaScrubbedMetaError;
+  diagnostics: {
+    graphVersion: string;
+    wabaIdLast4: string;
+    phoneIdLast4: string;
+  };
+}
+
+function extractDetailedScrubbedMetaError(
+  payload: Record<string, unknown>,
+  fallback: string
+): { summary: string; detail: WabaScrubbedMetaError } {
+  const errObj =
+    payload.error && typeof payload.error === 'object'
+      ? (payload.error as Record<string, unknown>)
+      : undefined;
+  const errData =
+    errObj?.error_data && typeof errObj.error_data === 'object'
+      ? (errObj.error_data as Record<string, unknown>)
+      : undefined;
+
+  const cleanStr = (v: unknown, maxLen = 280): string | undefined => {
+    if (typeof v !== 'string') return undefined;
+    const trimmed = scrubWhatsAppSecrets(v).trim();
+    return trimmed ? trimmed.slice(0, maxLen) : undefined;
+  };
+  const cleanCode = (v: unknown): number | string | undefined => {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (typeof v === 'string' && v.trim()) return scrubWhatsAppSecrets(v.trim()).slice(0, 40);
+    return undefined;
+  };
+
+  const detail: WabaScrubbedMetaError = {
+    ...(cleanStr(errObj?.message) ? { message: cleanStr(errObj?.message) } : {}),
+    ...(cleanStr(errObj?.type, 80) ? { type: cleanStr(errObj?.type, 80) } : {}),
+    ...(cleanCode(errObj?.code) !== undefined ? { code: cleanCode(errObj?.code) } : {}),
+    ...(cleanCode(errObj?.error_subcode) !== undefined
+      ? { error_subcode: cleanCode(errObj?.error_subcode) }
+      : {}),
+    ...(cleanStr(errData?.details || errObj?.error_user_msg, 320)
+      ? { details: cleanStr(errData?.details || errObj?.error_user_msg, 320) }
+      : {}),
+    ...(cleanStr(errObj?.fbtrace_id, 80) ? { fbtrace_id: cleanStr(errObj?.fbtrace_id, 80) } : {}),
+  };
+
+  const parts: string[] = [];
+  if (detail.message) parts.push(detail.message);
+  if (detail.type) parts.push(`[${detail.type}]`);
+  if (detail.code !== undefined) parts.push(`code=${detail.code}`);
+  if (detail.error_subcode !== undefined) parts.push(`subcode=${detail.error_subcode}`);
+  if (detail.details) parts.push(`details: ${detail.details}`);
+  if (detail.fbtrace_id) parts.push(`fbtrace_id=${detail.fbtrace_id}`);
+
+  return {
+    summary: scrubWhatsAppSecrets(parts.join(' · ').trim() || fallback).slice(0, 500),
+    detail,
+  };
+}
+
+function parseSubscribedAppsList(payload: Record<string, unknown>): WabaSubscribedAppInfo[] {
+  const rows = Array.isArray(payload.data) ? (payload.data as Array<Record<string, unknown>>) : [];
+  const apps: WabaSubscribedAppInfo[] = [];
+  for (const row of rows.slice(0, 50)) {
+    const inner =
+      row?.whatsapp_business_api_data && typeof row.whatsapp_business_api_data === 'object'
+        ? (row.whatsapp_business_api_data as Record<string, unknown>)
+        : row;
+    const rawId = inner?.id !== undefined ? String(inner.id).trim() : '';
+    const rawName = typeof inner?.name === 'string' ? inner.name.trim() : '';
+    if (!rawId && !rawName) continue;
+    apps.push({
+      id: scrubWhatsAppSecrets(rawId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64),
+      name: scrubWhatsAppSecrets(rawName || 'Unnamed Meta App').slice(0, 120),
+    });
+  }
+  return apps;
+}
+
+function scrubCallbackUrlOriginPath(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = scrubWhatsAppSecrets(raw.trim());
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.origin}${parsed.pathname}`.slice(0, 200);
+  } catch {
+    return trimmed.split('?')[0].slice(0, 200);
+  }
+}
+
+/**
+ * Admin-only server helper to inspect and subscribe our Meta WABA to the Meta App via:
+ * 1) GET  https://graph.facebook.com/v27.0/{WHATSAPP_WABA_ID}/subscribed_apps
+ * 2) If subscribeIfMissing=true and app ending in targetAppIdSuffix (default "0805") is not listed:
+ *    POST https://graph.facebook.com/v27.0/{WHATSAPP_WABA_ID}/subscribed_apps (NO callback override)
+ *    then re-GET subscribed_apps to confirm.
+ * 3) Also GET https://graph.facebook.com/v27.0/{WHATSAPP_PHONE_NUMBER_ID}?fields=webhook_configuration
+ *    to check whether an alternate phone/WABA callback override exists.
+ * Uses server env vars only; fails closed if missing; never logs or returns tokens.
+ */
+export async function manageWabaAppSubscription(opts: {
+  subscribeIfMissing?: boolean;
+  expectedAppIdSuffix?: string;
+  fetchImpl?: typeof fetch;
+} = {}): Promise<ManageWabaSubscriptionResult> {
+  const mode: 'check' | 'subscribe' = opts.subscribeIfMissing ? 'subscribe' : 'check';
+  const targetAppIdSuffix = (opts.expectedAppIdSuffix || '0805').trim() || '0805';
+  const accessToken = getWhatsAppEnvValue('WHATSAPP_ACCESS_TOKEN');
+  const wabaId = getWhatsAppEnvValue('WHATSAPP_WABA_ID');
+  const phoneNumberId = getWhatsAppEnvValue('WHATSAPP_PHONE_NUMBER_ID');
+
+  const wabaIdLast4 = wabaId.length >= 4 ? wabaId.slice(-4) : wabaId || 'none';
+  const phoneIdLast4 = phoneNumberId.length >= 4 ? phoneNumberId.slice(-4) : phoneNumberId || 'none';
+  const diagnostics = {
+    graphVersion: GRAPH_API_VERSION,
+    wabaIdLast4,
+    phoneIdLast4,
+  };
+
+  if (!accessToken || !wabaId) {
+    return {
+      ok: false,
+      httpStatus: 503,
+      mode,
+      targetAppIdSuffix,
+      targetAppSubscribed: false,
+      alreadySubscribed: false,
+      postPerformed: false,
+      subscribedApps: [],
+      error:
+        'Required server credentials are not configured. Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_WABA_ID in Hostinger env vars first.',
+      diagnostics,
+    };
+  }
+
+  if (!/^\d{5,30}$/.test(wabaId)) {
+    return {
+      ok: false,
+      httpStatus: 400,
+      mode,
+      targetAppIdSuffix,
+      targetAppSubscribed: false,
+      alreadySubscribed: false,
+      postPerformed: false,
+      subscribedApps: [],
+      error: 'Configured WHATSAPP_WABA_ID is not a valid numeric WABA ID.',
+      diagnostics,
+    };
+  }
+
+  const fetchFn = opts.fetchImpl ?? fetch;
+  const subscribedAppsUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(wabaId)}/subscribed_apps`;
+
+  const callGraph = async (
+    url: string,
+    method: 'GET' | 'POST'
+  ): Promise<{ ok: boolean; status: number; json: Record<string, unknown> }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const response = await fetchFn(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: controller.signal,
+      });
+      let json: Record<string, unknown> = {};
+      try {
+        json = (await response.json()) as Record<string, unknown>;
+      } catch {
+        json = {};
+      }
+      return { ok: response.ok, status: response.status, json };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const fetchPhoneWebhookConfig = async (): Promise<PhoneWebhookConfigInfo | undefined> => {
+    if (!phoneNumberId || !/^\d{5,30}$/.test(phoneNumberId)) {
+      return undefined;
+    }
+    const phoneUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}?fields=webhook_configuration`;
+    try {
+      const res = await callGraph(phoneUrl, 'GET');
+      if (!res.ok) {
+        const { detail } = extractDetailedScrubbedMetaError(
+          res.json,
+          `Phone webhook_configuration check failed (HTTP ${res.status}).`
+        );
+        return {
+          checked: false,
+          hasAlternateCallbackOverride: false,
+          phoneNumberOverridePresent: false,
+          wabaOverridePresent: false,
+          applicationCallbackPresent: false,
+          metaError: detail,
+        };
+      }
+      const wc =
+        res.json.webhook_configuration && typeof res.json.webhook_configuration === 'object'
+          ? (res.json.webhook_configuration as Record<string, unknown>)
+          : {};
+      const phoneNumberOverrideUrl = scrubCallbackUrlOriginPath(wc.phone_number);
+      const wabaOverrideUrl = scrubCallbackUrlOriginPath(wc.whatsapp_business_account);
+      const applicationCallbackUrl = scrubCallbackUrlOriginPath(wc.application);
+      const phoneNumberOverridePresent = Boolean(phoneNumberOverrideUrl);
+      const wabaOverridePresent = Boolean(wabaOverrideUrl);
+      const applicationCallbackPresent = Boolean(applicationCallbackUrl);
+      return {
+        checked: true,
+        hasAlternateCallbackOverride: phoneNumberOverridePresent || wabaOverridePresent,
+        phoneNumberOverridePresent,
+        wabaOverridePresent,
+        applicationCallbackPresent,
+        ...(phoneNumberOverrideUrl ? { phoneNumberOverrideUrl } : {}),
+        ...(wabaOverrideUrl ? { wabaOverrideUrl } : {}),
+        ...(applicationCallbackUrl ? { applicationCallbackUrl } : {}),
+      };
+    } catch (err) {
+      return {
+        checked: false,
+        hasAlternateCallbackOverride: false,
+        phoneNumberOverridePresent: false,
+        wabaOverridePresent: false,
+        applicationCallbackPresent: false,
+        metaError: {
+          message: scrubWhatsAppSecrets(
+            err instanceof Error ? err.message : 'Network error checking webhook_configuration'
+          ).slice(0, 200),
+        },
+      };
+    }
+  };
+
+  try {
+    // Step 1: GET /{WABA_ID}/subscribed_apps
+    const initialGet = await callGraph(subscribedAppsUrl, 'GET');
+    if (!initialGet.ok) {
+      const { summary, detail } = extractDetailedScrubbedMetaError(
+        initialGet.json,
+        `Meta GET subscribed_apps failed (HTTP ${initialGet.status}).`
+      );
+      const webhookConfiguration = await fetchPhoneWebhookConfig();
+      console.warn(
+        `[WhatsAppCloud] WABA subscribed_apps GET failed: wabaIdLast4=${wabaIdLast4} http=${initialGet.status} code=${detail.code ?? 'none'} subcode=${detail.error_subcode ?? 'none'} fbtrace=${detail.fbtrace_id ?? 'none'}`
+      );
+      return {
+        ok: false,
+        httpStatus: initialGet.status,
+        mode,
+        targetAppIdSuffix,
+        targetAppSubscribed: false,
+        alreadySubscribed: false,
+        postPerformed: false,
+        subscribedApps: [],
+        webhookConfiguration,
+        error: summary,
+        metaError: detail,
+        diagnostics,
+      };
+    }
+
+    let subscribedApps = parseSubscribedAppsList(initialGet.json);
+    const alreadySubscribed = subscribedApps.some((a) => a.id.endsWith(targetAppIdSuffix));
+    let targetAppSubscribed = alreadySubscribed;
+    let postPerformed = false;
+
+    // Step 2: If subscribing and our app is not listed, POST /{WABA_ID}/subscribed_apps (NO callback override) then re-GET
+    if (mode === 'subscribe' && !alreadySubscribed) {
+      postPerformed = true;
+      const postRes = await callGraph(subscribedAppsUrl, 'POST');
+      if (!postRes.ok) {
+        const { summary, detail } = extractDetailedScrubbedMetaError(
+          postRes.json,
+          `Meta POST subscribed_apps failed (HTTP ${postRes.status}).`
+        );
+        const webhookConfiguration = await fetchPhoneWebhookConfig();
+        console.warn(
+          `[WhatsAppCloud] WABA subscribed_apps POST failed: wabaIdLast4=${wabaIdLast4} http=${postRes.status} code=${detail.code ?? 'none'} subcode=${detail.error_subcode ?? 'none'} fbtrace=${detail.fbtrace_id ?? 'none'}`
+        );
+        return {
+          ok: false,
+          httpStatus: postRes.status,
+          mode,
+          targetAppIdSuffix,
+          targetAppSubscribed: false,
+          alreadySubscribed: false,
+          postPerformed: true,
+          subscribedApps,
+          webhookConfiguration,
+          error: summary,
+          metaError: detail,
+          diagnostics,
+        };
+      }
+
+      // Step 3: Re-GET to confirm subscription
+      const confirmGet = await callGraph(subscribedAppsUrl, 'GET');
+      if (!confirmGet.ok) {
+        const { summary, detail } = extractDetailedScrubbedMetaError(
+          confirmGet.json,
+          `Meta re-GET subscribed_apps failed (HTTP ${confirmGet.status}).`
+        );
+        const webhookConfiguration = await fetchPhoneWebhookConfig();
+        return {
+          ok: false,
+          httpStatus: confirmGet.status,
+          mode,
+          targetAppIdSuffix,
+          targetAppSubscribed: false,
+          alreadySubscribed: false,
+          postPerformed: true,
+          subscribedApps,
+          webhookConfiguration,
+          error: summary,
+          metaError: detail,
+          diagnostics,
+        };
+      }
+
+      subscribedApps = parseSubscribedAppsList(confirmGet.json);
+      targetAppSubscribed = subscribedApps.some((a) => a.id.endsWith(targetAppIdSuffix));
+    }
+
+    // Step 4: Check Phone Number webhook_configuration for any alternate callback override
+    const webhookConfiguration = await fetchPhoneWebhookConfig();
+
+    console.info(
+      `[WhatsAppCloud] WABA subscribed_apps ${mode}: wabaIdLast4=${wabaIdLast4} phoneIdLast4=${phoneIdLast4} postPerformed=${postPerformed ? 'yes' : 'no'} apps=${subscribedApps.length} targetSubscribed=${targetAppSubscribed ? 'yes' : 'no'} altOverride=${webhookConfiguration?.hasAlternateCallbackOverride ? 'yes' : 'no'}`
+    );
+
+    return {
+      ok: true,
+      httpStatus: 200,
+      mode,
+      targetAppIdSuffix,
+      targetAppSubscribed,
+      alreadySubscribed,
+      postPerformed,
+      subscribedApps,
+      webhookConfiguration,
+      diagnostics,
+    };
+  } catch (err) {
+    const safeMsg = scrubWhatsAppSecrets(
+      err instanceof Error ? err.message : 'Network error contacting Meta Graph API.'
+    ).slice(0, 300);
+    console.warn(
+      `[WhatsAppCloud] WABA subscribed_apps network error: wabaIdLast4=${wabaIdLast4} err=${safeMsg}`
+    );
+    return {
+      ok: false,
+      httpStatus: 502,
+      mode,
+      targetAppIdSuffix,
+      targetAppSubscribed: false,
+      alreadySubscribed: false,
+      postPerformed: false,
+      subscribedApps: [],
+      error: safeMsg,
+      diagnostics,
+    };
+  }
+}
+
+

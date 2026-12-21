@@ -20,18 +20,21 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  checkWabaAppSubscriptionInCloud,
   downloadAdminWhatsAppMarketingCsv,
   fetchAdminWhatsAppMarketingSegments,
   fetchAdminWhatsAppSettings,
   saveAdminWhatsAppSettings,
   sendAdminWhatsAppMarketingCampaign,
   signWhatsAppFlowPublicKeyInCloud,
+  subscribeWabaToAppInCloud,
   type AdminWhatsAppMarketingSegments,
   type AdminWhatsAppMarketingTemplateConfig,
   type AdminWhatsAppSettingsData,
   type AdminWhatsAppTriggerConfig,
   type ManualTemplateApprovalStatus,
   type SignWhatsAppFlowKeyResult,
+  type WabaSubscriptionResult,
   type WhatsAppMarketingTemplateKey,
   type WhatsAppTriggerKey,
 } from '../services/firestoreService';
@@ -210,6 +213,8 @@ export function AdminWhatsAppSettingsCard({
   const [campaignResultMsg, setCampaignResultMsg] = useState<string | null>(null);
   const [signingPublicKey, setSigningPublicKey] = useState(false);
   const [signKeyResult, setSignKeyResult] = useState<SignWhatsAppFlowKeyResult | null>(null);
+  const [wabaSubLoading, setWabaSubLoading] = useState<'check' | 'subscribe' | null>(null);
+  const [wabaSubResult, setWabaSubResult] = useState<WabaSubscriptionResult | null>(null);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -434,6 +439,43 @@ export function AdminWhatsAppSettingsCard({
     }
   };
 
+  const handleWabaSubscription = async (mode: 'check' | 'subscribe') => {
+    setWabaSubLoading(mode);
+    setErrorMsg(null);
+    try {
+      const res =
+        mode === 'subscribe'
+          ? await subscribeWabaToAppInCloud(adminUser)
+          : await checkWabaAppSubscriptionInCloud(adminUser);
+      setWabaSubResult(res);
+      if (res.ok) {
+        if (mode === 'subscribe') {
+          onToast(
+            res.alreadySubscribed
+              ? `WABA already subscribed to app (••••${res.targetAppIdSuffix || '0805'}).`
+              : res.targetAppSubscribed
+                ? `WABA subscribed to app (••••${res.targetAppIdSuffix || '0805'}).`
+                : 'WABA subscription call finished — inspect app list below.'
+          );
+        } else {
+          onToast(
+            res.targetAppSubscribed
+              ? `WABA is subscribed to app (••••${res.targetAppIdSuffix || '0805'}).`
+              : `App (••••${res.targetAppIdSuffix || '0805'}) is NOT in WABA subscribed_apps yet.`
+          );
+        }
+      }
+    } catch (err) {
+      setWabaSubResult({
+        ok: false,
+        mode,
+        error: err instanceof Error ? err.message : 'Failed to check/subscribe WABA.',
+      });
+    } finally {
+      setWabaSubLoading(null);
+    }
+  };
+
   const configChecks = [
     { label: 'Access Token', ok: Boolean(data?.config.checks.accessToken) },
     { label: 'Phone Number ID', ok: Boolean(data?.config.checks.phoneNumberId) },
@@ -574,6 +616,160 @@ export function AdminWhatsAppSettingsCard({
                   STOP opt-outs recorded: <strong>{data?.optOutCount ?? 0}</strong>
                 </p>
               </div>
+            </div>
+
+            {/* WABA -> Meta App Webhook Subscription (subscribed_apps + webhook_configuration) */}
+            <div className="space-y-2.5 border-t border-border/70 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold text-foreground">
+                    WABA Webhook Subscription (subscribed_apps)
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Links your WABA to Meta App (••••0805) so Meta delivers live{' '}
+                    <code className="font-mono">messages</code> webhooks, and checks phone callback
+                    overrides.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={wabaSubLoading !== null}
+                    onClick={() => void handleWabaSubscription('check')}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground hover:bg-muted disabled:opacity-50"
+                  >
+                    {wabaSubLoading === 'check' ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="size-3.5" />
+                    )}
+                    {wabaSubLoading === 'check' ? 'Checking…' : 'Check WABA Status'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={wabaSubLoading !== null}
+                    onClick={() => void handleWabaSubscription('subscribe')}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
+                  >
+                    {wabaSubLoading === 'subscribe' ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="size-3.5" />
+                    )}
+                    {wabaSubLoading === 'subscribe' ? 'Subscribing…' : 'Subscribe WABA to App'}
+                  </button>
+                </div>
+              </div>
+
+              {wabaSubResult && (
+                <div
+                  className={`space-y-2 rounded-lg border px-3 py-2.5 text-xs ${
+                    wabaSubResult.ok && wabaSubResult.targetAppSubscribed
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                      : wabaSubResult.ok
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                        : 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-300'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 font-semibold">
+                    {wabaSubResult.ok && wabaSubResult.targetAppSubscribed ? (
+                      <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                    )}
+                    <span>
+                      {wabaSubResult.ok
+                        ? wabaSubResult.targetAppSubscribed
+                          ? wabaSubResult.postPerformed
+                            ? `Subscribed — App (••••${wabaSubResult.targetAppIdSuffix || '0805'}) confirmed in WABA subscribed_apps.`
+                            : `Already subscribed — App (••••${wabaSubResult.targetAppIdSuffix || '0805'}) is in WABA subscribed_apps (no duplicate POST).`
+                          : `Not subscribed yet — App (••••${wabaSubResult.targetAppIdSuffix || '0805'}) not found in WABA subscribed_apps.`
+                        : wabaSubResult.error || 'WABA subscription request failed.'}
+                    </span>
+                  </div>
+
+                  {Array.isArray(wabaSubResult.subscribedApps) && (
+                    <div className="pl-6 font-mono text-[11px]">
+                      <span className="font-bold">Subscribed apps ({wabaSubResult.subscribedApps.length}):</span>{' '}
+                      {wabaSubResult.subscribedApps.length > 0
+                        ? wabaSubResult.subscribedApps
+                            .map((a) => `${a.name} (ID: ${a.id})`)
+                            .join(', ')
+                        : 'None'}
+                    </div>
+                  )}
+
+                  {wabaSubResult.webhookConfiguration && (
+                    <div className="pl-6 font-mono text-[11px] space-y-0.5">
+                      <div>
+                        Phone webhook override:{' '}
+                        <strong>
+                          {wabaSubResult.webhookConfiguration.checked
+                            ? wabaSubResult.webhookConfiguration.hasAlternateCallbackOverride
+                              ? 'YES (alternate override exists)'
+                              : 'No alternate override'
+                            : 'Check failed'}
+                        </strong>
+                      </div>
+                      {wabaSubResult.webhookConfiguration.phoneNumberOverrideUrl && (
+                        <div>
+                          phone_number override: {wabaSubResult.webhookConfiguration.phoneNumberOverrideUrl}
+                        </div>
+                      )}
+                      {wabaSubResult.webhookConfiguration.wabaOverrideUrl && (
+                        <div>
+                          waba override: {wabaSubResult.webhookConfiguration.wabaOverrideUrl}
+                        </div>
+                      )}
+                      {wabaSubResult.webhookConfiguration.applicationCallbackUrl && (
+                        <div>
+                          application callback: {wabaSubResult.webhookConfiguration.applicationCallbackUrl}
+                        </div>
+                      )}
+                      {wabaSubResult.webhookConfiguration.metaError?.message && (
+                        <div>
+                          webhook_configuration error: {wabaSubResult.webhookConfiguration.metaError.message}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {wabaSubResult.metaError && (
+                    <div className="grid gap-x-4 gap-y-0.5 pl-6 font-mono text-[11px] opacity-90 sm:grid-cols-2">
+                      {wabaSubResult.metaError.message && (
+                        <div className="sm:col-span-2">message: {wabaSubResult.metaError.message}</div>
+                      )}
+                      {wabaSubResult.metaError.type && (
+                        <div>type: {wabaSubResult.metaError.type}</div>
+                      )}
+                      {wabaSubResult.metaError.code !== undefined && (
+                        <div>code: {String(wabaSubResult.metaError.code)}</div>
+                      )}
+                      {wabaSubResult.metaError.error_subcode !== undefined && (
+                        <div>error_subcode: {String(wabaSubResult.metaError.error_subcode)}</div>
+                      )}
+                      {wabaSubResult.metaError.details && (
+                        <div className="sm:col-span-2">
+                          error_data.details: {wabaSubResult.metaError.details}
+                        </div>
+                      )}
+                      {wabaSubResult.metaError.fbtrace_id && (
+                        <div className="sm:col-span-2">
+                          fbtrace_id: {wabaSubResult.metaError.fbtrace_id}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {wabaSubResult.diagnostics && (
+                    <div className="pl-6 font-mono text-[10px] opacity-80">
+                      Request: {wabaSubResult.diagnostics.graphVersion} · WABA ••••
+                      {wabaSubResult.diagnostics.wabaIdLast4} · Phone ••••
+                      {wabaSubResult.diagnostics.phoneIdLast4}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

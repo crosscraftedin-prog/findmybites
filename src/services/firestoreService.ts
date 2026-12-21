@@ -1862,6 +1862,97 @@ export async function signWhatsAppFlowPublicKeyInCloud(
   };
 }
 
+export interface WabaSubscribedAppItem {
+  id: string;
+  name: string;
+}
+
+export interface WabaPhoneWebhookConfigResult {
+  checked: boolean;
+  hasAlternateCallbackOverride: boolean;
+  phoneNumberOverridePresent: boolean;
+  wabaOverridePresent: boolean;
+  applicationCallbackPresent: boolean;
+  phoneNumberOverrideUrl?: string;
+  wabaOverrideUrl?: string;
+  applicationCallbackUrl?: string;
+  metaError?: WhatsAppMetaErrorDetail;
+}
+
+export interface WabaSubscriptionResult {
+  ok: boolean;
+  mode?: 'check' | 'subscribe';
+  targetAppIdSuffix?: string;
+  targetAppSubscribed?: boolean;
+  alreadySubscribed?: boolean;
+  postPerformed?: boolean;
+  subscribedApps?: WabaSubscribedAppItem[];
+  webhookConfiguration?: WabaPhoneWebhookConfigResult;
+  error?: string;
+  metaError?: WhatsAppMetaErrorDetail;
+  diagnostics?: {
+    graphVersion: string;
+    wabaIdLast4: string;
+    phoneIdLast4: string;
+  };
+}
+
+async function callWabaSubscriptionEndpoint(
+  method: 'GET' | 'POST',
+  user?: User | null
+): Promise<WabaSubscriptionResult> {
+  const headers = await getAuthHeader(user);
+  const response = await fetch('/api/db/admin/whatsapp/waba-subscription', {
+    method,
+    cache: 'no-store',
+    headers,
+  });
+  const text = await response.text();
+  let parsed: Partial<WabaSubscriptionResult> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Partial<WabaSubscriptionResult>;
+    } catch {
+      parsed = { error: text };
+    }
+  }
+  return {
+    ok: response.ok && parsed.ok === true,
+    ...(parsed.mode ? { mode: parsed.mode } : {}),
+    ...(parsed.targetAppIdSuffix ? { targetAppIdSuffix: parsed.targetAppIdSuffix } : {}),
+    ...(typeof parsed.targetAppSubscribed === 'boolean'
+      ? { targetAppSubscribed: parsed.targetAppSubscribed }
+      : {}),
+    ...(typeof parsed.alreadySubscribed === 'boolean'
+      ? { alreadySubscribed: parsed.alreadySubscribed }
+      : {}),
+    ...(typeof parsed.postPerformed === 'boolean' ? { postPerformed: parsed.postPerformed } : {}),
+    ...(Array.isArray(parsed.subscribedApps) ? { subscribedApps: parsed.subscribedApps } : {}),
+    ...(parsed.webhookConfiguration
+      ? { webhookConfiguration: parsed.webhookConfiguration }
+      : {}),
+    ...(parsed.error
+      ? { error: parsed.error }
+      : !response.ok
+        ? { error: `Request failed (HTTP ${response.status})` }
+        : {}),
+    ...(parsed.metaError ? { metaError: parsed.metaError } : {}),
+    ...(parsed.diagnostics ? { diagnostics: parsed.diagnostics } : {}),
+  };
+}
+
+export async function checkWabaAppSubscriptionInCloud(
+  user?: User | null
+): Promise<WabaSubscriptionResult> {
+  return callWabaSubscriptionEndpoint('GET', user);
+}
+
+export async function subscribeWabaToAppInCloud(
+  user?: User | null
+): Promise<WabaSubscriptionResult> {
+  return callWabaSubscriptionEndpoint('POST', user);
+}
+
 export async function rotateExposedClaimTokensInCloud(
   user?: User | null
 ): Promise<{ ok: boolean; clearedVendors: number; revokedClaims: number }> {

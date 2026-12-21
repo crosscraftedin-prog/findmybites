@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
+import express from 'express';
 import webhookHandler from '../api/whatsapp/webhook.ts';
 import flowHandler from '../api/whatsapp/flow.ts';
 import {
@@ -13,6 +15,7 @@ import {
   getAdminWhatsAppSettings,
   getCustomerMarketingSegments,
   getWhatsAppConfigStatus,
+  manageWabaAppSubscription,
   normalizeIndianE164,
   notifyWhatsAppTrigger,
   processWhatsAppWebhookPayload,
@@ -34,6 +37,7 @@ import {
   WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
 } from '../api/_lib/whatsappFlowApi.ts';
 import {
+  createSupabaseApiRouter,
   PUBLIC_VENDOR_ALLOWLIST_KEYS,
   rowToVendor,
   toPublicVendorResponse,
@@ -1897,6 +1901,304 @@ async function run() {
     assert.ok(typeof (upsertedRow as Record<string, unknown>).site_title === 'string' && ((upsertedRow as Record<string, unknown>).site_title as string).length > 0);
     assert.ok(typeof (upsertedRow as Record<string, unknown>).site_description === 'string' && ((upsertedRow as Record<string, unknown>).site_description as string).length > 0);
     assert.ok(typeof (upsertedRow as Record<string, unknown>).updated_by === 'string' && ((upsertedRow as Record<string, unknown>).updated_by as string).length > 0);
+  });
+
+  // =========================================================================
+  // 21. WABA subscribed_apps management: GET empty -> POST (no override) -> re-GET,
+  //     already subscribed -> no duplicate POST, webhook_configuration check,
+  //     Meta error scrubbing, fail-closed env check, zero secret leaks
+  // =========================================================================
+  await test('21. manageWabaAppSubscription subscribes WABA cleanly, skips duplicate POST, checks phone webhook_configuration, scrubs errors & logs', async () => {
+    // 1) Fail closed when env missing
+    clearAllEnv();
+    let unexpectedCalls = 0;
+    const missingEnvRes = await manageWabaAppSubscription({
+      subscribeIfMissing: true,
+      fetchImpl: (async () => {
+        unexpectedCalls += 1;
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(missingEnvRes.ok, false);
+    assert.equal(missingEnvRes.httpStatus, 503);
+    assert.equal(unexpectedCalls, 0);
+
+    // 2) Mocked GET empty -> POST (no callback override) -> re-GET subscribed + webhook_configuration override check
+    setAllEnv();
+    const capturedLogs: string[] = [];
+    const origInfo = console.info;
+    const origWarn = console.warn;
+    console.info = (...args: unknown[]) => {
+      capturedLogs.push(args.map((a) => String(a)).join(' '));
+    };
+    console.warn = (...args: unknown[]) => {
+      capturedLogs.push(args.map((a) => String(a)).join(' '));
+    };
+
+    try {
+      const calls: Array<{ url: string; method: string; body: unknown; auth: string }> = [];
+      let subscribedAppsGetCount = 0;
+
+      const subscribeMockFetch: typeof fetch = async (input, init) => {
+        const url = String(input);
+        const method = String(init?.method || 'GET').toUpperCase();
+        const headers = (init?.headers || {}) as Record<string, string>;
+        calls.push({
+          url,
+          method,
+          body: init?.body,
+          auth: headers.Authorization || headers.authorization || '',
+        });
+
+        if (url.endsWith(`/${SENTINEL_WABA_ID}/subscribed_apps`) && method === 'GET') {
+          subscribedAppsGetCount += 1;
+          if (subscribedAppsGetCount === 1) {
+            return new Response(JSON.stringify({ data: [] }), { status: 200 });
+          }
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  whatsapp_business_api_data: {
+                    id: '1652194425660805',
+                    name: 'Findmybites',
+                    link: 'https://www.facebook.com/games/?app_id=1652194425660805',
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+
+        if (url.endsWith(`/${SENTINEL_WABA_ID}/subscribed_apps`) && method === 'POST') {
+          return new Response(JSON.stringify({ success: true }), { status: 200 });
+        }
+
+        if (url.includes(`/${SENTINEL_PHONE_ID}?fields=webhook_configuration`) && method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              id: SENTINEL_PHONE_ID,
+              webhook_configuration: {
+                application: 'https://www.findmybites.com/api/whatsapp/webhook?verify=secret',
+                phone_number: 'https://alternate.example.com/override?token=' + SENTINEL_TOKEN,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+
+        throw new Error(`Unexpected Graph API request: ${method} ${url}`);
+      };
+
+      const subRes = await manageWabaAppSubscription({
+        subscribeIfMissing: true,
+        fetchImpl: subscribeMockFetch,
+      });
+
+      assert.equal(subRes.ok, true);
+      assert.equal(subRes.mode, 'subscribe');
+      assert.equal(subRes.alreadySubscribed, false);
+      assert.equal(subRes.postPerformed, true);
+      assert.equal(subRes.targetAppSubscribed, true);
+      assert.equal(subRes.diagnostics.graphVersion, WHATSAPP_GRAPH_API_VERSION);
+      assert.equal(subRes.diagnostics.wabaIdLast4, SENTINEL_WABA_ID.slice(-4));
+      assert.equal(subRes.diagnostics.phoneIdLast4, SENTINEL_PHONE_ID.slice(-4));
+
+      // Verify exact sequence: GET -> POST (no body/callback override) -> GET -> GET webhook_configuration
+      assert.equal(calls.length, 4);
+      assert.equal(calls[0].method, 'GET');
+      assert.equal(
+        calls[0].url,
+        `https://graph.facebook.com/${WHATSAPP_GRAPH_API_VERSION}/${SENTINEL_WABA_ID}/subscribed_apps`
+      );
+      assert.equal(calls[1].method, 'POST');
+      assert.equal(calls[1].url, calls[0].url);
+      assert.equal(calls[1].body, undefined, 'POST subscribed_apps must NOT send any callback override body');
+      assert.equal(calls[1].auth, `Bearer ${SENTINEL_TOKEN}`);
+      assert.equal(calls[2].method, 'GET');
+      assert.equal(calls[2].url, calls[0].url);
+      assert.equal(calls[3].method, 'GET');
+      assert.equal(
+        calls[3].url,
+        `https://graph.facebook.com/${WHATSAPP_GRAPH_API_VERSION}/${SENTINEL_PHONE_ID}?fields=webhook_configuration`
+      );
+
+      // Subscribed apps must ONLY contain { id, name } (no link or extraneous fields)
+      assert.equal(subRes.subscribedApps.length, 1);
+      assert.deepEqual(Object.keys(subRes.subscribedApps[0]).sort(), ['id', 'name']);
+      assert.equal(subRes.subscribedApps[0].id, '1652194425660805');
+      assert.equal(subRes.subscribedApps[0].name, 'Findmybites');
+
+      // Phone webhook_configuration detects alternate override and strips query strings/secrets
+      assert.equal(subRes.webhookConfiguration?.checked, true);
+      assert.equal(subRes.webhookConfiguration?.hasAlternateCallbackOverride, true);
+      assert.equal(subRes.webhookConfiguration?.phoneNumberOverridePresent, true);
+      assert.equal(
+        subRes.webhookConfiguration?.phoneNumberOverrideUrl,
+        'https://alternate.example.com/override'
+      );
+      assert.equal(
+        subRes.webhookConfiguration?.applicationCallbackUrl,
+        'https://www.findmybites.com/api/whatsapp/webhook'
+      );
+
+      // Zero token leaks in returned JSON or logs
+      assert.equal(JSON.stringify(subRes).includes(SENTINEL_TOKEN), false);
+      assert.equal(capturedLogs.join('\n').includes(SENTINEL_TOKEN), false);
+
+      // 3) Already subscribed -> NO duplicate POST
+      const alreadyCalls: Array<{ url: string; method: string }> = [];
+      const alreadyMockFetch: typeof fetch = async (input, init) => {
+        const url = String(input);
+        const method = String(init?.method || 'GET').toUpperCase();
+        alreadyCalls.push({ url, method });
+
+        if (url.endsWith(`/${SENTINEL_WABA_ID}/subscribed_apps`) && method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  whatsapp_business_api_data: {
+                    id: '1652194425660805',
+                    name: 'Findmybites',
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+
+        if (url.includes(`/${SENTINEL_PHONE_ID}?fields=webhook_configuration`) && method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              id: SENTINEL_PHONE_ID,
+              webhook_configuration: {
+                application: 'https://www.findmybites.com/api/whatsapp/webhook',
+              },
+            }),
+            { status: 200 }
+          );
+        }
+
+        throw new Error(`Unexpected call when already subscribed: ${method} ${url}`);
+      };
+
+      const alreadyRes = await manageWabaAppSubscription({
+        subscribeIfMissing: true,
+        fetchImpl: alreadyMockFetch,
+      });
+      assert.equal(alreadyRes.ok, true);
+      assert.equal(alreadyRes.alreadySubscribed, true);
+      assert.equal(alreadyRes.postPerformed, false);
+      assert.equal(alreadyRes.targetAppSubscribed, true);
+      assert.equal(
+        alreadyCalls.filter((c) => c.method === 'POST').length,
+        0,
+        'Already-subscribed WABA must NOT send duplicate POST'
+      );
+      assert.equal(alreadyRes.webhookConfiguration?.checked, true);
+      assert.equal(alreadyRes.webhookConfiguration?.hasAlternateCallbackOverride, false);
+
+      // 4) Meta error on POST -> returns full scrubbed error (code, error_subcode, message, fbtrace_id) with zero token leak
+      const metaErrMockFetch: typeof fetch = async (input, init) => {
+        const url = String(input);
+        const method = String(init?.method || 'GET').toUpperCase();
+
+        if (url.endsWith(`/${SENTINEL_WABA_ID}/subscribed_apps`) && method === 'GET') {
+          return new Response(JSON.stringify({ data: [] }), { status: 200 });
+        }
+
+        if (url.endsWith(`/${SENTINEL_WABA_ID}/subscribed_apps`) && method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: `(#200) Permissions error for token ${SENTINEL_TOKEN}`,
+                type: 'OAuthException',
+                code: 200,
+                error_subcode: 33,
+                error_data: { details: 'Missing whatsapp_business_management permission' },
+                fbtrace_id: 'A1B2C3_TRACE_TEST',
+              },
+            }),
+            { status: 403 }
+          );
+        }
+
+        if (url.includes(`/${SENTINEL_PHONE_ID}?fields=webhook_configuration`) && method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              id: SENTINEL_PHONE_ID,
+              webhook_configuration: {
+                application: 'https://www.findmybites.com/api/whatsapp/webhook',
+              },
+            }),
+            { status: 200 }
+          );
+        }
+
+        throw new Error(`Unexpected Meta error test call: ${method} ${url}`);
+      };
+
+      const errRes = await manageWabaAppSubscription({
+        subscribeIfMissing: true,
+        fetchImpl: metaErrMockFetch,
+      });
+      assert.equal(errRes.ok, false);
+      assert.equal(errRes.httpStatus, 403);
+      assert.equal(errRes.postPerformed, true);
+      assert.equal(errRes.metaError?.code, 200);
+      assert.equal(errRes.metaError?.error_subcode, 33);
+      assert.equal(errRes.metaError?.fbtrace_id, 'A1B2C3_TRACE_TEST');
+      assert.equal(errRes.metaError?.details, 'Missing whatsapp_business_management permission');
+      assert.ok(errRes.metaError?.message?.includes('[REDACTED]'));
+      assert.equal(JSON.stringify(errRes).includes(SENTINEL_TOKEN), false);
+      assert.equal(capturedLogs.join('\n').includes(SENTINEL_TOKEN), false);
+    } finally {
+      console.info = origInfo;
+      console.warn = origWarn;
+    }
+  });
+
+  // =========================================================================
+  // 22. Admin route guard: /api/db/admin/whatsapp/waba-subscription requires
+  //     authenticated Admin (unauthenticated GET & POST -> HTTP 401, no leaks)
+  // =========================================================================
+  await test('22. Unauthenticated GET & POST /api/db/admin/whatsapp/waba-subscription return 401 with zero secret leakage', async () => {
+    setAllEnv();
+    const app = express();
+    app.use(express.json());
+    app.use('/api/db', createSupabaseApiRouter());
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+
+    try {
+      const addr = server.address();
+      assert.ok(addr && typeof addr === 'object');
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      const getResp = await fetch(`${baseUrl}/api/db/admin/whatsapp/waba-subscription`, {
+        method: 'GET',
+      });
+      const getBody = await getResp.text();
+      assert.equal(getResp.status, 401, `Expected 401 for unauthenticated GET, got ${getResp.status}`);
+      assert.equal(getBody.includes(SENTINEL_TOKEN), false);
+      assert.equal(getBody.includes(SENTINEL_WABA_ID), false);
+
+      const postResp = await fetch(`${baseUrl}/api/db/admin/whatsapp/waba-subscription`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const postBody = await postResp.text();
+      assert.equal(postResp.status, 401, `Expected 401 for unauthenticated POST, got ${postResp.status}`);
+      assert.equal(postBody.includes(SENTINEL_TOKEN), false);
+      assert.equal(postBody.includes(SENTINEL_WABA_ID), false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   console.log(`\nAll ${passed} WhatsApp Cloud API, Flow & Public Allowlist tests passed!`);
