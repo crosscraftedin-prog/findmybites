@@ -681,6 +681,7 @@ async function run() {
     const initData = initResp.data as Record<string, unknown>;
     assert.equal(initData.offer_text, WHATSAPP_FLOW_OFFER_TEXT);
     assert.equal(initData.prefill_whatsapp, '+919848011223');
+    assert.strictEqual(initData.error_visible, false);
 
     // WELCOME -> BUSINESS
     const welcomeNext = await sendEncryptedFlow({
@@ -691,6 +692,7 @@ async function run() {
       data: { prefill_whatsapp: '+919848011223' },
     });
     assert.equal(welcomeNext.screen, 'BUSINESS');
+    assert.strictEqual((welcomeNext.data as Record<string, unknown>).error_visible, false);
 
     // BUSINESS -> FIRST_ITEM
     const bizPayload = {
@@ -710,6 +712,7 @@ async function run() {
       data: bizPayload,
     });
     assert.equal(bizNext.screen, 'FIRST_ITEM');
+    assert.strictEqual((bizNext.data as Record<string, unknown>).error_visible, false);
 
     // FIRST_ITEM -> CONSENT
     const itemPayload = {
@@ -728,6 +731,7 @@ async function run() {
       data: itemPayload,
     });
     assert.equal(itemNext.screen, 'CONSENT');
+    assert.strictEqual((itemNext.data as Record<string, unknown>).error_visible, false);
 
     // CONSENT -> SUCCESS (creates pending_review draft, never active!)
     const consentResp = await sendEncryptedFlow({
@@ -745,6 +749,7 @@ async function run() {
     assert.equal(consentResp.screen, 'SUCCESS');
     const successData = consentResp.data as Record<string, unknown>;
     assert.equal(successData.is_duplicate, false);
+    assert.strictEqual(successData.error_visible, false);
     assert.match(String(successData.confirmation_text), /You're in! Your draft storefront:/);
     assert.match(String(successData.confirmation_text), /Add photos and full menu here:/);
 
@@ -782,6 +787,7 @@ async function run() {
     assert.equal(dupResp.screen, 'SUCCESS');
     const dupData = dupResp.data as Record<string, unknown>;
     assert.equal(dupData.is_duplicate, true);
+    assert.strictEqual(dupData.error_visible, false);
     assert.equal(dupData.storefront_url, successData.storefront_url);
     assert.equal(mem.vendors.length, 1, 'Duplicate submission must NOT create a second vendor');
     const updatedVendor = rowToVendor(mem.vendors[0] as unknown as Record<string, unknown>, {
@@ -795,11 +801,20 @@ async function run() {
     assert.equal(updatedVendor.whatsappFlowMeta?.duplicatePhoneAttempts, 1);
   });
 
-  // 13. Flow eggless honesty + spam rejection + valid Flow JSON schema
-  await test('WhatsApp Flow only sets isEggless when confirmed yes, rejects spam inputs, and exports valid Meta Flow JSON', async () => {
+  // 13. Flow eggless honesty + spam rejection + error_visible booleans + valid Flow JSON v7.3 schema
+  await test('WhatsApp Flow only sets isEggless when confirmed yes, sets error_visible booleans on all screens, and exports valid Meta Flow JSON v7.3', async () => {
     setAllEnv();
 
-    // Spam link in business name -> stays on BUSINESS with error_message
+    // Unsupported action -> WELCOME with error_visible: true
+    const unsupportedResp = await handleWhatsAppFlowAction(
+      { action: 'unknown_action' },
+      { supabase: null }
+    );
+    assert.equal(unsupportedResp.screen, 'WELCOME');
+    assert.ok((unsupportedResp.data as Record<string, unknown>)?.error_message);
+    assert.strictEqual((unsupportedResp.data as Record<string, unknown>)?.error_visible, true);
+
+    // Spam link in business name -> stays on BUSINESS with error_message + error_visible: true
     const spamResp = await handleWhatsAppFlowAction(
       {
         action: 'data_exchange',
@@ -818,6 +833,54 @@ async function run() {
     );
     assert.equal(spamResp.screen, 'BUSINESS');
     assert.ok((spamResp.data as Record<string, unknown>)?.error_message);
+    assert.strictEqual((spamResp.data as Record<string, unknown>)?.error_visible, true);
+
+    // Invalid price on FIRST_ITEM -> stays on FIRST_ITEM with error_visible: true
+    const badPriceResp = await handleWhatsAppFlowAction(
+      {
+        action: 'data_exchange',
+        screen: 'FIRST_ITEM',
+        data: {
+          business_name: 'Deccan Spice Kitchen',
+          owner_name: 'Ravi Kumar',
+          category: 'Home Food',
+          city: 'Hyderabad',
+          area: 'Kondapur',
+          delivery_areas_csv: 'Kondapur',
+          whatsapp_e164: '+919848022334',
+          item_name: 'Veg Dum Biryani',
+          price_inr: '0',
+          eggless: 'not_applicable',
+          lead_time: '24 hours',
+        },
+      },
+      { supabase: null }
+    );
+    assert.equal(badPriceResp.screen, 'FIRST_ITEM');
+    assert.ok((badPriceResp.data as Record<string, unknown>)?.error_message);
+    assert.strictEqual((badPriceResp.data as Record<string, unknown>)?.error_visible, true);
+
+    // Missing details on CONSENT -> stays on CONSENT with error_visible: true
+    const badConsentResp = await handleWhatsAppFlowAction(
+      {
+        action: 'data_exchange',
+        screen: 'CONSENT',
+        data: {
+          business_name: '',
+          owner_name: 'Ravi Kumar',
+          category: 'Home Food',
+          city: 'Hyderabad',
+          area: '',
+          whatsapp_e164: 'invalid',
+          item_name: '',
+          price_inr: '0',
+        },
+      },
+      { supabase: null }
+    );
+    assert.equal(badConsentResp.screen, 'CONSENT');
+    assert.ok((badConsentResp.data as Record<string, unknown>)?.error_message);
+    assert.strictEqual((badConsentResp.data as Record<string, unknown>)?.error_visible, true);
 
     // Eggless = not_applicable -> must NOT set isEggless=true
     const createdResp = await handleWhatsAppFlowAction(
@@ -843,6 +906,7 @@ async function run() {
       { supabase: null }
     );
     assert.equal(createdResp.screen, 'SUCCESS');
+    assert.strictEqual((createdResp.data as Record<string, unknown>)?.error_visible, false);
     const mem = getWhatsAppFlowMemoryForTests();
     assert.equal(mem.vendors.length, 1);
     const hydrated = rowToVendor(mem.vendors[0] as unknown as Record<string, unknown>, {
@@ -857,13 +921,62 @@ async function run() {
     assert.equal(hydrated.orderingConfig?.whatsappNotificationsOptIn, false);
     assert.equal(hydrated.orderingConfig?.marketingOptIn, false);
 
-    // Verify exported Meta Flow JSON has all 5 required screens and exact offer text
+    // Verify exported Meta Flow JSON version, data_api_version, screens, offer text, and valid visible bindings
+    assert.equal(WHATSAPP_VENDOR_SIGNUP_FLOW_JSON.version, '7.3');
+    assert.equal(WHATSAPP_VENDOR_SIGNUP_FLOW_JSON.data_api_version, '3.0');
     const screenIds = WHATSAPP_VENDOR_SIGNUP_FLOW_JSON.screens.map((s) => s.id);
     assert.deepEqual(screenIds, ['WELCOME', 'BUSINESS', 'FIRST_ITEM', 'CONSENT', 'SUCCESS']);
     assert.equal(
       JSON.stringify(WHATSAPP_VENDOR_SIGNUP_FLOW_JSON).includes(WHATSAPP_FLOW_OFFER_TEXT),
       true
     );
+
+    // Every affected screen (BUSINESS, FIRST_ITEM, CONSENT) must declare boolean error_visible and use ${data.error_visible}
+    for (const affectedId of ['BUSINESS', 'FIRST_ITEM', 'CONSENT'] as const) {
+      const scr = WHATSAPP_VENDOR_SIGNUP_FLOW_JSON.screens.find((s) => s.id === affectedId) as
+        | {
+            id: string;
+            data: Record<string, { type: string; __example__: unknown }>;
+            layout: { children: Array<Record<string, unknown>> };
+          }
+        | undefined;
+      assert.ok(scr, `Missing screen ${affectedId}`);
+      assert.deepEqual(scr.data.error_visible, { type: 'boolean', __example__: false });
+      const errCaption = scr.layout.children.find(
+        (c) => c.type === 'TextCaption' && c.text === '${data.error_message}'
+      );
+      assert.ok(errCaption, `Missing error TextCaption on ${affectedId}`);
+      assert.equal(errCaption.visible, '${data.error_visible}');
+    }
+
+    // Recursively verify NO `visible` property anywhere in the Flow JSON uses comparison expressions
+    const checkVisibleBindings = (node: unknown, nodePath = 'flow') => {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        node.forEach((item, i) => checkVisibleBindings(item, `${nodePath}[${i}]`));
+        return;
+      }
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        if (k === 'visible') {
+          const isValidBooleanOrBinding =
+            typeof v === 'boolean' ||
+            (typeof v === 'string' && /^\$\{data\.[A-Za-z0-9_]+\}$/.test(v));
+          assert.equal(
+            isValidBooleanOrBinding,
+            true,
+            `Invalid visible expression at ${nodePath}.visible: ${String(v)}`
+          );
+          assert.equal(
+            /[!=<>]/.test(String(v)),
+            false,
+            `Comparison expression not allowed in Meta Flow visible at ${nodePath}.visible: ${String(v)}`
+          );
+        } else {
+          checkVisibleBindings(v, `${nodePath}.${k}`);
+        }
+      }
+    };
+    checkVisibleBindings(WHATSAPP_VENDOR_SIGNUP_FLOW_JSON);
   });
 
   // 14. Click-to-WhatsApp keyword replies (LIST/JOIN/BAKERY & CAKE/ORDER/EVENT + Yes/No buttons) + STOP blocks marketing too

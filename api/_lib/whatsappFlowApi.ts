@@ -904,6 +904,20 @@ export interface HandleFlowActionOptions {
   fetchImpl?: typeof fetch;
 }
 
+function buildFlowScreenResponse(
+  screen: 'WELCOME' | 'BUSINESS' | 'FIRST_ITEM' | 'CONSENT' | 'SUCCESS',
+  data: Record<string, unknown>
+): { screen: string; data: Record<string, unknown> } {
+  const errorMessage = typeof data.error_message === 'string' ? data.error_message.trim() : '';
+  return {
+    screen,
+    data: {
+      ...data,
+      error_visible: errorMessage.length > 0,
+    },
+  };
+}
+
 /**
  * Core Meta WhatsApp Flows state machine for Vendor Sign-Up.
  * Handles: ping, INIT, data_exchange (WELCOME -> BUSINESS -> FIRST_ITEM -> CONSENT -> SUCCESS).
@@ -928,38 +942,30 @@ export async function handleWhatsAppFlowAction(
   // 2. INIT — render Welcome screen with exact offer copy
   if (action === 'INIT') {
     const prefillCheck = tokenPayload.phone ? normalizeIndianE164(tokenPayload.phone) : null;
-    return {
-      screen: 'WELCOME',
-      data: {
-        headline: 'List your bakery free on FindMyBites',
-        offer_text: WHATSAPP_FLOW_OFFER_TEXT,
-        prefill_whatsapp: prefillCheck && prefillCheck.ok ? prefillCheck.e164 : '',
-      },
-    };
+    return buildFlowScreenResponse('WELCOME', {
+      headline: 'List your bakery free on FindMyBites',
+      offer_text: WHATSAPP_FLOW_OFFER_TEXT,
+      prefill_whatsapp: prefillCheck && prefillCheck.ok ? prefillCheck.e164 : '',
+      error_message: '',
+    });
   }
 
   if (action !== 'data_exchange') {
-    return {
-      screen: 'WELCOME',
-      data: {
-        headline: 'List your bakery free on FindMyBites',
-        offer_text: WHATSAPP_FLOW_OFFER_TEXT,
-        error_message: 'Unsupported Flow action.',
-      },
-    };
+    return buildFlowScreenResponse('WELCOME', {
+      headline: 'List your bakery free on FindMyBites',
+      offer_text: WHATSAPP_FLOW_OFFER_TEXT,
+      error_message: 'Unsupported Flow action.',
+    });
   }
 
   // 3. WELCOME -> BUSINESS
   if (screen === 'WELCOME') {
     const prefillCheck = tokenPayload.phone ? normalizeIndianE164(tokenPayload.phone) : null;
-    return {
-      screen: 'BUSINESS',
-      data: {
-        default_city: 'Hyderabad',
-        prefill_whatsapp: prefillCheck && prefillCheck.ok ? prefillCheck.e164 : '',
-        error_message: '',
-      },
-    };
+    return buildFlowScreenResponse('BUSINESS', {
+      default_city: 'Hyderabad',
+      prefill_whatsapp: prefillCheck && prefillCheck.ok ? prefillCheck.e164 : '',
+      error_message: '',
+    });
   }
 
   // 4. BUSINESS -> validate -> FIRST_ITEM
@@ -974,59 +980,44 @@ export async function handleWhatsAppFlowAction(
     const phoneCheck = normalizeIndianE164(rawWa);
 
     if (businessName.length < 2 || isSpammyText(businessName)) {
-      return {
-        screen: 'BUSINESS',
-        data: {
-          default_city: city,
-          prefill_whatsapp: rawWa,
-          error_message: 'Please enter a valid bakery or business name (no links).',
-        },
-      };
+      return buildFlowScreenResponse('BUSINESS', {
+        default_city: city,
+        prefill_whatsapp: rawWa,
+        error_message: 'Please enter a valid bakery or business name (no links).',
+      });
     }
     if (ownerName.length < 2 || isSpammyText(ownerName)) {
-      return {
-        screen: 'BUSINESS',
-        data: {
-          default_city: city,
-          prefill_whatsapp: rawWa,
-          error_message: 'Please enter the owner name.',
-        },
-      };
+      return buildFlowScreenResponse('BUSINESS', {
+        default_city: city,
+        prefill_whatsapp: rawWa,
+        error_message: 'Please enter the owner name.',
+      });
     }
     if (area.length < 2 || isSpammyText(area)) {
-      return {
-        screen: 'BUSINESS',
-        data: {
-          default_city: city,
-          prefill_whatsapp: rawWa,
-          error_message: 'Please enter your area / locality.',
-        },
-      };
+      return buildFlowScreenResponse('BUSINESS', {
+        default_city: city,
+        prefill_whatsapp: rawWa,
+        error_message: 'Please enter your area / locality.',
+      });
     }
     if (!phoneCheck.ok) {
-      return {
-        screen: 'BUSINESS',
-        data: {
-          default_city: city,
-          prefill_whatsapp: rawWa,
-          error_message: 'Please enter a valid Indian WhatsApp mobile number (+91 followed by 10 digits).',
-        },
-      };
+      return buildFlowScreenResponse('BUSINESS', {
+        default_city: city,
+        prefill_whatsapp: rawWa,
+        error_message: 'Please enter a valid Indian WhatsApp mobile number (+91 followed by 10 digits).',
+      });
     }
 
-    return {
-      screen: 'FIRST_ITEM',
-      data: {
-        business_name: businessName,
-        owner_name: ownerName,
-        category,
-        city,
-        area,
-        delivery_areas_csv: deliveryAreas.join(', '),
-        whatsapp_e164: phoneCheck.e164,
-        error_message: '',
-      },
-    };
+    return buildFlowScreenResponse('FIRST_ITEM', {
+      business_name: businessName,
+      owner_name: ownerName,
+      category,
+      city,
+      area,
+      delivery_areas_csv: deliveryAreas.join(', '),
+      whatsapp_e164: phoneCheck.e164,
+      error_message: '',
+    });
   }
 
   // 5. FIRST_ITEM -> validate -> CONSENT
@@ -1045,39 +1036,7 @@ export async function handleWhatsAppFlowAction(
     const leadTime = sanitizeText(data.lead_time || '24 hours', 40) || '24 hours';
 
     if (itemName.length < 2 || isSpammyText(itemName)) {
-      return {
-        screen: 'FIRST_ITEM',
-        data: {
-          business_name: businessName,
-          owner_name: ownerName,
-          category,
-          city,
-          area,
-          delivery_areas_csv: deliveryAreasCsv,
-          whatsapp_e164: whatsappE164,
-          error_message: 'Please enter a valid item name (no links).',
-        },
-      };
-    }
-    if (!Number.isFinite(priceInrRaw) || priceInrRaw < 1 || priceInrRaw > 500000) {
-      return {
-        screen: 'FIRST_ITEM',
-        data: {
-          business_name: businessName,
-          owner_name: ownerName,
-          category,
-          city,
-          area,
-          delivery_areas_csv: deliveryAreasCsv,
-          whatsapp_e164: whatsappE164,
-          error_message: 'Please enter a valid price in INR (₹1 to ₹5,00,000).',
-        },
-      };
-    }
-
-    return {
-      screen: 'CONSENT',
-      data: {
+      return buildFlowScreenResponse('FIRST_ITEM', {
         business_name: businessName,
         owner_name: ownerName,
         category,
@@ -1085,13 +1044,36 @@ export async function handleWhatsAppFlowAction(
         area,
         delivery_areas_csv: deliveryAreasCsv,
         whatsapp_e164: whatsappE164,
-        item_name: itemName,
-        price_inr: String(Math.round(priceInrRaw)),
-        eggless,
-        lead_time: leadTime,
-        error_message: '',
-      },
-    };
+        error_message: 'Please enter a valid item name (no links).',
+      });
+    }
+    if (!Number.isFinite(priceInrRaw) || priceInrRaw < 1 || priceInrRaw > 500000) {
+      return buildFlowScreenResponse('FIRST_ITEM', {
+        business_name: businessName,
+        owner_name: ownerName,
+        category,
+        city,
+        area,
+        delivery_areas_csv: deliveryAreasCsv,
+        whatsapp_e164: whatsappE164,
+        error_message: 'Please enter a valid price in INR (₹1 to ₹5,00,000).',
+      });
+    }
+
+    return buildFlowScreenResponse('CONSENT', {
+      business_name: businessName,
+      owner_name: ownerName,
+      category,
+      city,
+      area,
+      delivery_areas_csv: deliveryAreasCsv,
+      whatsapp_e164: whatsappE164,
+      item_name: itemName,
+      price_inr: String(Math.round(priceInrRaw)),
+      eggless,
+      lead_time: leadTime,
+      error_message: '',
+    });
   }
 
   // 6. CONSENT -> dedupe / create pending_review draft storefront -> SUCCESS
@@ -1119,23 +1101,20 @@ export async function handleWhatsAppFlowAction(
     const marketingOptIn = parseOptIn(data.marketing_opt_in);
 
     if (!phoneCheck.ok || businessName.length < 2 || area.length < 2 || itemName.length < 2 || priceInr < 1) {
-      return {
-        screen: 'CONSENT',
-        data: {
-          business_name: businessName,
-          owner_name: ownerName,
-          category,
-          city,
-          area,
-          delivery_areas_csv: deliveryAreas.join(', '),
-          whatsapp_e164: phoneCheck.ok ? phoneCheck.e164 : '',
-          item_name: itemName,
-          price_inr: String(priceInr || ''),
-          eggless,
-          lead_time: leadTime,
-          error_message: 'Missing or invalid details. Please go back and check your inputs.',
-        },
-      };
+      return buildFlowScreenResponse('CONSENT', {
+        business_name: businessName,
+        owner_name: ownerName,
+        category,
+        city,
+        area,
+        delivery_areas_csv: deliveryAreas.join(', '),
+        whatsapp_e164: phoneCheck.ok ? phoneCheck.e164 : '',
+        item_name: itemName,
+        price_inr: String(priceInr || ''),
+        eggless,
+        lead_time: leadTime,
+        error_message: 'Missing or invalid details. Please go back and check your inputs.',
+      });
     }
 
     // Per-phone rate limit (max 3 submissions / hour; hashed key, no raw phone stored)
@@ -1147,23 +1126,20 @@ export async function handleWhatsAppFlowAction(
         3
       );
       if (!rl.allowed) {
-        return {
-          screen: 'CONSENT',
-          data: {
-            business_name: businessName,
-            owner_name: ownerName,
-            category,
-            city,
-            area,
-            delivery_areas_csv: deliveryAreas.join(', '),
-            whatsapp_e164: phoneCheck.e164,
-            item_name: itemName,
-            price_inr: String(priceInr),
-            eggless,
-            lead_time: leadTime,
-            error_message: 'Too many submissions from this number. Please try again in an hour.',
-          },
-        };
+        return buildFlowScreenResponse('CONSENT', {
+          business_name: businessName,
+          owner_name: ownerName,
+          category,
+          city,
+          area,
+          delivery_areas_csv: deliveryAreas.join(', '),
+          whatsapp_e164: phoneCheck.e164,
+          item_name: itemName,
+          price_inr: String(priceInr),
+          eggless,
+          lead_time: leadTime,
+          error_message: 'Too many submissions from this number. Please try again in an hour.',
+        });
       }
     }
 
@@ -1176,15 +1152,12 @@ export async function handleWhatsAppFlowAction(
       await flagDuplicatePhoneInAdmin(opts.supabase, existingVendor, phoneCheck.last4);
       const existingUrl = `${origin}/v/${encodeURIComponent(existingVendor.slug)}`;
       const editUrl = `${origin}/?dashboard=menu&vendor=${encodeURIComponent(existingVendor.slug)}`;
-      return {
-        screen: 'SUCCESS',
-        data: {
-          is_duplicate: true,
-          storefront_url: existingUrl,
-          edit_url: editUrl,
-          confirmation_text: `You're in! Your draft storefront: ${existingUrl}. Add photos and full menu here: ${editUrl}`,
-        },
-      };
+      return buildFlowScreenResponse('SUCCESS', {
+        is_duplicate: true,
+        storefront_url: existingUrl,
+        edit_url: editUrl,
+        confirmation_text: `You're in! Your draft storefront: ${existingUrl}. Add photos and full menu here: ${editUrl}`,
+      });
     }
 
     // Create new DRAFT / PENDING REVIEW vendor listing (NEVER auto-publish!)
@@ -1374,32 +1347,27 @@ export async function handleWhatsAppFlowAction(
       fetchImpl: opts.fetchImpl,
     });
 
-    return {
-      screen: 'SUCCESS',
-      data: {
-        is_duplicate: false,
-        storefront_url: storefrontUrl,
-        edit_url: editUrl,
-        confirmation_text: `You're in! Your draft storefront: ${storefrontUrl}. Add photos and full menu here: ${editUrl}`,
-      },
-    };
+    return buildFlowScreenResponse('SUCCESS', {
+      is_duplicate: false,
+      storefront_url: storefrontUrl,
+      edit_url: editUrl,
+      confirmation_text: `You're in! Your draft storefront: ${storefrontUrl}. Add photos and full menu here: ${editUrl}`,
+    });
   }
 
-  return {
-    screen: 'WELCOME',
-    data: {
-      headline: 'List your bakery free on FindMyBites',
-      offer_text: WHATSAPP_FLOW_OFFER_TEXT,
-    },
-  };
+  return buildFlowScreenResponse('WELCOME', {
+    headline: 'List your bakery free on FindMyBites',
+    offer_text: WHATSAPP_FLOW_OFFER_TEXT,
+    error_message: '',
+  });
 }
 
 /**
- * Meta WhatsApp Flows JSON (v5.0) — ready to paste into Meta WhatsApp Manager -> Flows.
- * Do NOT claim published until uploaded & published in Meta WhatsApp Manager.
+ * Meta WhatsApp Flows JSON (v7.3) — ready to paste into Meta WhatsApp Manager -> Flows.
+ * Do NOT claim saved or published until pasted, validated, and published in Meta WhatsApp Manager.
  */
 export const WHATSAPP_VENDOR_SIGNUP_FLOW_JSON = {
-  version: '5.0',
+  version: '7.3',
   data_api_version: '3.0',
   routing_model: {
     WELCOME: ['BUSINESS'],
@@ -1449,11 +1417,12 @@ export const WHATSAPP_VENDOR_SIGNUP_FLOW_JSON = {
         default_city: { type: 'string', __example__: 'Hyderabad' },
         prefill_whatsapp: { type: 'string', __example__: '+919876543210' },
         error_message: { type: 'string', __example__: '' },
+        error_visible: { type: 'boolean', __example__: false },
       },
       layout: {
         type: 'SingleColumnLayout',
         children: [
-          { type: 'TextCaption', text: '${data.error_message}', visible: '${data.error_message != ""}' },
+          { type: 'TextCaption', text: '${data.error_message}', visible: '${data.error_visible}' },
           { type: 'TextInput', name: 'business_name', label: 'Bakery / Business Name', required: true },
           { type: 'TextInput', name: 'owner_name', label: 'Owner Name', required: true },
           {
@@ -1522,11 +1491,12 @@ export const WHATSAPP_VENDOR_SIGNUP_FLOW_JSON = {
         delivery_areas_csv: { type: 'string', __example__: 'Jubilee Hills, Banjara Hills' },
         whatsapp_e164: { type: 'string', __example__: '+919876543210' },
         error_message: { type: 'string', __example__: '' },
+        error_visible: { type: 'boolean', __example__: false },
       },
       layout: {
         type: 'SingleColumnLayout',
         children: [
-          { type: 'TextCaption', text: '${data.error_message}', visible: '${data.error_message != ""}' },
+          { type: 'TextCaption', text: '${data.error_message}', visible: '${data.error_visible}' },
           { type: 'TextInput', name: 'item_name', label: 'First Item Name', required: true },
           {
             type: 'TextInput',
@@ -1597,11 +1567,12 @@ export const WHATSAPP_VENDOR_SIGNUP_FLOW_JSON = {
         eggless: { type: 'string', __example__: 'yes' },
         lead_time: { type: 'string', __example__: '24 hours' },
         error_message: { type: 'string', __example__: '' },
+        error_visible: { type: 'boolean', __example__: false },
       },
       layout: {
         type: 'SingleColumnLayout',
         children: [
-          { type: 'TextCaption', text: '${data.error_message}', visible: '${data.error_message != ""}' },
+          { type: 'TextCaption', text: '${data.error_message}', visible: '${data.error_visible}' },
           {
             type: 'CheckboxGroup',
             name: 'notifications_opt_in',
