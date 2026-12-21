@@ -1641,6 +1641,14 @@ export interface AdminWhatsAppSettingsData {
     flowIdConfigured: boolean;
     ready: boolean;
     flowEndpointUrl: string;
+    publicKeyMeta?: {
+      phoneIdLast4: string;
+      keyLength: number;
+      pemValid: boolean;
+      modulusBits: number | null;
+      keyFingerprint: string | null;
+      validationError: string | null;
+    };
   };
   flowJson?: Record<string, unknown>;
   webhookUrl: string;
@@ -1771,17 +1779,61 @@ export async function sendAdminWhatsAppMarketingCampaign(
   });
 }
 
+export interface WhatsAppMetaErrorDetail {
+  message?: string;
+  type?: string;
+  code?: number | string;
+  error_subcode?: number | string;
+  details?: string;
+  fbtrace_id?: string;
+}
+
+export interface SignWhatsAppFlowKeyResult {
+  ok: boolean;
+  signatureStatus?: string;
+  error?: string;
+  metaError?: WhatsAppMetaErrorDetail;
+  diagnostics?: {
+    phoneIdLast4: string;
+    keyLength: number;
+    pemValid: boolean;
+    modulusBits: number | null;
+    keyFingerprint: string | null;
+    graphVersion: string;
+    contentType: string;
+    fieldName: string;
+  };
+}
+
 export async function signWhatsAppFlowPublicKeyInCloud(
   user?: User | null
-): Promise<{ ok: boolean; signatureStatus?: string; error?: string }> {
-  return apiFetch<{ ok: boolean; signatureStatus?: string; error?: string }>(
-    '/admin/whatsapp-flow/sign-public-key',
-    {
-      method: 'POST',
-      requireAuth: true,
-      authUser: user,
+): Promise<SignWhatsAppFlowKeyResult> {
+  const headers = await getAuthHeader(user);
+  const response = await fetch('/api/db/admin/whatsapp-flow/sign-public-key', {
+    method: 'POST',
+    cache: 'no-store',
+    headers,
+  });
+  const text = await response.text();
+  let parsed: Partial<SignWhatsAppFlowKeyResult> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Partial<SignWhatsAppFlowKeyResult>;
+    } catch {
+      parsed = { error: text };
     }
-  );
+  }
+  return {
+    ok: response.ok && parsed.ok === true,
+    ...(parsed.signatureStatus ? { signatureStatus: parsed.signatureStatus } : {}),
+    ...(parsed.error
+      ? { error: parsed.error }
+      : !response.ok
+        ? { error: `Request failed (HTTP ${response.status})` }
+        : {}),
+    ...(parsed.metaError ? { metaError: parsed.metaError } : {}),
+    ...(parsed.diagnostics ? { diagnostics: parsed.diagnostics } : {}),
+  };
 }
 
 export async function rotateExposedClaimTokensInCloud(

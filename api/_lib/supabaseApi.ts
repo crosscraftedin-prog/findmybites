@@ -32,6 +32,7 @@ import {
   type WhatsAppMarketingTemplateKey,
 } from './whatsappCloudApi.ts';
 import {
+  inspectFlowPublicKeyPem,
   signWhatsAppFlowPublicKey,
   WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
 } from './whatsappFlowApi.ts';
@@ -6723,6 +6724,19 @@ export function createSupabaseApiRouter(): MicroRouter {
   });
 
   // --- ADMIN WHATSAPP CLOUD API SETTINGS (No secrets/tokens ever returned) ---
+  const buildFlowPublicKeyMeta = () => {
+    const info = inspectFlowPublicKeyPem();
+    const rawPhoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim().replace(/^["']|["']$/g, '');
+    return {
+      phoneIdLast4: rawPhoneId.length >= 4 ? rawPhoneId.slice(-4) : rawPhoneId || 'none',
+      keyLength: info.keyLength,
+      pemValid: info.pemValid,
+      modulusBits: info.modulusBits,
+      keyFingerprint: info.keyFingerprint,
+      validationError: info.validationError,
+    };
+  };
+
   router.get('/admin/whatsapp-settings', requireAdmin, async (_req: AuthedRequest, res) => {
     try {
       res.setHeader?.('Cache-Control', 'no-store');
@@ -6730,6 +6744,10 @@ export function createSupabaseApiRouter(): MicroRouter {
       const settings = await getAdminWhatsAppSettings(supabase);
       res.json({
         ...settings,
+        flowConfig: {
+          ...settings.flowConfig,
+          publicKeyMeta: buildFlowPublicKeyMeta(),
+        },
         flowJson: WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
       });
     } catch (err) {
@@ -6768,6 +6786,10 @@ export function createSupabaseApiRouter(): MicroRouter {
       });
       res.json({
         ...updated,
+        flowConfig: {
+          ...updated.flowConfig,
+          publicKeyMeta: buildFlowPublicKeyMeta(),
+        },
         flowJson: WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
       });
     } catch (err) {
@@ -6873,18 +6895,21 @@ export function createSupabaseApiRouter(): MicroRouter {
           targetType: 'whatsapp_flow',
           targetId: 'business_public_key',
           targetLabel: 'WhatsApp Flow Public Key Sign',
-          details: `ok=${result.ok} · signatureStatus=${result.signatureStatus || 'none'} · httpStatus=${result.httpStatus}`,
+          details: `ok=${result.ok} · status=${result.signatureStatus || 'none'} · http=${result.httpStatus} · phoneLast4=${result.diagnostics?.phoneIdLast4 || 'none'} · keyLen=${result.diagnostics?.keyLength ?? 0} · pemValid=${result.diagnostics?.pemValid ? 'yes' : 'no'} · metaCode=${result.metaError?.code ?? 'none'} · metaSubcode=${result.metaError?.error_subcode ?? 'none'}`,
         });
         if (!result.ok) {
           return res.status(result.httpStatus >= 400 ? result.httpStatus : 502).json({
             ok: false,
             ...(result.signatureStatus ? { signatureStatus: result.signatureStatus } : {}),
             error: result.error || 'Failed to sign WhatsApp Flow public key.',
+            ...(result.metaError ? { metaError: result.metaError } : {}),
+            ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
           });
         }
         res.status(200).json({
           ok: true,
           signatureStatus: result.signatureStatus || 'VALID',
+          ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
         });
       } catch (err) {
         handleApiError(res, err, 'Failed to sign WhatsApp Flow public key.');

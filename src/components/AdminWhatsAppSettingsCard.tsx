@@ -31,6 +31,7 @@ import {
   type AdminWhatsAppSettingsData,
   type AdminWhatsAppTriggerConfig,
   type ManualTemplateApprovalStatus,
+  type SignWhatsAppFlowKeyResult,
   type WhatsAppMarketingTemplateKey,
   type WhatsAppTriggerKey,
 } from '../services/firestoreService';
@@ -208,11 +209,7 @@ export function AdminWhatsAppSettingsCard({
   const [exportingCsv, setExportingCsv] = useState(false);
   const [campaignResultMsg, setCampaignResultMsg] = useState<string | null>(null);
   const [signingPublicKey, setSigningPublicKey] = useState(false);
-  const [signKeyResult, setSignKeyResult] = useState<{
-    ok: boolean;
-    signatureStatus?: string;
-    error?: string;
-  } | null>(null);
+  const [signKeyResult, setSignKeyResult] = useState<SignWhatsAppFlowKeyResult | null>(null);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -666,24 +663,90 @@ export function AdminWhatsAppSettingsCard({
               </button>
             </div>
 
+            {data?.flowConfig?.publicKeyMeta && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border/70 bg-muted/25 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+                <span>
+                  Phone ID: <strong className="text-foreground">••••{data.flowConfig.publicKeyMeta.phoneIdLast4}</strong>
+                </span>
+                <span>
+                  PEM valid:{' '}
+                  <strong
+                    className={
+                      data.flowConfig.publicKeyMeta.pemValid
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-rose-700 dark:text-rose-300'
+                    }
+                  >
+                    {data.flowConfig.publicKeyMeta.pemValid ? 'Yes (RSA-2048)' : 'No'}
+                  </strong>
+                </span>
+                <span>
+                  Length: <strong className="text-foreground">{data.flowConfig.publicKeyMeta.keyLength} chars</strong>
+                </span>
+                {data.flowConfig.publicKeyMeta.keyFingerprint && (
+                  <span>
+                    Fingerprint: <strong className="text-foreground">{data.flowConfig.publicKeyMeta.keyFingerprint}</strong>
+                  </span>
+                )}
+              </div>
+            )}
+
             {signKeyResult && (
               <div
-                className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${
+                className={`space-y-1.5 rounded-lg border px-3 py-2 text-xs ${
                   signKeyResult.ok
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
                     : 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-300'
                 }`}
               >
-                {signKeyResult.ok ? (
-                  <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-                ) : (
-                  <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <div className="flex items-start gap-2 font-semibold">
+                  {signKeyResult.ok ? (
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                  )}
+                  <span>
+                    {signKeyResult.ok
+                      ? `Success — business_public_key_signature_status: ${signKeyResult.signatureStatus || 'VALID'}`
+                      : signKeyResult.error || 'Failed to sign Flow public key.'}
+                  </span>
+                </div>
+                {signKeyResult.metaError && (
+                  <div className="grid gap-x-4 gap-y-0.5 pl-6 font-mono text-[11px] opacity-90 sm:grid-cols-2">
+                    {signKeyResult.metaError.message && (
+                      <div className="sm:col-span-2">message: {signKeyResult.metaError.message}</div>
+                    )}
+                    {signKeyResult.metaError.type && (
+                      <div>type: {signKeyResult.metaError.type}</div>
+                    )}
+                    {signKeyResult.metaError.code !== undefined && (
+                      <div>code: {String(signKeyResult.metaError.code)}</div>
+                    )}
+                    {signKeyResult.metaError.error_subcode !== undefined && (
+                      <div>error_subcode: {String(signKeyResult.metaError.error_subcode)}</div>
+                    )}
+                    {signKeyResult.metaError.details && (
+                      <div className="sm:col-span-2">
+                        error_data.details: {signKeyResult.metaError.details}
+                      </div>
+                    )}
+                    {signKeyResult.metaError.fbtrace_id && (
+                      <div className="sm:col-span-2">
+                        fbtrace_id: {signKeyResult.metaError.fbtrace_id}
+                      </div>
+                    )}
+                  </div>
                 )}
-                <span>
-                  {signKeyResult.ok
-                    ? `Success — business_public_key_signature_status: ${signKeyResult.signatureStatus || 'VALID'}`
-                    : signKeyResult.error || 'Failed to sign Flow public key.'}
-                </span>
+                {signKeyResult.diagnostics && (
+                  <div className="pl-6 font-mono text-[10px] opacity-80">
+                    Request: {signKeyResult.diagnostics.graphVersion} · Phone ••••
+                    {signKeyResult.diagnostics.phoneIdLast4} · keyLen={signKeyResult.diagnostics.keyLength} ·
+                    pemValid={signKeyResult.diagnostics.pemValid ? 'yes' : 'no'}
+                    {signKeyResult.diagnostics.keyFingerprint
+                      ? ` · ${signKeyResult.diagnostics.keyFingerprint}`
+                      : ''}
+                  </div>
+                )}
               </div>
             )}
             <p className="text-[11px] text-muted-foreground">

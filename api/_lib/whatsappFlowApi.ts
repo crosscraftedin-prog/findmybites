@@ -39,6 +39,17 @@ export interface FlowTokenPayload {
   iat?: number;
 }
 
+export interface FlowPublicKeyInspection {
+  configured: boolean;
+  pemValid: boolean;
+  canonicalPem: string;
+  keyLength: number;
+  keyType: string | null;
+  modulusBits: number | null;
+  keyFingerprint: string | null;
+  validationError: string | null;
+}
+
 export interface WhatsAppFlowConfigStatus {
   privateKeyConfigured: boolean;
   publicKeyConfigured: boolean;
@@ -47,11 +58,163 @@ export interface WhatsAppFlowConfigStatus {
   ready: boolean;
 }
 
+function stripSurroundingQuotes(raw: string): string {
+  let out = String(raw || '').trim();
+  while (
+    out.length >= 2 &&
+    ((out.startsWith('"') && out.endsWith('"')) || (out.startsWith("'") && out.endsWith("'")))
+  ) {
+    out = out.slice(1, -1).trim();
+  }
+  return out;
+}
+
+function wrapBase6464(b64: string): string {
+  const clean = b64.replace(/\s+/g, '');
+  const lines: string[] = [];
+  for (let i = 0; i < clean.length; i += 64) {
+    lines.push(clean.slice(i, i + 64));
+  }
+  return lines.join('\n');
+}
+
+export function normalizePemEnvValue(raw: string, defaultLabel: 'PUBLIC KEY' | 'PRIVATE KEY'): string {
+  let s = stripSurroundingQuotes(raw);
+  if (!s) return '';
+  // Normalize Windows CRLF and literal escaped \n / \\n sequences
+  s = s
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\\\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .trim();
+
+  // Reconstruct canonical 64-char-wrapped PEM even if an env UI flattened newlines into spaces
+  const pemMatch = s.match(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]+?)-----END ([A-Z0-9 ]+)-----/);
+  if (pemMatch) {
+    const label = pemMatch[1].trim();
+    const body = wrapBase6464(pemMatch[2]);
+    return `-----BEGIN ${label}-----\n${body}\n-----END ${label}-----`;
+  }
+
+  // If raw base64 was pasted without BEGIN/END headers, wrap with default PEM markers for crypto validation
+  const compact = s.replace(/\s+/g, '');
+  if (compact.length >= 128 && /^[A-Za-z0-9+/=]+$/.test(compact)) {
+    return `-----BEGIN ${defaultLabel}-----\n${wrapBase6464(compact)}\n-----END ${defaultLabel}-----`;
+  }
+
+  return s;
+}
+
+export function getFlowPrivateKeyPem(): string {
+  return normalizePemEnvValue(process.env.WHATSAPP_FLOW_PRIVATE_KEY || '', 'PRIVATE KEY');
+}
+
+export function getFlowPublicKeyPem(): string {
+  return normalizePemEnvValue(process.env.WHATSAPP_FLOW_PUBLIC_KEY || '', 'PUBLIC KEY');
+}
+
+export function inspectFlowPublicKeyPem(rawOverride?: string): FlowPublicKeyInspection {
+  const raw = rawOverride !== undefined ? rawOverride : process.env.WHATSAPP_FLOW_PUBLIC_KEY || '';
+  const normalized = normalizePemEnvValue(raw, 'PUBLIC KEY');
+  if (!normalized) {
+    return {
+      configured: false,
+      pemValid: false,
+      canonicalPem: '',
+      keyLength: 0,
+      keyType: null,
+      modulusBits: null,
+      keyFingerprint: null,
+      validationError: 'Flow public key is not configured on the server.',
+    };
+  }
+
+  if (
+    !/^-----BEGIN [A-Z0-9 ]*PUBLIC KEY-----\n[\s\S]+\n-----END [A-Z0-9 ]*PUBLIC KEY-----$/.test(
+      normalized
+    )
+  ) {
+    return {
+      configured: true,
+      pemValid: false,
+      canonicalPem: '',
+      keyLength: normalized.length,
+      keyType: null,
+      modulusBits: null,
+      keyFingerprint: null,
+      validationError:
+        'Flow public key is missing valid BEGIN PUBLIC KEY / END PUBLIC KEY PEM boundaries.',
+    };
+  }
+
+  try {
+    const keyObj = crypto.createPublicKey(normalized);
+    if (keyObj.type !== 'public') {
+      return {
+        configured: true,
+        pemValid: false,
+        canonicalPem: '',
+        keyLength: normalized.length,
+        keyType: keyObj.type,
+        modulusBits: null,
+        keyFingerprint: null,
+        validationError: 'Configured PEM is not a public key.',
+      };
+    }
+
+    const asymType = keyObj.asymmetricKeyType || null;
+    const modulusBits =
+      typeof keyObj.asymmetricKeyDetails?.modulusLength === 'number'
+        ? keyObj.asymmetricKeyDetails.modulusLength
+        : null;
+    const der = keyObj.export({ type: 'spki', format: 'der' }) as Buffer;
+    const keyFingerprint = `sha256:${crypto.createHash('sha256').update(der).digest('hex').slice(0, 16)}`;
+    const canonicalPem = String(keyObj.export({ type: 'spki', format: 'pem' })).trim();
+
+    if (asymType !== 'rsa' || modulusBits !== 2048) {
+      return {
+        configured: true,
+        pemValid: false,
+        canonicalPem: '',
+        keyLength: canonicalPem.length,
+        keyType: asymType,
+        modulusBits,
+        keyFingerprint,
+        validationError: `Flow public key must be an RSA 2048-bit public key (found ${asymType || 'unknown'}${modulusBits ? `-${modulusBits}` : ''}).`,
+      };
+    }
+
+    return {
+      configured: true,
+      pemValid: true,
+      canonicalPem,
+      keyLength: canonicalPem.length,
+      keyType: 'rsa',
+      modulusBits: 2048,
+      keyFingerprint,
+      validationError: null,
+    };
+  } catch {
+    return {
+      configured: true,
+      pemValid: false,
+      canonicalPem: '',
+      keyLength: normalized.length,
+      keyType: null,
+      modulusBits: null,
+      keyFingerprint: null,
+      validationError:
+        'Flow public key could not be parsed as a valid RSA 2048 PEM public key. Verify the full PEM was copied cleanly without truncation.',
+    };
+  }
+}
+
 export function getWhatsAppFlowConfigStatus(): WhatsAppFlowConfigStatus {
   const privateKeyConfigured = Boolean(getFlowPrivateKeyPem());
   const publicKeyConfigured = Boolean(getFlowPublicKeyPem());
-  const appSecretConfigured = Boolean((process.env.WHATSAPP_APP_SECRET || '').trim());
-  const flowIdConfigured = Boolean((process.env.WHATSAPP_FLOW_ID || '').trim());
+  const appSecretConfigured = Boolean(stripSurroundingQuotes(process.env.WHATSAPP_APP_SECRET || ''));
+  const flowIdConfigured = Boolean(stripSurroundingQuotes(process.env.WHATSAPP_FLOW_ID || ''));
   return {
     privateKeyConfigured,
     publicKeyConfigured,
@@ -61,21 +224,29 @@ export function getWhatsAppFlowConfigStatus(): WhatsAppFlowConfigStatus {
   };
 }
 
-export function getFlowPrivateKeyPem(): string {
-  const raw = (process.env.WHATSAPP_FLOW_PRIVATE_KEY || '').trim();
-  if (!raw) return '';
-  return raw.includes('\\n') ? raw.replace(/\\n/g, '\n') : raw;
-}
-
-export function getFlowPublicKeyPem(): string {
-  const raw = (process.env.WHATSAPP_FLOW_PUBLIC_KEY || '').trim();
-  if (!raw) return '';
-  return raw.includes('\\n') ? raw.replace(/\\n/g, '\n') : raw;
-}
-
 export function getFlowPrivateKeyPassphrase(): string | undefined {
-  const raw = (process.env.WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE || '').trim();
+  const raw = stripSurroundingQuotes(process.env.WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE || '');
   return raw || undefined;
+}
+
+export interface ScrubbedMetaErrorDetail {
+  message?: string;
+  type?: string;
+  code?: number | string;
+  error_subcode?: number | string;
+  details?: string;
+  fbtrace_id?: string;
+}
+
+export interface SignFlowPublicKeyDiagnostics {
+  phoneIdLast4: string;
+  keyLength: number;
+  pemValid: boolean;
+  modulusBits: number | null;
+  keyFingerprint: string | null;
+  graphVersion: string;
+  contentType: string;
+  fieldName: string;
 }
 
 export interface SignFlowPublicKeyResult {
@@ -83,44 +254,95 @@ export interface SignFlowPublicKeyResult {
   httpStatus: number;
   signatureStatus?: string;
   error?: string;
+  metaError?: ScrubbedMetaErrorDetail;
+  diagnostics?: SignFlowPublicKeyDiagnostics;
 }
 
 const META_FLOW_ENCRYPTION_GRAPH_VERSION = 'v27.0';
 
-function extractSafeMetaError(payload: Record<string, unknown>, fallback: string): string {
+function extractSafeMetaError(
+  payload: Record<string, unknown>,
+  fallback: string
+): { summary: string; detail: ScrubbedMetaErrorDetail } {
   const errObj = payload.error as Record<string, unknown> | undefined;
+  const errData =
+    errObj?.error_data && typeof errObj.error_data === 'object'
+      ? (errObj.error_data as Record<string, unknown>)
+      : undefined;
+
+  const cleanStr = (v: unknown, maxLen = 280): string | undefined => {
+    if (typeof v !== 'string') return undefined;
+    const trimmed = scrubWhatsAppSecrets(v).trim();
+    return trimmed ? trimmed.slice(0, maxLen) : undefined;
+  };
+  const cleanCode = (v: unknown): number | string | undefined => {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (typeof v === 'string' && v.trim()) return scrubWhatsAppSecrets(v.trim()).slice(0, 40);
+    return undefined;
+  };
+
+  const detail: ScrubbedMetaErrorDetail = {
+    ...(cleanStr(errObj?.message) ? { message: cleanStr(errObj?.message) } : {}),
+    ...(cleanStr(errObj?.type, 80) ? { type: cleanStr(errObj?.type, 80) } : {}),
+    ...(cleanCode(errObj?.code) !== undefined ? { code: cleanCode(errObj?.code) } : {}),
+    ...(cleanCode(errObj?.error_subcode) !== undefined
+      ? { error_subcode: cleanCode(errObj?.error_subcode) }
+      : {}),
+    ...(cleanStr(errData?.details || errObj?.error_user_msg, 320)
+      ? { details: cleanStr(errData?.details || errObj?.error_user_msg, 320) }
+      : {}),
+    ...(cleanStr(errObj?.fbtrace_id, 80) ? { fbtrace_id: cleanStr(errObj?.fbtrace_id, 80) } : {}),
+  };
+
   const parts: string[] = [];
-  if (typeof errObj?.error_user_msg === 'string' && errObj.error_user_msg.trim()) {
-    parts.push(errObj.error_user_msg.trim());
-  } else if (typeof errObj?.message === 'string' && errObj.message.trim()) {
-    parts.push(errObj.message.trim());
-  }
-  if (errObj?.code !== undefined && errObj?.code !== null) {
-    parts.push(`(code ${String(errObj.code)})`);
-  }
-  const combined = parts.join(' ').trim() || fallback;
-  return scrubWhatsAppSecrets(combined).slice(0, 300);
+  if (detail.message) parts.push(detail.message);
+  if (detail.type) parts.push(`[${detail.type}]`);
+  if (detail.code !== undefined) parts.push(`code=${detail.code}`);
+  if (detail.error_subcode !== undefined) parts.push(`subcode=${detail.error_subcode}`);
+  if (detail.details) parts.push(`details: ${detail.details}`);
+  if (detail.fbtrace_id) parts.push(`fbtrace_id=${detail.fbtrace_id}`);
+
+  const summary = scrubWhatsAppSecrets(parts.join(' · ').trim() || fallback).slice(0, 500);
+  return { summary, detail };
 }
 
 /**
  * Admin-only one-off helper to upload & verify the WhatsApp Flow RSA public key with Meta:
  * 1) POST https://graph.facebook.com/v27.0/{WHATSAPP_PHONE_NUMBER_ID}/whatsapp_business_encryption
+ *    Content-Type: application/x-www-form-urlencoded, single field: business_public_key
  * 2) GET  https://graph.facebook.com/v27.0/{WHATSAPP_PHONE_NUMBER_ID}/whatsapp_business_encryption
  * Fails closed if any required env var is missing; NEVER logs or returns tokens, private keys, or public keys.
  */
 export async function signWhatsAppFlowPublicKey(opts: {
   fetchImpl?: typeof fetch;
 } = {}): Promise<SignFlowPublicKeyResult> {
-  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
-  const publicKeyPem = getFlowPublicKeyPem();
+  const accessToken = stripSurroundingQuotes(process.env.WHATSAPP_ACCESS_TOKEN || '');
+  const phoneNumberId = stripSurroundingQuotes(process.env.WHATSAPP_PHONE_NUMBER_ID || '');
+  const keyInspection = inspectFlowPublicKeyPem();
+  const phoneIdLast4 = phoneNumberId.length >= 4 ? phoneNumberId.slice(-4) : phoneNumberId || 'none';
 
-  if (!accessToken || !phoneNumberId || !publicKeyPem) {
+  const diagnostics: SignFlowPublicKeyDiagnostics = {
+    phoneIdLast4,
+    keyLength: keyInspection.keyLength,
+    pemValid: keyInspection.pemValid,
+    modulusBits: keyInspection.modulusBits,
+    keyFingerprint: keyInspection.keyFingerprint,
+    graphVersion: META_FLOW_ENCRYPTION_GRAPH_VERSION,
+    contentType: 'application/x-www-form-urlencoded',
+    fieldName: 'business_public_key',
+  };
+
+  console.info(
+    `[WhatsAppFlow] signPublicKey preflight: phoneIdLast4=${phoneIdLast4} keyLength=${keyInspection.keyLength} pemValid=${keyInspection.pemValid ? 'yes' : 'no'} modulusBits=${keyInspection.modulusBits ?? 'none'} fingerprint=${keyInspection.keyFingerprint || 'none'}`
+  );
+
+  if (!accessToken || !phoneNumberId || !keyInspection.configured) {
     return {
       ok: false,
       httpStatus: 503,
       error:
         'Required server credentials are not configured. Set the WhatsApp access token, phone number ID, and Flow public key on the server first.',
+      diagnostics,
     };
   }
 
@@ -129,18 +351,18 @@ export async function signWhatsAppFlowPublicKey(opts: {
       ok: false,
       httpStatus: 400,
       error: 'Configured WhatsApp phone number ID is not a valid numeric ID.',
+      diagnostics,
     };
   }
 
-  if (
-    !/-----BEGIN [A-Z0-9 ]*PUBLIC KEY-----[\s\S]+-----END [A-Z0-9 ]*PUBLIC KEY-----/.test(
-      publicKeyPem
-    )
-  ) {
+  if (!keyInspection.pemValid || !keyInspection.canonicalPem) {
     return {
       ok: false,
       httpStatus: 400,
-      error: 'Configured Flow public key is not a valid PEM public key.',
+      error:
+        keyInspection.validationError ||
+        'Configured Flow public key is not a valid RSA 2048 PEM public key.',
+      diagnostics,
     };
   }
 
@@ -151,7 +373,11 @@ export async function signWhatsAppFlowPublicKey(opts: {
   const timer = setTimeout(() => controller.abort(), 15_000);
 
   try {
-    const formBody = new URLSearchParams({ business_public_key: publicKeyPem }).toString();
+    // Strictly x-www-form-urlencoded with single field business_public_key and no extra params
+    const formParams = new URLSearchParams();
+    formParams.set('business_public_key', keyInspection.canonicalPem);
+    const formBody = formParams.toString();
+
     const postRes = await fetchImpl(endpointUrl, {
       method: 'POST',
       headers: {
@@ -170,13 +396,19 @@ export async function signWhatsAppFlowPublicKey(opts: {
     }
 
     if (!postRes.ok || postJson.success === false) {
+      const parsedErr = extractSafeMetaError(
+        postJson,
+        `Meta Graph API rejected public key upload (HTTP ${postRes.status}).`
+      );
+      console.warn(
+        `[WhatsAppFlow] signPublicKey POST failed: phoneIdLast4=${phoneIdLast4} http=${postRes.status} code=${parsedErr.detail.code ?? 'none'} subcode=${parsedErr.detail.error_subcode ?? 'none'} fbtrace=${parsedErr.detail.fbtrace_id || 'none'}`
+      );
       return {
         ok: false,
         httpStatus: postRes.status >= 400 ? postRes.status : 502,
-        error: extractSafeMetaError(
-          postJson,
-          `Meta Graph API rejected public key upload (HTTP ${postRes.status}).`
-        ),
+        error: parsedErr.summary,
+        metaError: parsedErr.detail,
+        diagnostics,
       };
     }
 
@@ -196,13 +428,16 @@ export async function signWhatsAppFlowPublicKey(opts: {
     }
 
     if (!getRes.ok) {
+      const parsedErr = extractSafeMetaError(
+        getJson,
+        `Uploaded public key, but status check failed (HTTP ${getRes.status}).`
+      );
       return {
         ok: false,
         httpStatus: getRes.status >= 400 ? getRes.status : 502,
-        error: extractSafeMetaError(
-          getJson,
-          `Uploaded public key, but status check failed (HTTP ${getRes.status}).`
-        ),
+        error: parsedErr.summary,
+        metaError: parsedErr.detail,
+        diagnostics,
       };
     }
 
@@ -225,6 +460,7 @@ export async function signWhatsAppFlowPublicKey(opts: {
         ok: true,
         httpStatus: 200,
         signatureStatus: 'VALID',
+        diagnostics,
       };
     }
 
@@ -233,6 +469,7 @@ export async function signWhatsAppFlowPublicKey(opts: {
       httpStatus: 502,
       signatureStatus: signatureStatus || 'UNKNOWN',
       error: `Public key uploaded, but Meta signature status returned "${signatureStatus || 'UNKNOWN'}" instead of VALID.`,
+      diagnostics,
     };
   } catch (err) {
     const safeMsg = scrubWhatsAppSecrets(
@@ -242,6 +479,7 @@ export async function signWhatsAppFlowPublicKey(opts: {
       ok: false,
       httpStatus: 502,
       error: safeMsg,
+      diagnostics,
     };
   } finally {
     clearTimeout(timer);

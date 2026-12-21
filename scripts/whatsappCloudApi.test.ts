@@ -1255,8 +1255,8 @@ async function run() {
     checkKeysRecursive(publicVendor, 'vendor');
   });
 
-  // 17. Admin-only signWhatsAppFlowPublicKey: fail closed, POST+GET v27.0 VALID, Meta error scrubbing, zero key/token leaks
-  await test('signWhatsAppFlowPublicKey fails closed when env missing, posts PEM + checks VALID on v27.0, and never leaks keys/tokens', async () => {
+  // 17. Admin-only signWhatsAppFlowPublicKey: PEM normalization, RSA-2048 check, single-field POST, full scrubbed Meta error, safe logs
+  await test('signWhatsAppFlowPublicKey normalizes quoted/flattened PEM, validates RSA-2048 before POST, returns full scrubbed Meta error, and never leaks keys/tokens', async () => {
     clearAllEnv();
     let calls = 0;
     const neverFetch = (async () => {
@@ -1277,9 +1277,32 @@ async function run() {
     assert.equal(missingPub.httpStatus, 503);
     assert.equal(calls, 0);
 
-    // Full happy path with escaped \n PEM env var
+    // Non-2048 RSA key (e.g. RSA-1024) -> rejected BEFORE calling Meta
+    const rsa1024 = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 1024,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
     setAllEnv();
-    process.env.WHATSAPP_FLOW_PUBLIC_KEY = FLOW_KEYPAIR.publicKey.replace(/\n/g, '\\n');
+    process.env.WHATSAPP_FLOW_PUBLIC_KEY = rsa1024.publicKey;
+    const badBits = await signWhatsAppFlowPublicKey({ fetchImpl: neverFetch });
+    assert.equal(badBits.ok, false);
+    assert.equal(badBits.httpStatus, 400);
+    assert.equal(badBits.diagnostics?.pemValid, false);
+    assert.equal(badBits.diagnostics?.modulusBits, 1024);
+    assert.equal(calls, 0);
+
+    // Quoted + space-flattened single-line PEM (as Hostinger UI often stores multiline secrets)
+    setAllEnv();
+    const flattenedQuotedPem = `"${FLOW_KEYPAIR.publicKey.replace(/\n+/g, ' ').trim()}"`;
+    process.env.WHATSAPP_FLOW_PUBLIC_KEY = flattenedQuotedPem;
+
+    const infoLogs: string[] = [];
+    const origInfo = console.info;
+    console.info = (...args: unknown[]) => {
+      infoLogs.push(args.map((a) => String(a)).join(' '));
+    };
+
     const seenRequests: Array<{ method: string; url: string; contentType?: string; body?: string }> = [];
     const okFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -1299,10 +1322,14 @@ async function run() {
       if (method === 'POST') {
         assert.equal(headers['Content-Type'], 'application/x-www-form-urlencoded');
         const params = new URLSearchParams(String(init?.body || ''));
+        assert.deepEqual(
+          Array.from(params.keys()),
+          ['business_public_key'],
+          'POST body must contain ONLY single field business_public_key'
+        );
         assert.equal(params.get('business_public_key')?.trim(), FLOW_KEYPAIR.publicKey.trim());
         return new Response(JSON.stringify({ success: true }), { status: 200 });
       }
-      // Meta GET returns both business_public_key and business_public_key_signature_status
       return new Response(
         JSON.stringify({
           data: [
@@ -1316,34 +1343,64 @@ async function run() {
       );
     }) as typeof fetch;
 
-    const signed = await signWhatsAppFlowPublicKey({ fetchImpl: okFetch });
+    let signed;
+    try {
+      signed = await signWhatsAppFlowPublicKey({ fetchImpl: okFetch });
+    } finally {
+      console.info = origInfo;
+    }
+
     assert.equal(signed.ok, true);
     assert.equal(signed.signatureStatus, 'VALID');
+    assert.equal(signed.diagnostics?.pemValid, true);
+    assert.equal(signed.diagnostics?.phoneIdLast4, SENTINEL_PHONE_ID.slice(-4));
+    assert.equal(signed.diagnostics?.modulusBits, 2048);
+    assert.match(String(signed.diagnostics?.keyFingerprint || ''), /^sha256:[a-f0-9]{16}$/);
     assert.equal(seenRequests.length, 2);
     assert.equal(seenRequests[0].method, 'POST');
     assert.equal(seenRequests[1].method, 'GET');
+
+    // Verify logs have scrubbed metadata and ZERO key/token values
+    const joinedInfo = infoLogs.join('\n');
+    assert.equal(joinedInfo.includes(`phoneIdLast4=${SENTINEL_PHONE_ID.slice(-4)}`), true);
+    assert.equal(joinedInfo.includes('pemValid=yes'), true);
+    assert.equal(joinedInfo.includes(SENTINEL_TOKEN), false);
+    assert.equal(joinedInfo.includes('BEGIN PUBLIC KEY'), false);
 
     const signedSerialized = JSON.stringify(signed);
     assert.equal(signedSerialized.includes(SENTINEL_TOKEN), false);
     assert.equal(signedSerialized.includes('BEGIN PUBLIC KEY'), false);
     assert.equal(signedSerialized.includes('BEGIN PRIVATE KEY'), false);
 
-    // Meta error path: scrubs any echoed secrets/keys
+    // Meta error path: returns full scrubbed message, type, code, error_subcode, error_data.details, fbtrace_id
     const errFetch = (async () =>
       new Response(
         JSON.stringify({
           error: {
-            message: `Invalid key ${FLOW_KEYPAIR.publicKey.slice(0, 60)} with token ${SENTINEL_TOKEN}`,
+            message: `(#100) Invalid parameter with token ${SENTINEL_TOKEN}`,
+            type: 'OAuthException',
             code: 100,
+            error_subcode: 2388001,
+            error_data: {
+              details: `Public key invalid ${FLOW_KEYPAIR.publicKey.slice(0, 60)}`,
+            },
+            fbtrace_id: 'AbCdEf123456Trace',
           },
         }),
         { status: 400 }
       )) as typeof fetch;
+
     const failed = await signWhatsAppFlowPublicKey({ fetchImpl: errFetch });
     assert.equal(failed.ok, false);
     assert.equal(failed.httpStatus, 400);
-    assert.equal(String(failed.error || '').includes(SENTINEL_TOKEN), false);
-    assert.equal(String(failed.error || '').includes('BEGIN PUBLIC KEY'), false);
+    assert.equal(failed.metaError?.type, 'OAuthException');
+    assert.equal(failed.metaError?.code, 100);
+    assert.equal(failed.metaError?.error_subcode, 2388001);
+    assert.equal(failed.metaError?.fbtrace_id, 'AbCdEf123456Trace');
+    assert.ok(failed.metaError?.details);
+    const failedSerialized = JSON.stringify(failed);
+    assert.equal(failedSerialized.includes(SENTINEL_TOKEN), false);
+    assert.equal(failedSerialized.includes('BEGIN PUBLIC KEY'), false);
   });
 
   // 18. Client bundle (dist/) scan — ensure no WhatsApp secret env vars, Flow keys, or tokens leak into frontend build
