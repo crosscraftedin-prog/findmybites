@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import webhookHandler from '../api/whatsapp/webhook.ts';
 import flowHandler from '../api/whatsapp/flow.ts';
 import {
+  createDefaultWhatsAppCloudState,
   detectInboundKeywordIntent,
   exportCustomerMarketingOptInsCsv,
   getAdminWhatsAppSettings,
@@ -17,9 +18,11 @@ import {
   processWhatsAppWebhookPayload,
   recordCustomerMarketingOptIn,
   resetWhatsAppMemoryStateForTests,
+  saveWhatsAppCloudState,
   sendManualMarketingCampaign,
   sendWhatsAppTemplate,
   updateAdminWhatsAppSettings,
+  WHATSAPP_GRAPH_API_VERSION,
 } from '../api/_lib/whatsappCloudApi.ts';
 import {
   createSignedFlowToken,
@@ -437,7 +440,7 @@ async function run() {
       const url = String(input);
       assert.equal(
         url,
-        `https://graph.facebook.com/v21.0/${SENTINEL_PHONE_ID}/messages`
+        `https://graph.facebook.com/${WHATSAPP_GRAPH_API_VERSION}/${SENTINEL_PHONE_ID}/messages`
       );
       const authHeader = (init?.headers as Record<string, string>)?.Authorization;
       assert.equal(authHeader, `Bearer ${SENTINEL_TOKEN}`);
@@ -1561,6 +1564,339 @@ async function run() {
         );
       }
     }
+  });
+
+  // 19. Simulated signed webhook LIST payload (no WHATSAPP_FLOW_ID) -> fallback reply + plain-text 400 fallback + scrubbed activity log
+  await test('Signed POST /api/whatsapp/webhook LIST without WHATSAPP_FLOW_ID sends cta_url fallback, auto-falls back to text on 400, and logs scrubbed diagnostics', async () => {
+    setAllEnv();
+    const origAppUrl = process.env.APP_URL;
+    delete process.env.APP_URL;
+    delete process.env.WHATSAPP_FLOW_ID;
+    // Also verify accidental surrounding quotes on env vars are stripped cleanly
+    process.env.WHATSAPP_APP_SECRET = `"${SENTINEL_APP_SECRET}"`;
+    process.env.WHATSAPP_ACCESS_TOKEN = `"${SENTINEL_TOKEN}"`;
+
+    const origFetch = globalThis.fetch;
+    const outboundRequests: Array<{ url: string; auth: string; body: Record<string, unknown> }> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      outboundRequests.push({
+        url: String(input),
+        auth: String((init?.headers as Record<string, string>)?.Authorization || ''),
+        body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
+      });
+      return new Response(
+        JSON.stringify({ messages: [{ id: `wamid.FALLBACK_${outboundRequests.length}` }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const listPayload = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            id: SENTINEL_WABA_ID,
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messaging_product: 'whatsapp',
+                  metadata: {
+                    display_phone_number: '917799874374',
+                    phone_number_id: SENTINEL_PHONE_ID,
+                  },
+                  messages: [
+                    {
+                      from: '919848077889',
+                      id: 'wamid.IN_LIST_1',
+                      type: 'text',
+                      text: { body: 'List' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const res = await invokeWebhook({
+        method: 'POST',
+        url: '/api/whatsapp/webhook',
+        headers: { 'x-hub-signature-256': signPayload(listPayload, SENTINEL_APP_SECRET) },
+        rawBody: listPayload,
+      });
+      assert.equal(res.statusCode, 200);
+      assert.equal(outboundRequests.length, 1, 'Expected 1 fallback listing link reply');
+      assert.equal(
+        outboundRequests[0].url,
+        `https://graph.facebook.com/${WHATSAPP_GRAPH_API_VERSION}/${SENTINEL_PHONE_ID}/messages`
+      );
+      assert.equal(outboundRequests[0].auth, `Bearer ${SENTINEL_TOKEN}`);
+      assert.equal(outboundRequests[0].body.to, '919848077889');
+      assert.equal(outboundRequests[0].body.type, 'interactive');
+      const inter = outboundRequests[0].body.interactive as Record<string, unknown>;
+      assert.equal(inter.type, 'cta_url');
+      assert.match(
+        String(((inter.action as Record<string, unknown>).parameters as Record<string, unknown>).url),
+        /^https:\/\/www\.findmybites\.com\/for-bakers\?utm_source=whatsapp_keyword$/
+      );
+
+      const adminAfterList = await getAdminWhatsAppSettings(null);
+      assert.equal(adminAfterList.lastWebhookKind, 'message');
+      assert.equal(adminAfterList.lastWebhookField, 'messages');
+      assert.equal(adminAfterList.recentWebhookEvents[0]?.keywordMatched, 'vendor_signup');
+      assert.equal(adminAfterList.recentWebhookEvents[0]?.replyResult, 'sent:cta_url');
+      assert.equal(adminAfterList.recentSendAudit[0]?.ok, true);
+      assert.equal(adminAfterList.recentSendAudit[0]?.trigger, 'keyword_reply');
+      assert.equal(adminAfterList.recentSendAudit[0]?.toLast4, '7889');
+      assert.equal(JSON.stringify(adminAfterList).includes(SENTINEL_TOKEN), false);
+
+      // Now simulate Meta returning HTTP 400 on cta_url -> must automatically fall back to plain text with listing URL!
+      outboundRequests.length = 0;
+      let callIdx = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        callIdx += 1;
+        outboundRequests.push({
+          url: String(input),
+          auth: String((init?.headers as Record<string, string>)?.Authorization || ''),
+          body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
+        });
+        if (callIdx === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: `(#100) cta_url unsupported token=${SENTINEL_TOKEN}`,
+                code: 100,
+                error_subcode: 2494055,
+                fbtrace_id: 'FbTraceFallback123',
+              },
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ messages: [{ id: 'wamid.TEXT_FALLBACK_1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const listPayload2 = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            id: SENTINEL_WABA_ID,
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  metadata: {
+                    display_phone_number: '917799874374',
+                    phone_number_id: SENTINEL_PHONE_ID,
+                  },
+                  messages: [
+                    {
+                      from: '919848077889',
+                      id: 'wamid.IN_LIST_2',
+                      type: 'text',
+                      text: { body: 'LIST' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const res2 = await invokeWebhook({
+        method: 'POST',
+        url: '/api/whatsapp/webhook',
+        headers: { 'x-hub-signature-256': signPayload(listPayload2, SENTINEL_APP_SECRET) },
+        rawBody: listPayload2,
+      });
+      assert.equal(res2.statusCode, 200);
+      assert.equal(outboundRequests.length, 2, 'Expected primary cta_url + plain-text fallback');
+      assert.equal(outboundRequests[1].body.type, 'text');
+      assert.match(
+        String((outboundRequests[1].body.text as Record<string, unknown>).body),
+        /https:\/\/www\.findmybites\.com\/for-bakers\?utm_source=whatsapp_keyword/
+      );
+
+      const adminAfterFb = await getAdminWhatsAppSettings(null);
+      assert.equal(adminAfterFb.recentWebhookEvents[0]?.replyResult, 'sent:text_fallback');
+      assert.equal(adminAfterFb.recentSendAudit[0]?.templateName, 'keyword:vendor_signup(text_fallback)');
+      assert.equal(JSON.stringify(adminAfterFb).includes(SENTINEL_TOKEN), false);
+    } finally {
+      globalThis.fetch = origFetch;
+      if (origAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = origAppUrl;
+    }
+  });
+
+  // 20. Coexistence echo loop guard + STOP blocks LIST + signature rejection logged + Supabase NOT NULL columns
+  await test('Own echoes and Coexistence smb_message_echoes/history trigger zero replies, STOP blocks LIST, signature rejections log safely, and Supabase upsert sets NOT NULL columns', async () => {
+    setAllEnv();
+    delete process.env.WHATSAPP_FLOW_ID;
+
+    let outboundCalls = 0;
+    const mockFetch = (async () => {
+      outboundCalls += 1;
+      return new Response(JSON.stringify({ messages: [{ id: `wamid.OUT_${outboundCalls}` }] }), {
+        status: 200,
+      });
+    }) as typeof fetch;
+
+    // 1) Coexistence smb_message_echoes containing "LIST" -> ZERO reply (no loop!)
+    const echoRes = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'smb_message_echoes',
+                value: {
+                  metadata: {
+                    display_phone_number: '917799874374',
+                    phone_number_id: SENTINEL_PHONE_ID,
+                  },
+                  message_echoes: [
+                    {
+                      from: '917799874374',
+                      to: '919848077889',
+                      id: 'wamid.ECHO_1',
+                      type: 'text',
+                      text: { body: 'LIST' },
+                    },
+                  ],
+                },
+              },
+              {
+                field: 'history',
+                value: {
+                  metadata: { phone_number_id: SENTINEL_PHONE_ID },
+                  history: [],
+                },
+              },
+              {
+                field: 'messages',
+                value: {
+                  metadata: {
+                    display_phone_number: '+91 77998 74374',
+                    phone_number_id: SENTINEL_PHONE_ID,
+                  },
+                  messages: [
+                    {
+                      from: '917799874374',
+                      id: 'wamid.SELF_ECHO_1',
+                      type: 'text',
+                      text: { body: 'LIST' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(echoRes.keywordRepliesTriggered, 0);
+    assert.equal(outboundCalls, 0, 'Own echoes and history sync must NEVER trigger outbound replies');
+
+    const settingsAfterEcho = await getAdminWhatsAppSettings(null);
+    const kinds = settingsAfterEcho.recentWebhookEvents.map((e) => e.kind);
+    assert.equal(kinds.includes('smb_echo'), true);
+    assert.equal(kinds.includes('history'), true);
+
+    // 2) STOP then LIST -> STOP blocks LIST with skipped:opted_out and zero outbound calls
+    await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  metadata: { display_phone_number: '917799874374', phone_number_id: SENTINEL_PHONE_ID },
+                  messages: [
+                    { from: '919848066778', id: 'wamid.STOP_20', type: 'text', text: { body: 'STOP' } },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+
+    const listAfterStop = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  metadata: { display_phone_number: '917799874374', phone_number_id: SENTINEL_PHONE_ID },
+                  messages: [
+                    { from: '919848066778', id: 'wamid.LIST_AFTER_STOP', type: 'text', text: { body: 'LIST' } },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(listAfterStop.keywordRepliesTriggered, 0);
+    assert.equal(outboundCalls, 0, 'STOPped number must NEVER receive keyword replies');
+    const settingsAfterStop = await getAdminWhatsAppSettings(null);
+    assert.equal(settingsAfterStop.recentWebhookEvents[0]?.keywordMatched, 'vendor_signup');
+    assert.equal(settingsAfterStop.recentWebhookEvents[0]?.replyResult, 'skipped:opted_out');
+    assert.equal(settingsAfterStop.recentSendAudit[0]?.reason, 'opted_out');
+
+    // 3) Bad webhook signature -> returns 401 and records scrubbed signature_rejected event
+    const badSigRes = await invokeWebhook({
+      method: 'POST',
+      url: '/api/whatsapp/webhook',
+      headers: { 'x-hub-signature-256': signPayload('{"entry":[]}', 'WRONG_SECRET') },
+      rawBody: '{"entry":[]}',
+    });
+    assert.equal(badSigRes.statusCode, 401);
+    const settingsAfterBadSig = await getAdminWhatsAppSettings(null);
+    assert.equal(settingsAfterBadSig.lastWebhookKind, 'signature_rejected');
+    assert.equal(settingsAfterBadSig.recentWebhookEvents[0]?.kind, 'signature_rejected');
+    assert.equal(JSON.stringify(settingsAfterBadSig).includes(SENTINEL_APP_SECRET), false);
+
+    // 4) Regression: saveWhatsAppCloudState Supabase upsert includes NOT NULL columns (site_title, site_description, updated_by)
+    let upsertedRow: Record<string, unknown> | null = null;
+    const mockSupabase = {
+      from(table: string) {
+        assert.equal(table, 'site_settings');
+        return {
+          upsert(row: Record<string, unknown>) {
+            upsertedRow = row;
+            return Promise.resolve({ error: null });
+          },
+        };
+      },
+    } as unknown as Parameters<typeof saveWhatsAppCloudState>[0];
+
+    await saveWhatsAppCloudState(mockSupabase, createDefaultWhatsAppCloudState());
+    assert.ok(upsertedRow, 'Expected site_settings upsert call');
+    assert.ok(typeof (upsertedRow as Record<string, unknown>).site_title === 'string' && ((upsertedRow as Record<string, unknown>).site_title as string).length > 0);
+    assert.ok(typeof (upsertedRow as Record<string, unknown>).site_description === 'string' && ((upsertedRow as Record<string, unknown>).site_description as string).length > 0);
+    assert.ok(typeof (upsertedRow as Record<string, unknown>).updated_by === 'string' && ((upsertedRow as Record<string, unknown>).updated_by as string).length > 0);
   });
 
   console.log(`\nAll ${passed} WhatsApp Cloud API, Flow & Public Allowlist tests passed!`);

@@ -143,7 +143,7 @@ export function AdminWhatsAppSettingsCard({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedFlowUrl, setCopiedFlowUrl] = useState(false);
   const [copiedFlowJson, setCopiedFlowJson] = useState(false);
-  const [showLogs, setShowLogs] = useState(false);
+  const [showLogs, setShowLogs] = useState(true);
 
   const [adminAlertPhone, setAdminAlertPhone] = useState('');
   const [triggers, setTriggers] = useState<Record<WhatsAppTriggerKey, AdminWhatsAppTriggerConfig>>(
@@ -564,6 +564,12 @@ export function AdminWhatsAppSettingsCard({
                   <Clock className="size-3.5 text-muted-foreground shrink-0" />
                   {formatDateTime(data?.lastWebhookAtIso)}
                 </p>
+                {data?.lastWebhookKind && (
+                  <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                    Type: <strong className="text-foreground">{data.lastWebhookKind}</strong>
+                    {data.lastWebhookField ? ` (${data.lastWebhookField})` : ''}
+                  </p>
+                )}
                 <p className="mt-0.5 text-[11px] text-muted-foreground">
                   STOP opt-outs recorded: <strong>{data?.optOutCount ?? 0}</strong>
                 </p>
@@ -1208,25 +1214,63 @@ export function AdminWhatsAppSettingsCard({
               <div className="mt-3 grid gap-3 lg:grid-cols-2">
                 <div className="space-y-1.5">
                   <p className="text-[11px] font-extrabold text-muted-foreground">
-                    Webhook Events (No message text stored)
+                    Webhook Events (Type, keyword &amp; reply result · no message text stored)
                   </p>
                   {data && data.recentWebhookEvents.length > 0 ? (
-                    <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
                       {data.recentWebhookEvents.map((ev) => (
                         <div
                           key={ev.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-[11px]"
+                          className="space-y-0.5 rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-[11px]"
                         >
-                          <span className="truncate font-mono text-foreground">
-                            {ev.kind}
-                            {ev.status ? `:${ev.status}` : ''}
-                            {ev.templateEvent ? `:${ev.templateEvent}` : ''}
-                            {ev.optOutAction ? ` (${ev.optOutAction})` : ''}
-                            {ev.fromLast4 ? ` · ••••${ev.fromLast4}` : ''}
-                          </span>
-                          <span className="shrink-0 text-[10px] text-muted-foreground">
-                            {formatDateTime(ev.receivedAtIso)}
-                          </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-mono font-semibold text-foreground">
+                              {ev.kind}
+                              {ev.webhookField ? `(${ev.webhookField})` : ''}
+                              {ev.status ? `:${ev.status}` : ''}
+                              {ev.templateEvent ? `:${ev.templateEvent}` : ''}
+                              {ev.fromLast4 ? ` · ••••${ev.fromLast4}` : ''}
+                              {ev.phoneNumberIdLast4 ? ` · pid••${ev.phoneNumberIdLast4}` : ''}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                              {formatDateTime(ev.receivedAtIso)}
+                            </span>
+                          </div>
+                          {(ev.keywordMatched && ev.keywordMatched !== 'none') ||
+                          ev.replyResult ||
+                          ev.optOutAction ||
+                          ev.replyErrorCode ? (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-muted-foreground">
+                              {ev.keywordMatched && ev.keywordMatched !== 'none' && (
+                                <span className="text-foreground">kw={ev.keywordMatched}</span>
+                              )}
+                              {ev.optOutAction && <span>({ev.optOutAction})</span>}
+                              {ev.replyResult && (
+                                <span
+                                  className={
+                                    ev.replyResult.startsWith('sent:')
+                                      ? 'font-bold text-emerald-700 dark:text-emerald-300'
+                                      : ev.replyResult.startsWith('error:')
+                                        ? 'font-bold text-rose-700 dark:text-rose-300'
+                                        : 'text-amber-700 dark:text-amber-300'
+                                  }
+                                >
+                                  {ev.replyResult}
+                                  {ev.replyHttpStatus ? ` [${ev.replyHttpStatus}]` : ''}
+                                </span>
+                              )}
+                              {ev.replyErrorCode && (
+                                <span className="text-rose-700 dark:text-rose-300">
+                                  {ev.replyErrorCode}
+                                </span>
+                              )}
+                              {ev.replyErrorMessage && (
+                                <span className="truncate text-rose-700/90 dark:text-rose-300/90">
+                                  {ev.replyErrorMessage}
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
                         </div>
                       ))}
                     </div>
@@ -1237,28 +1281,50 @@ export function AdminWhatsAppSettingsCard({
 
                 <div className="space-y-1.5">
                   <p className="text-[11px] font-extrabold text-muted-foreground">
-                    Send Audit Log (No parameter bodies or tokens stored)
+                    Send Audit Log (Keyword replies &amp; templates · no bodies or tokens stored)
                   </p>
                   {data && data.recentSendAudit.length > 0 ? (
-                    <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
                       {data.recentSendAudit.map((entry) => (
                         <div
                           key={entry.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-[11px]"
+                          className="space-y-0.5 rounded-lg border border-border/70 bg-background px-2.5 py-1.5 text-[11px]"
                         >
-                          <span className="truncate font-mono text-foreground">
-                            {entry.ok ? 'OK' : `SKIP/ERR(${entry.reason || 'err'})`} ·{' '}
-                            {entry.templateName || 'unset'} · ••••{entry.toLast4}
-                          </span>
-                          <span className="shrink-0 text-[10px] text-muted-foreground">
-                            {formatDateTime(entry.sentAtIso)}
-                          </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`truncate font-mono font-semibold ${
+                                entry.ok
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : 'text-rose-700 dark:text-rose-300'
+                              }`}
+                            >
+                              {entry.ok ? 'OK' : `FAIL(${entry.reason || 'err'})`}
+                              {entry.httpStatus ? ` [${entry.httpStatus}]` : ''} ·{' '}
+                              {entry.templateName || 'unset'} · ••••{entry.toLast4}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                              {formatDateTime(entry.sentAtIso)}
+                            </span>
+                          </div>
+                          {(entry.errorCode || entry.errorMessage || entry.fbtraceId) && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-rose-700/90 dark:text-rose-300/90">
+                              {entry.errorCode && <span>{entry.errorCode}</span>}
+                              {entry.errorMessage && (
+                                <span className="truncate">{entry.errorMessage}</span>
+                              )}
+                              {entry.fbtraceId && (
+                                <span className="text-muted-foreground">
+                                  fbtrace={entry.fbtraceId}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
                   ) : (
                     <p className="text-[11px] text-muted-foreground">
-                      No template sends recorded yet.
+                      No sends recorded yet.
                     </p>
                   )}
                 </div>

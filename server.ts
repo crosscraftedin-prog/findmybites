@@ -25,7 +25,9 @@ app.use(
   express.json({
     limit: '12mb',
     verify: (req, _res, buf) => {
-      (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      const r = req as express.Request & { rawBody?: string; rawBodyBuffer?: Buffer };
+      r.rawBody = buf.toString('utf8');
+      r.rawBodyBuffer = Buffer.from(buf);
     },
   })
 );

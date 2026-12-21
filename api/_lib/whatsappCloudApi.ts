@@ -4,7 +4,8 @@ import { checkServerlessRateLimit, hashRateLimitKey } from './rateLimit.ts';
 
 export const WHATSAPP_CLOUD_SETTINGS_ROW_ID = 'whatsapp_cloud_state';
 export const WHATSAPP_MARKETING_OPTINS_ROW_ID = 'whatsapp_marketing_optins';
-const GRAPH_API_VERSION = 'v21.0';
+export const WHATSAPP_GRAPH_API_VERSION = 'v27.0';
+const GRAPH_API_VERSION = WHATSAPP_GRAPH_API_VERSION;
 const SEND_TIMEOUT_MS = 6000;
 const MAX_WEBHOOK_EVENT_LOGS = 100;
 const MAX_SEND_AUDIT_LOGS = 100;
@@ -84,25 +85,49 @@ export interface WhatsAppMarketingTemplateConfig {
 export interface WhatsAppWebhookEventEntry {
   id: string;
   receivedAtIso: string;
-  kind: 'message' | 'status' | 'template_update' | 'unknown';
+  kind:
+    | 'message'
+    | 'status'
+    | 'template_update'
+    | 'smb_echo'
+    | 'history'
+    | 'signature_rejected'
+    | 'unknown';
+  webhookField?: string;
+  phoneNumberIdLast4?: string;
   status?: string;
   messageId?: string;
   templateName?: string;
   templateEvent?: string;
   fromLast4?: string;
   optOutAction?: 'opted_out' | 'opted_in';
+  keywordMatched?:
+    | 'vendor_signup'
+    | 'customer_help'
+    | 'marketing_optin_yes'
+    | 'marketing_optin_no'
+    | 'stop'
+    | 'start'
+    | 'none';
+  replyResult?: string;
+  replyHttpStatus?: number;
+  replyErrorCode?: string;
+  replyErrorMessage?: string;
 }
 
 export interface WhatsAppSendAuditEntry {
   id: string;
   sentAtIso: string;
-  trigger?: WhatsAppTriggerKey | 'direct';
+  trigger?: WhatsAppTriggerKey | 'direct' | 'keyword_reply';
   templateName: string;
   toLast4: string;
   paramCount: number;
   ok: boolean;
   reason?: string;
   httpStatus?: number;
+  errorCode?: string;
+  errorMessage?: string;
+  fbtraceId?: string;
   messageId?: string;
 }
 
@@ -119,6 +144,8 @@ export interface WhatsAppCloudStoredState {
   triggers: Record<WhatsAppTriggerKey, WhatsAppTriggerConfig>;
   marketingTemplates: Record<WhatsAppMarketingTemplateKey, WhatsAppMarketingTemplateConfig>;
   lastWebhookAtIso: string | null;
+  lastWebhookKind?: string | null;
+  lastWebhookField?: string | null;
   optOuts: Record<string, WhatsAppOptOutRecord>;
   webhookEvents: WhatsAppWebhookEventEntry[];
   sendAuditLog: WhatsAppSendAuditEntry[];
@@ -240,6 +267,8 @@ export function createDefaultWhatsAppCloudState(): WhatsAppCloudStoredState {
     },
     marketingTemplates: createDefaultMarketingTemplates(),
     lastWebhookAtIso: null,
+    lastWebhookKind: null,
+    lastWebhookField: null,
     optOuts: {},
     webhookEvents: [],
     sendAuditLog: [],
@@ -254,8 +283,25 @@ export function resetWhatsAppMemoryStateForTests(): void {
   memoryKeywordRateLimits.clear();
 }
 
+function stripSurroundingQuotes(raw: string): string {
+  let out = raw.trim();
+  while (
+    out.length >= 2 &&
+    ((out.startsWith('"') && out.endsWith('"')) || (out.startsWith("'") && out.endsWith("'")))
+  ) {
+    out = out.slice(1, -1).trim();
+  }
+  return out;
+}
+
+export function getWhatsAppEnvValue(
+  name: (typeof REQUIRED_WHATSAPP_ENV_VARS)[number] | 'WHATSAPP_FLOW_ID'
+): string {
+  return stripSurroundingQuotes(String(process.env[name] || ''));
+}
+
 function getEnvValue(name: (typeof REQUIRED_WHATSAPP_ENV_VARS)[number]): string {
-  return String(process.env[name] || '').trim();
+  return getWhatsAppEnvValue(name);
 }
 
 /**
@@ -599,6 +645,9 @@ function hydrateStoredState(raw: unknown): WhatsAppCloudStoredState {
     triggers,
     marketingTemplates,
     lastWebhookAtIso: typeof obj.lastWebhookAtIso === 'string' ? obj.lastWebhookAtIso : null,
+    lastWebhookKind: typeof obj.lastWebhookKind === 'string' ? obj.lastWebhookKind.slice(0, 48) : null,
+    lastWebhookField:
+      typeof obj.lastWebhookField === 'string' ? obj.lastWebhookField.slice(0, 48) : null,
     optOuts,
     webhookEvents,
     sendAuditLog,
@@ -651,12 +700,15 @@ export async function saveWhatsAppCloudState(
     const { error } = await supabase.from('site_settings').upsert(
       {
         id: WHATSAPP_CLOUD_SETTINGS_ROW_ID,
+        site_title: 'WhatsApp Cloud API State',
+        site_description: 'Server-side WhatsApp Cloud API config, webhook logs, and send audit',
         require_vendor_approval: false,
         snowfall_enabled: false,
         promo_enabled: false,
         promo_text: '',
         promo_cta_label: '',
         site_keywords: JSON.stringify(nextState),
+        updated_by: 'system',
         updated_at: nextState.updatedAtIso,
       },
       { onConflict: 'id' }
@@ -898,8 +950,10 @@ export async function sendWhatsAppTemplate(
     }
 
     if (!response.ok) {
-      const errObj = responseJson.error as { code?: unknown; type?: unknown } | undefined;
-      const safeErrCode = errObj?.code ? `Graph HTTP ${response.status} (code ${String(errObj.code)})` : `Graph HTTP ${response.status}`;
+      const metaErr = parseScrubbedGraphError(responseJson, response.status);
+      const safeErrCode = metaErr.errorCode
+        ? `Graph HTTP ${response.status} (${metaErr.errorCode})`
+        : `Graph HTTP ${response.status}`;
       if (!skipAuditLog) {
         await appendSendAudit(supabase, {
           trigger,
@@ -909,9 +963,14 @@ export async function sendWhatsAppTemplate(
           ok: false,
           reason: 'graph_error',
           httpStatus: response.status,
+          errorCode: metaErr.errorCode,
+          errorMessage: metaErr.errorMessage,
+          fbtraceId: metaErr.fbtraceId,
         });
       }
-      console.warn(`[WhatsAppCloud] Send failed for template="${cleanTemplate}": ${scrubWhatsAppSecrets(safeErrCode)}`);
+      console.warn(
+        `[WhatsAppCloud] Send failed for template="${cleanTemplate}": ${scrubWhatsAppSecrets(safeErrCode)} ${metaErr.errorMessage || ''}`.trim()
+      );
       return {
         ok: false,
         reason: 'graph_error',
@@ -1350,6 +1409,55 @@ export async function sendManualMarketingCampaign(
 }
 
 // ============================================================================
+// SCRUBBED META GRAPH ERROR PARSER
+// ============================================================================
+
+function parseScrubbedGraphError(
+  responseJson: Record<string, unknown>,
+  httpStatus: number
+): {
+  errorCode: string;
+  errorMessage?: string;
+  fbtraceId?: string;
+} {
+  const errObj =
+    responseJson && typeof responseJson.error === 'object' && responseJson.error !== null
+      ? (responseJson.error as Record<string, unknown>)
+      : {};
+  const code = errObj.code !== undefined ? String(errObj.code).slice(0, 24) : '';
+  const subcode = errObj.error_subcode !== undefined ? String(errObj.error_subcode).slice(0, 24) : '';
+  const errData =
+    errObj.error_data && typeof errObj.error_data === 'object'
+      ? (errObj.error_data as Record<string, unknown>)
+      : {};
+  const rawMessage = typeof errObj.message === 'string' ? errObj.message : '';
+  const rawDetails = typeof errData.details === 'string' ? errData.details : '';
+  const combinedMsg = [rawMessage, rawDetails].filter(Boolean).join(' — ');
+  const errorMessage = combinedMsg
+    ? scrubWhatsAppSecrets(combinedMsg).replace(/[\r\n]+/g, ' ').slice(0, 220)
+    : undefined;
+  const fbtraceId =
+    typeof errObj.fbtrace_id === 'string'
+      ? scrubWhatsAppSecrets(errObj.fbtrace_id).slice(0, 80)
+      : undefined;
+
+  const parts: string[] = [];
+  if (code) parts.push(`code=${code}`);
+  if (subcode) parts.push(`subcode=${subcode}`);
+  const errorCode = parts.length > 0 ? parts.join(' ') : `http=${httpStatus}`;
+
+  return { errorCode, errorMessage, fbtraceId };
+}
+
+function resolveSafeHttpsOrigin(): string {
+  const raw = stripSurroundingQuotes(String(process.env.APP_URL || '')).replace(/\/+$/, '');
+  if (/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(raw)) {
+    return raw;
+  }
+  return 'https://www.findmybites.com';
+}
+
+// ============================================================================
 // CLICK-TO-WHATSAPP 24H INTERACTIVE KEYWORD REPLIES
 // ============================================================================
 
@@ -1363,21 +1471,152 @@ function buildSignedFlowTokenForSender(e164: string): string {
   return `fmb_v1.${encoded}.${sig}`;
 }
 
+export interface SendInteractiveReplyResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  mode?: 'flow' | 'cta_url' | 'button' | 'text' | 'text_fallback';
+  httpStatus?: number;
+  errorCode?: string;
+  errorMessage?: string;
+  fbtraceId?: string;
+  messageId?: string;
+  auditEntry?: WhatsAppSendAuditEntry;
+}
+
+async function postGraphMessage(
+  endpoint: string,
+  accessToken: string,
+  bodyPayload: Record<string, unknown>,
+  fetchFn: typeof fetch
+): Promise<{
+  ok: boolean;
+  httpStatus?: number;
+  messageId?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  fbtraceId?: string;
+  networkError?: string;
+}> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
+  try {
+    const response = await fetchFn(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(bodyPayload),
+      signal: controller.signal,
+    });
+    let responseJson: Record<string, unknown> = {};
+    try {
+      responseJson = (await response.json()) as Record<string, unknown>;
+    } catch {
+      responseJson = {};
+    }
+    if (!response.ok) {
+      const metaErr = parseScrubbedGraphError(responseJson, response.status);
+      return {
+        ok: false,
+        httpStatus: response.status,
+        errorCode: metaErr.errorCode,
+        errorMessage: metaErr.errorMessage,
+        fbtraceId: metaErr.fbtraceId,
+      };
+    }
+    const messagesArr = Array.isArray(responseJson.messages)
+      ? (responseJson.messages as Array<{ id?: unknown }>)
+      : [];
+    const messageId =
+      typeof messagesArr[0]?.id === 'string' ? messagesArr[0].id.slice(0, 120) : undefined;
+    return { ok: true, httpStatus: response.status, messageId };
+  } catch (err) {
+    return {
+      ok: false,
+      networkError: scrubWhatsAppSecrets(err instanceof Error ? err.message : String(err)).slice(
+        0,
+        180
+      ),
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function sendWhatsAppInteractiveReply(
   to: string,
   kind: 'vendor_signup' | 'customer_help' | 'marketing_optin_ack' | 'marketing_optout_ack',
-  options: { supabase?: SupabaseClient | null; fetchImpl?: typeof fetch } = {}
-): Promise<{ ok: boolean; skipped?: boolean; reason?: string }> {
-  const cfg = getWhatsAppConfigStatus();
-  if (!cfg.sendingConfigured) {
-    return { ok: false, skipped: true, reason: 'not_configured' };
-  }
+  options: {
+    supabase?: SupabaseClient | null;
+    fetchImpl?: typeof fetch;
+    skipAuditLog?: boolean;
+  } = {}
+): Promise<SendInteractiveReplyResult> {
+  const makeAudit = (
+    partial: Omit<WhatsAppSendAuditEntry, 'id' | 'sentAtIso' | 'trigger' | 'paramCount'>
+  ): WhatsAppSendAuditEntry => ({
+    id: `wa_send_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    sentAtIso: new Date().toISOString(),
+    trigger: 'keyword_reply',
+    paramCount: 0,
+    ...partial,
+  });
+
+  const finalize = async (result: SendInteractiveReplyResult): Promise<SendInteractiveReplyResult> => {
+    if (!options.skipAuditLog && result.auditEntry) {
+      await appendSendAudit(options.supabase ?? null, {
+        trigger: result.auditEntry.trigger,
+        templateName: result.auditEntry.templateName,
+        toLast4: result.auditEntry.toLast4,
+        paramCount: result.auditEntry.paramCount,
+        ok: result.auditEntry.ok,
+        reason: result.auditEntry.reason,
+        httpStatus: result.auditEntry.httpStatus,
+        errorCode: result.auditEntry.errorCode,
+        errorMessage: result.auditEntry.errorMessage,
+        fbtraceId: result.auditEntry.fbtraceId,
+        messageId: result.auditEntry.messageId,
+      });
+    }
+    return result;
+  };
 
   const parsed = normalizeIndianE164(to);
-  if (!parsed.ok) return { ok: false, skipped: true, reason: 'invalid_phone' };
+  if (!parsed.ok) {
+    const auditEntry = makeAudit({
+      templateName: `keyword:${kind}`,
+      toLast4: '****',
+      ok: false,
+      reason: 'invalid_phone',
+      errorMessage: parsed.error,
+    });
+    return finalize({ ok: false, skipped: true, reason: 'invalid_phone', auditEntry });
+  }
+
+  const cfg = getWhatsAppConfigStatus();
+  if (!cfg.sendingConfigured) {
+    const auditEntry = makeAudit({
+      templateName: `keyword:${kind}`,
+      toLast4: parsed.last4,
+      ok: false,
+      reason: 'not_configured',
+      errorMessage: `Missing env: ${cfg.missingEnvVars.join(', ')}`,
+    });
+    return finalize({ ok: false, skipped: true, reason: 'not_configured', auditEntry });
+  }
 
   const optedOut = await isPhoneOptedOut(options.supabase ?? null, parsed.e164);
-  if (optedOut) return { ok: false, skipped: true, reason: 'opted_out' };
+  if (optedOut) {
+    const auditEntry = makeAudit({
+      templateName: `keyword:${kind}`,
+      toLast4: parsed.last4,
+      ok: false,
+      reason: 'opted_out',
+    });
+    return finalize({ ok: false, skipped: true, reason: 'opted_out', auditEntry });
+  }
 
   // Per-phone keyword reply rate limit (max 6 replies / hour)
   const rlKey = hashPhoneForOptOut(parsed.e164);
@@ -1388,12 +1627,26 @@ export async function sendWhatsAppInteractiveReply(
       60 * 60,
       6
     );
-    if (!rl.allowed) return { ok: false, skipped: true, reason: 'rate_limited' };
+    if (!rl.allowed) {
+      const auditEntry = makeAudit({
+        templateName: `keyword:${kind}`,
+        toLast4: parsed.last4,
+        ok: false,
+        reason: 'rate_limited',
+      });
+      return finalize({ ok: false, skipped: true, reason: 'rate_limited', auditEntry });
+    }
   } else {
     const now = Date.now();
     const bucket = memoryKeywordRateLimits.get(rlKey);
     if (bucket && now < bucket.resetAtMs && bucket.count >= 6) {
-      return { ok: false, skipped: true, reason: 'rate_limited' };
+      const auditEntry = makeAudit({
+        templateName: `keyword:${kind}`,
+        toLast4: parsed.last4,
+        ok: false,
+        reason: 'rate_limited',
+      });
+      return finalize({ ok: false, skipped: true, reason: 'rate_limited', auditEntry });
     }
     if (!bucket || now >= bucket.resetAtMs) {
       memoryKeywordRateLimits.set(rlKey, { count: 1, resetAtMs: now + 60 * 60 * 1000 });
@@ -1402,13 +1655,27 @@ export async function sendWhatsAppInteractiveReply(
     }
   }
 
-  const origin =
-    (process.env.APP_URL || '').trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
-  const flowId = (process.env.WHATSAPP_FLOW_ID || '').trim();
+  const origin = resolveSafeHttpsOrigin();
+  const flowId = getWhatsAppEnvValue('WHATSAPP_FLOW_ID');
+  const listingUrl = `${origin}/for-bakers?utm_source=whatsapp_keyword`;
 
+  let primaryMode: 'flow' | 'cta_url' | 'button' | 'text' = 'text';
   let messageBody: Record<string, unknown>;
+  let fallbackTextBody: Record<string, unknown> | null = null;
+
   if (kind === 'vendor_signup') {
+    fallbackTextBody = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: parsed.graphDigits,
+      type: 'text',
+      text: {
+        preview_url: true,
+        body: `List your bakery free on FindMyBites!\n\nFree storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.\n\nStart your free listing here: ${listingUrl}\n\nReply STOP anytime to opt out.`,
+      },
+    };
     if (flowId) {
+      primaryMode = 'flow';
       messageBody = {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
@@ -1434,6 +1701,7 @@ export async function sendWhatsAppInteractiveReply(
         },
       };
     } else {
+      primaryMode = 'cta_url';
       messageBody = {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
@@ -1450,13 +1718,24 @@ export async function sendWhatsAppInteractiveReply(
             name: 'cta_url',
             parameters: {
               display_text: 'List my bakery free',
-              url: `${origin}/for-bakers?utm_source=whatsapp_keyword`,
+              url: listingUrl,
             },
           },
         },
       };
     }
   } else if (kind === 'customer_help') {
+    primaryMode = 'button';
+    fallbackTextBody = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: parsed.graphDigits,
+      type: 'text',
+      text: {
+        preview_url: true,
+        body: `Looking for custom cakes, home food, catering, or party services? Browse local Hyderabad menus on FindMyBites: ${origin}/\n\nReply STOP anytime to opt out.`,
+      },
+    };
     messageBody = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
@@ -1476,6 +1755,7 @@ export async function sendWhatsAppInteractiveReply(
       },
     };
   } else if (kind === 'marketing_optin_ack') {
+    primaryMode = 'text';
     messageBody = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
@@ -1486,6 +1766,7 @@ export async function sendWhatsAppInteractiveReply(
       },
     };
   } else {
+    primaryMode = 'text';
     messageBody = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
@@ -1499,40 +1780,149 @@ export async function sendWhatsAppInteractiveReply(
 
   const accessToken = getEnvValue('WHATSAPP_ACCESS_TOKEN');
   const phoneNumberId = getEnvValue('WHATSAPP_PHONE_NUMBER_ID');
+  const phoneIdLast4 = phoneNumberId.length >= 4 ? phoneNumberId.slice(-4) : phoneNumberId || 'none';
   const endpoint = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`;
   const fetchFn = options.fetchImpl ?? fetch;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
-  try {
-    const response = await fetchFn(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(messageBody),
-      signal: controller.signal,
+  const primaryRes = await postGraphMessage(endpoint, accessToken, messageBody, fetchFn);
+  if (primaryRes.ok) {
+    const auditEntry = makeAudit({
+      templateName: `keyword:${kind}(${primaryMode})`,
+      toLast4: parsed.last4,
+      ok: true,
+      httpStatus: primaryRes.httpStatus,
+      messageId: primaryRes.messageId,
     });
-    return { ok: response.ok, reason: response.ok ? undefined : 'graph_error' };
+    return finalize({
+      ok: true,
+      mode: primaryMode,
+      httpStatus: primaryRes.httpStatus,
+      messageId: primaryRes.messageId,
+      auditEntry,
+    });
+  }
+
+  if (primaryRes.networkError) {
+    console.warn(
+      `[WhatsAppCloud] Keyword reply network error: kind=${kind} mode=${primaryMode} phoneIdLast4=${phoneIdLast4} err=${primaryRes.networkError}`
+    );
+    const auditEntry = makeAudit({
+      templateName: `keyword:${kind}(${primaryMode})`,
+      toLast4: parsed.last4,
+      ok: false,
+      reason: 'network_error',
+      errorCode: 'network_error',
+      errorMessage: primaryRes.networkError,
+    });
+    return finalize({
+      ok: false,
+      reason: 'network_error',
+      mode: primaryMode,
+      errorCode: 'network_error',
+      errorMessage: primaryRes.networkError,
+      auditEntry,
+    });
+  }
+
+  console.warn(
+    `[WhatsAppCloud] Keyword reply Graph error: kind=${kind} mode=${primaryMode} phoneIdLast4=${phoneIdLast4} http=${primaryRes.httpStatus} ${primaryRes.errorCode || ''} fbtrace=${primaryRes.fbtraceId || 'none'}`
+  );
+
+  // If an interactive message (cta_url / flow / button) fails with HTTP 400, automatically fall back to plain text with the link!
+  if (fallbackTextBody && primaryRes.httpStatus === 400) {
+    const fbRes = await postGraphMessage(endpoint, accessToken, fallbackTextBody, fetchFn);
+    if (fbRes.ok) {
+      console.log(
+        `[WhatsAppCloud] Keyword reply plain-text fallback succeeded after ${primaryMode} HTTP 400 (${primaryRes.errorCode || ''})`
+      );
+      const auditEntry = makeAudit({
+        templateName: `keyword:${kind}(text_fallback)`,
+        toLast4: parsed.last4,
+        ok: true,
+        httpStatus: fbRes.httpStatus,
+        errorCode: primaryRes.errorCode ? `primary:${primaryRes.errorCode}` : undefined,
+        messageId: fbRes.messageId,
+      });
+      return finalize({
+        ok: true,
+        mode: 'text_fallback',
+        httpStatus: fbRes.httpStatus,
+        errorCode: primaryRes.errorCode ? `primary:${primaryRes.errorCode}` : undefined,
+        messageId: fbRes.messageId,
+        auditEntry,
+      });
+    }
+    console.warn(
+      `[WhatsAppCloud] Keyword reply plain-text fallback also failed: http=${fbRes.httpStatus || 0} ${fbRes.errorCode || fbRes.networkError || ''}`
+    );
+  }
+
+  const auditEntry = makeAudit({
+    templateName: `keyword:${kind}(${primaryMode})`,
+    toLast4: parsed.last4,
+    ok: false,
+    reason: 'graph_error',
+    httpStatus: primaryRes.httpStatus,
+    errorCode: primaryRes.errorCode,
+    errorMessage: primaryRes.errorMessage,
+    fbtraceId: primaryRes.fbtraceId,
+  });
+  return finalize({
+    ok: false,
+    reason: 'graph_error',
+    mode: primaryMode,
+    httpStatus: primaryRes.httpStatus,
+    errorCode: primaryRes.errorCode,
+    errorMessage: primaryRes.errorMessage,
+    fbtraceId: primaryRes.fbtraceId,
+    auditEntry,
+  });
+}
+
+/**
+ * Records a scrubbed signature_rejected event when Meta POST hits /api/whatsapp/webhook
+ * with a missing or mismatched X-Hub-Signature-256 header. Never stores raw body or secrets.
+ */
+export async function recordWhatsAppWebhookSignatureRejection(
+  supabase: SupabaseClient | null,
+  info: { hasSignatureHeader: boolean; bodyBytes: number }
+): Promise<void> {
+  try {
+    const nowIso = new Date().toISOString();
+    const state = await loadWhatsAppCloudState(supabase);
+    state.lastWebhookAtIso = nowIso;
+    state.lastWebhookKind = 'signature_rejected';
+    state.lastWebhookField = 'signature_check';
+    state.webhookEvents.unshift({
+      id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      receivedAtIso: nowIso,
+      kind: 'signature_rejected',
+      webhookField: 'signature_check',
+      replyErrorCode: info.hasSignatureHeader ? 'invalid_hmac' : 'missing_header',
+      replyErrorMessage: `X-Hub-Signature-256 failed (bytes=${info.bodyBytes})`,
+    });
+    state.webhookEvents = state.webhookEvents.slice(0, MAX_WEBHOOK_EVENT_LOGS);
+    await saveWhatsAppCloudState(supabase, state);
   } catch (err) {
     console.warn(
-      '[WhatsAppCloud] Keyword interactive reply failed:',
+      '[WhatsAppCloud] Failed to record signature rejection:',
       scrubWhatsAppSecrets(err instanceof Error ? err.message : String(err))
     );
-    return { ok: false, reason: 'network_error' };
-  } finally {
-    clearTimeout(timeout);
   }
+}
+
+function normalizeDigitsOnly(raw: unknown): string {
+  return String(raw ?? '').replace(/\D/g, '');
 }
 
 /**
  * Processes Meta WhatsApp webhook POST payloads:
  * - messages (handles STOP / START opt-out keywords, interactive Yes/No marketing opt-in,
  *   and LIST/JOIN/BAKERY or CAKE/ORDER/EVENT keyword replies without storing raw message body text)
+ * - smb_message_echoes / history (Coexistence outbound echoes & history sync — logged safely, NEVER replied to)
  * - statuses (delivered / read / failed delivery receipts)
  * - message_template_status_update (records Meta status event without fabricating approval)
- * Persists a minimal, non-sensitive event log and updates lastWebhookAtIso.
+ * Persists a minimal, scrubbed event + send audit log and updates lastWebhookAtIso/Kind/Field.
  */
 export async function processWhatsAppWebhookPayload(
   supabase: SupabaseClient | null,
@@ -1550,6 +1940,12 @@ export async function processWhatsAppWebhookPayload(
   state.lastWebhookAtIso = nowIso;
 
   const newEvents: WhatsAppWebhookEventEntry[] = [];
+  const newAudits: WhatsAppSendAuditEntry[] = [];
+  const seenMessageIds = new Set<string>(
+    state.webhookEvents
+      .filter((e) => e.kind === 'message' && typeof e.messageId === 'string' && e.messageId)
+      .map((e) => e.messageId as string)
+  );
   let optOutsUpdated = 0;
   let keywordRepliesTriggered = 0;
   let marketingOptInsUpdated = 0;
@@ -1567,11 +1963,20 @@ export async function processWhatsAppWebhookPayload(
       : [];
 
     for (const change of changes.slice(0, 20)) {
-      const field = typeof change?.field === 'string' ? change.field : '';
+      const field = typeof change?.field === 'string' ? change.field.trim() : '';
       const value =
         change?.value && typeof change.value === 'object'
           ? (change.value as Record<string, unknown>)
           : {};
+      const metadata =
+        value.metadata && typeof value.metadata === 'object'
+          ? (value.metadata as Record<string, unknown>)
+          : {};
+      const metaPhoneNumberId =
+        typeof metadata.phone_number_id === 'string' ? metadata.phone_number_id.trim() : '';
+      const phoneNumberIdLast4 =
+        metaPhoneNumberId.length >= 4 ? metaPhoneNumberId.slice(-4) : metaPhoneNumberId || undefined;
+      const businessDisplayDigits = normalizeDigitsOnly(metadata.display_phone_number);
 
       // 1. Template status updates from Meta
       if (field === 'message_template_status_update') {
@@ -1584,6 +1989,7 @@ export async function processWhatsAppWebhookPayload(
           id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
           receivedAtIso: nowIso,
           kind: 'template_update',
+          webhookField: field,
           templateName: templateName || undefined,
           templateEvent,
         });
@@ -1606,28 +2012,125 @@ export async function processWhatsAppWebhookPayload(
         continue;
       }
 
-      // 2. Delivery / Read / Failed message statuses
+      // 2. Coexistence SMB Business App outbound echoes — log safely and NEVER reply (avoid loops!)
+      if (field === 'smb_message_echoes') {
+        const echoes = Array.isArray(value.message_echoes)
+          ? (value.message_echoes as Array<Record<string, unknown>>)
+          : Array.isArray(value.messages)
+            ? (value.messages as Array<Record<string, unknown>>)
+            : [];
+        if (echoes.length === 0) {
+          newEvents.push({
+            id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+            receivedAtIso: nowIso,
+            kind: 'smb_echo',
+            webhookField: field,
+            phoneNumberIdLast4,
+            replyResult: 'ignored:smb_echo',
+          });
+        } else {
+          for (const echo of echoes.slice(0, 30)) {
+            const toDigits = normalizeDigitsOnly(echo.to || echo.from);
+            newEvents.push({
+              id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+              receivedAtIso: nowIso,
+              kind: 'smb_echo',
+              webhookField: field,
+              phoneNumberIdLast4,
+              messageId: typeof echo.id === 'string' ? echo.id.slice(0, 120) : undefined,
+              fromLast4: toDigits.length >= 4 ? toDigits.slice(-4) : undefined,
+              replyResult: 'ignored:smb_echo',
+            });
+          }
+        }
+        continue;
+      }
+
+      // 3. Coexistence chat history sync — log safely and NEVER auto-reply to historical messages!
+      if (field === 'history' || field === 'smb_app_state_sync') {
+        newEvents.push({
+          id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+          receivedAtIso: nowIso,
+          kind: 'history',
+          webhookField: field,
+          phoneNumberIdLast4,
+          replyResult: 'ignored:history_sync',
+        });
+        continue;
+      }
+
+      // 4. Delivery / Read / Failed message statuses
       if (Array.isArray(value.statuses)) {
         for (const st of (value.statuses as Array<Record<string, unknown>>).slice(0, 30)) {
           const recipientRaw = typeof st.recipient_id === 'string' ? st.recipient_id : '';
           const parsedRecipient = normalizeIndianE164(recipientRaw);
+          const statusErrors = Array.isArray(st.errors)
+            ? (st.errors as Array<Record<string, unknown>>)
+            : [];
+          const firstErr = statusErrors[0];
+          const errCode =
+            firstErr?.code !== undefined ? `code=${String(firstErr.code).slice(0, 24)}` : undefined;
+          const errTitle =
+            typeof firstErr?.title === 'string'
+              ? scrubWhatsAppSecrets(firstErr.title).slice(0, 140)
+              : undefined;
           newEvents.push({
             id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
             receivedAtIso: nowIso,
             kind: 'status',
+            webhookField: field || 'messages',
+            phoneNumberIdLast4,
             status: typeof st.status === 'string' ? st.status.slice(0, 32) : 'unknown',
             messageId: typeof st.id === 'string' ? st.id.slice(0, 120) : undefined,
             fromLast4: parsedRecipient.ok ? parsedRecipient.last4 : undefined,
+            replyErrorCode: errCode,
+            replyErrorMessage: errTitle,
           });
         }
       }
 
-      // 3. Incoming user messages (STOP/START + interactive marketing buttons + keyword entry — never store raw message body!)
-      if (Array.isArray(value.messages)) {
+      // 5. Incoming user messages (only on field === 'messages' or unspecified legacy test field)
+      if ((field === '' || field === 'messages') && Array.isArray(value.messages)) {
         for (const msg of (value.messages as Array<Record<string, unknown>>).slice(0, 30)) {
           const fromRaw = typeof msg.from === 'string' ? msg.from : '';
+          const fromDigits = normalizeDigitsOnly(fromRaw);
           const parsedFrom = normalizeIndianE164(fromRaw);
+          const msgId = typeof msg.id === 'string' ? msg.id.slice(0, 120) : undefined;
           const msgType = typeof msg.type === 'string' ? msg.type : 'unknown';
+
+          // Guard against own-number echo loop (Coexistence / self-send)
+          if (
+            (businessDisplayDigits && fromDigits && fromDigits === businessDisplayDigits) ||
+            (metaPhoneNumberId && fromRaw === metaPhoneNumberId)
+          ) {
+            newEvents.push({
+              id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+              receivedAtIso: nowIso,
+              kind: 'smb_echo',
+              webhookField: field || 'messages',
+              phoneNumberIdLast4,
+              messageId: msgId,
+              fromLast4: fromDigits.length >= 4 ? fromDigits.slice(-4) : undefined,
+              replyResult: 'ignored:own_echo',
+            });
+            continue;
+          }
+
+          // Dedupe repeated webhook deliveries of the exact same wamid
+          if (msgId && seenMessageIds.has(msgId)) {
+            newEvents.push({
+              id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+              receivedAtIso: nowIso,
+              kind: 'message',
+              webhookField: field || 'messages',
+              phoneNumberIdLast4,
+              messageId: msgId,
+              fromLast4: parsedFrom.ok ? parsedFrom.last4 : undefined,
+              replyResult: 'skipped:duplicate_wamid',
+            });
+            continue;
+          }
+          if (msgId) seenMessageIds.add(msgId);
 
           let inboundText = '';
           let buttonReplyId = '';
@@ -1651,6 +2154,11 @@ export async function processWhatsAppWebhookPayload(
 
           const keywordAction = detectOptOutKeyword(inboundText);
           let optOutAction: 'opted_out' | 'opted_in' | undefined;
+          let keywordMatched: WhatsAppWebhookEventEntry['keywordMatched'] = 'none';
+          let replyResult: string | undefined;
+          let replyHttpStatus: number | undefined;
+          let replyErrorCode: string | undefined;
+          let replyErrorMessage: string | undefined;
 
           if (parsedFrom.ok && keywordAction === 'stop') {
             const hash = hashPhoneForOptOut(parsedFrom.e164);
@@ -1662,18 +2170,23 @@ export async function processWhatsAppWebhookPayload(
               source: 'webhook_stop',
             };
             optOutAction = 'opted_out';
+            keywordMatched = 'stop';
+            replyResult = 'opted_out_recorded';
             optOutsUpdated += 1;
           } else if (parsedFrom.ok && keywordAction === 'start') {
             const hash = hashPhoneForOptOut(parsedFrom.e164);
             memoryOptOuts.delete(hash);
             delete state.optOuts[hash];
             optOutAction = 'opted_in';
+            keywordMatched = 'start';
+            replyResult = 'opted_in_recorded';
             optOutsUpdated += 1;
           } else if (
             parsedFrom.ok &&
             (buttonReplyId === 'FMB_MKT_OPTIN_YES' || buttonReplyId === 'FMB_MKT_OPTIN_NO')
           ) {
             const optedIn = buttonReplyId === 'FMB_MKT_OPTIN_YES';
+            keywordMatched = optedIn ? 'marketing_optin_yes' : 'marketing_optin_no';
             await recordCustomerMarketingOptIn(supabase, {
               phone: parsedFrom.e164,
               optedIn,
@@ -1684,18 +2197,43 @@ export async function processWhatsAppWebhookPayload(
               const r = await sendWhatsAppInteractiveReply(
                 parsedFrom.e164,
                 optedIn ? 'marketing_optin_ack' : 'marketing_optout_ack',
-                { supabase, fetchImpl: opts.fetchImpl }
+                { supabase, fetchImpl: opts.fetchImpl, skipAuditLog: true }
               );
-              if (r.ok) keywordRepliesTriggered += 1;
+              if (r.auditEntry) newAudits.push(r.auditEntry);
+              if (r.ok) {
+                keywordRepliesTriggered += 1;
+                replyResult = `sent:${r.mode || 'text'}`;
+              } else {
+                replyResult = `${r.skipped ? 'skipped' : 'error'}:${r.reason || 'unknown'}`;
+              }
+              replyHttpStatus = r.httpStatus;
+              replyErrorCode = r.errorCode;
+              replyErrorMessage = r.errorMessage;
             }
-          } else if (parsedFrom.ok && !opts.disableKeywordReplies) {
+          } else {
             const intent = detectInboundKeywordIntent(inboundText);
             if (intent) {
-              const r = await sendWhatsAppInteractiveReply(parsedFrom.e164, intent, {
-                supabase,
-                fetchImpl: opts.fetchImpl,
-              });
-              if (r.ok) keywordRepliesTriggered += 1;
+              keywordMatched = intent;
+              if (!parsedFrom.ok) {
+                replyResult = 'skipped:invalid_phone';
+                replyErrorMessage = parsedFrom.error;
+              } else if (!opts.disableKeywordReplies) {
+                const r = await sendWhatsAppInteractiveReply(parsedFrom.e164, intent, {
+                  supabase,
+                  fetchImpl: opts.fetchImpl,
+                  skipAuditLog: true,
+                });
+                if (r.auditEntry) newAudits.push(r.auditEntry);
+                if (r.ok) {
+                  keywordRepliesTriggered += 1;
+                  replyResult = `sent:${r.mode || 'interactive'}`;
+                } else {
+                  replyResult = `${r.skipped ? 'skipped' : 'error'}:${r.reason || 'unknown'}`;
+                }
+                replyHttpStatus = r.httpStatus;
+                replyErrorCode = r.errorCode;
+                replyErrorMessage = r.errorMessage;
+              }
             }
           }
 
@@ -1703,9 +2241,20 @@ export async function processWhatsAppWebhookPayload(
             id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
             receivedAtIso: nowIso,
             kind: 'message',
-            messageId: typeof msg.id === 'string' ? msg.id.slice(0, 120) : undefined,
-            fromLast4: parsedFrom.ok ? parsedFrom.last4 : undefined,
+            webhookField: field || 'messages',
+            phoneNumberIdLast4,
+            messageId: msgId,
+            fromLast4: parsedFrom.ok
+              ? parsedFrom.last4
+              : fromDigits.length >= 4
+                ? fromDigits.slice(-4)
+                : undefined,
             optOutAction,
+            keywordMatched,
+            replyResult,
+            replyHttpStatus,
+            replyErrorCode,
+            replyErrorMessage,
           });
         }
       }
@@ -1720,7 +2269,12 @@ export async function processWhatsAppWebhookPayload(
     });
   }
 
+  state.lastWebhookKind = newEvents[0]?.kind || 'unknown';
+  state.lastWebhookField = newEvents[0]?.webhookField || null;
   state.webhookEvents = [...newEvents, ...state.webhookEvents].slice(0, MAX_WEBHOOK_EVENT_LOGS);
+  if (newAudits.length > 0) {
+    state.sendAuditLog = [...newAudits, ...state.sendAuditLog].slice(0, MAX_SEND_AUDIT_LOGS);
+  }
   await saveWhatsAppCloudState(supabase, state);
 
   return {
@@ -1745,6 +2299,8 @@ export interface AdminWhatsAppSettingsResponse {
   webhookUrl: string;
   adminAlertPhone: string;
   lastWebhookAtIso: string | null;
+  lastWebhookKind: string | null;
+  lastWebhookField: string | null;
   optOutCount: number;
   triggers: Record<WhatsAppTriggerKey, WhatsAppTriggerConfig>;
   marketingTemplates: Record<WhatsAppMarketingTemplateKey, WhatsAppMarketingTemplateConfig>;
@@ -1757,12 +2313,11 @@ export async function getAdminWhatsAppSettings(
   supabase: SupabaseClient | null
 ): Promise<AdminWhatsAppSettingsResponse> {
   const state = await loadWhatsAppCloudState(supabase);
-  const origin =
-    (process.env.APP_URL || '').trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
+  const origin = resolveSafeHttpsOrigin();
   const privateKeyConfigured = Boolean((process.env.WHATSAPP_FLOW_PRIVATE_KEY || '').trim());
   const publicKeyConfigured = Boolean((process.env.WHATSAPP_FLOW_PUBLIC_KEY || '').trim());
-  const appSecretConfigured = Boolean((process.env.WHATSAPP_APP_SECRET || '').trim());
-  const flowIdConfigured = Boolean((process.env.WHATSAPP_FLOW_ID || '').trim());
+  const appSecretConfigured = Boolean(getWhatsAppEnvValue('WHATSAPP_APP_SECRET'));
+  const flowIdConfigured = Boolean(getWhatsAppEnvValue('WHATSAPP_FLOW_ID'));
 
   return {
     config: getWhatsAppConfigStatus(),
@@ -1777,6 +2332,8 @@ export async function getAdminWhatsAppSettings(
     webhookUrl: `${origin}/api/whatsapp/webhook`,
     adminAlertPhone: state.adminAlertPhone,
     lastWebhookAtIso: state.lastWebhookAtIso,
+    lastWebhookKind: state.lastWebhookKind ?? state.webhookEvents[0]?.kind ?? null,
+    lastWebhookField: state.lastWebhookField ?? state.webhookEvents[0]?.webhookField ?? null,
     optOutCount: Object.keys(state.optOuts).length,
     triggers: state.triggers,
     marketingTemplates: state.marketingTemplates,

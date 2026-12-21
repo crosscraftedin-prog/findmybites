@@ -1585,25 +1585,49 @@ export interface AdminWhatsAppTriggerConfig {
 export interface AdminWhatsAppWebhookEvent {
   id: string;
   receivedAtIso: string;
-  kind: 'message' | 'status' | 'template_update' | 'unknown';
+  kind:
+    | 'message'
+    | 'status'
+    | 'template_update'
+    | 'smb_echo'
+    | 'history'
+    | 'signature_rejected'
+    | 'unknown';
+  webhookField?: string;
+  phoneNumberIdLast4?: string;
   status?: string;
   messageId?: string;
   templateName?: string;
   templateEvent?: string;
   fromLast4?: string;
   optOutAction?: 'opted_out' | 'opted_in';
+  keywordMatched?:
+    | 'vendor_signup'
+    | 'customer_help'
+    | 'marketing_optin_yes'
+    | 'marketing_optin_no'
+    | 'stop'
+    | 'start'
+    | 'none';
+  replyResult?: string;
+  replyHttpStatus?: number;
+  replyErrorCode?: string;
+  replyErrorMessage?: string;
 }
 
 export interface AdminWhatsAppSendAudit {
   id: string;
   sentAtIso: string;
-  trigger?: WhatsAppTriggerKey | 'direct';
+  trigger?: WhatsAppTriggerKey | 'direct' | 'keyword_reply';
   templateName: string;
   toLast4: string;
   paramCount: number;
   ok: boolean;
   reason?: string;
   httpStatus?: number;
+  errorCode?: string;
+  errorMessage?: string;
+  fbtraceId?: string;
   messageId?: string;
 }
 
@@ -1654,6 +1678,8 @@ export interface AdminWhatsAppSettingsData {
   webhookUrl: string;
   adminAlertPhone: string;
   lastWebhookAtIso: string | null;
+  lastWebhookKind?: string | null;
+  lastWebhookField?: string | null;
   optOutCount: number;
   triggers: Record<WhatsAppTriggerKey, AdminWhatsAppTriggerConfig>;
   marketingTemplates?: Record<

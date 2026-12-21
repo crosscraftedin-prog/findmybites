@@ -2,7 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { isLoyaltyModuleEnabled, recordMetaWebhookPayload } from '../_lib/loyaltyApi.js';
 import {
+  getWhatsAppEnvValue,
   processWhatsAppWebhookPayload,
+  recordWhatsAppWebhookSignatureRejection,
   scrubWhatsAppSecrets,
   verifyWhatsAppWebhookChallenge,
   verifyWhatsAppWebhookSignature,
@@ -17,15 +19,17 @@ export const config = {
 type ReqLike = IncomingMessage & {
   query?: unknown;
   rawBody?: string;
+  rawBodyBuffer?: Buffer;
   body?: unknown;
 };
 
-async function readRawBody(req: ReqLike): Promise<string> {
-  if (typeof req.rawBody === 'string') return req.rawBody;
+async function readRawBodyBuffer(req: ReqLike): Promise<Buffer> {
+  if (Buffer.isBuffer(req.rawBodyBuffer)) return req.rawBodyBuffer;
+  if (typeof req.rawBody === 'string') return Buffer.from(req.rawBody, 'utf8');
   if (req.readableEnded) {
-    if (typeof req.body === 'string') return req.body;
-    if (Buffer.isBuffer(req.body)) return req.body.toString('utf8');
-    return '';
+    if (Buffer.isBuffer(req.body)) return req.body;
+    if (typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
+    return Buffer.alloc(0);
   }
   const chunks: Buffer[] = [];
   let total = 0;
@@ -37,7 +41,7 @@ async function readRawBody(req: ReqLike): Promise<string> {
     }
     chunks.push(buf);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
 }
 
 function getSupabaseIfConfigured(): SupabaseClient | null {
@@ -82,19 +86,30 @@ export default async function handler(req: ReqLike, res: ServerResponse) {
 
   if (method === 'POST') {
     try {
-      const appSecret = (process.env.WHATSAPP_APP_SECRET || '').trim();
+      const appSecret = getWhatsAppEnvValue('WHATSAPP_APP_SECRET');
       if (!appSecret) {
+        console.warn('[WhatsAppWebhook] Rejected 503: WHATSAPP_APP_SECRET missing.');
         res.statusCode = 503;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.end(JSON.stringify({ error: 'WHATSAPP_APP_SECRET not configured.' }));
         return;
       }
 
-      const rawBody = await readRawBody(req);
+      const rawBuffer = await readRawBodyBuffer(req);
+      const rawBody = rawBuffer.toString('utf8');
       const sigHeader = req.headers['x-hub-signature-256'];
       const sig = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
+      const supabase = getSupabaseIfConfigured();
 
-      if (!verifyWhatsAppWebhookSignature(rawBody, sig, appSecret)) {
+      if (!verifyWhatsAppWebhookSignature(rawBuffer, sig, appSecret)) {
+        const hasSig = Boolean(sig && sig.trim());
+        console.warn(
+          `[WhatsAppWebhook] Rejected 401: signature mismatch (hasSig=${hasSig}, bytes=${rawBuffer.length})`
+        );
+        await recordWhatsAppWebhookSignatureRejection(supabase, {
+          hasSignatureHeader: hasSig,
+          bodyBytes: rawBuffer.length,
+        });
         res.statusCode = 401;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.end(JSON.stringify({ error: 'Invalid X-Hub-Signature-256 signature.' }));
@@ -102,10 +117,12 @@ export default async function handler(req: ReqLike, res: ServerResponse) {
       }
 
       const payload = rawBody.trim() ? JSON.parse(rawBody) : {};
-      const supabase = getSupabaseIfConfigured();
 
-      // Store minimal event log & process STOP/START opt-out keywords
-      await processWhatsAppWebhookPayload(supabase, payload);
+      // Store minimal event log, process STOP/START, coexistence echoes, and keyword replies
+      const summary = await processWhatsAppWebhookPayload(supabase, payload);
+      console.log(
+        `[WhatsAppWebhook] 200 processed: events=${summary.eventsRecorded} replies=${summary.keywordRepliesTriggered} optOuts=${summary.optOutsUpdated} mktOptIns=${summary.marketingOptInsUpdated}`
+      );
 
       // Preserve optional Loyalty module webhook forwarding without blocking or failing 200 OK
       if (isLoyaltyModuleEnabled()) {
