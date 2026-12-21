@@ -13,6 +13,7 @@ import { buildDynamicSitemapXml } from './api/sitemap.js';
 import seoCrawlerHandler, { captureSeoRender } from './api/seo.js';
 import cronPurgeLeadsHandler from './api/cron/purge-leads.js';
 import whatsappWebhookHandler from './api/whatsapp/webhook.js';
+import whatsappFlowHandler from './api/whatsapp/flow.js';
 import { resolveSeoDirectoryRoute } from './src/utils/seoDirectory.js';
 import { getCanonicalLocationRedirectPath } from './src/utils/locationNormalization.js';
 
@@ -34,6 +35,9 @@ app.all('/api/cron/purge-leads', (req, res) => {
 });
 app.all('/api/whatsapp/webhook', (req, res) => {
   void whatsappWebhookHandler(req, res);
+});
+app.all('/api/whatsapp/flow', (req, res) => {
+  void whatsappFlowHandler(req, res);
 });
 app.all('/api/whatsapp/*', (_req, res) => {
   res.status(404).json({ error: 'Not found.' });

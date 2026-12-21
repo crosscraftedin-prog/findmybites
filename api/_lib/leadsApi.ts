@@ -16,7 +16,10 @@ import {
   DEFAULT_STAMP_RETENTION_MONTHS,
   runStampRetentionPurge,
 } from './stampCardsApi.ts';
-import { notifyWhatsAppTrigger } from './whatsappCloudApi.ts';
+import {
+  notifyWhatsAppTrigger,
+  recordCustomerMarketingOptIn,
+} from './whatsappCloudApi.ts';
 
 export const LEAD_NOTE_PREFIX = '[FMB_LEAD_V1]';
 export const LEAD_POLICY_VERSION = '2026-12-07';
@@ -82,6 +85,9 @@ interface StoredLeadEnvelope {
   consentAcceptedAt: string;
   consentPolicyVersion: string;
   whatsappOptIn?: boolean;
+  whatsappMarketingOptIn?: boolean;
+  whatsappMarketingOptInAtIso?: string;
+  whatsappMarketingOptInSource?: string;
   seenAtIso?: string;
   acceptedAtIso?: string;
   repliedAtIso?: string;
@@ -1163,6 +1169,13 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         consentAcceptedAt: nowIso,
         consentPolicyVersion: LEAD_POLICY_VERSION,
         ...(body.whatsappOptIn === true ? { whatsappOptIn: true } : {}),
+        ...(body.whatsappMarketingOptIn === true
+          ? {
+              whatsappMarketingOptIn: true,
+              whatsappMarketingOptInAtIso: nowIso,
+              whatsappMarketingOptInSource: 'lead_quote_form',
+            }
+          : {}),
         reminderCount: 0,
         assignedVendorIds: [String(vendorRow.id)],
       };
@@ -1254,6 +1267,19 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
           to: phoneCheck.normalized,
           params: [customerName, isAdminFirst ? 'FindMyBites' : String(vendorRow.name), reference],
           optedIn: true,
+        });
+      }
+
+      // Separate customer marketing opt-in (cake & event offers near me; unchecked by default)
+      if (body.whatsappMarketingOptIn === true) {
+        void recordCustomerMarketingOptIn(supabase, {
+          phone: phoneCheck.normalized,
+          optedIn: true,
+          source: 'lead_quote_form',
+          name: customerName,
+          city: String(vendorRow.city || 'Hyderabad'),
+          area: locality,
+          category: String(vendorRow.category || 'Bakers & Cakes'),
         });
       }
 
@@ -2088,6 +2114,17 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
           consentAcceptedAt: sourceEnv.consentAcceptedAt,
           consentPolicyVersion: sourceEnv.consentPolicyVersion,
           ...(sourceEnv.whatsappOptIn ? { whatsappOptIn: true } : {}),
+          ...(sourceEnv.whatsappMarketingOptIn
+            ? {
+                whatsappMarketingOptIn: true,
+                ...(sourceEnv.whatsappMarketingOptInAtIso
+                  ? { whatsappMarketingOptInAtIso: sourceEnv.whatsappMarketingOptInAtIso }
+                  : {}),
+                ...(sourceEnv.whatsappMarketingOptInSource
+                  ? { whatsappMarketingOptInSource: sourceEnv.whatsappMarketingOptInSource }
+                  : {}),
+              }
+            : {}),
           reminderCount: 0,
           reassignedFromLeadId: leadId,
           assignedVendorIds: allAssignedIds,

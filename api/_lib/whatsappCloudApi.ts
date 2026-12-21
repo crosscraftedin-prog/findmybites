@@ -3,11 +3,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { checkServerlessRateLimit, hashRateLimitKey } from './rateLimit.ts';
 
 export const WHATSAPP_CLOUD_SETTINGS_ROW_ID = 'whatsapp_cloud_state';
+export const WHATSAPP_MARKETING_OPTINS_ROW_ID = 'whatsapp_marketing_optins';
 const GRAPH_API_VERSION = 'v21.0';
 const SEND_TIMEOUT_MS = 6000;
 const MAX_WEBHOOK_EVENT_LOGS = 100;
 const MAX_SEND_AUDIT_LOGS = 100;
 const MAX_OPT_OUT_RECORDS = 5000;
+const MAX_MARKETING_OPTIN_RECORDS = 5000;
 
 export const REQUIRED_WHATSAPP_ENV_VARS = [
   'WHATSAPP_ACCESS_TOKEN',
@@ -47,11 +49,34 @@ export const ALLOWED_MANUAL_TEMPLATE_STATUSES: readonly ManualTemplateApprovalSt
   'paused',
 ] as const;
 
+export type WhatsAppMarketingTemplateKey = 'customer_cakes_offer' | 'customer_event_services';
+
+export const ALLOWED_MARKETING_TEMPLATES: readonly WhatsAppMarketingTemplateKey[] = [
+  'customer_cakes_offer',
+  'customer_event_services',
+] as const;
+
+export const MARKETING_TEMPLATE_BODIES: Record<WhatsAppMarketingTemplateKey, string> = {
+  customer_cakes_offer:
+    'Hi {{1}}, fresh cakes from home bakers near {{2}} are live on FindMyBites. See menus and order on WhatsApp: {{3}} Reply STOP to opt out.',
+  customer_event_services:
+    'Hi {{1}}, planning a birthday or event in {{2}}? Find cakes, catering and party services near you on FindMyBites: {{3}} Reply STOP to opt out.',
+};
+
 export interface WhatsAppTriggerConfig {
   enabled: boolean;
   templateName: string;
   languageCode: string;
   manualApprovalStatus: ManualTemplateApprovalStatus;
+  lastMetaStatusEvent?: string;
+  lastMetaStatusAtIso?: string;
+}
+
+export interface WhatsAppMarketingTemplateConfig {
+  templateName: WhatsAppMarketingTemplateKey;
+  languageCode: string;
+  manualApprovalStatus: ManualTemplateApprovalStatus;
+  bodyText: string;
   lastMetaStatusEvent?: string;
   lastMetaStatusAtIso?: string;
 }
@@ -92,6 +117,7 @@ export interface WhatsAppCloudStoredState {
   version: number;
   adminAlertPhone: string;
   triggers: Record<WhatsAppTriggerKey, WhatsAppTriggerConfig>;
+  marketingTemplates: Record<WhatsAppMarketingTemplateKey, WhatsAppMarketingTemplateConfig>;
   lastWebhookAtIso: string | null;
   optOuts: Record<string, WhatsAppOptOutRecord>;
   webhookEvents: WhatsAppWebhookEventEntry[];
@@ -154,6 +180,23 @@ export interface SendWhatsAppTemplateResult {
 // In-memory state fallback / cache (primarily for tests or before Supabase is configured)
 let memoryState: WhatsAppCloudStoredState | null = null;
 const memoryOptOuts = new Set<string>();
+const memoryKeywordRateLimits = new Map<string, { count: number; resetAtMs: number }>();
+
+export interface StoredCustomerMarketingOptIn {
+  phoneHash: string;
+  phoneLast4: string;
+  e164: string;
+  name: string;
+  city: string;
+  area: string;
+  category: string;
+  marketingOptIn: boolean;
+  optedInAtIso: string;
+  source: 'lead_quote_form' | 'direct_order_checkout' | 'whatsapp_keyword_reply';
+  updatedAtIso: string;
+}
+
+let memoryMarketingOptIns: Record<string, StoredCustomerMarketingOptIn> | null = null;
 
 function createDefaultTriggerConfig(): WhatsAppTriggerConfig {
   return {
@@ -161,6 +204,26 @@ function createDefaultTriggerConfig(): WhatsAppTriggerConfig {
     templateName: '',
     languageCode: 'en',
     manualApprovalStatus: 'not_submitted',
+  };
+}
+
+function createDefaultMarketingTemplates(): Record<
+  WhatsAppMarketingTemplateKey,
+  WhatsAppMarketingTemplateConfig
+> {
+  return {
+    customer_cakes_offer: {
+      templateName: 'customer_cakes_offer',
+      languageCode: 'en',
+      manualApprovalStatus: 'not_submitted',
+      bodyText: MARKETING_TEMPLATE_BODIES.customer_cakes_offer,
+    },
+    customer_event_services: {
+      templateName: 'customer_event_services',
+      languageCode: 'en',
+      manualApprovalStatus: 'not_submitted',
+      bodyText: MARKETING_TEMPLATE_BODIES.customer_event_services,
+    },
   };
 }
 
@@ -175,6 +238,7 @@ export function createDefaultWhatsAppCloudState(): WhatsAppCloudStoredState {
       customer_confirmation: createDefaultTriggerConfig(),
       review_invite: createDefaultTriggerConfig(),
     },
+    marketingTemplates: createDefaultMarketingTemplates(),
     lastWebhookAtIso: null,
     optOuts: {},
     webhookEvents: [],
@@ -186,6 +250,8 @@ export function createDefaultWhatsAppCloudState(): WhatsAppCloudStoredState {
 export function resetWhatsAppMemoryStateForTests(): void {
   memoryState = null;
   memoryOptOuts.clear();
+  memoryMarketingOptIns = null;
+  memoryKeywordRateLimits.clear();
 }
 
 function getEnvValue(name: (typeof REQUIRED_WHATSAPP_ENV_VARS)[number]): string {
@@ -245,6 +311,14 @@ export function scrubWhatsAppSecrets(raw: string): string {
       out = out.split(val).join('[REDACTED]');
     }
   }
+  for (const rawKey of ['WHATSAPP_FLOW_PRIVATE_KEY', 'WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE'] as const) {
+    const val = String(process.env[rawKey] || '').trim();
+    if (val && val.length >= 6 && out.includes(val)) {
+      out = out.split(val).join('[REDACTED]');
+    }
+  }
+  out = out.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]');
+  out = out.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*/g, '[REDACTED_PRIVATE_KEY]');
   // Also redact Bearer tokens defensively
   out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]');
   return out;
@@ -405,6 +479,23 @@ export function detectOptOutKeyword(text: unknown): 'stop' | 'start' | null {
   return null;
 }
 
+const VENDOR_SIGNUP_KEYWORDS = new Set(['list', 'join', 'bakery']);
+const CUSTOMER_HELP_KEYWORDS = new Set(['cake', 'cakes', 'order', 'event', 'events']);
+
+export function detectInboundKeywordIntent(text: unknown): 'vendor_signup' | 'customer_help' | null {
+  const normalized = String(text ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized || normalized.length > 80) return null;
+  const words = normalized.split(' ');
+  if (words.some((w) => VENDOR_SIGNUP_KEYWORDS.has(w))) return 'vendor_signup';
+  if (words.some((w) => CUSTOMER_HELP_KEYWORDS.has(w))) return 'customer_help';
+  return null;
+}
+
 function hydrateStoredState(raw: unknown): WhatsAppCloudStoredState {
   const defaults = createDefaultWhatsAppCloudState();
   if (!raw || typeof raw !== 'object') return defaults;
@@ -465,10 +556,39 @@ function hydrateStoredState(raw: unknown): WhatsAppCloudStoredState {
     ? (obj.sendAuditLog as WhatsAppSendAuditEntry[]).slice(0, MAX_SEND_AUDIT_LOGS)
     : [];
 
+  const marketingTemplates = createDefaultMarketingTemplates();
+  if (obj.marketingTemplates && typeof obj.marketingTemplates === 'object') {
+    const rawMkt = obj.marketingTemplates as Record<string, unknown>;
+    for (const key of ALLOWED_MARKETING_TEMPLATES) {
+      const entry = rawMkt[key];
+      if (entry && typeof entry === 'object') {
+        const e = entry as Record<string, unknown>;
+        const rawStatus = String(e.manualApprovalStatus || 'not_submitted');
+        const manualApprovalStatus: ManualTemplateApprovalStatus =
+          ALLOWED_MANUAL_TEMPLATE_STATUSES.includes(rawStatus as ManualTemplateApprovalStatus)
+            ? (rawStatus as ManualTemplateApprovalStatus)
+            : 'not_submitted';
+        marketingTemplates[key] = {
+          templateName: key,
+          languageCode: sanitizeLanguageCode(e.languageCode || 'en'),
+          manualApprovalStatus,
+          bodyText: MARKETING_TEMPLATE_BODIES[key],
+          ...(typeof e.lastMetaStatusEvent === 'string' && e.lastMetaStatusEvent
+            ? { lastMetaStatusEvent: e.lastMetaStatusEvent.slice(0, 64) }
+            : {}),
+          ...(typeof e.lastMetaStatusAtIso === 'string' && e.lastMetaStatusAtIso
+            ? { lastMetaStatusAtIso: e.lastMetaStatusAtIso.slice(0, 40) }
+            : {}),
+        };
+      }
+    }
+  }
+
   return {
     version: 1,
     adminAlertPhone: typeof obj.adminAlertPhone === 'string' ? obj.adminAlertPhone.slice(0, 32) : '',
     triggers,
+    marketingTemplates,
     lastWebhookAtIso: typeof obj.lastWebhookAtIso === 'string' ? obj.lastWebhookAtIso : null,
     optOuts,
     webhookEvents,
@@ -895,23 +1015,535 @@ export async function notifyWhatsAppTrigger(
   }
 }
 
+// ============================================================================
+// CUSTOMER MARKETING OPT-IN STORE (Server-side & Admin-only; never public API)
+// ============================================================================
+
+async function loadMarketingOptIns(
+  supabase: SupabaseClient | null
+): Promise<Record<string, StoredCustomerMarketingOptIn>> {
+  if (!supabase) {
+    if (!memoryMarketingOptIns) memoryMarketingOptIns = {};
+    return memoryMarketingOptIns;
+  }
+  try {
+    const { data, error } = await supabase
+      .from('site_settings')
+      .select('site_keywords')
+      .eq('id', WHATSAPP_MARKETING_OPTINS_ROW_ID)
+      .maybeSingle();
+    if (error || !data || typeof data.site_keywords !== 'string' || !data.site_keywords.trim()) {
+      return memoryMarketingOptIns || {};
+    }
+    const parsed = JSON.parse(data.site_keywords) as Record<string, StoredCustomerMarketingOptIn>;
+    if (parsed && typeof parsed === 'object') {
+      memoryMarketingOptIns = parsed;
+      return parsed;
+    }
+  } catch {
+    // Fallback cleanly
+  }
+  return memoryMarketingOptIns || {};
+}
+
+async function saveMarketingOptIns(
+  supabase: SupabaseClient | null,
+  records: Record<string, StoredCustomerMarketingOptIn>
+): Promise<void> {
+  const entries = Object.entries(records).slice(-MAX_MARKETING_OPTIN_RECORDS);
+  const pruned = Object.fromEntries(entries);
+  memoryMarketingOptIns = pruned;
+  if (!supabase) return;
+  try {
+    const nowIso = new Date().toISOString();
+    await supabase.from('site_settings').upsert(
+      {
+        id: WHATSAPP_MARKETING_OPTINS_ROW_ID,
+        require_vendor_approval: false,
+        snowfall_enabled: false,
+        promo_enabled: false,
+        promo_text: '',
+        promo_cta_label: '',
+        site_title: 'WhatsApp Marketing Opt-Ins',
+        site_description: 'Server-side customer marketing opt-in registry (Admin-only)',
+        site_keywords: JSON.stringify(pruned),
+        updated_by: 'system',
+        updated_at: nowIso,
+      },
+      { onConflict: 'id' }
+    );
+  } catch (err) {
+    console.warn(
+      '[WhatsAppCloud] Failed to persist marketing opt-ins:',
+      scrubWhatsAppSecrets(err instanceof Error ? err.message : String(err))
+    );
+  }
+}
+
+function cleanSegmentLabel(raw: unknown, fallback: string): string {
+  const s = String(raw ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64);
+  return s || fallback;
+}
+
+export async function recordCustomerMarketingOptIn(
+  supabase: SupabaseClient | null,
+  input: {
+    phone: string;
+    optedIn: boolean;
+    source: 'lead_quote_form' | 'direct_order_checkout' | 'whatsapp_keyword_reply';
+    name?: string;
+    city?: string;
+    area?: string;
+    category?: string;
+  }
+): Promise<{ ok: boolean; reason?: string }> {
+  const parsed = normalizeIndianE164(input.phone);
+  if (!parsed.ok) return { ok: false, reason: 'invalid_phone' };
+
+  const records = await loadMarketingOptIns(supabase);
+  const phoneHash = hashPhoneForOptOut(parsed.e164);
+  const nowIso = new Date().toISOString();
+  const prev = records[phoneHash];
+
+  records[phoneHash] = {
+    phoneHash,
+    phoneLast4: parsed.last4,
+    e164: parsed.e164,
+    name: cleanSegmentLabel(input.name || prev?.name, 'Customer'),
+    city: cleanSegmentLabel(input.city || prev?.city, 'Hyderabad'),
+    area: cleanSegmentLabel(input.area || prev?.area, 'Hyderabad'),
+    category: cleanSegmentLabel(input.category || prev?.category, 'Bakers & Cakes'),
+    marketingOptIn: input.optedIn === true,
+    optedInAtIso: input.optedIn === true ? nowIso : prev?.optedInAtIso || nowIso,
+    source: input.source,
+    updatedAtIso: nowIso,
+  };
+
+  await saveMarketingOptIns(supabase, records);
+  return { ok: true };
+}
+
+export interface CustomerMarketingSegmentsSummary {
+  totalOptedInActive: number;
+  totalSuppressedByStop: number;
+  filteredCount: number;
+  byArea: Array<{ area: string; count: number }>;
+  byCategory: Array<{ category: string; count: number }>;
+  recentMasked: Array<{
+    phoneLast4: string;
+    area: string;
+    category: string;
+    source: string;
+    optedInAtIso: string;
+  }>;
+}
+
+export async function getCustomerMarketingSegments(
+  supabase: SupabaseClient | null,
+  filter?: { area?: string; category?: string }
+): Promise<CustomerMarketingSegmentsSummary> {
+  const [state, records] = await Promise.all([
+    loadWhatsAppCloudState(supabase),
+    loadMarketingOptIns(supabase),
+  ]);
+
+  const optedInAll = Object.values(records).filter((rec) => rec.marketingOptIn === true);
+  const active = optedInAll.filter(
+    (rec) => !state.optOuts[rec.phoneHash] && !memoryOptOuts.has(rec.phoneHash)
+  );
+  const totalSuppressedByStop = optedInAll.length - active.length;
+
+  const areaCounts = new Map<string, number>();
+  const categoryCounts = new Map<string, number>();
+
+  for (const rec of active) {
+    const areaKey = rec.area || rec.city || 'Hyderabad';
+    const catKey = rec.category || 'Bakers & Cakes';
+    areaCounts.set(areaKey, (areaCounts.get(areaKey) || 0) + 1);
+    categoryCounts.set(catKey, (categoryCounts.get(catKey) || 0) + 1);
+  }
+
+  const areaFilter = (filter?.area || '').trim().toLowerCase();
+  const catFilter = (filter?.category || '').trim().toLowerCase();
+  const filteredCount = active.filter((rec) => {
+    if (areaFilter && areaFilter !== 'all' && rec.area.toLowerCase() !== areaFilter) return false;
+    if (catFilter && catFilter !== 'all' && rec.category.toLowerCase() !== catFilter) return false;
+    return true;
+  }).length;
+
+  const byArea = Array.from(areaCounts.entries())
+    .map(([area, count]) => ({ area, count }))
+    .sort((a, b) => b.count - a.count);
+  const byCategory = Array.from(categoryCounts.entries())
+    .map(([category, count]) => ({ category, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const recentMasked = [...active]
+    .sort((a, b) => b.optedInAtIso.localeCompare(a.optedInAtIso))
+    .slice(0, 25)
+    .map((r) => ({
+      phoneLast4: r.phoneLast4,
+      area: r.area,
+      category: r.category,
+      source: r.source,
+      optedInAtIso: r.optedInAtIso,
+    }));
+
+  return {
+    totalOptedInActive: active.length,
+    totalSuppressedByStop,
+    filteredCount,
+    byArea,
+    byCategory,
+    recentMasked,
+  };
+}
+
+function csvCell(val: string): string {
+  let s = String(val || '').replace(/\r?\n/g, ' ');
+  // Neutralize spreadsheet formula prefixes while keeping valid Indian +91 phone numbers intact
+  if (/^[=@\t\r]/.test(s) || (/^[+-]/.test(s) && !/^\+91[6-9]\d{9}$/.test(s))) {
+    s = `'${s}`;
+  }
+  if (/[",]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+export async function exportCustomerMarketingOptInsCsv(
+  supabase: SupabaseClient | null
+): Promise<string> {
+  const [state, records] = await Promise.all([
+    loadWhatsAppCloudState(supabase),
+    loadMarketingOptIns(supabase),
+  ]);
+  const active = Object.values(records).filter(
+    (rec) => rec.marketingOptIn === true && !state.optOuts[rec.phoneHash] && !memoryOptOuts.has(rec.phoneHash)
+  );
+  const header = ['phone_e164', 'name', 'city', 'area', 'category', 'source', 'opted_in_at_iso'];
+  const rows = active.map((r) =>
+    [r.e164, r.name, r.city, r.area, r.category, r.source, r.optedInAtIso].map(csvCell).join(',')
+  );
+  return [header.join(','), ...rows].join('\n');
+}
+
+export async function sendManualMarketingCampaign(
+  supabase: SupabaseClient | null,
+  input: {
+    templateKey: WhatsAppMarketingTemplateKey;
+    area?: string;
+    category?: string;
+    confirmedRecipientCount: number;
+    browseUrl?: string;
+    fetchImpl?: typeof fetch;
+  }
+): Promise<{
+  ok: boolean;
+  error?: string;
+  matchedCount: number;
+  sentCount: number;
+  failedCount: number;
+}> {
+  if (!ALLOWED_MARKETING_TEMPLATES.includes(input.templateKey)) {
+    return {
+      ok: false,
+      error: 'Unsupported marketing template.',
+      matchedCount: 0,
+      sentCount: 0,
+      failedCount: 0,
+    };
+  }
+
+  const [state, records] = await Promise.all([
+    loadWhatsAppCloudState(supabase),
+    loadMarketingOptIns(supabase),
+  ]);
+
+  const tpl = state.marketingTemplates[input.templateKey];
+  if (!tpl || tpl.manualApprovalStatus !== 'approved') {
+    return {
+      ok: false,
+      error: `Template "${input.templateKey}" is not marked Approved in Meta. Sending blocked.`,
+      matchedCount: 0,
+      sentCount: 0,
+      failedCount: 0,
+    };
+  }
+
+  const areaFilter = (input.area || '').trim().toLowerCase();
+  const catFilter = (input.category || '').trim().toLowerCase();
+
+  const matched = Object.values(records).filter((rec) => {
+    if (rec.marketingOptIn !== true) return false;
+    if (state.optOuts[rec.phoneHash] || memoryOptOuts.has(rec.phoneHash)) return false;
+    if (areaFilter && areaFilter !== 'all' && rec.area.toLowerCase() !== areaFilter) return false;
+    if (catFilter && catFilter !== 'all' && rec.category.toLowerCase() !== catFilter) return false;
+    return true;
+  });
+
+  if (matched.length === 0) {
+    return {
+      ok: false,
+      error: 'No opted-in recipients match the selected segment.',
+      matchedCount: 0,
+      sentCount: 0,
+      failedCount: 0,
+    };
+  }
+
+  if (Number(input.confirmedRecipientCount) !== matched.length) {
+    return {
+      ok: false,
+      error: `Confirmation count mismatch: expected ${matched.length} recipient(s). Please review and confirm again.`,
+      matchedCount: matched.length,
+      sentCount: 0,
+      failedCount: 0,
+    };
+  }
+
+  const origin =
+    (process.env.APP_URL || '').trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
+  const safeBrowseUrl =
+    input.browseUrl && /^https:\/\/[a-z0-9.-]+/i.test(input.browseUrl.trim())
+      ? input.browseUrl.trim().slice(0, 200)
+      : `${origin}/`;
+
+  let sentCount = 0;
+  let failedCount = 0;
+
+  for (const recipient of matched) {
+    const res = await sendWhatsAppTemplate(
+      recipient.e164,
+      tpl.templateName,
+      [recipient.name || 'there', recipient.area || recipient.city || 'Hyderabad', safeBrowseUrl],
+      {
+        languageCode: tpl.languageCode || 'en',
+        optedIn: true,
+        trigger: 'direct',
+        supabase,
+        fetchImpl: input.fetchImpl,
+      }
+    );
+    if (res.ok) sentCount += 1;
+    else failedCount += 1;
+  }
+
+  return {
+    ok: true,
+    matchedCount: matched.length,
+    sentCount,
+    failedCount,
+  };
+}
+
+// ============================================================================
+// CLICK-TO-WHATSAPP 24H INTERACTIVE KEYWORD REPLIES
+// ============================================================================
+
+function buildSignedFlowTokenForSender(e164: string): string {
+  const payload = { phone: e164, utm_source: 'whatsapp_flow', utm_medium: 'keyword_reply', iat: Date.now() };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const secret =
+    getEnvValue('WHATSAPP_APP_SECRET') || getEnvValue('WHATSAPP_WEBHOOK_VERIFY_TOKEN');
+  if (!secret) return `fmb_v0.${encoded}`;
+  const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url').slice(0, 24);
+  return `fmb_v1.${encoded}.${sig}`;
+}
+
+export async function sendWhatsAppInteractiveReply(
+  to: string,
+  kind: 'vendor_signup' | 'customer_help' | 'marketing_optin_ack' | 'marketing_optout_ack',
+  options: { supabase?: SupabaseClient | null; fetchImpl?: typeof fetch } = {}
+): Promise<{ ok: boolean; skipped?: boolean; reason?: string }> {
+  const cfg = getWhatsAppConfigStatus();
+  if (!cfg.sendingConfigured) {
+    return { ok: false, skipped: true, reason: 'not_configured' };
+  }
+
+  const parsed = normalizeIndianE164(to);
+  if (!parsed.ok) return { ok: false, skipped: true, reason: 'invalid_phone' };
+
+  const optedOut = await isPhoneOptedOut(options.supabase ?? null, parsed.e164);
+  if (optedOut) return { ok: false, skipped: true, reason: 'opted_out' };
+
+  // Per-phone keyword reply rate limit (max 6 replies / hour)
+  const rlKey = hashPhoneForOptOut(parsed.e164);
+  if (options.supabase) {
+    const rl = await checkServerlessRateLimit(
+      options.supabase,
+      hashRateLimitKey('wa-keyword-reply', parsed.e164),
+      60 * 60,
+      6
+    );
+    if (!rl.allowed) return { ok: false, skipped: true, reason: 'rate_limited' };
+  } else {
+    const now = Date.now();
+    const bucket = memoryKeywordRateLimits.get(rlKey);
+    if (bucket && now < bucket.resetAtMs && bucket.count >= 6) {
+      return { ok: false, skipped: true, reason: 'rate_limited' };
+    }
+    if (!bucket || now >= bucket.resetAtMs) {
+      memoryKeywordRateLimits.set(rlKey, { count: 1, resetAtMs: now + 60 * 60 * 1000 });
+    } else {
+      bucket.count += 1;
+    }
+  }
+
+  const origin =
+    (process.env.APP_URL || '').trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
+  const flowId = (process.env.WHATSAPP_FLOW_ID || '').trim();
+
+  let messageBody: Record<string, unknown>;
+  if (kind === 'vendor_signup') {
+    if (flowId) {
+      messageBody = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: parsed.graphDigits,
+        type: 'interactive',
+        interactive: {
+          type: 'flow',
+          header: { type: 'text', text: 'List your bakery free on FindMyBites' },
+          body: {
+            text: 'Free storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.',
+          },
+          footer: { text: 'Takes under 2 minutes · Reply STOP to opt out' },
+          action: {
+            name: 'flow',
+            parameters: {
+              flow_message_version: '3',
+              flow_token: buildSignedFlowTokenForSender(parsed.e164),
+              flow_id: flowId,
+              flow_cta: 'List my bakery free',
+              flow_action: 'data_exchange',
+            },
+          },
+        },
+      };
+    } else {
+      messageBody = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: parsed.graphDigits,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          header: { type: 'text', text: 'List your bakery free on FindMyBites' },
+          body: {
+            text: 'Free storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.',
+          },
+          footer: { text: 'Reply STOP anytime to opt out' },
+          action: {
+            name: 'cta_url',
+            parameters: {
+              display_text: 'List my bakery free',
+              url: `${origin}/for-bakers?utm_source=whatsapp_keyword`,
+            },
+          },
+        },
+      };
+    }
+  } else if (kind === 'customer_help') {
+    messageBody = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: parsed.graphDigits,
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        body: {
+          text: `Looking for custom cakes, home food, catering, or party services? Browse local Hyderabad menus here: ${origin}/\n\nWant cake and event offers near you on WhatsApp? (Reply STOP anytime to opt out)`,
+        },
+        action: {
+          buttons: [
+            { type: 'reply', reply: { id: 'FMB_MKT_OPTIN_YES', title: 'Yes' } },
+            { type: 'reply', reply: { id: 'FMB_MKT_OPTIN_NO', title: 'No' } },
+          ],
+        },
+      },
+    };
+  } else if (kind === 'marketing_optin_ack') {
+    messageBody = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: parsed.graphDigits,
+      type: 'text',
+      text: {
+        body: `Saved! You're subscribed to FindMyBites cake & event offers near you. Browse anytime: ${origin}/ — Reply STOP to opt out.`,
+      },
+    };
+  } else {
+    messageBody = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: parsed.graphDigits,
+      type: 'text',
+      text: {
+        body: `No problem—we won't send promotional offers. You can browse local bakers & event services anytime at ${origin}/`,
+      },
+    };
+  }
+
+  const accessToken = getEnvValue('WHATSAPP_ACCESS_TOKEN');
+  const phoneNumberId = getEnvValue('WHATSAPP_PHONE_NUMBER_ID');
+  const endpoint = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`;
+  const fetchFn = options.fetchImpl ?? fetch;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
+  try {
+    const response = await fetchFn(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(messageBody),
+      signal: controller.signal,
+    });
+    return { ok: response.ok, reason: response.ok ? undefined : 'graph_error' };
+  } catch (err) {
+    console.warn(
+      '[WhatsAppCloud] Keyword interactive reply failed:',
+      scrubWhatsAppSecrets(err instanceof Error ? err.message : String(err))
+    );
+    return { ok: false, reason: 'network_error' };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /**
- * Processes verified Meta WhatsApp Cloud API webhook payloads:
- * - messages (handles STOP / START opt-out keywords without storing raw message body text)
+ * Processes Meta WhatsApp webhook POST payloads:
+ * - messages (handles STOP / START opt-out keywords, interactive Yes/No marketing opt-in,
+ *   and LIST/JOIN/BAKERY or CAKE/ORDER/EVENT keyword replies without storing raw message body text)
  * - statuses (delivered / read / failed delivery receipts)
  * - message_template_status_update (records Meta status event without fabricating approval)
  * Persists a minimal, non-sensitive event log and updates lastWebhookAtIso.
  */
 export async function processWhatsAppWebhookPayload(
   supabase: SupabaseClient | null,
-  payload: unknown
-): Promise<{ eventsRecorded: number; optOutsUpdated: number; lastWebhookAtIso: string }> {
+  payload: unknown,
+  opts: { fetchImpl?: typeof fetch; disableKeywordReplies?: boolean } = {}
+): Promise<{
+  eventsRecorded: number;
+  optOutsUpdated: number;
+  keywordRepliesTriggered: number;
+  marketingOptInsUpdated: number;
+  lastWebhookAtIso: string;
+}> {
   const nowIso = new Date().toISOString();
   const state = await loadWhatsAppCloudState(supabase);
   state.lastWebhookAtIso = nowIso;
 
   const newEvents: WhatsAppWebhookEventEntry[] = [];
   let optOutsUpdated = 0;
+  let keywordRepliesTriggered = 0;
+  let marketingOptInsUpdated = 0;
 
   const entries =
     payload &&
@@ -947,12 +1579,18 @@ export async function processWhatsAppWebhookPayload(
           templateEvent,
         });
 
-        // Attach observed Meta event metadata to matching configured trigger (without fabricating approval)
+        // Attach observed Meta event metadata without fabricating approval
         if (templateName) {
           for (const key of ALLOWED_WHATSAPP_TRIGGERS) {
             if (state.triggers[key].templateName === templateName) {
               state.triggers[key].lastMetaStatusEvent = templateEvent;
               state.triggers[key].lastMetaStatusAtIso = nowIso;
+            }
+          }
+          for (const key of ALLOWED_MARKETING_TEMPLATES) {
+            if (state.marketingTemplates[key].templateName === templateName) {
+              state.marketingTemplates[key].lastMetaStatusEvent = templateEvent;
+              state.marketingTemplates[key].lastMetaStatusAtIso = nowIso;
             }
           }
         }
@@ -975,7 +1613,7 @@ export async function processWhatsAppWebhookPayload(
         }
       }
 
-      // 3. Incoming user messages (opt-out STOP / resubscribe START handling ONLY — never store message body!)
+      // 3. Incoming user messages (STOP/START + interactive marketing buttons + keyword entry — never store raw message body!)
       if (Array.isArray(value.messages)) {
         for (const msg of (value.messages as Array<Record<string, unknown>>).slice(0, 30)) {
           const fromRaw = typeof msg.from === 'string' ? msg.from : '';
@@ -983,6 +1621,7 @@ export async function processWhatsAppWebhookPayload(
           const msgType = typeof msg.type === 'string' ? msg.type : 'unknown';
 
           let inboundText = '';
+          let buttonReplyId = '';
           if (msgType === 'text' && msg.text && typeof msg.text === 'object') {
             inboundText = String((msg.text as { body?: unknown }).body || '');
           } else if (msgType === 'button' && msg.button && typeof msg.button === 'object') {
@@ -991,6 +1630,14 @@ export async function processWhatsAppWebhookPayload(
                 (msg.button as { payload?: unknown }).payload ||
                 ''
             );
+          } else if (msgType === 'interactive' && msg.interactive && typeof msg.interactive === 'object') {
+            const inter = msg.interactive as {
+              button_reply?: { id?: unknown; title?: unknown };
+            };
+            if (inter.button_reply) {
+              buttonReplyId = String(inter.button_reply.id || '').trim();
+              inboundText = String(inter.button_reply.title || '');
+            }
           }
 
           const keywordAction = detectOptOutKeyword(inboundText);
@@ -1013,6 +1660,34 @@ export async function processWhatsAppWebhookPayload(
             delete state.optOuts[hash];
             optOutAction = 'opted_in';
             optOutsUpdated += 1;
+          } else if (
+            parsedFrom.ok &&
+            (buttonReplyId === 'FMB_MKT_OPTIN_YES' || buttonReplyId === 'FMB_MKT_OPTIN_NO')
+          ) {
+            const optedIn = buttonReplyId === 'FMB_MKT_OPTIN_YES';
+            await recordCustomerMarketingOptIn(supabase, {
+              phone: parsedFrom.e164,
+              optedIn,
+              source: 'whatsapp_keyword_reply',
+            });
+            marketingOptInsUpdated += 1;
+            if (!opts.disableKeywordReplies) {
+              const r = await sendWhatsAppInteractiveReply(
+                parsedFrom.e164,
+                optedIn ? 'marketing_optin_ack' : 'marketing_optout_ack',
+                { supabase, fetchImpl: opts.fetchImpl }
+              );
+              if (r.ok) keywordRepliesTriggered += 1;
+            }
+          } else if (parsedFrom.ok && !opts.disableKeywordReplies) {
+            const intent = detectInboundKeywordIntent(inboundText);
+            if (intent) {
+              const r = await sendWhatsAppInteractiveReply(parsedFrom.e164, intent, {
+                supabase,
+                fetchImpl: opts.fetchImpl,
+              });
+              if (r.ok) keywordRepliesTriggered += 1;
+            }
           }
 
           newEvents.push({
@@ -1042,17 +1717,27 @@ export async function processWhatsAppWebhookPayload(
   return {
     eventsRecorded: newEvents.length,
     optOutsUpdated,
+    keywordRepliesTriggered,
+    marketingOptInsUpdated,
     lastWebhookAtIso: nowIso,
   };
 }
 
 export interface AdminWhatsAppSettingsResponse {
   config: WhatsAppEnvConfigStatus;
+  flowConfig: {
+    privateKeyConfigured: boolean;
+    appSecretConfigured: boolean;
+    flowIdConfigured: boolean;
+    ready: boolean;
+    flowEndpointUrl: string;
+  };
   webhookUrl: string;
   adminAlertPhone: string;
   lastWebhookAtIso: string | null;
   optOutCount: number;
   triggers: Record<WhatsAppTriggerKey, WhatsAppTriggerConfig>;
+  marketingTemplates: Record<WhatsAppMarketingTemplateKey, WhatsAppMarketingTemplateConfig>;
   recentWebhookEvents: WhatsAppWebhookEventEntry[];
   recentSendAudit: WhatsAppSendAuditEntry[];
   updatedAtIso: string;
@@ -1064,13 +1749,25 @@ export async function getAdminWhatsAppSettings(
   const state = await loadWhatsAppCloudState(supabase);
   const origin =
     (process.env.APP_URL || '').trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
+  const privateKeyConfigured = Boolean((process.env.WHATSAPP_FLOW_PRIVATE_KEY || '').trim());
+  const appSecretConfigured = Boolean((process.env.WHATSAPP_APP_SECRET || '').trim());
+  const flowIdConfigured = Boolean((process.env.WHATSAPP_FLOW_ID || '').trim());
+
   return {
     config: getWhatsAppConfigStatus(),
+    flowConfig: {
+      privateKeyConfigured,
+      appSecretConfigured,
+      flowIdConfigured,
+      ready: privateKeyConfigured && appSecretConfigured,
+      flowEndpointUrl: `${origin}/api/whatsapp/flow`,
+    },
     webhookUrl: `${origin}/api/whatsapp/webhook`,
     adminAlertPhone: state.adminAlertPhone,
     lastWebhookAtIso: state.lastWebhookAtIso,
     optOutCount: Object.keys(state.optOuts).length,
     triggers: state.triggers,
+    marketingTemplates: state.marketingTemplates,
     recentWebhookEvents: state.webhookEvents.slice(0, 25),
     recentSendAudit: state.sendAuditLog.slice(0, 25),
     updatedAtIso: state.updatedAtIso,
@@ -1087,6 +1784,15 @@ export async function updateAdminWhatsAppSettings(
         {
           enabled?: boolean;
           templateName?: string;
+          languageCode?: string;
+          manualApprovalStatus?: ManualTemplateApprovalStatus;
+        }
+      >
+    >;
+    marketingTemplates?: Partial<
+      Record<
+        WhatsAppMarketingTemplateKey,
+        {
           languageCode?: string;
           manualApprovalStatus?: ManualTemplateApprovalStatus;
         }
@@ -1153,6 +1859,33 @@ export async function updateAdminWhatsAppSettings(
     }
   }
 
+  if (input.marketingTemplates && typeof input.marketingTemplates === 'object') {
+    for (const key of ALLOWED_MARKETING_TEMPLATES) {
+      const patch = input.marketingTemplates[key];
+      if (!patch || typeof patch !== 'object') continue;
+      const current = state.marketingTemplates[key];
+      const nextStatus: ManualTemplateApprovalStatus =
+        typeof patch.manualApprovalStatus === 'string' &&
+        ALLOWED_MANUAL_TEMPLATE_STATUSES.includes(
+          patch.manualApprovalStatus as ManualTemplateApprovalStatus
+        )
+          ? (patch.manualApprovalStatus as ManualTemplateApprovalStatus)
+          : current.manualApprovalStatus;
+
+      state.marketingTemplates[key] = {
+        ...current,
+        templateName: key,
+        bodyText: MARKETING_TEMPLATE_BODIES[key],
+        languageCode:
+          typeof patch.languageCode === 'string'
+            ? sanitizeLanguageCode(patch.languageCode)
+            : current.languageCode,
+        manualApprovalStatus: nextStatus,
+      };
+    }
+  }
+
   await saveWhatsAppCloudState(supabase, state);
   return getAdminWhatsAppSettings(supabase);
 }
+

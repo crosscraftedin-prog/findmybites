@@ -22,10 +22,16 @@ import {
 import { checkServerlessRateLimit, extractClientIp, hashRateLimitKey } from './rateLimit.ts';
 import { sendAdminAlert } from './alerts.ts';
 import {
+  exportCustomerMarketingOptInsCsv,
   getAdminWhatsAppSettings,
+  getCustomerMarketingSegments,
   notifyWhatsAppTrigger,
+  recordCustomerMarketingOptIn,
+  sendManualMarketingCampaign,
   updateAdminWhatsAppSettings,
+  type WhatsAppMarketingTemplateKey,
 } from './whatsappCloudApi.ts';
+import { WHATSAPP_VENDOR_SIGNUP_FLOW_JSON } from './whatsappFlowApi.ts';
 import {
   findPhoneOrContactMatch,
   formatVendorContactBlockMessage,
@@ -1051,6 +1057,20 @@ const ORDERING_CONFIG_LINK_ID = '__fmb_ordering_config__';
 const EXTRA_CATEGORIES_LINK_ID = '__fmb_extra_categories__';
 const LEGAL_CONSENT_LINK_ID = '__fmb_legal_consent__';
 const UTM_ATTRIBUTION_LINK_ID = '__fmb_utm_attribution__';
+export const WHATSAPP_FLOW_META_LINK_ID = '__fmb_wa_flow_meta__';
+
+export interface StoredWhatsAppFlowMeta {
+  source: 'whatsapp_flow' | 'web';
+  ownerName?: string;
+  duplicatePhoneFlaggedAtIso?: string;
+  duplicatePhoneAttempts?: number;
+  whatsappNotificationsOptIn?: boolean;
+  whatsappNotificationsOptInAtIso?: string;
+  whatsappNotificationsOptInSource?: string;
+  marketingOptIn?: boolean;
+  marketingOptInAtIso?: string;
+  marketingOptInSource?: string;
+}
 
 interface StoredLegalConsent {
   acceptedAt: string;
@@ -1153,6 +1173,11 @@ interface StoredOrderingConfig {
   shopVisibility?: 'selected_items' | 'hide_all';
   stampCardsEnabled?: boolean;
   whatsappNotificationsOptIn?: boolean;
+  whatsappNotificationsOptInAtIso?: string;
+  whatsappNotificationsOptInSource?: string;
+  marketingOptIn?: boolean;
+  marketingOptInAtIso?: string;
+  marketingOptInSource?: string;
 }
 
 function sanitizeOrderingConfig(
@@ -1345,6 +1370,33 @@ function sanitizeOrderingConfig(
         : opts?.existing?.whatsappNotificationsOptIn === true
           ? { whatsappNotificationsOptIn: true }
           : {}),
+    ...(typeof o.whatsappNotificationsOptInAtIso === 'string' && o.whatsappNotificationsOptInAtIso.trim()
+      ? { whatsappNotificationsOptInAtIso: o.whatsappNotificationsOptInAtIso.trim().slice(0, 40) }
+      : opts?.existing?.whatsappNotificationsOptInAtIso
+        ? { whatsappNotificationsOptInAtIso: opts.existing.whatsappNotificationsOptInAtIso }
+        : {}),
+    ...(typeof o.whatsappNotificationsOptInSource === 'string' && o.whatsappNotificationsOptInSource.trim()
+      ? { whatsappNotificationsOptInSource: stripHtmlAndControl(o.whatsappNotificationsOptInSource).slice(0, 40) }
+      : opts?.existing?.whatsappNotificationsOptInSource
+        ? { whatsappNotificationsOptInSource: opts.existing.whatsappNotificationsOptInSource }
+        : {}),
+    ...(o.marketingOptIn === true
+      ? { marketingOptIn: true }
+      : o.marketingOptIn === false
+        ? { marketingOptIn: false }
+        : opts?.existing?.marketingOptIn === true
+          ? { marketingOptIn: true }
+          : {}),
+    ...(typeof o.marketingOptInAtIso === 'string' && o.marketingOptInAtIso.trim()
+      ? { marketingOptInAtIso: o.marketingOptInAtIso.trim().slice(0, 40) }
+      : opts?.existing?.marketingOptInAtIso
+        ? { marketingOptInAtIso: opts.existing.marketingOptInAtIso }
+        : {}),
+    ...(typeof o.marketingOptInSource === 'string' && o.marketingOptInSource.trim()
+      ? { marketingOptInSource: stripHtmlAndControl(o.marketingOptInSource).slice(0, 40) }
+      : opts?.existing?.marketingOptInSource
+        ? { marketingOptInSource: opts.existing.marketingOptInSource }
+        : {}),
   };
 }
 
@@ -1356,6 +1408,7 @@ function extractGbpAndCustomLinks(raw: unknown): {
   extraCategories?: string[];
   legalConsent?: StoredLegalConsent;
   utmAttribution?: StoredUtmAttribution;
+  whatsappFlowMeta?: StoredWhatsAppFlowMeta;
 } {
   if (!Array.isArray(raw)) return {};
   let googleMapsUrl: string | undefined;
@@ -1364,6 +1417,7 @@ function extractGbpAndCustomLinks(raw: unknown): {
   let extraCategories: string[] | undefined;
   let legalConsent: StoredLegalConsent | undefined;
   let utmAttribution: StoredUtmAttribution | undefined;
+  let whatsappFlowMeta: StoredWhatsAppFlowMeta | undefined;
   const regular: Array<{ id: string; title: string; url: string; badge?: string }> = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
@@ -1414,6 +1468,40 @@ function extractGbpAndCustomLinks(raw: unknown): {
       utmAttribution = sanitizeUtmAttribution(obj.utm);
       continue;
     }
+    if (id === WHATSAPP_FLOW_META_LINK_ID) {
+      if (obj.meta && typeof obj.meta === 'object') {
+        const m = obj.meta as Record<string, unknown>;
+        whatsappFlowMeta = {
+          source: m.source === 'whatsapp_flow' ? 'whatsapp_flow' : 'web',
+          ...(typeof m.ownerName === 'string' && m.ownerName.trim()
+            ? { ownerName: stripHtmlAndControl(m.ownerName).slice(0, 80) }
+            : {}),
+          ...(typeof m.duplicatePhoneFlaggedAtIso === 'string' && m.duplicatePhoneFlaggedAtIso.trim()
+            ? { duplicatePhoneFlaggedAtIso: m.duplicatePhoneFlaggedAtIso.trim().slice(0, 40) }
+            : {}),
+          ...(typeof m.duplicatePhoneAttempts === 'number' && m.duplicatePhoneAttempts > 0
+            ? { duplicatePhoneAttempts: Math.round(m.duplicatePhoneAttempts) }
+            : {}),
+          ...(typeof m.whatsappNotificationsOptIn === 'boolean'
+            ? { whatsappNotificationsOptIn: m.whatsappNotificationsOptIn }
+            : {}),
+          ...(typeof m.whatsappNotificationsOptInAtIso === 'string'
+            ? { whatsappNotificationsOptInAtIso: m.whatsappNotificationsOptInAtIso.slice(0, 40) }
+            : {}),
+          ...(typeof m.whatsappNotificationsOptInSource === 'string'
+            ? { whatsappNotificationsOptInSource: stripHtmlAndControl(m.whatsappNotificationsOptInSource).slice(0, 40) }
+            : {}),
+          ...(typeof m.marketingOptIn === 'boolean' ? { marketingOptIn: m.marketingOptIn } : {}),
+          ...(typeof m.marketingOptInAtIso === 'string'
+            ? { marketingOptInAtIso: m.marketingOptInAtIso.slice(0, 40) }
+            : {}),
+          ...(typeof m.marketingOptInSource === 'string'
+            ? { marketingOptInSource: stripHtmlAndControl(m.marketingOptInSource).slice(0, 40) }
+            : {}),
+        };
+      }
+      continue;
+    }
     if (url && typeof obj.title === 'string' && obj.title.trim()) {
       regular.push({
         id: id || `link-${regular.length + 1}`,
@@ -1431,6 +1519,7 @@ function extractGbpAndCustomLinks(raw: unknown): {
     extraCategories,
     legalConsent,
     utmAttribution,
+    whatsappFlowMeta,
   };
 }
 
@@ -1463,7 +1552,8 @@ function buildStoredCustomLinks(
       id === ORDERING_CONFIG_LINK_ID ||
       id === EXTRA_CATEGORIES_LINK_ID ||
       id === LEGAL_CONSENT_LINK_ID ||
-      id === UTM_ATTRIBUTION_LINK_ID
+      id === UTM_ATTRIBUTION_LINK_ID ||
+      id === WHATSAPP_FLOW_META_LINK_ID
     ) {
       continue;
     }
@@ -1557,12 +1647,174 @@ function buildStoredCustomLinks(
       utm: resolvedUtm,
     });
   }
+  if (existing.whatsappFlowMeta) {
+    regular.push({
+      id: WHATSAPP_FLOW_META_LINK_ID,
+      title: 'WhatsApp Flow Meta',
+      url: '',
+      meta: existing.whatsappFlowMeta,
+    });
+  }
   return regular;
 }
 
-function rowToVendor(
+export const PUBLIC_VENDOR_ALLOWLIST_KEYS = [
+  'id',
+  'status',
+  'slug',
+  'name',
+  'marketplace',
+  'category',
+  'extraCategories',
+  'country',
+  'state',
+  'city',
+  'area',
+  'lat',
+  'lng',
+  'whatsappNumber',
+  'planTier',
+  'monthlyAutoPay',
+  'priceTier',
+  'startingPriceUsd',
+  'rating',
+  'reviewCount',
+  'responseTime',
+  'verified',
+  'tagline',
+  'description',
+  'promoBanner',
+  'christmasSpecial',
+  'christmasOffer',
+  'bioHandle',
+  'bioTheme',
+  'instagramHandle',
+  'googleMapsUrl',
+  'googleReviewUrl',
+  'customLinks',
+  'orderingConfig',
+  'shopVisibility',
+  'serviceAreas',
+  'allStatesCoverage',
+  'serviceStates',
+  'specialties',
+  'image',
+  'logo',
+  'gallery',
+  'products',
+  'customBuilderEnabled',
+  'customBuilderMode',
+  'customBuilderMinQty',
+  'customBuilderPackagingUsd',
+  'seoTitle',
+  'seoDescription',
+  'seoKeywords',
+  'reviews',
+  'isCloud',
+] as const;
+
+/**
+ * Strict allowlist serializer for ALL public vendor API responses.
+ * Never returns claimedByToken, ownerId, utmAttribution, createdAt, whatsappFlowMeta,
+ * legal consent timestamps, or any token/secret/hash/internal fields.
+ */
+export function toPublicVendorResponse(
+  mapped: Record<string, unknown>,
+  opts: { redactContactForLeadMode?: boolean } = {}
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of PUBLIC_VENDOR_ALLOWLIST_KEYS) {
+    if (mapped[key] !== undefined) {
+      out[key] = mapped[key];
+    }
+  }
+
+  if (out.orderingConfig && typeof out.orderingConfig === 'object') {
+    const oc = { ...(out.orderingConfig as Record<string, unknown>) };
+    // Strip internal opt-in audit metadata from public responses
+    delete oc.whatsappNotificationsOptIn;
+    delete oc.whatsappNotificationsOptInAtIso;
+    delete oc.whatsappNotificationsOptInSource;
+    delete oc.marketingOptIn;
+    delete oc.marketingOptInAtIso;
+    delete oc.marketingOptInSource;
+    if (opts.redactContactForLeadMode) {
+      delete oc.upiId;
+      delete oc.upiPayeeName;
+      delete oc.paymentLinkUrl;
+    }
+    out.orderingConfig = oc;
+  }
+
+  if (opts.redactContactForLeadMode) {
+    out.whatsappNumber = '';
+    if (Array.isArray(out.customLinks)) {
+      out.customLinks = (out.customLinks as Array<{ url?: string }>).filter(
+        (link) => !isBlockedContactCustomLinkUrl(link?.url)
+      );
+    }
+  }
+
+  return out;
+}
+
+let claimedTokenRotationAttempted = false;
+
+/**
+ * Invalidates/rotates any previously exposed vendors.claimed_by_token values and revokes
+ * any pending store_claims matching them. Safe and idempotent.
+ */
+export async function rotateExposedClaimedByTokens(
+  supabase: SupabaseClient
+): Promise<{ clearedVendors: number; revokedClaims: number }> {
+  try {
+    const { data: exposedRows, error } = await supabase
+      .from('vendors')
+      .select('id, claimed_by_token')
+      .not('claimed_by_token', 'is', null)
+      .limit(500);
+    if (error || !exposedRows || exposedRows.length === 0) {
+      return { clearedVendors: 0, revokedClaims: 0 };
+    }
+
+    const exposedTokens = Array.from(
+      new Set(
+        exposedRows
+          .map((r) => String((r as Record<string, unknown>).claimed_by_token || '').trim())
+          .filter((t) => Boolean(t))
+      )
+    );
+    const vendorIds = exposedRows.map((r) => String((r as Record<string, unknown>).id));
+    const nowIso = new Date().toISOString();
+
+    let revokedClaims = 0;
+    if (exposedTokens.length > 0) {
+      const { data: revoked } = await supabase
+        .from('store_claims')
+        .update({ status: 'revoked', updated_at: nowIso })
+        .in('claim_id', exposedTokens)
+        .eq('status', 'pending')
+        .select('claim_id');
+      revokedClaims = Array.isArray(revoked) ? revoked.length : 0;
+    }
+
+    const { error: updErr } = await supabase
+      .from('vendors')
+      .update({ claimed_by_token: null, updated_at: nowIso })
+      .in('id', vendorIds);
+    if (updErr) {
+      return { clearedVendors: 0, revokedClaims };
+    }
+
+    return { clearedVendors: vendorIds.length, revokedClaims };
+  } catch {
+    return { clearedVendors: 0, revokedClaims: 0 };
+  }
+}
+
+export function rowToVendor(
   row: Record<string, unknown>,
-  opts: { includeLegalConsent?: boolean; includeAdminMeta?: boolean } = {}
+  opts: { includeLegalConsent?: boolean; includeAdminMeta?: boolean; includeOwnerId?: boolean } = {}
 ) {
   const {
     customLinks,
@@ -1572,6 +1824,7 @@ function rowToVendor(
     extraCategories,
     legalConsent,
     utmAttribution: linkUtmAttribution,
+    whatsappFlowMeta,
   } = extractGbpAndCustomLinks(row.custom_links);
   const nativeUtm = sanitizeUtmAttribution({
     utm_source: row.utm_source,
@@ -1584,7 +1837,9 @@ function rowToVendor(
   const cleanedExtraCategories = sanitizeExtraCategories(extraCategories, primaryCategory);
   return {
     id: String(row.id || ''),
-    ownerId: typeof row.owner_id === 'string' ? row.owner_id : undefined,
+    ...(opts.includeOwnerId || opts.includeAdminMeta
+      ? { ownerId: typeof row.owner_id === 'string' ? row.owner_id : undefined }
+      : {}),
     status:
       row.status === 'paused' || row.status === 'pending_review' ? row.status : 'active',
     slug: typeof row.slug === 'string' ? row.slug : sanitizeSlug(row.id),
@@ -1596,6 +1851,7 @@ function rowToVendor(
         }
       : {}),
     ...(opts.includeAdminMeta && utmAttribution ? { utmAttribution } : {}),
+    ...(opts.includeAdminMeta && whatsappFlowMeta ? { whatsappFlowMeta } : {}),
     ...(opts.includeAdminMeta && typeof row.created_at === 'string' && row.created_at
       ? { createdAt: row.created_at }
       : {}),
@@ -1696,14 +1952,14 @@ function rowToVendor(
       row.custom_builder_packaging_usd >= 0
         ? row.custom_builder_packaging_usd
         : undefined,
-    claimStatus:
-      row.claim_status === 'pending' || row.claim_status === 'claimed'
-        ? row.claim_status
-        : 'none',
-    claimedByToken:
-      typeof row.claimed_by_token === 'string' && row.claimed_by_token.trim()
-        ? row.claimed_by_token
-        : undefined,
+    ...(opts.includeAdminMeta || opts.includeOwnerId
+      ? {
+          claimStatus:
+            row.claim_status === 'pending' || row.claim_status === 'claimed'
+              ? row.claim_status
+              : 'none',
+        }
+      : {}),
     seoTitle:
       typeof row.seo_title === 'string' && row.seo_title.trim() ? row.seo_title : undefined,
     seoDescription:
@@ -2561,6 +2817,11 @@ export function createSupabaseApiRouter(): MicroRouter {
       ]);
       if (error) throw new Error(error.message);
 
+      if (!claimedTokenRotationAttempted) {
+        claimedTokenRotationAttempted = true;
+        void rotateExposedClaimedByTokens(supabase);
+      }
+
       const leadModeMasterEnabled = leadSettingsRow ? Boolean(leadSettingsRow.promo_enabled) : true;
       const vendors = (data || []).map((raw) => {
         const r = raw as Record<string, unknown>;
@@ -2568,24 +2829,9 @@ export function createSupabaseApiRouter(): MicroRouter {
         const storeLeadModeOn =
           leadModeMasterEnabled && mapped.orderingConfig?.leadModeEnabled !== false;
         const isOwner = Boolean(callerUid && String(r.owner_id || '') === callerUid);
-        if (storeLeadModeOn && !callerIsAdmin && !isOwner) {
-          let sanitizedOrderingConfig = mapped.orderingConfig;
-          if (sanitizedOrderingConfig) {
-            const { upiId: _u, upiPayeeName: _p, paymentLinkUrl: _l, ...safeOrdering } =
-              sanitizedOrderingConfig;
-            sanitizedOrderingConfig = safeOrdering;
-          }
-          const sanitizedCustomLinks = Array.isArray(mapped.customLinks)
-            ? mapped.customLinks.filter((link) => !isBlockedContactCustomLinkUrl(link?.url))
-            : mapped.customLinks;
-          return {
-            ...mapped,
-            whatsappNumber: '',
-            ...(sanitizedOrderingConfig ? { orderingConfig: sanitizedOrderingConfig } : {}),
-            ...(sanitizedCustomLinks !== undefined ? { customLinks: sanitizedCustomLinks } : {}),
-          };
-        }
-        return mapped;
+        return toPublicVendorResponse(mapped as unknown as Record<string, unknown>, {
+          redactContactForLeadMode: storeLeadModeOn && !callerIsAdmin && !isOwner,
+        });
       });
       res.json({ vendors });
     } catch (err) {
@@ -2608,6 +2854,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         vendors: (data || []).map((r) =>
           rowToVendor(r as Record<string, unknown>, {
             includeLegalConsent: true,
+            includeOwnerId: true,
             includeAdminMeta: admin,
           })
         ),
@@ -2739,6 +2986,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         vendors: (data || []).map((r) =>
           rowToVendor(r as Record<string, unknown>, {
             includeLegalConsent: true,
+            includeOwnerId: true,
             includeAdminMeta: true,
           })
         ),
@@ -4181,7 +4429,7 @@ export function createSupabaseApiRouter(): MicroRouter {
       const [{ data: vendorRow }, { data: leadCtrlRow }] = await Promise.all([
         supabase
           .from('vendors')
-          .select('id, owner_id, name, city, category, plan_tier, whatsapp_number, custom_links, products')
+          .select('id, owner_id, name, city, area, category, plan_tier, whatsapp_number, custom_links, products')
           .eq('id', vendorId)
           .maybeSingle(),
         supabase
@@ -4439,6 +4687,22 @@ export function createSupabaseApiRouter(): MicroRouter {
           to: directCustomerPhone,
           params: [row.customer_name, row.vendor_name, row.reference],
           optedIn: true,
+        });
+      }
+
+      // Separate customer marketing opt-in (cake & event offers near me; unchecked by default)
+      if (b.whatsappMarketingOptIn === true && directCustomerPhone) {
+        void recordCustomerMarketingOptIn(supabase, {
+          phone: directCustomerPhone,
+          optedIn: true,
+          source: 'direct_order_checkout',
+          name: row.customer_name,
+          city: row.vendor_city,
+          area:
+            typeof vendorRow?.area === 'string' && vendorRow.area.trim()
+              ? vendorRow.area.trim()
+              : row.vendor_city,
+          category: row.vendor_category,
         });
       }
 
@@ -6458,9 +6722,13 @@ export function createSupabaseApiRouter(): MicroRouter {
   // --- ADMIN WHATSAPP CLOUD API SETTINGS (No secrets/tokens ever returned) ---
   router.get('/admin/whatsapp-settings', requireAdmin, async (_req: AuthedRequest, res) => {
     try {
+      res.setHeader?.('Cache-Control', 'no-store');
       const supabase = getSupabase();
       const settings = await getAdminWhatsAppSettings(supabase);
-      res.json(settings);
+      res.json({
+        ...settings,
+        flowJson: WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to load WhatsApp Cloud API settings.');
     }
@@ -6480,6 +6748,13 @@ export function createSupabaseApiRouter(): MicroRouter {
         ...(body.triggers && typeof body.triggers === 'object'
           ? { triggers: body.triggers as Parameters<typeof updateAdminWhatsAppSettings>[1]['triggers'] }
           : {}),
+        ...(body.marketingTemplates && typeof body.marketingTemplates === 'object'
+          ? {
+              marketingTemplates: body.marketingTemplates as Parameters<
+                typeof updateAdminWhatsAppSettings
+              >[1]['marketingTemplates'],
+            }
+          : {}),
       });
       await recordAdminAuditLog(supabase, req.user, {
         action: 'whatsapp_settings_updated',
@@ -6488,9 +6763,114 @@ export function createSupabaseApiRouter(): MicroRouter {
         targetLabel: 'WhatsApp Cloud API Settings',
         details: `configured=${updated.config.configured} · enabledTriggers=${Object.values(updated.triggers).filter((t) => t.enabled).length}/5`,
       });
-      res.json(updated);
+      res.json({
+        ...updated,
+        flowJson: WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
+      });
     } catch (err) {
       handleApiError(res, err, 'Failed to save WhatsApp Cloud API settings.');
+    }
+  });
+
+  // --- ADMIN-ONLY WHATSAPP MARKETING SEGMENTS, CSV EXPORT & MANUAL CAMPAIGN SEND ---
+  router.get('/admin/whatsapp-marketing/segments', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      res.setHeader?.('Cache-Control', 'no-store');
+      const supabase = getSupabase();
+      const area = typeof req.query?.area === 'string' ? req.query.area.trim().slice(0, 80) : undefined;
+      const category =
+        typeof req.query?.category === 'string' ? req.query.category.trim().slice(0, 80) : undefined;
+      const segments = await getCustomerMarketingSegments(supabase, { area, category });
+      res.json(segments);
+    } catch (err) {
+      handleApiError(res, err, 'Failed to load WhatsApp marketing opt-in segments.');
+    }
+  });
+
+  router.get('/admin/whatsapp-marketing/export', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      res.setHeader?.('Cache-Control', 'no-store');
+      const supabase = getSupabase();
+      const csv = await exportCustomerMarketingOptInsCsv(supabase);
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'whatsapp_marketing_export',
+        targetType: 'site_settings',
+        targetId: 'whatsapp_marketing_optins',
+        targetLabel: 'Customer Marketing Opt-In CSV Export',
+        details: `rows=${Math.max(0, csv.split('\n').length - 1)}`,
+      });
+      const filename = `findmybites-whatsapp-marketing-optins-${new Date().toISOString().slice(0, 10)}.csv`;
+      res.status(200).json({ csv, filename });
+    } catch (err) {
+      handleApiError(res, err, 'Failed to export marketing opt-in list.');
+    }
+  });
+
+  router.post('/admin/whatsapp-marketing/send', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const templateKeyRaw = typeof body.templateKey === 'string' ? body.templateKey.trim() : '';
+      if (
+        templateKeyRaw !== 'customer_cakes_offer' &&
+        templateKeyRaw !== 'customer_event_services'
+      ) {
+        return res.status(400).json({ error: 'Invalid marketing template key.' });
+      }
+      const confirmedCount = Number(body.confirmedRecipientCount);
+      if (!Number.isFinite(confirmedCount) || confirmedCount <= 0) {
+        return res.status(400).json({
+          error: 'Explicit recipient count confirmation is required before sending a campaign.',
+        });
+      }
+      const area = typeof body.area === 'string' ? body.area.trim().slice(0, 80) : undefined;
+      const category =
+        typeof body.category === 'string' ? body.category.trim().slice(0, 80) : undefined;
+      const browseUrl =
+        typeof body.browseUrl === 'string' ? body.browseUrl.trim().slice(0, 240) : undefined;
+
+      const result = await sendManualMarketingCampaign(supabase, {
+        templateKey: templateKeyRaw as WhatsAppMarketingTemplateKey,
+        area: area || undefined,
+        category: category || undefined,
+        browseUrl: browseUrl || undefined,
+        confirmedRecipientCount: Math.round(confirmedCount),
+      });
+
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'whatsapp_marketing_campaign_send',
+        targetType: 'whatsapp_marketing',
+        targetId: templateKeyRaw,
+        targetLabel: templateKeyRaw,
+        details: `ok=${result.ok} · matched=${result.matchedCount} · sent=${result.sentCount} · failed=${result.failedCount}`,
+      });
+
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err, 'Failed to send manual WhatsApp marketing campaign.');
+    }
+  });
+
+  router.post('/admin/security/rotate-claim-tokens', requireAdmin, async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const rotated = await rotateExposedClaimedByTokens(supabase);
+      await recordAdminAuditLog(supabase, req.user, {
+        action: 'rotate_exposed_claim_tokens',
+        targetType: 'vendors',
+        targetId: 'claimed_by_token',
+        targetLabel: 'ClaimedByToken Cleanup',
+        details: `clearedVendors=${rotated.clearedVendors} · revokedClaims=${rotated.revokedClaims}`,
+      });
+      res.json({ ok: true, ...rotated });
+    } catch (err) {
+      handleApiError(res, err, 'Failed to rotate exposed claim tokens.');
     }
   });
 
@@ -7459,7 +7839,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         .update({
           owner_id: user.uid,
           claim_status: 'claimed',
-          claimed_by_token: claimId,
+          claimed_by_token: null,
           custom_links: nextCustomLinks,
           updated_at: nowIso,
         })

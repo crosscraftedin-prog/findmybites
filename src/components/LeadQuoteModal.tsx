@@ -75,6 +75,7 @@ export function LeadQuoteModal({
   const [notes, setNotes] = useState('');
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [whatsappOptIn, setWhatsappOptIn] = useState(false);
+  const [whatsappMarketingOptIn, setWhatsappMarketingOptIn] = useState(false);
   const [honeypot, setHoneypot] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -114,6 +115,8 @@ export function LeadQuoteModal({
     );
     setNotes('');
     setConsentAccepted(false);
+    setWhatsappOptIn(false);
+    setWhatsappMarketingOptIn(false);
     setHoneypot('');
     setErrorMsg(null);
     setResult(null);
@@ -226,6 +229,7 @@ export function LeadQuoteModal({
           notes: combinedNotes,
           consentAccepted: true,
           whatsappOptIn,
+          whatsappMarketingOptIn,
           website: honeypot,
         },
         user
@@ -579,6 +583,20 @@ export function LeadQuoteModal({
                 <span className="leading-relaxed text-muted-foreground">
                   <strong className="text-foreground">Optional:</strong> Send me a WhatsApp
                   confirmation for this enquiry (reply <strong>STOP</strong> anytime to opt out).
+                </span>
+              </label>
+
+              {/* Separate Customer Marketing Opt-In (unchecked by default) */}
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/70 bg-muted/20 p-2.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={whatsappMarketingOptIn}
+                  onChange={(e) => setWhatsappMarketingOptIn(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 accent-[#16a34a]"
+                />
+                <span className="leading-relaxed text-muted-foreground">
+                  <strong className="text-foreground">Optional offers:</strong> Send me cake and
+                  event offers near me on WhatsApp (reply <strong>STOP</strong> anytime to opt out).
                 </span>
               </label>
 

@@ -531,6 +531,7 @@ export async function createDirectOrderInCloud(
     promoCode?: string;
     customerPhone?: string;
     whatsappOptIn?: boolean;
+    whatsappMarketingOptIn?: boolean;
   }
 ): Promise<BookingEnquiry & { postOrderVendorWhatsapp?: string }> {
   const res = await apiFetch<{ booking: BookingEnquiry; vendorWhatsapp?: string }>('/orders/direct', {
@@ -1606,6 +1607,19 @@ export interface AdminWhatsAppSendAudit {
   messageId?: string;
 }
 
+export type WhatsAppMarketingTemplateKey =
+  | 'customer_cakes_offer'
+  | 'customer_event_services';
+
+export interface AdminWhatsAppMarketingTemplateConfig {
+  templateName: WhatsAppMarketingTemplateKey;
+  languageCode: string;
+  manualApprovalStatus: ManualTemplateApprovalStatus;
+  bodyText: string;
+  lastMetaStatusEvent?: string;
+  lastMetaStatusAtIso?: string;
+}
+
 export interface AdminWhatsAppSettingsData {
   config: {
     configured: boolean;
@@ -1620,14 +1634,49 @@ export interface AdminWhatsAppSettingsData {
       appSecret: boolean;
     };
   };
+  flowConfig?: {
+    privateKeyConfigured: boolean;
+    appSecretConfigured: boolean;
+    flowIdConfigured: boolean;
+    ready: boolean;
+    flowEndpointUrl: string;
+  };
+  flowJson?: Record<string, unknown>;
   webhookUrl: string;
   adminAlertPhone: string;
   lastWebhookAtIso: string | null;
   optOutCount: number;
   triggers: Record<WhatsAppTriggerKey, AdminWhatsAppTriggerConfig>;
+  marketingTemplates?: Record<
+    WhatsAppMarketingTemplateKey,
+    AdminWhatsAppMarketingTemplateConfig
+  >;
   recentWebhookEvents: AdminWhatsAppWebhookEvent[];
   recentSendAudit: AdminWhatsAppSendAudit[];
   updatedAtIso: string;
+}
+
+export interface AdminWhatsAppMarketingSegments {
+  totalOptedInActive: number;
+  totalSuppressedByStop: number;
+  filteredCount: number;
+  byArea: Array<{ area: string; count: number }>;
+  byCategory: Array<{ category: string; count: number }>;
+  recentMasked: Array<{
+    phoneLast4: string;
+    area: string;
+    category: string;
+    source: string;
+    optedInAtIso: string;
+  }>;
+}
+
+export interface AdminWhatsAppMarketingCampaignResult {
+  ok: boolean;
+  error?: string;
+  matchedCount: number;
+  sentCount: number;
+  failedCount: number;
 }
 
 export async function fetchAdminWhatsAppSettings(
@@ -1653,6 +1702,15 @@ export async function saveAdminWhatsAppSettings(
         }
       >
     >;
+    marketingTemplates?: Partial<
+      Record<
+        WhatsAppMarketingTemplateKey,
+        {
+          languageCode?: string;
+          manualApprovalStatus?: ManualTemplateApprovalStatus;
+        }
+      >
+    >;
   },
   user?: User | null
 ): Promise<AdminWhatsAppSettingsData> {
@@ -1664,6 +1722,63 @@ export async function saveAdminWhatsAppSettings(
   });
 }
 
+export async function fetchAdminWhatsAppMarketingSegments(
+  user?: User | null,
+  filter?: { area?: string; category?: string }
+): Promise<AdminWhatsAppMarketingSegments> {
+  const params = new URLSearchParams();
+  if (filter?.area && filter.area !== 'all') params.set('area', filter.area);
+  if (filter?.category && filter.category !== 'all') params.set('category', filter.category);
+  const qs = params.toString();
+  return apiFetch<AdminWhatsAppMarketingSegments>(
+    `/admin/whatsapp-marketing/segments${qs ? `?${qs}` : ''}`,
+    {
+      requireAuth: true,
+      authUser: user,
+    }
+  );
+}
 
+export async function downloadAdminWhatsAppMarketingCsv(
+  user?: User | null
+): Promise<string> {
+  const res = await apiFetch<{ csv: string; filename?: string }>(
+    '/admin/whatsapp-marketing/export',
+    {
+      requireAuth: true,
+      authUser: user,
+    }
+  );
+  return res.csv || '';
+}
 
+export async function sendAdminWhatsAppMarketingCampaign(
+  payload: {
+    templateKey: WhatsAppMarketingTemplateKey;
+    area?: string;
+    category?: string;
+    browseUrl?: string;
+    confirmedRecipientCount: number;
+  },
+  user?: User | null
+): Promise<AdminWhatsAppMarketingCampaignResult> {
+  return apiFetch<AdminWhatsAppMarketingCampaignResult>('/admin/whatsapp-marketing/send', {
+    method: 'POST',
+    requireAuth: true,
+    authUser: user,
+    body: payload,
+  });
+}
 
+export async function rotateExposedClaimTokensInCloud(
+  user?: User | null
+): Promise<{ ok: boolean; clearedVendors: number; revokedClaims: number }> {
+  return apiFetch<{ ok: boolean; clearedVendors: number; revokedClaims: number }>(
+    '/admin/security/rotate-claim-tokens',
+    {
+      method: 'POST',
+      requireAuth: true,
+      authUser: user,
+    }
+  );
+}

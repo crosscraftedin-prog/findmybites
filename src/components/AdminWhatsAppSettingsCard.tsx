@@ -6,19 +6,30 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   Loader2,
+  Megaphone,
   MessageCircle,
   RefreshCw,
   Save,
+  Send,
   ShieldCheck,
+  Users,
+  Workflow,
   XCircle,
 } from 'lucide-react';
 import {
+  downloadAdminWhatsAppMarketingCsv,
+  fetchAdminWhatsAppMarketingSegments,
   fetchAdminWhatsAppSettings,
   saveAdminWhatsAppSettings,
+  sendAdminWhatsAppMarketingCampaign,
+  type AdminWhatsAppMarketingSegments,
+  type AdminWhatsAppMarketingTemplateConfig,
   type AdminWhatsAppSettingsData,
   type AdminWhatsAppTriggerConfig,
   type ManualTemplateApprovalStatus,
+  type WhatsAppMarketingTemplateKey,
   type WhatsAppTriggerKey,
 } from '../services/firestoreService';
 
@@ -39,35 +50,60 @@ const TRIGGER_META: Array<{
     title: 'Admin alert on new listing',
     description: 'Notifies your admin alert WhatsApp number when a vendor submits a new storefront.',
     paramsHint: '{{1}} Store name · {{2}} Area & City · {{3}} Category · {{4}} Status',
-    placeholder: 'fmb_admin_new_listing',
+    placeholder: 'admin_new_listing_alert',
   },
   {
     key: 'vendor_welcome',
     title: 'Vendor welcome on publish',
     description: 'Sent when a storefront goes live (only if the vendor opted in).',
     paramsHint: '{{1}} Store name · {{2}} Storefront URL',
-    placeholder: 'fmb_vendor_welcome',
+    placeholder: 'vendor_welcome_published',
   },
   {
     key: 'vendor_new_order_or_lead',
     title: 'Vendor alert on new order or lead',
     description: 'Sent to opted-in vendors when a direct order or routed quote lead arrives.',
     paramsHint: '{{1}} Reference · {{2}} Item / Package · {{3}} Date needed',
-    placeholder: 'fmb_vendor_new_order',
+    placeholder: 'vendor_new_order_alert',
   },
   {
     key: 'customer_confirmation',
     title: 'Customer confirmation',
     description: 'Sent to customers who explicitly opt in during checkout or quote submission.',
     paramsHint: '{{1}} Customer name · {{2}} Store / FindMyBites · {{3}} Reference',
-    placeholder: 'fmb_customer_confirm',
+    placeholder: 'customer_order_confirmation',
   },
   {
     key: 'review_invite',
     title: 'Review invite after order',
     description: 'Sent to opted-in customers after order completion or review invite request.',
     paramsHint: '{{1}} Customer name · {{2}} Store name · {{3}} Review link',
-    placeholder: 'fmb_review_invite',
+    placeholder: 'customer_review_invite',
+  },
+];
+
+const MARKETING_META: Array<{
+  key: WhatsAppMarketingTemplateKey;
+  title: string;
+  description: string;
+  defaultBody: string;
+  paramsHint: string;
+}> = [
+  {
+    key: 'customer_cakes_offer',
+    title: 'customer_cakes_offer',
+    description: 'Manual-only campaign for customers who opted in to cake offers near them.',
+    defaultBody:
+      'Hi {{1}}, fresh cakes from home bakers near {{2}} are live on FindMyBites. See menus and order on WhatsApp: {{3}} Reply STOP to opt out.',
+    paramsHint: '{{1}} Customer name · {{2}} Area · {{3}} Browse link',
+  },
+  {
+    key: 'customer_event_services',
+    title: 'customer_event_services',
+    description: 'Manual-only campaign for customers who opted in to birthday & event services.',
+    defaultBody:
+      'Hi {{1}}, planning a birthday or event in {{2}}? Find cakes, catering and party services near you on FindMyBites: {{3}} Reply STOP to opt out.',
+    paramsHint: '{{1}} Customer name · {{2}} Area · {{3}} Browse link',
   },
 ];
 
@@ -97,10 +133,13 @@ export function AdminWhatsAppSettingsCard({
   onToast,
 }: AdminWhatsAppSettingsCardProps) {
   const [data, setData] = useState<AdminWhatsAppSettingsData | null>(null);
+  const [segments, setSegments] = useState<AdminWhatsAppMarketingSegments | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedFlowUrl, setCopiedFlowUrl] = useState(false);
+  const [copiedFlowJson, setCopiedFlowJson] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
 
   const [adminAlertPhone, setAdminAlertPhone] = useState('');
@@ -139,24 +178,84 @@ export function AdminWhatsAppSettingsCard({
     })
   );
 
+  const [marketingTemplates, setMarketingTemplates] = useState<
+    Record<WhatsAppMarketingTemplateKey, AdminWhatsAppMarketingTemplateConfig>
+  >(() => ({
+    customer_cakes_offer: {
+      templateName: 'customer_cakes_offer',
+      languageCode: 'en',
+      manualApprovalStatus: 'not_submitted',
+      bodyText: MARKETING_META[0].defaultBody,
+    },
+    customer_event_services: {
+      templateName: 'customer_event_services',
+      languageCode: 'en',
+      manualApprovalStatus: 'not_submitted',
+      bodyText: MARKETING_META[1].defaultBody,
+    },
+  }));
+
+  // Manual marketing campaign controls (explicit confirmation required, zero automatic blasts)
+  const [campaignTemplate, setCampaignTemplate] =
+    useState<WhatsAppMarketingTemplateKey>('customer_cakes_offer');
+  const [campaignArea, setCampaignArea] = useState('all');
+  const [campaignCategory, setCampaignCategory] = useState('all');
+  const [campaignBrowseUrl, setCampaignBrowseUrl] = useState('https://www.findmybites.com/');
+  const [campaignConfirmStep, setCampaignConfirmStep] = useState(false);
+  const [sendingCampaign, setSendingCampaign] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [campaignResultMsg, setCampaignResultMsg] = useState<string | null>(null);
+
   const loadSettings = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchAdminWhatsAppSettings(adminUser);
+      const [res, segs] = await Promise.all([
+        fetchAdminWhatsAppSettings(adminUser),
+        fetchAdminWhatsAppMarketingSegments(adminUser, {
+          area: campaignArea,
+          category: campaignCategory,
+        }).catch(() => null),
+      ]);
       setData(res);
       setAdminAlertPhone(res.adminAlertPhone || '');
       setTriggers(res.triggers);
+      if (res.marketingTemplates) {
+        setMarketingTemplates(res.marketingTemplates);
+      }
+      if (segs) setSegments(segs);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load WhatsApp Cloud API settings.');
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Failed to load WhatsApp Cloud API settings.'
+      );
     } finally {
       setLoading(false);
     }
-  }, [adminUser]);
+  }, [adminUser, campaignArea, campaignCategory]);
 
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  // Refresh matched recipient count whenever Area/Category filter changes
+  useEffect(() => {
+    setCampaignConfirmStep(false);
+    setCampaignResultMsg(null);
+    let cancelled = false;
+    void fetchAdminWhatsAppMarketingSegments(adminUser, {
+      area: campaignArea,
+      category: campaignCategory,
+    })
+      .then((segs) => {
+        if (!cancelled) setSegments(segs);
+      })
+      .catch(() => {
+        // ignore transient refresh failure
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [adminUser, campaignArea, campaignCategory]);
 
   const updateTriggerField = <K extends keyof AdminWhatsAppTriggerConfig>(
     key: WhatsAppTriggerKey,
@@ -164,6 +263,20 @@ export function AdminWhatsAppSettingsCard({
     value: AdminWhatsAppTriggerConfig[K]
   ) => {
     setTriggers((prev) => ({
+      ...prev,
+      [key]: {
+        ...prev[key],
+        [field]: value,
+      },
+    }));
+  };
+
+  const updateMarketingTemplateField = <K extends keyof AdminWhatsAppMarketingTemplateConfig>(
+    key: WhatsAppMarketingTemplateKey,
+    field: K,
+    value: AdminWhatsAppMarketingTemplateConfig[K]
+  ) => {
+    setMarketingTemplates((prev) => ({
       ...prev,
       [key]: {
         ...prev[key],
@@ -198,13 +311,26 @@ export function AdminWhatsAppSettingsCard({
               manualApprovalStatus: ManualTemplateApprovalStatus;
             }
           >,
+          marketingTemplates: {
+            customer_cakes_offer: {
+              languageCode: marketingTemplates.customer_cakes_offer.languageCode.trim() || 'en',
+              manualApprovalStatus: marketingTemplates.customer_cakes_offer.manualApprovalStatus,
+            },
+            customer_event_services: {
+              languageCode: marketingTemplates.customer_event_services.languageCode.trim() || 'en',
+              manualApprovalStatus: marketingTemplates.customer_event_services.manualApprovalStatus,
+            },
+          },
         },
         adminUser
       );
       setData(saved);
       setAdminAlertPhone(saved.adminAlertPhone || '');
       setTriggers(saved.triggers);
-      onToast('WhatsApp Cloud API template settings saved.');
+      if (saved.marketingTemplates) {
+        setMarketingTemplates(saved.marketingTemplates);
+      }
+      onToast('WhatsApp Cloud API & Marketing template settings saved.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save WhatsApp settings.');
     } finally {
@@ -212,14 +338,74 @@ export function AdminWhatsAppSettingsCard({
     }
   };
 
-  const handleCopyWebhookUrl = async () => {
-    if (!data?.webhookUrl) return;
+  const handleCopyText = async (
+    text: string,
+    setFlag: (val: boolean) => void,
+    fallbackMsg: string
+  ) => {
     try {
-      await navigator.clipboard.writeText(data.webhookUrl);
-      setCopiedUrl(true);
-      setTimeout(() => setCopiedUrl(false), 2000);
+      await navigator.clipboard.writeText(text);
+      setFlag(true);
+      setTimeout(() => setFlag(false), 2000);
     } catch {
-      onToast('Copy failed — select and copy the URL manually.');
+      onToast(fallbackMsg);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    setErrorMsg(null);
+    try {
+      const csv = await downloadAdminWhatsAppMarketingCsv(adminUser);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `findmybites-whatsapp-marketing-optins-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      onToast('Exported opted-in marketing list (CSV).');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to export CSV.');
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
+  const selectedMarketingTpl = marketingTemplates[campaignTemplate];
+  const isSelectedTemplateApproved = selectedMarketingTpl?.manualApprovalStatus === 'approved';
+  const matchedRecipients = segments?.filteredCount ?? 0;
+
+  const handleConfirmSendCampaign = async () => {
+    if (!isSelectedTemplateApproved || matchedRecipients <= 0) return;
+    setSendingCampaign(true);
+    setErrorMsg(null);
+    setCampaignResultMsg(null);
+    try {
+      const res = await sendAdminWhatsAppMarketingCampaign(
+        {
+          templateKey: campaignTemplate,
+          area: campaignArea === 'all' ? undefined : campaignArea,
+          category: campaignCategory === 'all' ? undefined : campaignCategory,
+          browseUrl: campaignBrowseUrl.trim() || undefined,
+          confirmedRecipientCount: matchedRecipients,
+        },
+        adminUser
+      );
+      setCampaignConfirmStep(false);
+      if (res.ok) {
+        const msg = `Campaign sent: ${res.sentCount}/${res.matchedCount} delivered (${res.failedCount} failed).`;
+        setCampaignResultMsg(msg);
+        onToast(msg);
+      } else {
+        setErrorMsg(res.error || 'Campaign send was blocked.');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to send marketing campaign.');
+    } finally {
+      setSendingCampaign(false);
     }
   };
 
@@ -231,18 +417,24 @@ export function AdminWhatsAppSettingsCard({
     { label: 'App Secret (Signature)', ok: Boolean(data?.config.checks.appSecret) },
   ];
 
+  const flowChecks = [
+    { label: 'Flow Private Key', ok: Boolean(data?.flowConfig?.privateKeyConfigured) },
+    { label: 'App Secret (Signature)', ok: Boolean(data?.flowConfig?.appSecretConfigured) },
+    { label: 'Published Flow ID', ok: Boolean(data?.flowConfig?.flowIdConfigured) },
+  ];
+
   return (
     <div className="rounded-2xl border border-emerald-500/35 bg-card p-5 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h4 className="flex items-center gap-2 text-sm font-extrabold text-foreground">
             <MessageCircle className="size-4 text-emerald-600 dark:text-emerald-400" />
-            WhatsApp Cloud API Notifications (Meta)
+            WhatsApp Cloud API, Vendor Flow &amp; Marketing Opt-Ins (Meta)
           </h4>
           <p className="mt-1 text-xs text-muted-foreground">
-            Server-side template alerts only. Existing customer{' '}
-            <code className="font-mono">wa.me</code> order links remain untouched and continue to
-            work normally.
+            Server-side template alerts, encrypted WhatsApp Flow vendor onboarding, and manual-only
+            opted-in campaigns. Existing customer <code className="font-mono">wa.me</code> order
+            links remain untouched.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -311,17 +503,30 @@ export function AdminWhatsAppSettingsCard({
 
             <div className="grid gap-3 border-t border-border/70 pt-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
-                <p className="text-[11px] font-bold text-muted-foreground">Meta Webhook Callback URL</p>
+                <p className="text-[11px] font-bold text-muted-foreground">
+                  Meta Webhook Callback URL
+                </p>
                 <div className="mt-1 flex items-center gap-2">
                   <code className="flex-1 truncate rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-[11px] text-foreground">
                     {data?.webhookUrl || '/api/whatsapp/webhook'}
                   </code>
                   <button
                     type="button"
-                    onClick={() => void handleCopyWebhookUrl()}
+                    onClick={() =>
+                      data?.webhookUrl &&
+                      void handleCopyText(
+                        data.webhookUrl,
+                        setCopiedUrl,
+                        'Copy failed — select and copy the URL manually.'
+                      )
+                    }
                     className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground hover:bg-muted"
                   >
-                    {copiedUrl ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                    {copiedUrl ? (
+                      <Check className="size-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
                     {copiedUrl ? 'Copied' : 'Copy'}
                   </button>
                 </div>
@@ -338,6 +543,94 @@ export function AdminWhatsAppSettingsCard({
                 </p>
               </div>
             </div>
+          </div>
+
+          {/* WhatsApp Flow Vendor Sign-Up Endpoint Status */}
+          <div className="rounded-xl border border-border bg-background/60 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+                <Workflow className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                WhatsApp Flow Vendor Sign-Up Endpoint
+              </p>
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${
+                  data?.flowConfig?.ready
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                Flow Endpoint Ready: {data?.flowConfig?.ready ? 'Yes' : 'No'}
+              </span>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-3">
+              {flowChecks.map((item) => (
+                <div
+                  key={item.label}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-[11px] font-bold ${
+                    item.ok
+                      ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300'
+                      : 'border-border bg-muted/30 text-muted-foreground'
+                  }`}
+                >
+                  <span className="truncate">{item.label}</span>
+                  <span className="shrink-0">{item.ok ? 'Yes' : 'No'}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-[11px] text-foreground">
+                {data?.flowConfig?.flowEndpointUrl || '/api/whatsapp/flow'}
+              </code>
+              <button
+                type="button"
+                onClick={() =>
+                  data?.flowConfig?.flowEndpointUrl &&
+                  void handleCopyText(
+                    data.flowConfig.flowEndpointUrl,
+                    setCopiedFlowUrl,
+                    'Copy failed — copy the Flow endpoint URL manually.'
+                  )
+                }
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-bold text-foreground hover:bg-muted"
+              >
+                {copiedFlowUrl ? (
+                  <Check className="size-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="size-3.5" />
+                )}
+                {copiedFlowUrl ? 'Copied URL' : 'Copy Endpoint'}
+              </button>
+              {data?.flowJson && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopyText(
+                      JSON.stringify(data.flowJson, null, 2),
+                      setCopiedFlowJson,
+                      'Copy failed — try again.'
+                    )
+                  }
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-300"
+                >
+                  {copiedFlowJson ? (
+                    <Check className="size-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                  {copiedFlowJson ? 'Copied Flow JSON' : 'Copy Meta Flow JSON'}
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Vendors who complete the Flow are saved as <strong>Pending Review</strong> (never
+              auto-published) and appear under <strong>Approvals &amp; Stores</strong> with a
+              WhatsApp Flow badge, opt-ins, and completeness checks. Keywords{' '}
+              <code className="font-mono">LIST / JOIN / BAKERY</code> launch the Flow;{' '}
+              <code className="font-mono">CAKE / ORDER / EVENT</code> replies with browse help +
+              Yes/No marketing opt-in buttons.
+            </p>
           </div>
 
           {/* Admin Alert Recipient Phone */}
@@ -358,29 +651,33 @@ export function AdminWhatsAppSettingsCard({
                 className="w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
               />
               <p className="mt-1 text-[11px] text-muted-foreground">
-                Receives &ldquo;Admin alert on new listing&rdquo; notifications when that template is
-                enabled &amp; approved.
+                Receives &ldquo;Admin alert on new listing&rdquo; notifications when that template
+                is enabled &amp; approved.
               </p>
             </div>
             <div className="rounded-xl border border-border/80 bg-muted/25 p-3 text-[11px] leading-relaxed text-muted-foreground">
               <p className="font-bold text-foreground">Strict Guardrails Active</p>
               <ul className="mt-1 list-disc space-y-0.5 pl-4">
                 <li>Only Indian mobile numbers (+91) are accepted.</li>
-                <li>Templates send only when enabled AND manually marked &ldquo;Approved in Meta&rdquo;.</li>
-                <li>Any recipient who replies <strong>STOP</strong> is automatically blocked.</li>
+                <li>
+                  Templates send only when manually marked &ldquo;Approved in Meta&rdquo;.
+                </li>
+                <li>
+                  Any recipient who replies <strong>STOP</strong> is automatically blocked from all
+                  utility &amp; marketing messages.
+                </li>
               </ul>
             </div>
           </div>
 
-          {/* Manual Template Names & Approval Statuses (Never Invented) */}
+          {/* Manual Template Names & Approval Statuses (5 Utility Triggers) */}
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h5 className="text-xs font-extrabold text-foreground">
-                Approved Template Registry (5 Allowed Triggers Only)
+                Utility Template Registry (5 Allowed Triggers)
               </h5>
               <span className="text-[11px] text-muted-foreground">
-                Enter exact Meta template names and update approval status manually after Meta reviews
-                them.
+                Enter exact Meta template names and update status manually after Meta reviews them.
               </span>
             </div>
 
@@ -398,12 +695,16 @@ export function AdminWhatsAppSettingsCard({
                           <input
                             type="checkbox"
                             checked={cfg.enabled}
-                            onChange={(e) => updateTriggerField(item.key, 'enabled', e.target.checked)}
+                            onChange={(e) =>
+                              updateTriggerField(item.key, 'enabled', e.target.checked)
+                            }
                             className="size-4 accent-[#16a34a]"
                           />
                           {item.title}
                         </label>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">{item.description}</p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {item.description}
+                        </p>
                         <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
                           Variables: {item.paramsHint}
                         </p>
@@ -474,6 +775,295 @@ export function AdminWhatsAppSettingsCard({
             </div>
           </div>
 
+          {/* Prepared Marketing Templates (2, Manual-Only, Not Submitted by Default) */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h5 className="flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+                <Megaphone className="size-3.5 text-brand" />
+                Prepared Marketing Templates (Manual Send Only · No Automatic Blasts)
+              </h5>
+              <span className="text-[11px] text-muted-foreground">
+                Defaults to Not submitted until you submit &amp; get approval in Meta
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {MARKETING_META.map((item) => {
+                const cfg = marketingTemplates[item.key];
+                return (
+                  <div
+                    key={item.key}
+                    className="rounded-xl border border-border bg-background/60 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-xs font-extrabold text-foreground">
+                          {item.title}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {item.description}
+                        </p>
+                      </div>
+                      {cfg.lastMetaStatusEvent && (
+                        <span className="rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          Meta webhook: {cfg.lastMetaStatusEvent}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-[11px] leading-relaxed text-foreground">
+                      {cfg.bodyText || item.defaultBody}
+                    </p>
+                    <p className="font-mono text-[10px] text-muted-foreground">
+                      Variables: {item.paramsHint}
+                    </p>
+
+                    <div className="grid gap-2.5 sm:grid-cols-12">
+                      <div className="sm:col-span-4">
+                        <label className="mb-1 block text-[11px] font-bold text-muted-foreground">
+                          Language Code
+                        </label>
+                        <input
+                          type="text"
+                          value={cfg.languageCode}
+                          onChange={(e) =>
+                            updateMarketingTemplateField(item.key, 'languageCode', e.target.value)
+                          }
+                          placeholder="en"
+                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-8">
+                        <label className="mb-1 block text-[11px] font-bold text-muted-foreground">
+                          Manual Approval Status
+                        </label>
+                        <select
+                          value={cfg.manualApprovalStatus}
+                          onChange={(e) =>
+                            updateMarketingTemplateField(
+                              item.key,
+                              'manualApprovalStatus',
+                              e.target.value as ManualTemplateApprovalStatus
+                            )
+                          }
+                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                        >
+                          {APPROVAL_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Save Templates Button */}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void handleSave()}
+              disabled={saving}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+              Save WhatsApp Settings
+            </button>
+          </div>
+
+          {/* Customer Marketing Opt-In Segments, CSV Export & Manual Campaign Send */}
+          <div className="rounded-xl border border-border bg-background/60 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h5 className="flex items-center gap-1.5 text-xs font-extrabold text-foreground">
+                  <Users className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                  Customer Marketing Opt-Ins (Admin-Only · Never Public API)
+                </h5>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Active opted-in customers: <strong>{segments?.totalOptedInActive ?? 0}</strong> ·
+                  Suppressed by STOP: <strong>{segments?.totalSuppressedByStop ?? 0}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleExportCsv()}
+                disabled={exportingCsv || (segments?.totalOptedInActive ?? 0) === 0}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-[11px] font-extrabold text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                {exportingCsv ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Download className="size-3.5" />
+                )}
+                Export Opted-In CSV
+              </button>
+            </div>
+
+            {segments && (segments.byArea.length > 0 || segments.byCategory.length > 0) && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-border/70 bg-muted/20 p-2.5">
+                  <p className="text-[11px] font-extrabold text-foreground">Opt-Ins by Area</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {segments.byArea.slice(0, 12).map((item) => (
+                      <span
+                        key={item.area}
+                        className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-semibold text-foreground"
+                      >
+                        {item.area}: <strong>{item.count}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border/70 bg-muted/20 p-2.5">
+                  <p className="text-[11px] font-extrabold text-foreground">Opt-Ins by Category</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {segments.byCategory.slice(0, 12).map((item) => (
+                      <span
+                        key={item.category}
+                        className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-semibold text-foreground"
+                      >
+                        {item.category}: <strong>{item.count}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Manual-Only Campaign Composer with Explicit Recipient Count Confirmation */}
+            <div className="rounded-xl border border-border/80 bg-muted/20 p-3.5 space-y-3">
+              <p className="text-xs font-extrabold text-foreground">
+                Manual Campaign Send (Opted-In Recipients Only · Approved Template Required)
+              </p>
+
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-muted-foreground">
+                    Marketing Template
+                  </label>
+                  <select
+                    value={campaignTemplate}
+                    onChange={(e) => {
+                      setCampaignTemplate(e.target.value as WhatsAppMarketingTemplateKey);
+                      setCampaignConfirmStep(false);
+                    }}
+                    className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                  >
+                    <option value="customer_cakes_offer">customer_cakes_offer</option>
+                    <option value="customer_event_services">customer_event_services</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-muted-foreground">
+                    Area Filter
+                  </label>
+                  <select
+                    value={campaignArea}
+                    onChange={(e) => setCampaignArea(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
+                  >
+                    <option value="all">All areas</option>
+                    {(segments?.byArea || []).map((a) => (
+                      <option key={a.area} value={a.area}>
+                        {a.area} ({a.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-muted-foreground">
+                    Category Filter
+                  </label>
+                  <select
+                    value={campaignCategory}
+                    onChange={(e) => setCampaignCategory(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-brand focus:outline-none"
+                  >
+                    <option value="all">All categories</option>
+                    {(segments?.byCategory || []).map((c) => (
+                      <option key={c.category} value={c.category}>
+                        {c.category} ({c.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-muted-foreground">
+                  Browse Link ({'{{3}}'})
+                </label>
+                <input
+                  type="url"
+                  value={campaignBrowseUrl}
+                  onChange={(e) => setCampaignBrowseUrl(e.target.value)}
+                  placeholder="https://www.findmybites.com/"
+                  className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <p className="text-xs text-muted-foreground">
+                  Matched opted-in recipients (excluding STOP):{' '}
+                  <strong className="text-foreground">{matchedRecipients}</strong>
+                  {!isSelectedTemplateApproved && (
+                    <span className="ml-2 text-amber-700 dark:text-amber-300">
+                      (Save &amp; mark template &ldquo;Approved in Meta&rdquo; first)
+                    </span>
+                  )}
+                </p>
+
+                {!campaignConfirmStep ? (
+                  <button
+                    type="button"
+                    disabled={!isSelectedTemplateApproved || matchedRecipients <= 0 || sendingCampaign}
+                    onClick={() => setCampaignConfirmStep(true)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Send className="size-3.5" />
+                    Review Send ({matchedRecipients})
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={sendingCampaign}
+                      onClick={() => void handleConfirmSendCampaign()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                    >
+                      {sendingCampaign ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Send className="size-3.5" />
+                      )}
+                      Confirm Send to {matchedRecipients} Opted-In Recipient
+                      {matchedRecipients === 1 ? '' : 's'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCampaignConfirmStep(false)}
+                      className="cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-bold text-foreground hover:bg-muted"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {campaignResultMsg && (
+                <p className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  {campaignResultMsg}
+                </p>
+              )}
+            </div>
+          </div>
+
           {/* Minimal Non-Secret Activity Log Toggle */}
           <div className="rounded-xl border border-border bg-muted/20 p-3">
             <button
@@ -541,7 +1131,9 @@ export function AdminWhatsAppSettingsCard({
                       ))}
                     </div>
                   ) : (
-                    <p className="text-[11px] text-muted-foreground">No template sends recorded yet.</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      No template sends recorded yet.
+                    </p>
                   )}
                 </div>
               </div>
@@ -554,18 +1146,6 @@ export function AdminWhatsAppSettingsCard({
               <span>{errorMsg}</span>
             </div>
           )}
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => void handleSave()}
-              disabled={saving}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-              Save WhatsApp Settings
-            </button>
-          </div>
         </>
       )}
     </div>

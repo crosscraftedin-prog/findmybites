@@ -654,7 +654,6 @@ export interface Vendor {
   customBuilderPackagingUsd?: number;
   reviews: VendorReview[];
   claimStatus?: 'none' | 'pending' | 'claimed';
-  claimedByToken?: string;
   seoTitle?: string;
   seoDescription?: string;
   seoKeywords?: string;
@@ -669,6 +668,18 @@ export interface Vendor {
     utm_content?: string;
     landingPath?: string;
     capturedAt?: string;
+  };
+  whatsappFlowMeta?: {
+    source?: 'whatsapp_flow' | 'web';
+    ownerName?: string;
+    duplicatePhoneFlaggedAtIso?: string;
+    duplicatePhoneAttempts?: number;
+    whatsappNotificationsOptIn?: boolean;
+    whatsappNotificationsOptInAtIso?: string;
+    whatsappNotificationsOptInSource?: string;
+    marketingOptIn?: boolean;
+    marketingOptInAtIso?: string;
+    marketingOptInSource?: string;
   };
   createdAt?: string;
   isCloud?: boolean;
@@ -794,6 +805,11 @@ export interface VendorOrderingConfig {
   shopVisibility?: VendorShopVisibility;
   stampCardsEnabled?: boolean;
   whatsappNotificationsOptIn?: boolean;
+  whatsappNotificationsOptInAtIso?: string;
+  whatsappNotificationsOptInSource?: string;
+  marketingOptIn?: boolean;
+  marketingOptInAtIso?: string;
+  marketingOptInSource?: string;
 }
 
 export function isVendorFssaiVerified(

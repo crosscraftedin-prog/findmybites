@@ -86,6 +86,7 @@ export interface SubmitLeadPayload {
   notes?: string;
   consentAccepted: boolean;
   whatsappOptIn?: boolean;
+  whatsappMarketingOptIn?: boolean;
   website?: string; // honeypot
 }
 

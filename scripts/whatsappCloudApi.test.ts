@@ -5,23 +5,56 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import webhookHandler from '../api/whatsapp/webhook.ts';
+import flowHandler from '../api/whatsapp/flow.ts';
 import {
+  detectInboundKeywordIntent,
+  exportCustomerMarketingOptInsCsv,
   getAdminWhatsAppSettings,
+  getCustomerMarketingSegments,
   getWhatsAppConfigStatus,
   normalizeIndianE164,
   notifyWhatsAppTrigger,
+  processWhatsAppWebhookPayload,
+  recordCustomerMarketingOptIn,
   resetWhatsAppMemoryStateForTests,
+  sendManualMarketingCampaign,
   sendWhatsAppTemplate,
   updateAdminWhatsAppSettings,
 } from '../api/_lib/whatsappCloudApi.ts';
+import {
+  createSignedFlowToken,
+  getWhatsAppFlowMemoryForTests,
+  handleWhatsAppFlowAction,
+  resetWhatsAppFlowMemoryForTests,
+  WHATSAPP_FLOW_OFFER_TEXT,
+  WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
+} from '../api/_lib/whatsappFlowApi.ts';
+import {
+  PUBLIC_VENDOR_ALLOWLIST_KEYS,
+  rowToVendor,
+  toPublicVendorResponse,
+} from '../api/_lib/supabaseApi.ts';
 
 const SENTINEL_TOKEN = 'EAAG_SENTINEL_TOKEN_9f8a7b6c5d4e3f2a1b';
 const SENTINEL_APP_SECRET = 'SENTINEL_APP_SECRET_1a2b3c4d5e6f7a8b';
 const SENTINEL_VERIFY_TOKEN = 'SENTINEL_VERIFY_TOKEN_6f7e8d9c0b1a';
 const SENTINEL_PHONE_ID = '109876543210987';
 const SENTINEL_WABA_ID = '209876543210987';
+const SENTINEL_FLOW_ID = '998877665544332';
 const SECRET_PARAM_BODY = 'TOP_SECRET_CUSTOMER_PAYLOAD_DO_NOT_LOG';
 const SECRET_INBOUND_BODY = 'SECRET_INBOUND_MESSAGE_TEXT_DO_NOT_STORE';
+
+// Ephemeral RSA-2048 keypair generated purely in memory for Flow crypto tests
+const FLOW_KEYPAIR = crypto.generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+});
+const WRONG_KEYPAIR = crypto.generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+});
 
 interface MockResponseResult {
   statusCode: number;
@@ -29,12 +62,15 @@ interface MockResponseResult {
   body: string;
 }
 
-async function invokeWebhook(opts: {
-  method: 'GET' | 'POST';
-  url: string;
-  headers?: Record<string, string>;
-  rawBody?: string;
-}): Promise<MockResponseResult> {
+async function invokeHandler(
+  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void,
+  opts: {
+    method: 'GET' | 'POST';
+    url: string;
+    headers?: Record<string, string>;
+    rawBody?: string;
+  }
+): Promise<MockResponseResult> {
   const req = Readable.from(opts.rawBody ? [Buffer.from(opts.rawBody, 'utf8')] : []) as IncomingMessage & {
     rawBody?: string;
   };
@@ -68,13 +104,90 @@ async function invokeWebhook(opts: {
     },
   } as unknown as ServerResponse;
 
-  await webhookHandler(req, res);
+  await handler(req, res);
   return { statusCode, headers, body };
+}
+
+function invokeWebhook(opts: {
+  method: 'GET' | 'POST';
+  url: string;
+  headers?: Record<string, string>;
+  rawBody?: string;
+}) {
+  return invokeHandler(webhookHandler, opts);
+}
+
+function invokeFlow(opts: {
+  method: 'GET' | 'POST';
+  url?: string;
+  headers?: Record<string, string>;
+  rawBody?: string;
+}) {
+  return invokeHandler(flowHandler, {
+    method: opts.method,
+    url: opts.url || '/api/whatsapp/flow',
+    headers: opts.headers,
+    rawBody: opts.rawBody,
+  });
 }
 
 function signPayload(rawBody: string, secret: string): string {
   const digest = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
   return `sha256=${digest}`;
+}
+
+/**
+ * Encrypts a JSON request exactly per Meta WhatsApp Flows Data Exchange spec
+ * (RSA-OAEP-SHA256 for AES-128 key + AES-128-GCM for flow payload) and returns
+ * a helper to decrypt the server's flipped-IV base64 response.
+ */
+function buildEncryptedMetaFlowRequest(
+  payload: Record<string, unknown>,
+  publicKeyPem: string = FLOW_KEYPAIR.publicKey
+): {
+  rawBody: string;
+  decryptResponse: (base64Body: string) => Record<string, unknown>;
+} {
+  const aesKey = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(16);
+
+  const encryptedAesKey = crypto.publicEncrypt(
+    {
+      key: publicKeyPem,
+      padding: crypto.constants.RSA_PKCS1_OAEP_PADDING,
+      oaepHash: 'sha256',
+    },
+    aesKey
+  );
+
+  const cipher = crypto.createCipheriv('aes-128-gcm', aesKey, iv);
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify(payload), 'utf8'),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
+
+  const rawBody = JSON.stringify({
+    encrypted_flow_data: ciphertext.toString('base64'),
+    encrypted_aes_key: encryptedAesKey.toString('base64'),
+    initial_vector: iv.toString('base64'),
+  });
+
+  const decryptResponse = (base64Body: string): Record<string, unknown> => {
+    const flippedIv = Buffer.alloc(iv.length);
+    for (let i = 0; i < iv.length; i += 1) {
+      flippedIv[i] = iv[i] ^ 0xff;
+    }
+    const rawResp = Buffer.from(base64Body, 'base64');
+    const tag = rawResp.subarray(rawResp.length - 16);
+    const enc = rawResp.subarray(0, rawResp.length - 16);
+    const decipher = crypto.createDecipheriv('aes-128-gcm', aesKey, flippedIv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+    return JSON.parse(plain) as Record<string, unknown>;
+  };
+
+  return { rawBody, decryptResponse };
 }
 
 function setAllEnv(): void {
@@ -83,6 +196,9 @@ function setAllEnv(): void {
   process.env.WHATSAPP_WABA_ID = SENTINEL_WABA_ID;
   process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = SENTINEL_VERIFY_TOKEN;
   process.env.WHATSAPP_APP_SECRET = SENTINEL_APP_SECRET;
+  process.env.WHATSAPP_FLOW_PRIVATE_KEY = FLOW_KEYPAIR.privateKey;
+  process.env.WHATSAPP_FLOW_ID = SENTINEL_FLOW_ID;
+  delete process.env.WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE;
   delete process.env.SUPABASE_URL;
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   delete process.env.LOYALTY_MODULE_ENABLED;
@@ -94,11 +210,15 @@ function clearAllEnv(): void {
   delete process.env.WHATSAPP_WABA_ID;
   delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
   delete process.env.WHATSAPP_APP_SECRET;
+  delete process.env.WHATSAPP_FLOW_PRIVATE_KEY;
+  delete process.env.WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE;
+  delete process.env.WHATSAPP_FLOW_ID;
 }
 
 let passed = 0;
 async function test(name: string, fn: () => Promise<void> | void) {
   resetWhatsAppMemoryStateForTests();
+  resetWhatsAppFlowMemoryForTests();
   try {
     await fn();
     passed += 1;
@@ -329,7 +449,6 @@ async function run() {
       });
     }) as typeof fetch;
 
-    // Missing env -> fail closed
     const missingEnvRes = await sendWhatsAppTemplate(
       '+919848099999',
       'fmb_customer_confirm',
@@ -340,10 +459,8 @@ async function run() {
     assert.equal(missingEnvRes.reason, 'not_configured');
     assert.equal(fetchCalls, 0);
 
-    // Enable env
     setAllEnv();
 
-    // Missing opt-in -> skipped
     const noOptIn = await sendWhatsAppTemplate(
       '+919848099999',
       'fmb_customer_confirm',
@@ -354,7 +471,6 @@ async function run() {
     assert.equal(noOptIn.reason, 'not_opted_in');
     assert.equal(fetchCalls, 0);
 
-    // Non-Indian number -> rejected
     const badPhone = await sendWhatsAppTemplate(
       '+447911123456',
       'fmb_customer_confirm',
@@ -365,7 +481,6 @@ async function run() {
     assert.equal(badPhone.reason, 'invalid_phone');
     assert.equal(fetchCalls, 0);
 
-    // Valid send with sensitive param body (must NOT appear in audit log!)
     const okRes = await sendWhatsAppTemplate(
       '9848099999',
       'fmb_customer_confirm',
@@ -378,18 +493,9 @@ async function run() {
 
     const settingsAfterSend = await getAdminWhatsAppSettings(null);
     const auditSerialized = JSON.stringify(settingsAfterSend.recentSendAudit);
-    assert.equal(
-      auditSerialized.includes(SECRET_PARAM_BODY),
-      false,
-      'Template parameter values must NEVER be stored in audit log'
-    );
-    assert.equal(
-      auditSerialized.includes(SENTINEL_TOKEN),
-      false,
-      'Access token must NEVER appear in audit log'
-    );
+    assert.equal(auditSerialized.includes(SECRET_PARAM_BODY), false);
+    assert.equal(auditSerialized.includes(SENTINEL_TOKEN), false);
 
-    // Rate limit: 4 more sends succeed (total 5), 6th is rate limited
     for (let i = 0; i < 4; i += 1) {
       const r = await sendWhatsAppTemplate('9848099999', 'fmb_customer_confirm', ['A'], {
         optedIn: true,
@@ -413,7 +519,7 @@ async function run() {
       triggers: {
         vendor_welcome: {
           enabled: true,
-          templateName: 'fmb_vendor_welcome',
+          templateName: 'vendor_welcome_published',
           languageCode: 'en',
           manualApprovalStatus: 'pending',
         },
@@ -442,7 +548,7 @@ async function run() {
       triggers: {
         vendor_welcome: {
           enabled: true,
-          templateName: 'fmb_vendor_welcome',
+          templateName: 'vendor_welcome_published',
           languageCode: 'en',
           manualApprovalStatus: 'approved',
         },
@@ -459,13 +565,15 @@ async function run() {
     assert.equal(calls, 1);
   });
 
-  // 10. No token/secret in console logs or Admin API response even on error
-  await test('No token or secret appears in console logs or admin settings response on Graph/network errors', async () => {
+  // 10. No token/secret/flow private key in console logs or Admin API response even on error
+  await test('No token, secret, or Flow private key appears in console logs or admin settings response', async () => {
     setAllEnv();
     startCapture();
     try {
       const errorFetch = (async () => {
-        throw new Error(`Upstream failed with Bearer ${SENTINEL_TOKEN} and ${SENTINEL_APP_SECRET}`);
+        throw new Error(
+          `Upstream failed with Bearer ${SENTINEL_TOKEN}, ${SENTINEL_APP_SECRET}, and ${FLOW_KEYPAIR.privateKey.slice(0, 80)}`
+        );
       }) as typeof fetch;
 
       const errRes = await sendWhatsAppTemplate('+919848088888', 'fmb_vendor_welcome', ['Test'], {
@@ -474,34 +582,678 @@ async function run() {
       });
       assert.equal(errRes.ok, false);
       assert.equal(errRes.reason, 'network_error');
-      assert.equal(
-        String(errRes.error || '').includes(SENTINEL_TOKEN),
-        false,
-        'Returned error message must scrub access token'
-      );
-      assert.equal(
-        String(errRes.error || '').includes(SENTINEL_APP_SECRET),
-        false,
-        'Returned error message must scrub app secret'
-      );
+      assert.equal(String(errRes.error || '').includes(SENTINEL_TOKEN), false);
+      assert.equal(String(errRes.error || '').includes(SENTINEL_APP_SECRET), false);
+      assert.equal(String(errRes.error || '').includes('BEGIN PRIVATE KEY'), false);
     } finally {
       stopCapture();
     }
 
     const joinedLogs = capturedLogs.join('\n');
-    for (const secret of [SENTINEL_TOKEN, SENTINEL_APP_SECRET, SENTINEL_VERIFY_TOKEN]) {
+    for (const secret of [SENTINEL_TOKEN, SENTINEL_APP_SECRET, SENTINEL_VERIFY_TOKEN, 'BEGIN PRIVATE KEY']) {
       assert.equal(joinedLogs.includes(secret), false, `Console logs leaked secret: ${secret}`);
     }
 
     const adminSettings = await getAdminWhatsAppSettings(null);
     const adminJson = JSON.stringify(adminSettings);
-    for (const secret of [SENTINEL_TOKEN, SENTINEL_APP_SECRET, SENTINEL_VERIFY_TOKEN]) {
+    for (const secret of [SENTINEL_TOKEN, SENTINEL_APP_SECRET, SENTINEL_VERIFY_TOKEN, 'BEGIN PRIVATE KEY']) {
       assert.equal(adminJson.includes(secret), false, `Admin settings leaked secret: ${secret}`);
     }
+    assert.equal(adminSettings.flowConfig.privateKeyConfigured, true);
+    assert.equal(adminSettings.flowConfig.flowIdConfigured, true);
+    assert.equal(adminSettings.flowConfig.ready, true);
   });
 
-  // 11. Client bundle (dist/) scan — ensure no WhatsApp secret env vars or tokens leak into frontend build
-  await test('Built client bundle (dist/) contains zero WhatsApp secret env var names or tokens', () => {
+  // 11. WhatsApp Flow endpoint fails closed when missing key/secret, rejects bad signature (401) and wrong key (421)
+  await test('POST /api/whatsapp/flow fails closed (503) without key, rejects bad signature (401), and returns 421 on decryption failure', async () => {
+    clearAllEnv();
+    const missingRes = await invokeFlow({
+      method: 'POST',
+      rawBody: JSON.stringify({ encrypted_flow_data: 'x', encrypted_aes_key: 'y', initial_vector: 'z' }),
+    });
+    assert.equal(missingRes.statusCode, 503);
+
+    setAllEnv();
+    const { rawBody } = buildEncryptedMetaFlowRequest({ version: '3.0', action: 'ping' });
+
+    const noSig = await invokeFlow({ method: 'POST', rawBody });
+    assert.equal(noSig.statusCode, 401);
+
+    const badSig = await invokeFlow({
+      method: 'POST',
+      headers: { 'x-hub-signature-256': signPayload(rawBody, 'WRONG_SECRET') },
+      rawBody,
+    });
+    assert.equal(badSig.statusCode, 401);
+
+    const wrongKeyReq = buildEncryptedMetaFlowRequest(
+      { version: '3.0', action: 'ping' },
+      WRONG_KEYPAIR.publicKey
+    );
+    const decryptFail = await invokeFlow({
+      method: 'POST',
+      headers: { 'x-hub-signature-256': signPayload(wrongKeyReq.rawBody, SENTINEL_APP_SECRET) },
+      rawBody: wrongKeyReq.rawBody,
+    });
+    assert.equal(decryptFail.statusCode, 421);
+  });
+
+  // 12. Full encrypted Meta WhatsApp Flow round-trip: ping -> INIT -> WELCOME -> BUSINESS -> FIRST_ITEM -> CONSENT -> SUCCESS + duplicate dedupe
+  await test('POST /api/whatsapp/flow handles encrypted ping, INIT, full vendor signup as pending_review, separate opt-ins, UTM capture, and duplicate WhatsApp dedupe', async () => {
+    setAllEnv();
+
+    const sendEncryptedFlow = async (payload: Record<string, unknown>) => {
+      const { rawBody, decryptResponse } = buildEncryptedMetaFlowRequest(payload);
+      const res = await invokeFlow({
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': signPayload(rawBody, SENTINEL_APP_SECRET),
+        },
+        rawBody,
+      });
+      assert.equal(res.statusCode, 200);
+      assert.match(res.headers['content-type'] || '', /^text\/plain/i);
+      return decryptResponse(res.body);
+    };
+
+    // Health check ping
+    const pingResp = await sendEncryptedFlow({ version: '3.0', action: 'ping' });
+    assert.deepEqual(pingResp, { data: { status: 'active' } });
+
+    const flowToken = createSignedFlowToken({
+      phone: '+919848011223',
+      utm_source: 'instagram_ads',
+      utm_medium: 'ctwa',
+      utm_campaign: 'hyd_bakers_launch',
+    });
+
+    // INIT -> WELCOME screen with exact offer copy & prefilled sender WhatsApp number
+    const initResp = await sendEncryptedFlow({
+      version: '3.0',
+      action: 'INIT',
+      flow_token: flowToken,
+    });
+    assert.equal(initResp.screen, 'WELCOME');
+    const initData = initResp.data as Record<string, unknown>;
+    assert.equal(initData.offer_text, WHATSAPP_FLOW_OFFER_TEXT);
+    assert.equal(initData.prefill_whatsapp, '+919848011223');
+
+    // WELCOME -> BUSINESS
+    const welcomeNext = await sendEncryptedFlow({
+      version: '3.0',
+      action: 'data_exchange',
+      screen: 'WELCOME',
+      flow_token: flowToken,
+      data: { prefill_whatsapp: '+919848011223' },
+    });
+    assert.equal(welcomeNext.screen, 'BUSINESS');
+
+    // BUSINESS -> FIRST_ITEM
+    const bizPayload = {
+      business_name: 'Nizami Crumb Bakery',
+      owner_name: 'Ananya Rao',
+      category: 'Bakers & Cakes',
+      city: 'Hyderabad',
+      area: 'Jubilee Hills',
+      delivery_areas: 'Jubilee Hills, Banjara Hills, Madhapur',
+      whatsapp_number: '9848011223',
+    };
+    const bizNext = await sendEncryptedFlow({
+      version: '3.0',
+      action: 'data_exchange',
+      screen: 'BUSINESS',
+      flow_token: flowToken,
+      data: bizPayload,
+    });
+    assert.equal(bizNext.screen, 'FIRST_ITEM');
+
+    // FIRST_ITEM -> CONSENT
+    const itemPayload = {
+      ...bizPayload,
+      whatsapp_number: '+919848011223',
+      item_name: 'Belgian Chocolate Truffle Cake (1 kg)',
+      price_inr: '1250',
+      eggless: 'yes',
+      lead_time: '24 hours advance',
+    };
+    const itemNext = await sendEncryptedFlow({
+      version: '3.0',
+      action: 'data_exchange',
+      screen: 'FIRST_ITEM',
+      flow_token: flowToken,
+      data: itemPayload,
+    });
+    assert.equal(itemNext.screen, 'CONSENT');
+
+    // CONSENT -> SUCCESS (creates pending_review draft, never active!)
+    const consentResp = await sendEncryptedFlow({
+      version: '3.0',
+      action: 'data_exchange',
+      screen: 'CONSENT',
+      flow_token: flowToken,
+      data: {
+        ...itemPayload,
+        whatsapp_e164: '+919848011223',
+        notifications_opt_in: ['opt_in'],
+        marketing_opt_in: ['opt_in'],
+      },
+    });
+    assert.equal(consentResp.screen, 'SUCCESS');
+    const successData = consentResp.data as Record<string, unknown>;
+    assert.equal(successData.is_duplicate, false);
+    assert.match(String(successData.confirmation_text), /You're in! Your draft storefront:/);
+    assert.match(String(successData.confirmation_text), /Add photos and full menu here:/);
+
+    const mem = getWhatsAppFlowMemoryForTests();
+    assert.equal(mem.vendors.length, 1);
+    const createdRow = mem.vendors[0];
+    const created = rowToVendor(createdRow as unknown as Record<string, unknown>, {
+      includeAdminMeta: true,
+    });
+    assert.equal(created.status, 'pending_review', 'Flow draft must NEVER auto-publish as active');
+    assert.equal(created.whatsappFlowMeta?.source, 'whatsapp_flow');
+    assert.equal(created.orderingConfig?.whatsappNotificationsOptIn, true);
+    assert.equal(created.orderingConfig?.marketingOptIn, true);
+    assert.equal(created.utmAttribution?.utm_source, 'instagram_ads');
+    assert.equal(created.utmAttribution?.utm_campaign, 'hyd_bakers_launch');
+    const createdProd0 = created.products[0] as Record<string, unknown> | undefined;
+    assert.equal(createdProd0?.isEggless, true);
+    assert.equal(createdProd0?.priceUsd, Math.round((1250 / 84) * 100) / 100);
+    assert.equal(Boolean(created.whatsappFlowMeta?.duplicatePhoneFlaggedAtIso), false);
+
+    // Duplicate WhatsApp number -> returns existing storefront link WITHOUT creating duplicate & flags Admin!
+    const dupResp = await sendEncryptedFlow({
+      version: '3.0',
+      action: 'data_exchange',
+      screen: 'CONSENT',
+      flow_token: flowToken,
+      data: {
+        ...itemPayload,
+        whatsapp_e164: '+919848011223',
+        business_name: 'Duplicate Attempt Bakery',
+        notifications_opt_in: ['opt_in'],
+        marketing_opt_in: [],
+      },
+    });
+    assert.equal(dupResp.screen, 'SUCCESS');
+    const dupData = dupResp.data as Record<string, unknown>;
+    assert.equal(dupData.is_duplicate, true);
+    assert.equal(dupData.storefront_url, successData.storefront_url);
+    assert.equal(mem.vendors.length, 1, 'Duplicate submission must NOT create a second vendor');
+    const updatedVendor = rowToVendor(mem.vendors[0] as unknown as Record<string, unknown>, {
+      includeAdminMeta: true,
+    });
+    assert.equal(
+      Boolean(updatedVendor.whatsappFlowMeta?.duplicatePhoneFlaggedAtIso),
+      true,
+      'Duplicate submission must flag existing vendor in Admin'
+    );
+    assert.equal(updatedVendor.whatsappFlowMeta?.duplicatePhoneAttempts, 1);
+  });
+
+  // 13. Flow eggless honesty + spam rejection + valid Flow JSON schema
+  await test('WhatsApp Flow only sets isEggless when confirmed yes, rejects spam inputs, and exports valid Meta Flow JSON', async () => {
+    setAllEnv();
+
+    // Spam link in business name -> stays on BUSINESS with error_message
+    const spamResp = await handleWhatsAppFlowAction(
+      {
+        action: 'data_exchange',
+        screen: 'BUSINESS',
+        data: {
+          business_name: 'Visit http://spam-casino.example now',
+          owner_name: 'Bot',
+          category: 'Bakers & Cakes',
+          city: 'Hyderabad',
+          area: 'Madhapur',
+          delivery_areas: 'Madhapur',
+          whatsapp_number: '+919848022334',
+        },
+      },
+      { supabase: null }
+    );
+    assert.equal(spamResp.screen, 'BUSINESS');
+    assert.ok((spamResp.data as Record<string, unknown>)?.error_message);
+
+    // Eggless = not_applicable -> must NOT set isEggless=true
+    const createdResp = await handleWhatsAppFlowAction(
+      {
+        action: 'data_exchange',
+        screen: 'CONSENT',
+        data: {
+          business_name: 'Deccan Spice Kitchen',
+          owner_name: 'Ravi Kumar',
+          category: 'Home Food',
+          city: 'Hyderabad',
+          area: 'Kondapur',
+          delivery_areas: 'Kondapur, Gachibowli',
+          whatsapp_e164: '+919848022334',
+          item_name: 'Hyderabadi Veg Dum Biryani Family Pack',
+          price_inr: '850',
+          eggless: 'not_applicable',
+          lead_time: '6 hours advance',
+          notifications_opt_in: [],
+          marketing_opt_in: [],
+        },
+      },
+      { supabase: null }
+    );
+    assert.equal(createdResp.screen, 'SUCCESS');
+    const mem = getWhatsAppFlowMemoryForTests();
+    assert.equal(mem.vendors.length, 1);
+    const hydrated = rowToVendor(mem.vendors[0] as unknown as Record<string, unknown>, {
+      includeAdminMeta: true,
+    });
+    const hydratedProd0 = hydrated.products[0] as Record<string, unknown> | undefined;
+    assert.equal(
+      hydratedProd0?.isEggless,
+      undefined,
+      'Never invent eggless=true when not confirmed'
+    );
+    assert.equal(hydrated.orderingConfig?.whatsappNotificationsOptIn, false);
+    assert.equal(hydrated.orderingConfig?.marketingOptIn, false);
+
+    // Verify exported Meta Flow JSON has all 5 required screens and exact offer text
+    const screenIds = WHATSAPP_VENDOR_SIGNUP_FLOW_JSON.screens.map((s) => s.id);
+    assert.deepEqual(screenIds, ['WELCOME', 'BUSINESS', 'FIRST_ITEM', 'CONSENT', 'SUCCESS']);
+    assert.equal(
+      JSON.stringify(WHATSAPP_VENDOR_SIGNUP_FLOW_JSON).includes(WHATSAPP_FLOW_OFFER_TEXT),
+      true
+    );
+  });
+
+  // 14. Click-to-WhatsApp keyword replies (LIST/JOIN/BAKERY & CAKE/ORDER/EVENT + Yes/No buttons) + STOP blocks marketing too
+  await test('Webhook keyword replies trigger Flow for LIST/JOIN/BAKERY, browse + opt-in buttons for CAKE/ORDER/EVENT, and STOP blocks marketing', async () => {
+    setAllEnv();
+
+    assert.equal(detectInboundKeywordIntent('list'), 'vendor_signup');
+    assert.equal(detectInboundKeywordIntent('  JOIN '), 'vendor_signup');
+    assert.equal(detectInboundKeywordIntent('Hi bakery'), 'vendor_signup');
+    assert.equal(detectInboundKeywordIntent('cake'), 'customer_help');
+    assert.equal(detectInboundKeywordIntent('ORDER'), 'customer_help');
+    assert.equal(detectInboundKeywordIntent('birthday event'), 'customer_help');
+    assert.equal(detectInboundKeywordIntent('hello friend'), null);
+
+    const outboundPayloads: Array<Record<string, unknown>> = [];
+    const mockFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      outboundPayloads.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+      return new Response(JSON.stringify({ messages: [{ id: `wamid.KW_${outboundPayloads.length}` }] }), {
+        status: 200,
+      });
+    }) as typeof fetch;
+
+    // 1) Vendor types BAKERY -> Flow CTA "List my bakery free"
+    const res1 = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848033445',
+                      id: 'wamid.IN_BAKERY',
+                      type: 'text',
+                      text: { body: 'bakery' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(res1.keywordRepliesTriggered, 1);
+    assert.equal(outboundPayloads.length, 1);
+    const flowInteractive = outboundPayloads[0].interactive as Record<string, unknown>;
+    assert.equal(flowInteractive.type, 'flow');
+    assert.equal(
+      ((flowInteractive.action as Record<string, unknown>).parameters as Record<string, unknown>).flow_cta,
+      'List my bakery free'
+    );
+
+    // 2) Customer types CAKE -> customer help + browse link + Yes/No marketing opt-in buttons
+    const res2 = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848044556',
+                      id: 'wamid.IN_CAKE',
+                      type: 'text',
+                      text: { body: 'CAKE' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(res2.keywordRepliesTriggered, 1);
+    assert.equal(outboundPayloads.length, 2);
+    const btnInteractive = outboundPayloads[1].interactive as Record<string, unknown>;
+    assert.equal(btnInteractive.type, 'button');
+
+    // 3) Customer taps Yes button (FMB_MKT_OPTIN_YES) -> stored in marketing opt-in store
+    const res3 = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  contacts: [{ wa_id: '919848044556', profile: { name: 'Meera' } }],
+                  messages: [
+                    {
+                      from: '919848044556',
+                      id: 'wamid.IN_BTN_YES',
+                      type: 'interactive',
+                      interactive: {
+                        type: 'button_reply',
+                        button_reply: { id: 'FMB_MKT_OPTIN_YES', title: 'Yes, send offers' },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(res3.marketingOptInsUpdated, 1);
+    const segBeforeStop = await getCustomerMarketingSegments(null);
+    assert.equal(segBeforeStop.totalOptedInActive, 1);
+
+    // 4) Customer sends STOP -> suppressed from marketing segments & cannot be sent marketing campaigns
+    await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848044556',
+                      id: 'wamid.IN_STOP',
+                      type: 'text',
+                      text: { body: 'STOP' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    const segAfterStop = await getCustomerMarketingSegments(null);
+    assert.equal(segAfterStop.totalOptedInActive, 0);
+    assert.equal(segAfterStop.totalSuppressedByStop, 1);
+  });
+
+  // 15. Customer marketing opt-ins, 2 prepared templates default not_submitted, manual campaign send & CSV safety
+  await test('Marketing templates default not_submitted, manual campaign enforces approval & confirmed count, and CSV neutralizes formulas', async () => {
+    setAllEnv();
+
+    const initialSettings = await getAdminWhatsAppSettings(null);
+    assert.equal(
+      initialSettings.marketingTemplates.customer_cakes_offer.manualApprovalStatus,
+      'not_submitted'
+    );
+    assert.equal(
+      initialSettings.marketingTemplates.customer_event_services.manualApprovalStatus,
+      'not_submitted'
+    );
+
+    await recordCustomerMarketingOptIn(null, {
+      phone: '+919848055661',
+      optedIn: true,
+      source: 'lead_quote_form',
+      name: '=HYPERLINK("http://evil")',
+      city: 'Hyderabad',
+      area: 'Gachibowli',
+      category: 'Bakers & Cakes',
+    });
+    await recordCustomerMarketingOptIn(null, {
+      phone: '+919848055662',
+      optedIn: true,
+      source: 'direct_order_checkout',
+      name: 'Kiran',
+      city: 'Hyderabad',
+      area: 'Jubilee Hills',
+      category: 'Catering',
+    });
+
+    const segs = await getCustomerMarketingSegments(null, {
+      area: 'Gachibowli',
+      category: 'Bakers & Cakes',
+    });
+    assert.equal(segs.totalOptedInActive, 2);
+    assert.equal(segs.filteredCount, 1);
+
+    // CSV export must neutralize spreadsheet formula injection while preserving +91 E.164 phone
+    const csv = await exportCustomerMarketingOptInsCsv(null);
+    assert.equal(csv.includes('+919848055661'), true);
+    assert.equal(csv.includes("'=HYPERLINK"), true, 'CSV formula prefix must be neutralized');
+
+    // Sending unapproved template MUST fail closed
+    let sendCalls = 0;
+    const mockFetch = (async () => {
+      sendCalls += 1;
+      return new Response(JSON.stringify({ messages: [{ id: `wamid.MKT_${sendCalls}` }] }), {
+        status: 200,
+      });
+    }) as typeof fetch;
+
+    const blockedNotApproved = await sendManualMarketingCampaign(null, {
+      templateKey: 'customer_cakes_offer',
+      area: 'Gachibowli',
+      confirmedRecipientCount: 1,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(blockedNotApproved.ok, false);
+    assert.equal(sendCalls, 0);
+
+    // Mark approved manually in Admin settings
+    await updateAdminWhatsAppSettings(null, {
+      marketingTemplates: {
+        customer_cakes_offer: {
+          languageCode: 'en',
+          manualApprovalStatus: 'approved',
+        },
+      },
+    });
+
+    // Wrong confirmed count -> blocked
+    const blockedCountMismatch = await sendManualMarketingCampaign(null, {
+      templateKey: 'customer_cakes_offer',
+      area: 'Gachibowli',
+      confirmedRecipientCount: 2,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(blockedCountMismatch.ok, false);
+    assert.equal(sendCalls, 0);
+
+    // Exact confirmed count -> sends ONLY to the 1 matched opted-in recipient
+    const okCampaign = await sendManualMarketingCampaign(null, {
+      templateKey: 'customer_cakes_offer',
+      area: 'Gachibowli',
+      confirmedRecipientCount: 1,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(okCampaign.ok, true);
+    assert.equal(okCampaign.matchedCount, 1);
+    assert.equal(okCampaign.sentCount, 1);
+    assert.equal(sendCalls, 1);
+  });
+
+  // 16. Public Vendors API Allowlist Regression Test
+  await test('Public Vendors API allowlist strips claimedByToken, ownerId, utmAttribution, createdAt, and all internal/secret keys', () => {
+    const rawDbRow: Record<string, unknown> = {
+      id: 'vendor-sec-test-1',
+      slug: 'sweet-crumb-hyd',
+      owner_id: 'firebase_uid_secret_owner_12345',
+      claimed_by_token: 'claim_secret_token_should_never_leak',
+      claim_status: 'claimed',
+      name: 'Sweet Crumb Bakery',
+      category: 'Bakers & Cakes',
+      city: 'Hyderabad',
+      area: 'Banjara Hills',
+      country: 'India',
+      rating: 4.9,
+      review_count: 12,
+      starting_price_usd: 15,
+      tagline: 'Fresh eggless celebration cakes',
+      description: 'Home bakery in Banjara Hills.',
+      whatsapp_number: '919848011111',
+      image: 'https://cdn.findmybites.com/cake.jpg',
+      verified: true,
+      featured: false,
+      status: 'active',
+      created_at: '2026-12-10T10:00:00.000Z',
+      updated_at: '2026-12-12T10:00:00.000Z',
+      utm_source: 'instagram',
+      utm_medium: 'paid',
+      utm_campaign: 'internal_secret_campaign',
+      products: [
+        {
+          id: 'prod-1',
+          name: 'Chocolate Truffle',
+          priceUsd: 15,
+          description: 'Rich chocolate',
+          image: 'https://cdn.findmybites.com/p1.jpg',
+        },
+      ],
+      custom_links: [
+        { id: 'link-1', label: 'Instagram', url: 'https://instagram.com/sweetcrumb' },
+        {
+          id: '__fmb_ordering_config__',
+          label: '__internal_ordering_config__',
+          url: 'https://www.findmybites.com',
+          config: {
+            directOrderingEnabled: true,
+            acceptsDelivery: true,
+            acceptsPickup: true,
+            whatsappNotificationsOptIn: true,
+            whatsappNotificationsOptInAtIso: '2026-12-10T10:00:00.000Z',
+            whatsappNotificationsOptInSource: 'whatsapp_flow',
+            marketingOptIn: true,
+            marketingOptInAtIso: '2026-12-10T10:00:00.000Z',
+            marketingOptInSource: 'whatsapp_flow',
+          },
+        },
+        {
+          id: '__fmb_wa_flow_meta__',
+          label: '__internal_wa_flow_meta__',
+          url: 'https://www.findmybites.com',
+          meta: {
+            source: 'whatsapp_flow',
+            ownerName: 'Private Owner Name',
+            submittedAtIso: '2026-12-10T10:00:00.000Z',
+            duplicatePhoneFlaggedAtIso: '2026-12-11T10:00:00.000Z',
+          },
+        },
+        {
+          id: '__fmb_legal_consent__',
+          label: '__internal_legal_consent__',
+          url: 'https://www.findmybites.com',
+          consent: {
+            leadTermsAcceptedAt: '2026-12-10T10:00:00.000Z',
+            leadTermsVersion: '2026-12-05',
+          },
+        },
+      ],
+    };
+
+    const vendor = rowToVendor(rawDbRow);
+    const publicVendor = toPublicVendorResponse(vendor);
+
+    // Every returned top-level key MUST be in PUBLIC_VENDOR_ALLOWLIST_KEYS
+    const allowSet = new Set<string>(PUBLIC_VENDOR_ALLOWLIST_KEYS);
+    for (const key of Object.keys(publicVendor)) {
+      assert.equal(allowSet.has(key), true, `Unexpected non-allowlisted key in public vendor: ${key}`);
+    }
+
+    // Explicitly forbidden fields must NEVER appear
+    const forbiddenKeys = [
+      'claimedByToken',
+      'claimed_by_token',
+      'ownerId',
+      'owner_id',
+      'utmAttribution',
+      'utm_source',
+      'utm_medium',
+      'utm_campaign',
+      'createdAt',
+      'created_at',
+      'whatsappFlowMeta',
+      'leadTermsAcceptedAt',
+      'leadTermsVersion',
+    ];
+    for (const bad of forbiddenKeys) {
+      assert.equal(
+        bad in publicVendor,
+        false,
+        `Public vendor response must NEVER contain "${bad}"`
+      );
+    }
+
+    // Deep scan: no key matching token/secret/hash/passphrase/private AND no leaked values
+    const serialized = JSON.stringify(publicVendor);
+    assert.equal(serialized.includes('claim_secret_token_should_never_leak'), false);
+    assert.equal(serialized.includes('firebase_uid_secret_owner_12345'), false);
+    assert.equal(serialized.includes('internal_secret_campaign'), false);
+    assert.equal(serialized.includes('Private Owner Name'), false);
+    assert.equal(serialized.includes('whatsappNotificationsOptInAtIso'), false);
+    assert.equal(serialized.includes('marketingOptIn'), false);
+
+    const checkKeysRecursive = (obj: unknown, pathPrefix = '') => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj)) {
+        obj.forEach((item, idx) => checkKeysRecursive(item, `${pathPrefix}[${idx}]`));
+        return;
+      }
+      for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+        assert.equal(
+          /(token|secret|hash|passphrase|private)/i.test(k),
+          false,
+          `Sensitive key pattern leaked in public vendor response at ${pathPrefix}.${k}`
+        );
+        checkKeysRecursive(v, `${pathPrefix}.${k}`);
+      }
+    };
+    checkKeysRecursive(publicVendor, 'vendor');
+  });
+
+  // 17. Client bundle (dist/) scan — ensure no WhatsApp secret env vars, Flow keys, or tokens leak into frontend build
+  await test('Built client bundle (dist/) contains zero WhatsApp or Flow secret env var names or tokens', () => {
     const distDir = path.resolve(process.cwd(), 'dist');
     if (!fs.existsSync(distDir)) {
       throw new Error('dist/ directory not found — run npm run build before running bundle check.');
@@ -524,6 +1276,10 @@ async function run() {
       'WHATSAPP_WABA_ID',
       'WHATSAPP_WEBHOOK_VERIFY_TOKEN',
       'WHATSAPP_APP_SECRET',
+      'WHATSAPP_FLOW_PRIVATE_KEY',
+      'WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE',
+      'WHATSAPP_FLOW_ID',
+      'BEGIN PRIVATE KEY',
       SENTINEL_TOKEN,
       SENTINEL_APP_SECRET,
       SENTINEL_VERIFY_TOKEN,
@@ -541,7 +1297,7 @@ async function run() {
     }
   });
 
-  console.log(`\nAll ${passed} WhatsApp Cloud API tests passed!`);
+  console.log(`\nAll ${passed} WhatsApp Cloud API, Flow & Public Allowlist tests passed!`);
 }
 
 run().catch((err) => {

@@ -1113,6 +1113,19 @@ export function AdminApprovalsTab({
               `Hi ${v.name}! This is the FindMyBites team reviewing your storefront (${getSiteOrigin()}/v/${v.slug}).`
             )}`;
 
+            const isWhatsAppFlow =
+              v.whatsappFlowMeta?.source === 'whatsapp_flow' ||
+              v.utmAttribution?.utm_source === 'whatsapp_flow';
+            const photosMissing = !v.image || !v.image.trim();
+            const fullMenuMissing = (v.products || []).length <= 1;
+            const waUpdatesOptIn =
+              v.orderingConfig?.whatsappNotificationsOptIn === true ||
+              v.whatsappFlowMeta?.whatsappNotificationsOptIn === true;
+            const waMarketingOptIn =
+              v.orderingConfig?.marketingOptIn === true ||
+              v.whatsappFlowMeta?.marketingOptIn === true;
+            const hasDuplicatePhoneFlag = Boolean(v.whatsappFlowMeta?.duplicatePhoneFlaggedAtIso);
+
             return (
               <div
                 key={v.id}
@@ -1125,15 +1138,21 @@ export function AdminApprovalsTab({
                 }`}
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-                  <img
-                    src={v.image}
-                    alt={v.name}
-                    className="h-20 w-24 shrink-0 rounded-xl object-cover ring-1 ring-border"
-                    width={96}
-                    height={80}
-                    loading="lazy"
-                    decoding="async"
-                  />
+                  {v.image && v.image.trim() ? (
+                    <img
+                      src={v.image}
+                      alt={v.name}
+                      className="h-20 w-24 shrink-0 rounded-xl object-cover ring-1 ring-border"
+                      width={96}
+                      height={80}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <div className="flex h-20 w-24 shrink-0 flex-col items-center justify-center rounded-xl border border-dashed border-amber-500/50 bg-amber-500/10 px-2 text-center text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                      <span>No cover photo</span>
+                    </div>
+                  )}
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1157,6 +1176,39 @@ export function AdminApprovalsTab({
                       {!isPending && !isPaused && (
                         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                           Live
+                        </span>
+                      )}
+                      {isWhatsAppFlow && (
+                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800 dark:text-emerald-300">
+                          Source: WhatsApp Flow
+                        </span>
+                      )}
+                      {hasDuplicatePhoneFlag && (
+                        <span
+                          title={
+                            v.whatsappFlowMeta?.duplicatePhoneFlaggedAtIso
+                              ? `Duplicate WhatsApp Flow submission blocked on ${new Date(v.whatsappFlowMeta.duplicatePhoneFlaggedAtIso).toLocaleString('en-IN')}`
+                              : 'Duplicate WhatsApp number flagged'
+                          }
+                          className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-800 dark:text-rose-300"
+                        >
+                          Duplicate Phone Attempt ({v.whatsappFlowMeta?.duplicatePhoneAttempts || 1})
+                        </span>
+                      )}
+                      {photosMissing && (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                          Photos missing
+                        </span>
+                      )}
+                      {fullMenuMissing && (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                          Full menu missing ({v.products.length} item{v.products.length === 1 ? '' : 's'})
+                        </span>
+                      )}
+                      {(isWhatsAppFlow || waUpdatesOptIn || waMarketingOptIn) && (
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+                          WA Updates: {waUpdatesOptIn ? 'Yes' : 'No'} · WA Marketing:{' '}
+                          {waMarketingOptIn ? 'Yes' : 'No'}
                         </span>
                       )}
                       {v.claimStatus === 'pending' && (
