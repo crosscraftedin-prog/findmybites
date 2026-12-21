@@ -311,14 +311,23 @@ export function scrubWhatsAppSecrets(raw: string): string {
       out = out.split(val).join('[REDACTED]');
     }
   }
-  for (const rawKey of ['WHATSAPP_FLOW_PRIVATE_KEY', 'WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE'] as const) {
-    const val = String(process.env[rawKey] || '').trim();
-    if (val && val.length >= 6 && out.includes(val)) {
-      out = out.split(val).join('[REDACTED]');
+  for (const rawKey of [
+    'WHATSAPP_FLOW_PRIVATE_KEY',
+    'WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE',
+    'WHATSAPP_FLOW_PUBLIC_KEY',
+  ] as const) {
+    const rawVal = String(process.env[rawKey] || '').trim();
+    const normVal = rawVal.includes('\\n') ? rawVal.replace(/\\n/g, '\n') : rawVal;
+    for (const candidate of [rawVal, normVal]) {
+      if (candidate && candidate.length >= 6 && out.includes(candidate)) {
+        out = out.split(candidate).join('[REDACTED]');
+      }
     }
   }
   out = out.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]');
   out = out.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*/g, '[REDACTED_PRIVATE_KEY]');
+  out = out.replace(/-----BEGIN [A-Z0-9 ]*PUBLIC KEY-----[\s\S]*?-----END [A-Z0-9 ]*PUBLIC KEY-----/g, '[REDACTED_PUBLIC_KEY]');
+  out = out.replace(/-----BEGIN [A-Z0-9 ]*PUBLIC KEY-----[\s\S]*/g, '[REDACTED_PUBLIC_KEY]');
   // Also redact Bearer tokens defensively
   out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]');
   return out;
@@ -1727,6 +1736,7 @@ export interface AdminWhatsAppSettingsResponse {
   config: WhatsAppEnvConfigStatus;
   flowConfig: {
     privateKeyConfigured: boolean;
+    publicKeyConfigured: boolean;
     appSecretConfigured: boolean;
     flowIdConfigured: boolean;
     ready: boolean;
@@ -1750,6 +1760,7 @@ export async function getAdminWhatsAppSettings(
   const origin =
     (process.env.APP_URL || '').trim().replace(/\/+$/, '') || 'https://www.findmybites.com';
   const privateKeyConfigured = Boolean((process.env.WHATSAPP_FLOW_PRIVATE_KEY || '').trim());
+  const publicKeyConfigured = Boolean((process.env.WHATSAPP_FLOW_PUBLIC_KEY || '').trim());
   const appSecretConfigured = Boolean((process.env.WHATSAPP_APP_SECRET || '').trim());
   const flowIdConfigured = Boolean((process.env.WHATSAPP_FLOW_ID || '').trim());
 
@@ -1757,6 +1768,7 @@ export async function getAdminWhatsAppSettings(
     config: getWhatsAppConfigStatus(),
     flowConfig: {
       privateKeyConfigured,
+      publicKeyConfigured,
       appSecretConfigured,
       flowIdConfigured,
       ready: privateKeyConfigured && appSecretConfigured,

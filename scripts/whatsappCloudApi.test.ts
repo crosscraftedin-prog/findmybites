@@ -26,6 +26,7 @@ import {
   getWhatsAppFlowMemoryForTests,
   handleWhatsAppFlowAction,
   resetWhatsAppFlowMemoryForTests,
+  signWhatsAppFlowPublicKey,
   WHATSAPP_FLOW_OFFER_TEXT,
   WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
 } from '../api/_lib/whatsappFlowApi.ts';
@@ -197,6 +198,7 @@ function setAllEnv(): void {
   process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = SENTINEL_VERIFY_TOKEN;
   process.env.WHATSAPP_APP_SECRET = SENTINEL_APP_SECRET;
   process.env.WHATSAPP_FLOW_PRIVATE_KEY = FLOW_KEYPAIR.privateKey;
+  process.env.WHATSAPP_FLOW_PUBLIC_KEY = FLOW_KEYPAIR.publicKey;
   process.env.WHATSAPP_FLOW_ID = SENTINEL_FLOW_ID;
   delete process.env.WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE;
   delete process.env.SUPABASE_URL;
@@ -212,6 +214,7 @@ function clearAllEnv(): void {
   delete process.env.WHATSAPP_APP_SECRET;
   delete process.env.WHATSAPP_FLOW_PRIVATE_KEY;
   delete process.env.WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE;
+  delete process.env.WHATSAPP_FLOW_PUBLIC_KEY;
   delete process.env.WHATSAPP_FLOW_ID;
 }
 
@@ -1252,7 +1255,98 @@ async function run() {
     checkKeysRecursive(publicVendor, 'vendor');
   });
 
-  // 17. Client bundle (dist/) scan — ensure no WhatsApp secret env vars, Flow keys, or tokens leak into frontend build
+  // 17. Admin-only signWhatsAppFlowPublicKey: fail closed, POST+GET v27.0 VALID, Meta error scrubbing, zero key/token leaks
+  await test('signWhatsAppFlowPublicKey fails closed when env missing, posts PEM + checks VALID on v27.0, and never leaks keys/tokens', async () => {
+    clearAllEnv();
+    let calls = 0;
+    const neverFetch = (async () => {
+      calls += 1;
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+
+    const missingAll = await signWhatsAppFlowPublicKey({ fetchImpl: neverFetch });
+    assert.equal(missingAll.ok, false);
+    assert.equal(missingAll.httpStatus, 503);
+    assert.equal(calls, 0);
+
+    // Missing WHATSAPP_FLOW_PUBLIC_KEY only -> fail closed
+    setAllEnv();
+    delete process.env.WHATSAPP_FLOW_PUBLIC_KEY;
+    const missingPub = await signWhatsAppFlowPublicKey({ fetchImpl: neverFetch });
+    assert.equal(missingPub.ok, false);
+    assert.equal(missingPub.httpStatus, 503);
+    assert.equal(calls, 0);
+
+    // Full happy path with escaped \n PEM env var
+    setAllEnv();
+    process.env.WHATSAPP_FLOW_PUBLIC_KEY = FLOW_KEYPAIR.publicKey.replace(/\n/g, '\\n');
+    const seenRequests: Array<{ method: string; url: string; contentType?: string; body?: string }> = [];
+    const okFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = String(init?.method || 'GET');
+      const headers = (init?.headers || {}) as Record<string, string>;
+      assert.equal(headers.Authorization, `Bearer ${SENTINEL_TOKEN}`);
+      assert.equal(
+        url,
+        `https://graph.facebook.com/v27.0/${SENTINEL_PHONE_ID}/whatsapp_business_encryption`
+      );
+      seenRequests.push({
+        method,
+        url,
+        contentType: headers['Content-Type'],
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if (method === 'POST') {
+        assert.equal(headers['Content-Type'], 'application/x-www-form-urlencoded');
+        const params = new URLSearchParams(String(init?.body || ''));
+        assert.equal(params.get('business_public_key')?.trim(), FLOW_KEYPAIR.publicKey.trim());
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      // Meta GET returns both business_public_key and business_public_key_signature_status
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              business_public_key: FLOW_KEYPAIR.publicKey,
+              business_public_key_signature_status: 'VALID',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+
+    const signed = await signWhatsAppFlowPublicKey({ fetchImpl: okFetch });
+    assert.equal(signed.ok, true);
+    assert.equal(signed.signatureStatus, 'VALID');
+    assert.equal(seenRequests.length, 2);
+    assert.equal(seenRequests[0].method, 'POST');
+    assert.equal(seenRequests[1].method, 'GET');
+
+    const signedSerialized = JSON.stringify(signed);
+    assert.equal(signedSerialized.includes(SENTINEL_TOKEN), false);
+    assert.equal(signedSerialized.includes('BEGIN PUBLIC KEY'), false);
+    assert.equal(signedSerialized.includes('BEGIN PRIVATE KEY'), false);
+
+    // Meta error path: scrubs any echoed secrets/keys
+    const errFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            message: `Invalid key ${FLOW_KEYPAIR.publicKey.slice(0, 60)} with token ${SENTINEL_TOKEN}`,
+            code: 100,
+          },
+        }),
+        { status: 400 }
+      )) as typeof fetch;
+    const failed = await signWhatsAppFlowPublicKey({ fetchImpl: errFetch });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.httpStatus, 400);
+    assert.equal(String(failed.error || '').includes(SENTINEL_TOKEN), false);
+    assert.equal(String(failed.error || '').includes('BEGIN PUBLIC KEY'), false);
+  });
+
+  // 18. Client bundle (dist/) scan — ensure no WhatsApp secret env vars, Flow keys, or tokens leak into frontend build
   await test('Built client bundle (dist/) contains zero WhatsApp or Flow secret env var names or tokens', () => {
     const distDir = path.resolve(process.cwd(), 'dist');
     if (!fs.existsSync(distDir)) {
@@ -1278,8 +1372,10 @@ async function run() {
       'WHATSAPP_APP_SECRET',
       'WHATSAPP_FLOW_PRIVATE_KEY',
       'WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE',
+      'WHATSAPP_FLOW_PUBLIC_KEY',
       'WHATSAPP_FLOW_ID',
       'BEGIN PRIVATE KEY',
+      'BEGIN PUBLIC KEY',
       SENTINEL_TOKEN,
       SENTINEL_APP_SECRET,
       SENTINEL_VERIFY_TOKEN,

@@ -7,6 +7,7 @@ import {
   Clock,
   Copy,
   Download,
+  KeyRound,
   Loader2,
   Megaphone,
   MessageCircle,
@@ -24,6 +25,7 @@ import {
   fetchAdminWhatsAppSettings,
   saveAdminWhatsAppSettings,
   sendAdminWhatsAppMarketingCampaign,
+  signWhatsAppFlowPublicKeyInCloud,
   type AdminWhatsAppMarketingSegments,
   type AdminWhatsAppMarketingTemplateConfig,
   type AdminWhatsAppSettingsData,
@@ -205,6 +207,12 @@ export function AdminWhatsAppSettingsCard({
   const [sendingCampaign, setSendingCampaign] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [campaignResultMsg, setCampaignResultMsg] = useState<string | null>(null);
+  const [signingPublicKey, setSigningPublicKey] = useState(false);
+  const [signKeyResult, setSignKeyResult] = useState<{
+    ok: boolean;
+    signatureStatus?: string;
+    error?: string;
+  } | null>(null);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -409,6 +417,26 @@ export function AdminWhatsAppSettingsCard({
     }
   };
 
+  const handleSignFlowPublicKey = async () => {
+    setSigningPublicKey(true);
+    setSignKeyResult(null);
+    setErrorMsg(null);
+    try {
+      const res = await signWhatsAppFlowPublicKeyInCloud(adminUser);
+      setSignKeyResult(res);
+      if (res.ok) {
+        onToast(`Flow public key signed (${res.signatureStatus || 'VALID'}).`);
+      }
+    } catch (err) {
+      setSignKeyResult({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to sign Flow public key.',
+      });
+    } finally {
+      setSigningPublicKey(false);
+    }
+  };
+
   const configChecks = [
     { label: 'Access Token', ok: Boolean(data?.config.checks.accessToken) },
     { label: 'Phone Number ID', ok: Boolean(data?.config.checks.phoneNumberId) },
@@ -419,6 +447,7 @@ export function AdminWhatsAppSettingsCard({
 
   const flowChecks = [
     { label: 'Flow Private Key', ok: Boolean(data?.flowConfig?.privateKeyConfigured) },
+    { label: 'Flow Public Key', ok: Boolean(data?.flowConfig?.publicKeyConfigured) },
     { label: 'App Secret (Signature)', ok: Boolean(data?.flowConfig?.appSecretConfigured) },
     { label: 'Published Flow ID', ok: Boolean(data?.flowConfig?.flowIdConfigured) },
   ];
@@ -563,7 +592,7 @@ export function AdminWhatsAppSettingsCard({
               </span>
             </div>
 
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {flowChecks.map((item) => (
                 <div
                   key={item.label}
@@ -622,7 +651,41 @@ export function AdminWhatsAppSettingsCard({
                   {copiedFlowJson ? 'Copied Flow JSON' : 'Copy Meta Flow JSON'}
                 </button>
               )}
+              <button
+                type="button"
+                disabled={signingPublicKey}
+                onClick={() => void handleSignFlowPublicKey()}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-extrabold text-sky-800 hover:bg-sky-500/20 disabled:opacity-50 dark:text-sky-300"
+              >
+                {signingPublicKey ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <KeyRound className="size-3.5" />
+                )}
+                {signingPublicKey ? 'Signing…' : 'Sign Flow public key'}
+              </button>
             </div>
+
+            {signKeyResult && (
+              <div
+                className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${
+                  signKeyResult.ok
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-300'
+                }`}
+              >
+                {signKeyResult.ok ? (
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                )}
+                <span>
+                  {signKeyResult.ok
+                    ? `Success — business_public_key_signature_status: ${signKeyResult.signatureStatus || 'VALID'}`
+                    : signKeyResult.error || 'Failed to sign Flow public key.'}
+                </span>
+              </div>
+            )}
             <p className="text-[11px] text-muted-foreground">
               Vendors who complete the Flow are saved as <strong>Pending Review</strong> (never
               auto-published) and appear under <strong>Approvals &amp; Stores</strong> with a

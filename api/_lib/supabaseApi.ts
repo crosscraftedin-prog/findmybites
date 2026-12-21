@@ -31,7 +31,10 @@ import {
   updateAdminWhatsAppSettings,
   type WhatsAppMarketingTemplateKey,
 } from './whatsappCloudApi.ts';
-import { WHATSAPP_VENDOR_SIGNUP_FLOW_JSON } from './whatsappFlowApi.ts';
+import {
+  signWhatsAppFlowPublicKey,
+  WHATSAPP_VENDOR_SIGNUP_FLOW_JSON,
+} from './whatsappFlowApi.ts';
 import {
   findPhoneOrContactMatch,
   formatVendorContactBlockMessage,
@@ -6856,6 +6859,38 @@ export function createSupabaseApiRouter(): MicroRouter {
       handleApiError(res, err, 'Failed to send manual WhatsApp marketing campaign.');
     }
   });
+
+  router.post(
+    '/admin/whatsapp-flow/sign-public-key',
+    requireAdmin,
+    async (req: AuthedRequest, res) => {
+      try {
+        res.setHeader?.('Cache-Control', 'no-store');
+        const supabase = getSupabase();
+        const result = await signWhatsAppFlowPublicKey();
+        await recordAdminAuditLog(supabase, req.user, {
+          action: 'whatsapp_flow_sign_public_key',
+          targetType: 'whatsapp_flow',
+          targetId: 'business_public_key',
+          targetLabel: 'WhatsApp Flow Public Key Sign',
+          details: `ok=${result.ok} · signatureStatus=${result.signatureStatus || 'none'} · httpStatus=${result.httpStatus}`,
+        });
+        if (!result.ok) {
+          return res.status(result.httpStatus >= 400 ? result.httpStatus : 502).json({
+            ok: false,
+            ...(result.signatureStatus ? { signatureStatus: result.signatureStatus } : {}),
+            error: result.error || 'Failed to sign WhatsApp Flow public key.',
+          });
+        }
+        res.status(200).json({
+          ok: true,
+          signatureStatus: result.signatureStatus || 'VALID',
+        });
+      } catch (err) {
+        handleApiError(res, err, 'Failed to sign WhatsApp Flow public key.');
+      }
+    }
+  );
 
   router.post('/admin/security/rotate-claim-tokens', requireAdmin, async (req: AuthedRequest, res) => {
     try {

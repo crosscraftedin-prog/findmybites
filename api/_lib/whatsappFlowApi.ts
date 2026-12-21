@@ -41,6 +41,7 @@ export interface FlowTokenPayload {
 
 export interface WhatsAppFlowConfigStatus {
   privateKeyConfigured: boolean;
+  publicKeyConfigured: boolean;
   appSecretConfigured: boolean;
   flowIdConfigured: boolean;
   ready: boolean;
@@ -48,10 +49,12 @@ export interface WhatsAppFlowConfigStatus {
 
 export function getWhatsAppFlowConfigStatus(): WhatsAppFlowConfigStatus {
   const privateKeyConfigured = Boolean(getFlowPrivateKeyPem());
+  const publicKeyConfigured = Boolean(getFlowPublicKeyPem());
   const appSecretConfigured = Boolean((process.env.WHATSAPP_APP_SECRET || '').trim());
   const flowIdConfigured = Boolean((process.env.WHATSAPP_FLOW_ID || '').trim());
   return {
     privateKeyConfigured,
+    publicKeyConfigured,
     appSecretConfigured,
     flowIdConfigured,
     ready: privateKeyConfigured && appSecretConfigured,
@@ -64,9 +67,185 @@ export function getFlowPrivateKeyPem(): string {
   return raw.includes('\\n') ? raw.replace(/\\n/g, '\n') : raw;
 }
 
+export function getFlowPublicKeyPem(): string {
+  const raw = (process.env.WHATSAPP_FLOW_PUBLIC_KEY || '').trim();
+  if (!raw) return '';
+  return raw.includes('\\n') ? raw.replace(/\\n/g, '\n') : raw;
+}
+
 export function getFlowPrivateKeyPassphrase(): string | undefined {
   const raw = (process.env.WHATSAPP_FLOW_PRIVATE_KEY_PASSPHRASE || '').trim();
   return raw || undefined;
+}
+
+export interface SignFlowPublicKeyResult {
+  ok: boolean;
+  httpStatus: number;
+  signatureStatus?: string;
+  error?: string;
+}
+
+const META_FLOW_ENCRYPTION_GRAPH_VERSION = 'v27.0';
+
+function extractSafeMetaError(payload: Record<string, unknown>, fallback: string): string {
+  const errObj = payload.error as Record<string, unknown> | undefined;
+  const parts: string[] = [];
+  if (typeof errObj?.error_user_msg === 'string' && errObj.error_user_msg.trim()) {
+    parts.push(errObj.error_user_msg.trim());
+  } else if (typeof errObj?.message === 'string' && errObj.message.trim()) {
+    parts.push(errObj.message.trim());
+  }
+  if (errObj?.code !== undefined && errObj?.code !== null) {
+    parts.push(`(code ${String(errObj.code)})`);
+  }
+  const combined = parts.join(' ').trim() || fallback;
+  return scrubWhatsAppSecrets(combined).slice(0, 300);
+}
+
+/**
+ * Admin-only one-off helper to upload & verify the WhatsApp Flow RSA public key with Meta:
+ * 1) POST https://graph.facebook.com/v27.0/{WHATSAPP_PHONE_NUMBER_ID}/whatsapp_business_encryption
+ * 2) GET  https://graph.facebook.com/v27.0/{WHATSAPP_PHONE_NUMBER_ID}/whatsapp_business_encryption
+ * Fails closed if any required env var is missing; NEVER logs or returns tokens, private keys, or public keys.
+ */
+export async function signWhatsAppFlowPublicKey(opts: {
+  fetchImpl?: typeof fetch;
+} = {}): Promise<SignFlowPublicKeyResult> {
+  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const publicKeyPem = getFlowPublicKeyPem();
+
+  if (!accessToken || !phoneNumberId || !publicKeyPem) {
+    return {
+      ok: false,
+      httpStatus: 503,
+      error:
+        'Required server credentials are not configured. Set the WhatsApp access token, phone number ID, and Flow public key on the server first.',
+    };
+  }
+
+  if (!/^\d{5,30}$/.test(phoneNumberId)) {
+    return {
+      ok: false,
+      httpStatus: 400,
+      error: 'Configured WhatsApp phone number ID is not a valid numeric ID.',
+    };
+  }
+
+  if (
+    !/-----BEGIN [A-Z0-9 ]*PUBLIC KEY-----[\s\S]+-----END [A-Z0-9 ]*PUBLIC KEY-----/.test(
+      publicKeyPem
+    )
+  ) {
+    return {
+      ok: false,
+      httpStatus: 400,
+      error: 'Configured Flow public key is not a valid PEM public key.',
+    };
+  }
+
+  const fetchImpl = opts.fetchImpl || fetch;
+  const endpointUrl = `https://graph.facebook.com/${META_FLOW_ENCRYPTION_GRAPH_VERSION}/${phoneNumberId}/whatsapp_business_encryption`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+
+  try {
+    const formBody = new URLSearchParams({ business_public_key: publicKeyPem }).toString();
+    const postRes = await fetchImpl(endpointUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: formBody,
+      signal: controller.signal,
+    });
+
+    let postJson: Record<string, unknown> = {};
+    try {
+      postJson = (await postRes.json()) as Record<string, unknown>;
+    } catch {
+      postJson = {};
+    }
+
+    if (!postRes.ok || postJson.success === false) {
+      return {
+        ok: false,
+        httpStatus: postRes.status >= 400 ? postRes.status : 502,
+        error: extractSafeMetaError(
+          postJson,
+          `Meta Graph API rejected public key upload (HTTP ${postRes.status}).`
+        ),
+      };
+    }
+
+    const getRes = await fetchImpl(endpointUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      signal: controller.signal,
+    });
+
+    let getJson: Record<string, unknown> = {};
+    try {
+      getJson = (await getRes.json()) as Record<string, unknown>;
+    } catch {
+      getJson = {};
+    }
+
+    if (!getRes.ok) {
+      return {
+        ok: false,
+        httpStatus: getRes.status >= 400 ? getRes.status : 502,
+        error: extractSafeMetaError(
+          getJson,
+          `Uploaded public key, but status check failed (HTTP ${getRes.status}).`
+        ),
+      };
+    }
+
+    const dataArr = Array.isArray(getJson.data)
+      ? (getJson.data as Array<Record<string, unknown>>)
+      : [];
+    const rawStatus =
+      typeof dataArr[0]?.business_public_key_signature_status === 'string'
+        ? dataArr[0].business_public_key_signature_status
+        : typeof getJson.business_public_key_signature_status === 'string'
+          ? getJson.business_public_key_signature_status
+          : '';
+    const signatureStatus = rawStatus
+      .replace(/[^A-Za-z0-9_-]/g, '')
+      .toUpperCase()
+      .slice(0, 40);
+
+    if (signatureStatus === 'VALID') {
+      return {
+        ok: true,
+        httpStatus: 200,
+        signatureStatus: 'VALID',
+      };
+    }
+
+    return {
+      ok: false,
+      httpStatus: 502,
+      signatureStatus: signatureStatus || 'UNKNOWN',
+      error: `Public key uploaded, but Meta signature status returned "${signatureStatus || 'UNKNOWN'}" instead of VALID.`,
+    };
+  } catch (err) {
+    const safeMsg = scrubWhatsAppSecrets(
+      err instanceof Error ? err.message : 'Network error communicating with Meta Graph API.'
+    ).slice(0, 260);
+    return {
+      ok: false,
+      httpStatus: 502,
+      error: safeMsg,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function getFlowTokenHmacKey(): string {

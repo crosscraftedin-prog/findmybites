@@ -1636,6 +1636,7 @@ export interface AdminWhatsAppSettingsData {
   };
   flowConfig?: {
     privateKeyConfigured: boolean;
+    publicKeyConfigured?: boolean;
     appSecretConfigured: boolean;
     flowIdConfigured: boolean;
     ready: boolean;
@@ -1768,6 +1769,19 @@ export async function sendAdminWhatsAppMarketingCampaign(
     authUser: user,
     body: payload,
   });
+}
+
+export async function signWhatsAppFlowPublicKeyInCloud(
+  user?: User | null
+): Promise<{ ok: boolean; signatureStatus?: string; error?: string }> {
+  return apiFetch<{ ok: boolean; signatureStatus?: string; error?: string }>(
+    '/admin/whatsapp-flow/sign-public-key',
+    {
+      method: 'POST',
+      requireAuth: true,
+      authUser: user,
+    }
+  );
 }
 
 export async function rotateExposedClaimTokensInCloud(
