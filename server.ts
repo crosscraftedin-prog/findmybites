@@ -586,7 +586,7 @@ async function startServer() {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
-    const wsConfig = { server: httpServer };
+    const wsConfig = hmrDisabled ? (false as const) : { server: httpServer };
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -605,6 +605,24 @@ async function startServer() {
                 ws: wsConfig,
               },
             };
+          },
+          // Guard Vite 8 @vite/client against WebSocket errors when DISABLE_HMR=true or socket isn't open
+          transform(code, id) {
+            if (!id.includes('vite/dist/client/client.mjs')) return null;
+            let nextCode = code;
+            if (nextCode.includes('ws.send(JSON.stringify(data))')) {
+              nextCode = nextCode.replace(
+                'ws.send(JSON.stringify(data))',
+                'if (ws && ws.readyState === 1) ws.send(JSON.stringify(data))'
+              );
+            }
+            if (hmrDisabled) {
+              nextCode = nextCode
+                .replace('async connect(handlers) {', 'async connect(handlers) { return;')
+                .replace('await wsTransport.disconnect();', 'return;')
+                .replace('wsTransport.send(data);', 'return;');
+            }
+            return nextCode !== code ? { code: nextCode, map: null } : null;
           },
         },
       ],
