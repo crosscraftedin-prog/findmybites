@@ -362,7 +362,7 @@ export function BoxBitePortal({
       >
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           {/* Zone 1: Brand Wordmark + Back link */}
-          <div className="flex items-center gap-4 min-w-0">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={onBackToFindMyBites}
@@ -379,16 +379,14 @@ export function BoxBitePortal({
                 e.preventDefault();
                 containerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className="flex items-baseline gap-2.5 whitespace-nowrap shrink-0"
+              className="inline-flex items-center whitespace-nowrap shrink-0"
+              title={`${brandName} — ${tagline}`}
             >
               <span
-                className="text-xl font-bold tracking-[0.06em] sm:text-2xl"
+                className="text-lg font-bold tracking-[0.06em] sm:text-xl"
                 style={{ fontFamily: 'var(--font-editorial)', color: colors.chocolate }}
               >
                 {brandName}
-              </span>
-              <span className="hidden text-[11px] font-medium tracking-wide opacity-65 xl:inline">
-                {tagline}
               </span>
             </a>
           </div>
@@ -396,7 +394,7 @@ export function BoxBitePortal({
           {/* Zone 2: Single-line navigation links */}
           <nav
             aria-label="BOX & BITE navigation"
-            className="hidden items-center gap-8 lg:flex"
+            className="hidden items-center gap-5 xl:gap-7 lg:flex shrink-0"
           >
             <button
               type="button"
@@ -444,7 +442,7 @@ export function BoxBitePortal({
                 aria-label="Select delivery state or city"
                 value={activeLocationLabel}
                 onChange={(e) => handleSelectLocation(e.target.value)}
-                className="max-w-[115px] cursor-pointer bg-transparent text-xs font-semibold focus:outline-none sm:max-w-[140px]"
+                className="max-w-[105px] cursor-pointer bg-transparent text-xs font-semibold focus:outline-none sm:max-w-[125px]"
               >
                 <optgroup label="States">
                   {locationOptions.states.map((st) => (
@@ -467,7 +465,7 @@ export function BoxBitePortal({
               type="button"
               onClick={() => setDrawerState({ open: true, tab: 'wishlist' })}
               aria-label={`Saved boxes (${wishlistIds.length})`}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               style={{
                 borderColor: colors.hairline,
                 backgroundColor: '#FFFFFF',
@@ -482,7 +480,7 @@ export function BoxBitePortal({
                 }}
                 aria-hidden="true"
               />
-              <span className="hidden sm:inline">Saved</span>
+              <span className="hidden xl:inline">Saved</span>
               {wishlistIds.length > 0 && (
                 <span className="font-mono tabular-nums">({wishlistIds.length})</span>
               )}
@@ -492,7 +490,7 @@ export function BoxBitePortal({
               type="button"
               onClick={() => setDrawerState({ open: true, tab: 'bag' })}
               aria-label={`Sample bag (${totalCartBoxes})`}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               style={{
                 borderColor: colors.hairline,
                 backgroundColor: '#FFFFFF',
@@ -507,7 +505,7 @@ export function BoxBitePortal({
             <button
               type="button"
               onClick={() => scrollToElement('boxbite-quote')}
-              className="hidden cursor-pointer items-center rounded-lg px-4 py-2 text-xs font-semibold tracking-wider transition-colors md:inline-flex whitespace-nowrap shrink-0"
+              className="hidden cursor-pointer items-center rounded-lg px-3.5 xl:px-4 py-2 text-xs font-semibold tracking-wider transition-colors md:inline-flex whitespace-nowrap shrink-0"
               style={{
                 backgroundColor: colors.chocolate,
                 color: colors.cream,

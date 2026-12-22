@@ -201,6 +201,11 @@ const CustomerStampCardPage = lazyWithRetry(() =>
     default: m.CustomerStampCardPage,
   }))
 );
+const BakerLeadRespondPage = lazyWithRetry(() =>
+  import('./components/BakerLeadRespondPage').then((m) => ({
+    default: m.BakerLeadRespondPage,
+  }))
+);
 import { fetchLoyaltyPublicSummary, fetchPlatformFeatures } from './services/loyaltyService';
 import { fetchStampCardsFeatureFlag } from './services/stampCardsService';
 import {
@@ -736,6 +741,14 @@ export default function App() {
   const [stampCardsMasterEnabled, setStampCardsMasterEnabled] = useState(false);
   const [stampJoinSlug, setStampJoinSlug] = useState<string | null>(null);
   const [stampCardToken, setStampCardToken] = useState<string | null>(null);
+  const [bakerRespondToken, setBakerRespondToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const p = window.location.pathname.replace(/\/+$/, '');
+    if (p.startsWith('/lead-respond/')) {
+      return decodeURIComponent(p.slice('/lead-respond/'.length)).trim() || 'invalid';
+    }
+    return null;
+  });
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [outletSlug, setOutletSlug] = useState<string | null>(null);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
@@ -1548,6 +1561,26 @@ export default function App() {
         setWalletOpen(false);
         setStampCardToken(null);
         setStampJoinSlug(slugPart || 'coming-soon');
+      } else if (cleanPath.startsWith('/lead-respond/')) {
+        const tokenPart = decodeURIComponent(cleanPath.slice('/lead-respond/'.length))
+          .replace(/\/+$/, '')
+          .trim();
+        setNotFoundPath(null);
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setForBakersOpen(false);
+        setShopOpen(false);
+        setDiscoverOpen(false);
+        setOutletSlug(null);
+        setHowItWorksOpen(false);
+        setWalletOpen(false);
+        setStampJoinSlug(null);
+        setStampCardToken(null);
+        setBakerRespondToken(tokenPart || 'invalid');
       } else if (cleanPath.startsWith('/c/')) {
         const tokenPart = decodeURIComponent(cleanPath.slice(3)).replace(/\/+$/, '').trim();
         setNotFoundPath(null);
@@ -1564,10 +1597,12 @@ export default function App() {
         setHowItWorksOpen(false);
         setWalletOpen(false);
         setStampJoinSlug(null);
+        setBakerRespondToken(null);
         setStampCardToken(tokenPart || 'invalid');
       } else if (cleanPath === '/shop' || cleanPath.startsWith('/shop/')) {
         setStampJoinSlug(null);
         setStampCardToken(null);
+        setBakerRespondToken(null);
         setDiscoverOpen(false);
         setOutletSlug(null);
         setHowItWorksOpen(false);
@@ -6626,6 +6661,22 @@ export default function App() {
               onBackHome={() => {
                 setStampJoinSlug(null);
                 setStampCardToken(null);
+                try {
+                  window.history.pushState({}, '', '/');
+                } catch {
+                  // ignore sandbox history restrictions
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {bakerRespondToken && (
+          <div className="fixed inset-0 z-[58] overflow-y-auto bg-[#FAF7F2]">
+            <BakerLeadRespondPage
+              token={bakerRespondToken}
+              onBackHome={() => {
+                setBakerRespondToken(null);
                 try {
                   window.history.pushState({}, '', '/');
                 } catch {

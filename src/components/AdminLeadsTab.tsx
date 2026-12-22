@@ -29,7 +29,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_LEAD_AUTO_SEND_MINUTES,
   DEFAULT_LEAD_RETENTION_DAYS,
   LeadFunnelStats,
   LeadStatus,
@@ -37,16 +36,13 @@ import {
   VendorResponsiveness,
   formatLeadAge,
   formatResponseMinutes,
-  isAdminReviewRoutingMode,
 } from '../data/leads';
 import { formatMoney, type SiteSettings, type Vendor } from '../data/vendors';
 import {
   type AdminLeadsPagination,
   type AdminVendorLeadTermsRow,
   type LeadRetentionSummary,
-  adminBulkSendPendingLeads,
   adminRejectLeadAsSpam,
-  adminSendPendingLead,
   adminUpdateLeadNote,
   deleteAdminLeadCustomerData,
   fetchAdminPlatformLeads,
@@ -54,6 +50,7 @@ import {
   reassignAdminLead,
   remindVendorForLead,
   revealAdminLeadContact,
+  triggerAdminLeadScheduler,
 } from '../services/leadsService';
 
 interface AdminLeadsTabProps {
@@ -66,7 +63,7 @@ interface AdminLeadsTabProps {
   onPendingCountChange?: (count: number) => void;
 }
 
-type UnseenFilter = 'all' | 'pending' | '1h' | '3h' | '24h';
+type UnseenFilter = 'all' | '1h' | '3h' | '24h';
 type DateRangeFilter = 'all' | 'today' | '7d';
 type StatusFilter = 'all' | LeadStatus | 'spam';
 
@@ -92,16 +89,33 @@ const STATUS_LABEL: Record<LeadStatus, string> = {
   rejected_spam: 'Rejected (Spam)',
 };
 
+const WHATSAPP_DELIVERY_LABELS: Record<string, string> = {
+  baker_initial: 'Baker Alert',
+  customer_confirm: 'Customer Confirm',
+  baker_reminder_30m: '30m Reminder',
+  customer_accepted: 'Customer Chat Link',
+  customer_review: 'Review Invite',
+};
+
+const WHATSAPP_STATUS_STYLE: Record<string, string> = {
+  read: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200',
+  delivered: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  sent: 'border-sky-500/35 bg-sky-500/10 text-sky-800 dark:text-sky-200',
+  queued_quiet_hours: 'border-amber-500/40 bg-amber-500/15 text-amber-900 dark:text-amber-200',
+  sending: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  failed: 'border-rose-500/45 bg-rose-500/15 text-rose-800 dark:text-rose-200',
+  skipped: 'border-border bg-muted text-muted-foreground',
+};
+
+function formatDeliveryStatusText(status: string): string {
+  if (status === 'queued_quiet_hours') return 'Queued (9am IST)';
+  return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
 function getLeadAgeHours(iso: string): number {
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return 0;
   return Math.max(0, (Date.now() - ts) / 3600000);
-}
-
-function getLeadAgeMinutes(iso: string): number {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return 0;
-  return Math.max(0, Math.floor((Date.now() - ts) / 60000));
 }
 
 export function AdminLeadsTab({
@@ -176,25 +190,13 @@ export function AdminLeadsTab({
   const [showVendorTermsTable, setShowVendorTermsTable] = useState(true);
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState<AdminLeadsPagination | null>(null);
-  const [serverPendingCount, setServerPendingCount] = useState<number>(0);
+  const [runningScheduler, setRunningScheduler] = useState(false);
 
-  // Admin Review Queue states (pending_review actions)
-  const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>([]);
-  const [bulkSendingPending, setBulkSendingPending] = useState(false);
-  const [sendModalLead, setSendModalLead] = useState<PlatformLead | null>(null);
-  const [sendModalMode, setSendModalMode] = useState<'replace' | 'multi'>('replace');
-  const [selectedSendVendorIds, setSelectedSendVendorIds] = useState<string[]>([]);
-  const [sendModalSearch, setSendModalSearch] = useState('');
-  const [sendModalNote, setSendModalNote] = useState('');
-  const [sendModalSaving, setSendModalSaving] = useState(false);
   const [rejectTargetId, setRejectTargetId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [noteTargetId, setNoteTargetId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const PAGE_SIZE = 50;
-
-  const isAdminFirstMode = isAdminReviewRoutingMode(siteSettings.leadRoutingMode);
-  const autoSendMinutes = siteSettings.leadAutoSendMinutes ?? DEFAULT_LEAD_AUTO_SEND_MINUTES;
 
   const retentionDays =
     retentionInfo?.retentionDays ?? siteSettings.leadRetentionDays ?? DEFAULT_LEAD_RETENTION_DAYS;
@@ -253,26 +255,36 @@ export function AdminLeadsTab({
         typeof data.pendingCount === 'number'
           ? data.pendingCount
           : data.leads.filter((l) => l.status === 'pending_review').length;
-      setServerPendingCount(pending);
       onPendingCountChange?.(pending);
-      if (data.autoSentCount && data.autoSentCount > 0) {
-        onToast(
-          `Auto-sent ${data.autoSentCount} pending lead${data.autoSentCount === 1 ? '' : 's'} whose timer expired.`
-        );
-      }
-      setSelectedPendingIds((prev) =>
-        prev.filter((id) => data.leads.some((l) => l.id === id && l.status === 'pending_review'))
-      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load leads.');
     } finally {
       setLoading(false);
     }
-  }, [adminUser, page, onPendingCountChange, onToast]);
+  }, [adminUser, page, onPendingCountChange]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const handleRunSchedulerNow = async () => {
+    setRunningScheduler(true);
+    try {
+      const res = await triggerAdminLeadScheduler(adminUser);
+      if (res.quietHoursPaused) {
+        onToast('Quiet hours active (9:00 PM – 9:00 AM IST). Outbound baker alerts are paused until 9:00 AM IST.');
+      } else {
+        onToast(
+          `Scheduler ran: ${res.releasedQueuedCount} quiet alerts released, ${res.reminded30mCount} reminders, ${res.reassigned2hCount} reassigned, ${res.reviewInvitesSentCount} review invites.`
+        );
+      }
+      await loadData();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not run automatic lead routing scheduler.');
+    } finally {
+      setRunningScheduler(false);
+    }
+  };
 
   const vendorOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -281,19 +293,6 @@ export function AdminLeadsTab({
     }
     return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
   }, [leads]);
-
-  const pendingLeadsInPage = useMemo(
-    () => leads.filter((l) => l.status === 'pending_review'),
-    [leads]
-  );
-
-  const selectablePendingLeads = useMemo(
-    () =>
-      pendingLeadsInPage.filter(
-        (l) => Boolean(l.chosenVendorId || l.vendorId) && (l.chosenVendorId || l.vendorId) !== 'platform-event-planner'
-      ),
-    [pendingLeadsInPage]
-  );
 
   const unseenCounts = useMemo(() => {
     let h1 = 0;
@@ -327,9 +326,7 @@ export function AdminLeadsTab({
     const locQuery = localityFilter.trim().toLowerCase();
 
     return leads.filter((l) => {
-      if (unseenFilter === 'pending') {
-        if (l.status !== 'pending_review') return false;
-      } else if (unseenFilter !== 'all') {
+      if (unseenFilter !== 'all') {
         if (l.status !== 'new' || l.spamReported) return false;
         const hrs = getLeadAgeHours(l.sentToVendorAtIso || l.createdAtIso);
         if (unseenFilter === '1h' && hrs < 1) return false;
@@ -568,124 +565,6 @@ export function AdminLeadsTab({
     window.setTimeout(() => setCopiedMsgId(null), 2000);
   };
 
-  // --- Admin Review Queue Actions (Pending Review) ---
-  const handleSendToChosenVendor = async (lead: PlatformLead) => {
-    setBusyLeadId(lead.id);
-    try {
-      const res = await adminSendPendingLead(
-        lead.id,
-        { mode: 'chosen', adminNote: lead.adminNote },
-        adminUser
-      );
-      onToast(
-        `Sent ${lead.reference} to ${res.sentVendorNames.join(', ')}.`
-      );
-      await loadData();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not send lead.');
-    } finally {
-      setBusyLeadId(null);
-    }
-  };
-
-  const openSendVendorModal = (lead: PlatformLead, mode: 'replace' | 'multi') => {
-    setSendModalLead(lead);
-    setSendModalMode(mode);
-    setSendModalSearch('');
-    setSendModalNote(lead.adminNote || '');
-    const initialVendor =
-      mode === 'multi' &&
-      lead.chosenVendorId &&
-      lead.chosenVendorId !== 'platform-event-planner'
-        ? [lead.chosenVendorId]
-        : [];
-    setSelectedSendVendorIds(initialVendor);
-  };
-
-  const sendModalCandidateVendors = useMemo(() => {
-    if (!sendModalLead) return [];
-    const chosenId = sendModalLead.chosenVendorId || sendModalLead.vendorId;
-    const originVendor = allVendors.find((v) => v.id === chosenId);
-    const targetCat = (originVendor?.category || '').toLowerCase();
-    const targetLocality = sendModalLead.locality.toLowerCase();
-    const q = sendModalSearch.trim().toLowerCase();
-
-    return allVendors
-      .filter((v) => !v.isDemo && v.status !== 'paused')
-      .filter((v) => {
-        if (sendModalMode === 'replace' && chosenId !== 'platform-event-planner' && v.id === chosenId) {
-          return false;
-        }
-        if (!q) return true;
-        return (
-          v.name.toLowerCase().includes(q) ||
-          v.category.toLowerCase().includes(q) ||
-          v.area.toLowerCase().includes(q) ||
-          v.city.toLowerCase().includes(q)
-        );
-      })
-      .map((v) => {
-        let score = 0;
-        if (v.id === chosenId) score += 5;
-        if (targetCat && v.category.toLowerCase() === targetCat) score += 3;
-        if (
-          targetLocality &&
-          (targetLocality.includes(v.area.toLowerCase()) ||
-            targetLocality.includes(v.city.toLowerCase()) ||
-            v.area.toLowerCase().includes(targetLocality))
-        ) {
-          score += 2;
-        }
-        return { vendor: v, score };
-      })
-      .sort((a, b) => b.score - a.score || a.vendor.name.localeCompare(b.vendor.name))
-      .slice(0, 50);
-  }, [sendModalLead, sendModalMode, allVendors, sendModalSearch]);
-
-  const handleConfirmSendVendorModal = async () => {
-    if (!sendModalLead || selectedSendVendorIds.length === 0) return;
-    setSendModalSaving(true);
-    try {
-      const res = await adminSendPendingLead(
-        sendModalLead.id,
-        {
-          mode: sendModalMode,
-          vendorIds: selectedSendVendorIds,
-          adminNote: sendModalNote.trim() || undefined,
-        },
-        adminUser
-      );
-      onToast(
-        `Sent ${sendModalLead.reference} to ${res.sentVendorNames.join(', ')} (${res.sentCount}/3 max).`
-      );
-      setSendModalLead(null);
-      await loadData();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not send lead.');
-    } finally {
-      setSendModalSaving(false);
-    }
-  };
-
-  const handleBulkSendSelectedPending = async () => {
-    if (selectedPendingIds.length === 0) return;
-    setBulkSendingPending(true);
-    try {
-      const res = await adminBulkSendPendingLeads(selectedPendingIds, adminUser);
-      setSelectedPendingIds([]);
-      onToast(
-        `Sent ${res.sentCount} lead${res.sentCount === 1 ? '' : 's'} to chosen vendors${
-          res.skippedCount > 0 ? ` (${res.skippedCount} skipped)` : ''
-        }.`
-      );
-      await loadData();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not bulk send leads.');
-    } finally {
-      setBulkSendingPending(false);
-    }
-  };
-
   const handleConfirmRejectSpam = async (leadId: string) => {
     const trimmed = rejectReason.trim();
     if (!trimmed) {
@@ -726,34 +605,30 @@ export function AdminLeadsTab({
 
   return (
     <div className="space-y-5">
-      {/* Admin-First Routing Mode Banner */}
-      {isAdminFirstMode && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/45 bg-amber-500/10 p-4">
-          <div className="space-y-0.5">
-            <p className="text-sm font-extrabold text-amber-950 dark:text-amber-200">
-              Admin-first mode is ON: new leads wait here until you send them to a vendor.
-            </p>
-            {siteSettings.leadRoutingMode === 'admin_review_auto' && (
-              <p className="text-xs text-amber-900/80 dark:text-amber-200/80">
-                Auto-send timer active: untouched pending leads are sent to the customer&apos;s
-                chosen vendor after <strong>{autoSendMinutes} minutes</strong>.
-              </p>
-            )}
-          </div>
-          {serverPendingCount > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setUnseenFilter('pending');
-                setStatusFilter('all');
-              }}
-              className="cursor-pointer rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-amber-700"
-            >
-              Show Pending Review ({serverPendingCount})
-            </button>
-          )}
+      {/* Automatic Lead Routing Status Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4">
+        <div className="space-y-1">
+          <p className="text-sm font-extrabold text-emerald-950 dark:text-emerald-200">
+            Automatic WhatsApp Lead Routing is ON
+          </p>
+          <p className="text-xs text-emerald-900/85 dark:text-emerald-200/85 leading-relaxed">
+            New leads send WhatsApp templates immediately to the baker (with private Accept/Decline
+            link) and customer · <strong>30m</strong> reminder · <strong>2h</strong> or{' '}
+            <strong>Decline</strong> auto-reassign · paused <strong>9:00 PM – 9:00 AM IST</strong> ·
+            post-event review invites · you are emailed <strong>only</strong> on send failure or if
+            no baker accepts.
+          </p>
         </div>
-      )}
+        <button
+          type="button"
+          disabled={runningScheduler}
+          onClick={() => void handleRunSchedulerNow()}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60"
+        >
+          <RefreshCw className={`size-3.5 ${runningScheduler ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {runningScheduler ? 'Running…' : 'Run Scheduler Now'}
+        </button>
+      </div>
       {/* Real-Data Funnel Overview */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         {[
@@ -926,37 +801,6 @@ export function AdminLeadsTab({
       {/* Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
-          {selectablePendingLeads.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedPendingIds.length === selectablePendingLeads.length) {
-                    setSelectedPendingIds([]);
-                  } else {
-                    setSelectedPendingIds(selectablePendingLeads.map((l) => l.id));
-                  }
-                }}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-bold text-foreground hover:border-brand"
-              >
-                {selectedPendingIds.length === selectablePendingLeads.length
-                  ? 'Clear selection'
-                  : `Select all pending (${selectablePendingLeads.length})`}
-              </button>
-              <button
-                type="button"
-                disabled={selectedPendingIds.length === 0 || bulkSendingPending}
-                onClick={() => void handleBulkSendSelectedPending()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Send className="size-3.5" aria-hidden="true" />
-                {bulkSendingPending
-                  ? 'Sending…'
-                  : `Send selected to chosen vendors (${selectedPendingIds.length})`}
-              </button>
-            </>
-          )}
-
           <button
             type="button"
             onClick={handleStartBulkRemind}
@@ -1079,7 +923,6 @@ export function AdminLeadsTab({
           {(
             [
               { id: 'all', label: `All Leads (${leads.length})` },
-              { id: 'pending', label: `Pending review (${serverPendingCount})` },
               { id: '1h', label: `Unseen 1+ hr (${unseenCounts.h1})` },
               { id: '3h', label: `Unseen 3+ hrs (${unseenCounts.h3})` },
               { id: '24h', label: `Unseen 24+ hrs (${unseenCounts.h24})` },
@@ -1091,12 +934,8 @@ export function AdminLeadsTab({
               onClick={() => setUnseenFilter(f.id)}
               className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
                 unseenFilter === f.id
-                  ? f.id === 'pending'
-                    ? 'border-amber-600 bg-amber-500 text-neutral-950'
-                    : 'border-brand bg-brand text-brand-foreground'
-                  : f.id === 'pending' && serverPendingCount > 0
-                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-900 dark:text-amber-200'
-                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                  ? 'border-brand bg-brand text-brand-foreground'
+                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
               }`}
             >
               {f.label}
@@ -1203,14 +1042,10 @@ export function AdminLeadsTab({
             const isBusy = busyLeadId === lead.id;
             const resp = responsiveness[lead.vendorId];
             const remainingReassignSlots = Math.max(0, 3 - lead.reassignedVendorCount);
-            const isPendingReview = lead.status === 'pending_review';
             const isRejectedSpam = lead.status === 'rejected_spam';
-            const waitMinutes = getLeadAgeMinutes(lead.createdAtIso);
-            const isOverduePending = isPendingReview && waitMinutes > 30;
-            const hasChosenVendor =
-              Boolean(lead.chosenVendorId || lead.vendorId) &&
-              (lead.chosenVendorId || lead.vendorId) !== 'platform-event-planner';
-            const isSelectedPending = selectedPendingIds.includes(lead.id);
+            const deliveryEntries = lead.whatsappDeliveries
+              ? Object.entries(lead.whatsappDeliveries)
+              : [];
             const createdLabel = new Date(lead.createdAtIso).toLocaleString('en-IN', {
               day: 'numeric',
               month: 'short',
@@ -1221,50 +1056,21 @@ export function AdminLeadsTab({
             return (
               <div
                 key={lead.id}
-                className={`rounded-2xl border p-4 space-y-3 ${
-                  isOverduePending
-                    ? 'border-rose-500/60 bg-rose-500/5 ring-1 ring-rose-500/25'
-                    : isPendingReview
-                      ? 'border-amber-500/45 bg-amber-500/5'
-                      : 'border-border bg-card'
-                }`}
+                className="rounded-2xl border border-border bg-card p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      {isPendingReview && hasChosenVendor && (
-                        <input
-                          type="checkbox"
-                          aria-label={`Select lead ${lead.reference} for bulk send`}
-                          checked={isSelectedPending}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedPendingIds((prev) =>
-                                prev.includes(lead.id) ? prev : [...prev, lead.id]
-                              );
-                            } else {
-                              setSelectedPendingIds((prev) => prev.filter((id) => id !== lead.id));
-                            }
-                          }}
-                          className="size-4 cursor-pointer accent-[#ef6c22]"
-                        />
-                      )}
                       <span
                         className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${STATUS_BADGE[lead.status]}`}
                       >
                         {STATUS_LABEL[lead.status]}
                       </span>
-                      {isOverduePending && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                          <AlertTriangle className="size-2.5" aria-hidden="true" />
-                          Waiting {waitMinutes}m (&gt;30m)
-                        </span>
-                      )}
                       <span className="font-mono text-xs font-bold text-foreground">
                         {lead.reference}
                       </span>
                       <span className="text-xs font-bold text-foreground">
-                        {isPendingReview ? 'Chosen:' : '→'} {lead.vendorName}
+                        → {lead.vendorName}
                       </span>
                       {lead.sentBy === 'auto' && (
                         <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
@@ -1311,13 +1117,9 @@ export function AdminLeadsTab({
                   </div>
 
                   <div className="text-right text-[11px] text-muted-foreground">
-                    <p
-                      className={`inline-flex items-center gap-1 font-bold ${
-                        isOverduePending ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
-                      }`}
-                    >
+                    <p className="inline-flex items-center gap-1 font-bold text-foreground">
                       <Clock className="size-3 text-brand" aria-hidden="true" />
-                      {isPendingReview ? `Waited ${formatLeadAge(lead.createdAtIso)}` : formatLeadAge(lead.createdAtIso)}
+                      {formatLeadAge(lead.createdAtIso)}
                     </p>
                     <p>{createdLabel}</p>
                   </div>
@@ -1544,54 +1346,41 @@ export function AdminLeadsTab({
                   </div>
                 )}
 
+                {/* WhatsApp Business API Delivery Status Log */}
+                {deliveryEntries.length > 0 && (
+                  <div className="rounded-xl border border-border/70 bg-background/60 p-3 text-xs space-y-1.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                      WhatsApp Delivery Log
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {deliveryEntries.map(([key, rec]) => {
+                        const label = WHATSAPP_DELIVERY_LABELS[key] || key;
+                        const style =
+                          WHATSAPP_STATUS_STYLE[rec.status] || WHATSAPP_STATUS_STYLE.skipped;
+                        return (
+                          <span
+                            key={key}
+                            title={rec.error ? `${label}: ${rec.error}` : `${label}: ${rec.status}`}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${style}`}
+                          >
+                            <span>{label}:</span>
+                            <span>{formatDeliveryStatusText(rec.status)}</span>
+                            {rec.status === 'failed' && rec.error && (
+                              <span className="max-w-[180px] truncate font-normal opacity-90">
+                                ({rec.error})
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Per-Lead Admin Actions */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    {isPendingReview ? (
-                      <>
-                        {hasChosenVendor && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleSendToChosenVendor(lead)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
-                          >
-                            <Send className="size-3.5" aria-hidden="true" />
-                            Send to chosen vendor
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => openSendVendorModal(lead, 'replace')}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand hover:text-brand disabled:opacity-50"
-                        >
-                          <UserCheck className="size-3.5" aria-hidden="true" />
-                          Send to another vendor
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => openSendVendorModal(lead, 'multi')}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:border-brand hover:text-brand disabled:opacity-50"
-                        >
-                          <Users className="size-3.5" aria-hidden="true" />
-                          Send to up to 3 vendors
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => {
-                            setRejectTargetId(rejectTargetId === lead.id ? null : lead.id);
-                            setRejectReason('');
-                          }}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
-                        >
-                          <Ban className="size-3.5" aria-hidden="true" />
-                          Reject as spam
-                        </button>
-                      </>
-                    ) : !isRejectedSpam ? (
+                    {!isRejectedSpam && (
                       <>
                         <button
                           type="button"
@@ -1617,8 +1406,21 @@ export function AdminLeadsTab({
                           <Users className="size-3.5" aria-hidden="true" />
                           Reassign ({lead.reassignedVendorCount}/3)
                         </button>
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setRejectTargetId(rejectTargetId === lead.id ? null : lead.id);
+                            setRejectReason('');
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300 disabled:opacity-50"
+                        >
+                          <Ban className="size-3.5" aria-hidden="true" />
+                          Mark Spam
+                        </button>
                       </>
-                    ) : null}
+                    )}
 
                     <button
                       type="button"
@@ -2021,166 +1823,6 @@ export function AdminLeadsTab({
                 {reassignSaving
                   ? 'Reassigning…'
                   : `Assign to ${selectedReassignIds.length} Vendor(s)`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Send Pending Lead Modal (Send to another vendor OR Send to up to 3 vendors) */}
-      {sendModalLead && (
-        <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setSendModalLead(null)}
-        >
-          <div
-            className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-border px-5 py-4">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wide text-brand">
-                  Review &amp; Send Lead · {sendModalLead.reference}
-                </p>
-                <h4 className="text-base font-extrabold text-foreground">
-                  {sendModalMode === 'replace'
-                    ? 'Send to another vendor (pick 1)'
-                    : 'Send to up to 3 vendors (max 3 total)'}
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSendModalLead(null)}
-                aria-label="Close send lead modal"
-                className="cursor-pointer rounded-lg p-1.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-              <div className="rounded-xl border border-border bg-muted/30 p-3">
-                <p className="font-bold text-foreground">{sendModalLead.itemNeeded}</p>
-                <p className="mt-0.5 text-muted-foreground">
-                  Date: <strong>{sendModalLead.dateNeeded}</strong> · Locality:{' '}
-                  <strong>{sendModalLead.locality}</strong> · Selected:{' '}
-                  <strong>
-                    {selectedSendVendorIds.length}/{sendModalMode === 'replace' ? 1 : 3}
-                  </strong>
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-1 block font-bold text-foreground">
-                  Search vendors (matching category &amp; locality shown first)
-                </label>
-                <input
-                  type="text"
-                  value={sendModalSearch}
-                  onChange={(e) => setSendModalSearch(e.target.value)}
-                  placeholder="Search vendor name, category, area or city..."
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground outline-none focus:border-brand"
-                />
-              </div>
-
-              <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-border p-2">
-                {sendModalCandidateVendors.length === 0 ? (
-                  <p className="p-4 text-center text-muted-foreground">
-                    No matching vendors available.
-                  </p>
-                ) : (
-                  sendModalCandidateVendors.map(({ vendor }) => {
-                    const checked = selectedSendVendorIds.includes(vendor.id);
-                    const maxSelectable = sendModalMode === 'replace' ? 1 : 3;
-                    const disabled =
-                      sendModalMode === 'multi' &&
-                      !checked &&
-                      selectedSendVendorIds.length >= maxSelectable;
-                    const isCustomerChosen =
-                      vendor.id === (sendModalLead.chosenVendorId || sendModalLead.vendorId);
-                    return (
-                      <label
-                        key={vendor.id}
-                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border p-2.5 transition-colors ${
-                          checked
-                            ? 'border-brand bg-brand-soft/30'
-                            : 'border-border/70 bg-background hover:border-brand/40'
-                        } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <input
-                            type={sendModalMode === 'replace' ? 'radio' : 'checkbox'}
-                            name="send-pending-vendor"
-                            checked={checked}
-                            disabled={disabled}
-                            onChange={(e) => {
-                              if (sendModalMode === 'replace') {
-                                setSelectedSendVendorIds([vendor.id]);
-                              } else if (e.target.checked) {
-                                setSelectedSendVendorIds((prev) => [...prev, vendor.id]);
-                              } else {
-                                setSelectedSendVendorIds((prev) =>
-                                  prev.filter((id) => id !== vendor.id)
-                                );
-                              }
-                            }}
-                            className="size-4 accent-[#ef6c22]"
-                          />
-                          <div>
-                            <p className="font-bold text-foreground">
-                              {vendor.name}
-                              {isCustomerChosen && (
-                                <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
-                                  Customer chose
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-[11px] text-muted-foreground">
-                              {vendor.category} · {vendor.area}, {vendor.city}
-                            </p>
-                          </div>
-                        </div>
-                        <UserCheck
-                          className={`size-4 ${checked ? 'text-brand' : 'text-muted-foreground/40'}`}
-                        />
-                      </label>
-                    );
-                  })
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block font-bold text-foreground">
-                  Internal admin note (optional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={320}
-                  value={sendModalNote}
-                  onChange={(e) => setSendModalNote(e.target.value)}
-                  placeholder="Optional internal note for your team..."
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground outline-none focus:border-brand"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3.5">
-              <button
-                type="button"
-                onClick={() => setSendModalLead(null)}
-                className="cursor-pointer rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-muted-foreground"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={sendModalSaving || selectedSendVendorIds.length === 0}
-                onClick={() => void handleConfirmSendVendorModal()}
-                className="cursor-pointer rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                {sendModalSaving
-                  ? 'Sending…'
-                  : `Send to ${selectedSendVendorIds.length} Vendor${selectedSendVendorIds.length === 1 ? '' : 's'}`}
               </button>
             </div>
           </div>

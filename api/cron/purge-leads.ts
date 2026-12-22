@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient } from '@supabase/supabase-js';
 import {
-  runAutoSendPendingLeads,
   runLeadRetentionPurge,
+  runLeadRoutingScheduler,
   verifyCronSecretHeader,
 } from '../_lib/leadsApi.js';
 import { runStampRetentionPurge } from '../_lib/stampCardsApi.js';
@@ -63,8 +63,8 @@ export default async function handler(req: CronReq, res: CronRes) {
   }
 
   try {
-    const [autoSendResult, result, stampPurgeResult, releasedFoundingSlotsCount] = await Promise.all([
-      runAutoSendPendingLeads(supabase),
+    const [routingResult, result, stampPurgeResult, releasedFoundingSlotsCount] = await Promise.all([
+      runLeadRoutingScheduler(supabase),
       runLeadRetentionPurge(supabase, {
         uid: 'cron',
         email: 'cron@system',
@@ -79,7 +79,7 @@ export default async function handler(req: CronReq, res: CronRes) {
     ]);
     return sendJson(res, 200, {
       ...result,
-      autoSentCount: autoSendResult.autoSentCount,
+      leadRouting: routingResult,
       stampMembersPurgedCount: stampPurgeResult.purgedMembersCount,
       stampRetentionMonths: stampPurgeResult.retentionMonths,
       releasedFoundingSlotsCount,

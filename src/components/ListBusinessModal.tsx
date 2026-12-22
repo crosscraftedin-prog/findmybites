@@ -301,7 +301,9 @@ export function ListBusinessModal({
   const [secondaryPriceLabel, setSecondaryPriceLabel] = useState('');
   const [showSecondaryPrice, setShowSecondaryPrice] = useState(false);
 
-  // Branding uploads
+  // Branding & baker/owner uploads
+  const [ownerName, setOwnerName] = useState<string>('');
+  const [ownerPhotoDataUrl, setOwnerPhotoDataUrl] = useState<string>('');
   const [logoDataUrl, setLogoDataUrl] = useState<string>('');
   const [coverDataUrl, setCoverDataUrl] = useState<string>('');
 
@@ -371,6 +373,8 @@ export function ListBusinessModal({
     setChristmasOffer('');
     setCustomBuilderEnabled(false);
     setCustomBuilderPackagingLocal(0);
+    setOwnerName('');
+    setOwnerPhotoDataUrl('');
     setLogoDataUrl('');
     setCoverDataUrl('');
     setMapsPaste('');
@@ -445,6 +449,7 @@ export function ListBusinessModal({
                 setMarketplace(parsed.marketplace);
               }
               if (typeof parsed.name === 'string') setName(parsed.name);
+              if (typeof parsed.ownerName === 'string') setOwnerName(parsed.ownerName);
               if (typeof parsed.category === 'string' && parsed.category) setCategory(parsed.category);
               if (typeof parsed.stateName === 'string' && parsed.stateName) setStateName(parsed.stateName);
               if (typeof parsed.city === 'string' && parsed.city) setCity(parsed.city);
@@ -511,6 +516,7 @@ export function ListBusinessModal({
       wizardStep,
       marketplace,
       name,
+      ownerName,
       category,
       stateName,
       city,
@@ -753,6 +759,23 @@ export function ListBusinessModal({
       setLogoDataUrl(dataUrl);
     } catch {
       setUploadError('Could not process logo image. Please try a JPG or PNG file.');
+    }
+  };
+
+  const handleOwnerPhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError(null);
+    try {
+      const dataUrl = await compressImageFile(file, {
+        maxWidth: 320,
+        maxHeight: 320,
+        quality: 0.82,
+        maxChars: 75000,
+      });
+      setOwnerPhotoDataUrl(dataUrl);
+    } catch {
+      setUploadError('Could not process baker/owner photo. Please try a JPG or PNG file.');
     }
   };
 
@@ -1267,6 +1290,8 @@ export function ListBusinessModal({
       ],
       image: coverImg,
       logo: logoDataUrl || undefined,
+      ownerName: sanitizePlainText(ownerName, 80) || undefined,
+      ownerPhoto: ownerPhotoDataUrl || undefined,
       products: finalProducts,
       reviews: [],
       utmAttribution: getStoredUtmAttribution() || undefined,
@@ -1722,6 +1747,63 @@ export function ListBusinessModal({
                   </span>
                 </p>
               )}
+            </div>
+
+            {/* Optional Baker / Owner Name & Portrait Photo */}
+            <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="flex-1">
+                  <label htmlFor="biz-owner-name" className="block text-xs font-bold text-foreground">
+                    {marketplace === 'food' ? 'Baker / Owner Name' : 'Owner / Founder Name'}{' '}
+                    <span className="font-normal text-muted-foreground">(Optional — builds customer trust)</span>
+                  </label>
+                  <input
+                    id="biz-owner-name"
+                    type="text"
+                    maxLength={80}
+                    value={ownerName}
+                    onChange={(e) => setOwnerName(e.target.value)}
+                    placeholder={marketplace === 'food' ? 'e.g. Priya Sharma' : 'e.g. Rahul Verma'}
+                    className="mt-1.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <div className="relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border border-dashed border-border bg-background">
+                    {ownerPhotoDataUrl ? (
+                      <img
+                        src={ownerPhotoDataUrl}
+                        alt="Baker or owner photo preview"
+                        className="h-full w-full object-cover"
+                        width={44}
+                        height={44}
+                      />
+                    ) : (
+                      <Upload className="size-4 text-muted-foreground" aria-hidden="true" />
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand whitespace-nowrap">
+                      <ImagePlus className="size-3.5" aria-hidden="true" />
+                      {ownerPhotoDataUrl ? 'Change Photo' : 'Owner Photo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleOwnerPhotoUpload(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {ownerPhotoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setOwnerPhotoDataUrl('')}
+                        className="cursor-pointer text-left text-[11px] text-muted-foreground hover:text-red-500"
+                      >
+                        Remove photo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Field 2: WhatsApp Number */}
@@ -3097,8 +3179,54 @@ export function ListBusinessModal({
                 </div>
               </div>
 
+              {/* Baker / Owner Portrait Upload */}
+              <div className="rounded-xl border border-border bg-background p-3.5 sm:col-span-4">
+                <p className="text-xs font-semibold text-foreground">
+                  {marketplace === 'food' ? 'Baker / Owner Photo' : 'Owner Photo'}
+                </p>
+                <p className="text-[11px] text-muted-foreground">Portrait shown on storefront</p>
+                <div className="mt-2.5 flex items-center gap-3">
+                  <div className="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-full border border-dashed border-border bg-muted">
+                    {ownerPhotoDataUrl ? (
+                      <img
+                        src={ownerPhotoDataUrl}
+                        alt="Baker or owner portrait preview"
+                        className="h-full w-full object-cover"
+                        width={64}
+                        height={64}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      <Upload className="size-5 text-muted-foreground" aria-hidden="true" />
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand">
+                      <ImagePlus className="size-3.5" aria-hidden="true" />
+                      {ownerPhotoDataUrl ? 'Change' : 'Upload Photo'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleOwnerPhotoUpload(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {ownerPhotoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setOwnerPhotoDataUrl('')}
+                        className="cursor-pointer text-left text-[11px] text-muted-foreground hover:text-red-500"
+                      >
+                        Remove photo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               {/* Cover Banner Upload */}
-              <div className="rounded-xl border border-border bg-background p-3.5 sm:col-span-8">
+              <div className="rounded-xl border border-border bg-background p-3.5 sm:col-span-4">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-semibold text-foreground">Storefront Cover Banner</p>

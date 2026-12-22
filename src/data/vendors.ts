@@ -646,6 +646,8 @@ export interface Vendor {
   specialties: string[];
   image: string;
   logo?: string;
+  ownerName?: string;
+  ownerPhoto?: string;
   gallery?: string[];
   products: VendorProduct[];
   customBuilderEnabled?: boolean;

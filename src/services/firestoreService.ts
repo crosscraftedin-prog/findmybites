@@ -335,6 +335,8 @@ export async function updateVendorInCloud(
   vendorId: string,
   updates: Partial<{
     name: string;
+    ownerName: string;
+    ownerPhoto: string;
     category: string;
     extraCategories: string[];
     slug: string;
@@ -1563,7 +1565,10 @@ export type WhatsAppTriggerKey =
   | 'admin_new_listing'
   | 'vendor_welcome'
   | 'vendor_new_order_or_lead'
+  | 'vendor_lead_request'
+  | 'vendor_lead_reminder'
   | 'customer_confirmation'
+  | 'customer_lead_accepted'
   | 'review_invite';
 
 export type ManualTemplateApprovalStatus =

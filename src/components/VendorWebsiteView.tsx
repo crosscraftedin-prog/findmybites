@@ -79,6 +79,10 @@ import { FoodTypeBadge, FoodTypeIcon } from './FoodTypeBadge';
 import { ProductShareModal } from './ProductShareModal';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
+import {
+  StorefrontDesktopSidebar,
+  StorefrontMobileFilterControls,
+} from './StorefrontFilterSidebar';
 import { VendorCustomBoxBuilder } from './VendorCustomBoxBuilder';
 import { humanizeSeoSegment, slugifySeoSegment } from '../utils/seoDirectory';
 import {
@@ -86,6 +90,17 @@ import {
   getSpecificServiceAreas,
 } from '../utils/vendorCatalogRules';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
+import {
+  DEFAULT_STOREFRONT_FILTER_STATE,
+  type StorefrontFilterState,
+  type StorefrontSortKey,
+  buildStorefrontCategories,
+  buildStorefrontDietaryTags,
+  buildStorefrontPriceBuckets,
+  countActiveStorefrontFilters,
+  filterAndSortStorefrontProducts,
+  shouldShowStorefrontSidebar,
+} from '../utils/storefrontCatalog';
 
 const STATE_SLUGS_SKIP_LOCALITY = new Set([
   'telangana',
@@ -170,8 +185,10 @@ export function VendorWebsiteView({
   const [selectedColorsByProduct, setSelectedColorsByProduct] = useState<Record<string, string[]>>({});
   const [catalogView, setCatalogView] = useState<'builder' | 'catalog'>('catalog');
   const [showIndividualInPackages, setShowIndividualInPackages] = useState(false);
-  const [foodFilter, setFoodFilter] = useState<'all' | 'veg' | 'non-veg'>('all');
-  const [selectedSection, setSelectedSection] = useState<string>('all');
+  const [catalogFilters, setCatalogFilters] = useState<StorefrontFilterState>(
+    DEFAULT_STOREFRONT_FILTER_STATE
+  );
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [qrMenuMode, setQrMenuMode] = useState<boolean>(false);
   const [checkoutOpen, setCheckoutOpen] = useState<boolean>(false);
   const [basket, setBasket] = useState<Record<string, number>>({});
@@ -244,8 +261,8 @@ export function VendorWebsiteView({
             ? 'builder'
             : 'catalog'
       );
-      setFoodFilter('all');
-      setSelectedSection('all');
+      setCatalogFilters(DEFAULT_STOREFRONT_FILTER_STATE);
+      setMobileFilterOpen(false);
       setShowIndividualInPackages(Boolean(deepLinkedProduct && !deepLinkedProduct.isPackage));
       setQrMenuMode(menuModeParam);
       setCheckoutOpen(false);
@@ -716,35 +733,125 @@ export function VendorWebsiteView({
       aria-modal="true"
       aria-label={`${vendor.name} one-page vendor website`}
     >
-      {/* Mini-Website Top Bar */}
+      {/* Standalone Brand Website Top Bar (3-zone contract: Wordmark — Nav Links — Primary CTA) */}
       <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+          {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
-            onClick={onClose}
-            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-xs font-bold text-foreground shadow-xs transition-colors hover:border-brand hover:bg-brand-soft/40 hover:text-brand whitespace-nowrap shrink-0"
+            onClick={() => {
+              const container = document.getElementById('vendor-storefront-top');
+              if (container) {
+                container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }}
+            className="max-w-[190px] cursor-pointer truncate text-left text-lg font-extrabold tracking-tight text-foreground transition-colors hover:text-brand whitespace-nowrap shrink-0 sm:max-w-[280px]"
           >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            <span>Back to Home</span>
+            {vendor.name}
           </button>
 
-          <div className="hidden items-center gap-2 rounded-full border border-border bg-muted/60 px-3.5 py-1.5 text-xs text-muted-foreground lg:flex">
-            <Globe2 className="size-3.5 text-brand" aria-hidden="true" />
-            <span className="font-mono text-foreground">{shareUrl}</span>
+          {/* Zone 2: Clean single-line Website Navigation Links */}
+          <nav
+            aria-label={`${vendor.name} website navigation`}
+            className="hidden items-center gap-7 text-sm font-medium text-muted-foreground md:flex"
+          >
             <button
               type="button"
-              onClick={handleCopyUrl}
-              className="ml-1 inline-flex cursor-pointer items-center gap-1 font-semibold text-brand hover:underline"
+              onClick={() => {
+                setQrMenuMode(false);
+                document
+                  .getElementById('vendor-products')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="cursor-pointer transition-colors hover:text-foreground hover:underline underline-offset-4 whitespace-nowrap shrink-0"
             >
-              {copiedLink ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              {copiedLink ? 'Copied' : 'Copy'}
+              {vendor.marketplace === 'party' ? 'Packages' : 'Menu'}
             </button>
-          </div>
+            <button
+              type="button"
+              onClick={() => {
+                setQrMenuMode(false);
+                document
+                  .getElementById('vendor-about')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="cursor-pointer transition-colors hover:text-foreground hover:underline underline-offset-4 whitespace-nowrap shrink-0"
+            >
+              About
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setQrMenuMode(false);
+                document
+                  .getElementById('reviews')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="cursor-pointer transition-colors hover:text-foreground hover:underline underline-offset-4 whitespace-nowrap shrink-0"
+            >
+              Reviews
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setQrMenuMode(false);
+                document
+                  .getElementById('vendor-enquiry-form')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="cursor-pointer transition-colors hover:text-foreground hover:underline underline-offset-4 whitespace-nowrap shrink-0"
+            >
+              Contact
+            </button>
+          </nav>
 
+          {/* Zone 3: Single Primary Action */}
           <div className="flex items-center gap-2 shrink-0">
+            {hideDirectWhatsApp ? (
+              <button
+                type="button"
+                onClick={() => onGetQuote?.(vendor, vendor.category)}
+                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover whitespace-nowrap shrink-0"
+              >
+                <MessageCircle className="size-4" aria-hidden="true" />
+                <span>Get quote</span>
+              </button>
+            ) : (
+              <a
+                href={buildWhatsAppUrl(vendor)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#25D366] px-4 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1ebe5d] whitespace-nowrap shrink-0"
+              >
+                <MessageCircle className="size-4" aria-hidden="true" />
+                <span>WhatsApp</span>
+              </a>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Non-Sticky Storefront Utility Strip (Back, Location Switcher, Sharing & Owner Tools) */}
+      <div id="vendor-storefront-top" className="border-b border-border/80 bg-muted/35">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 text-xs sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex cursor-pointer items-center gap-1 font-semibold text-muted-foreground transition-colors hover:text-foreground whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              <span>FindMyBites Directory</span>
+            </button>
+
+            <span aria-hidden="true" className="text-border">
+              /
+            </span>
+
             {/* Live State / City Location Switcher — updates product titles dynamically */}
             <label
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-brand/40 bg-brand-soft/60 px-2.5 text-xs font-bold text-foreground shadow-2xs transition-colors hover:border-brand"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-foreground"
               title="Switch state or city to update localized product names & delivery availability"
             >
               <MapPin className="size-3.5 shrink-0 text-brand" aria-hidden="true" />
@@ -752,7 +859,7 @@ export function VendorWebsiteView({
                 aria-label="Select state or city"
                 value={effectiveLocationLabel}
                 onChange={(e) => handleSelectStoreLocation(e.target.value)}
-                className="max-w-[125px] cursor-pointer bg-transparent pr-1 text-xs font-bold text-foreground focus:outline-none sm:max-w-[155px]"
+                className="max-w-[140px] cursor-pointer bg-transparent pr-1 text-xs font-semibold text-foreground focus:outline-none sm:max-w-[180px]"
               >
                 {!locationOptions.states.some((s) => s.value === effectiveLocationLabel) &&
                   !locationOptions.cities.some((c) => c.value === effectiveLocationLabel) && (
@@ -779,98 +886,96 @@ export function VendorWebsiteView({
               </select>
             </label>
 
+            <span aria-hidden="true" className="hidden text-border lg:inline">
+              ·
+            </span>
+
+            <button
+              type="button"
+              onClick={handleCopyUrl}
+              className="hidden cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground lg:inline-flex"
+              title={`Copy storefront link (${shareUrl})`}
+            >
+              <Globe2 className="size-3.5 text-brand" aria-hidden="true" />
+              <span className="max-w-[220px] truncate font-mono text-[11px]">{shareUrl}</span>
+              {copiedLink ? (
+                <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
+              ) : (
+                <Copy className="size-3" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
             {canEdit && onEditStorefront && (
               <button
                 type="button"
                 onClick={() => onEditStorefront(vendor)}
-                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover whitespace-nowrap"
+                className="inline-flex cursor-pointer items-center gap-1 font-bold text-brand hover:underline whitespace-nowrap shrink-0"
               >
-                <Edit3 className="size-4" aria-hidden="true" />
+                <Edit3 className="size-3.5" aria-hidden="true" />
                 <span>Edit Storefront</span>
               </button>
             )}
-            {onOpenBioLink && (
-              <button
-                type="button"
-                onClick={() => onOpenBioLink(vendor)}
-                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-brand hover:text-brand whitespace-nowrap"
-                title="Open short FindMyBites Link-in-Bio page"
-              >
-                <Link2 className="size-4 text-brand" aria-hidden="true" />
-                <span className="hidden md:inline">Bio Link</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => onToggleSave(vendor.id)}
+              className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground whitespace-nowrap shrink-0"
+            >
+              <Heart
+                className={`size-3.5 ${isSaved ? 'fill-brand text-brand' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isSaved ? 'Saved' : 'Save'}</span>
+            </button>
             <button
               type="button"
               onClick={() => {
                 setQrMenuMode((prev) => !prev);
                 setCatalogView('catalog');
               }}
-              className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                qrMenuMode
-                  ? 'border-brand bg-brand text-brand-foreground'
-                  : 'border-border bg-card text-foreground hover:border-brand hover:text-brand'
+              className={`inline-flex cursor-pointer items-center gap-1 font-medium transition-colors whitespace-nowrap shrink-0 ${
+                qrMenuMode ? 'font-bold text-brand' : 'text-muted-foreground hover:text-foreground'
               }`}
               title="Switch between Full Storefront and Clean QR Menu view"
             >
-              <BookOpen className="size-4" aria-hidden="true" />
-              <span className="hidden md:inline">{qrMenuMode ? 'Full Page' : 'QR Menu'}</span>
+              <BookOpen className="size-3.5" aria-hidden="true" />
+              <span>{qrMenuMode ? 'Full Site' : 'QR Menu'}</span>
             </button>
+            {onOpenBioLink && (
+              <button
+                type="button"
+                onClick={() => onOpenBioLink(vendor)}
+                className="hidden cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground sm:inline-flex whitespace-nowrap shrink-0"
+                title="Open short FindMyBites Link-in-Bio page"
+              >
+                <Link2 className="size-3.5" aria-hidden="true" />
+                <span>Bio Link</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setPromoCardOpen(true)}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-brand hover:text-brand whitespace-nowrap"
+              className="hidden cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground sm:inline-flex whitespace-nowrap shrink-0"
             >
-              <Instagram className="size-4" aria-hidden="true" />
-              <span className="hidden md:inline">Story Card</span>
+              <Instagram className="size-3.5" aria-hidden="true" />
+              <span>Story Card</span>
             </button>
             <button
               type="button"
               onClick={() => setQrOpen(true)}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-brand hover:text-brand whitespace-nowrap"
+              className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground whitespace-nowrap shrink-0"
             >
-              <QrCode className="size-4" aria-hidden="true" />
-              <span className="hidden sm:inline">QR Poster</span>
+              <QrCode className="size-3.5" aria-hidden="true" />
+              <span>QR Poster</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onToggleSave(vendor.id)}
-              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground hover:bg-accent whitespace-nowrap"
-            >
-              <Heart
-                className={`size-4 ${isSaved ? 'fill-brand text-brand' : ''}`}
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">{isSaved ? 'Saved' : 'Save'}</span>
-            </button>
-            {hideDirectWhatsApp ? (
-              <button
-                type="button"
-                onClick={() => onGetQuote?.(vendor, vendor.category)}
-                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover whitespace-nowrap"
-              >
-                <MessageCircle className="size-4" aria-hidden="true" />
-                Get quote
-              </button>
-            ) : (
-              <a
-                href={buildWhatsAppUrl(vendor)}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => onTrackWhatsAppClick?.(vendor.id)}
-                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#25D366] px-4 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
-              >
-                <MessageCircle className="size-4" aria-hidden="true" />
-                WhatsApp
-              </a>
-            )}
           </div>
         </div>
-      </header>
+      </div>
 
       {canEdit && onEditStorefront && (
         <div className="border-b border-brand-border bg-brand-soft/80">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6 lg:px-8">
             <span className="font-semibold text-foreground">
               You manage this storefront — update cover, logo, online ordering &amp; UPI, promo codes, products or GPS pin anytime.
             </span>
@@ -889,7 +994,7 @@ export function VendorWebsiteView({
       {/* Clean Distraction-Free QR Menu Header OR Full Storefront Hero */}
       {qrMenuMode ? (
         <section className="border-b border-border bg-card">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6 lg:px-8">
             <div className="flex items-center gap-3">
               {vendor.logo ? (
                 <img
@@ -934,6 +1039,30 @@ export function VendorWebsiteView({
                   {vendor.category} · {vendor.city} ·{' '}
                   {allowDirectOrder ? 'Digital QR Menu & Online Ordering' : 'Digital QR Menu'}
                 </p>
+                {(vendor.ownerName || vendor.ownerPhoto) && (
+                  <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    {vendor.ownerPhoto && (
+                      <img
+                        src={vendor.ownerPhoto}
+                        alt={vendor.ownerName ? `${vendor.ownerName} — ${vendor.name}` : `${vendor.name} owner`}
+                        width={20}
+                        height={20}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="size-5 shrink-0 rounded-full border border-border object-cover"
+                      />
+                    )}
+                    {vendor.ownerName && (
+                      <span>
+                        {vendor.marketplace !== 'party' && /(baker|cake|dessert)/i.test(vendor.category || '')
+                          ? 'Baked by'
+                          : 'By'}{' '}
+                        <strong className="font-semibold text-foreground">{vendor.ownerName}</strong>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -977,7 +1106,7 @@ export function VendorWebsiteView({
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/60 to-black/35" />
 
-        <div className="relative mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+        <div className="relative mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
           {/* Semantic Breadcrumb Navigation (mirrors BreadcrumbList JSON-LD) */}
           {(() => {
             const cityDisplay = humanizeSeoSegment(vendor.city || 'Hyderabad');
@@ -1140,6 +1269,31 @@ export function VendorWebsiteView({
               )}
             </div>
 
+            {(vendor.ownerName || vendor.ownerPhoto) && (
+              <div className="mt-3 flex items-center gap-2.5 text-sm text-white/85">
+                {vendor.ownerPhoto && (
+                  <img
+                    src={vendor.ownerPhoto}
+                    alt={vendor.ownerName ? `${vendor.ownerName} — ${vendor.name}` : `${vendor.name} owner`}
+                    width={32}
+                    height={32}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="size-8 shrink-0 rounded-full border border-white/35 object-cover shadow-sm"
+                  />
+                )}
+                {vendor.ownerName && (
+                  <span>
+                    {vendor.marketplace !== 'party' && /(baker|cake|dessert)/i.test(vendor.category || '')
+                      ? 'Baked by'
+                      : 'By'}{' '}
+                    <strong className="font-semibold text-white">{vendor.ownerName}</strong>
+                  </span>
+                )}
+              </div>
+            )}
+
             <p className="mt-3 text-base leading-relaxed text-white/85 sm:text-lg">
               {vendor.tagline}
             </p>
@@ -1274,7 +1428,7 @@ export function VendorWebsiteView({
       )}
 
       {/* Main One-Page Storefront Content */}
-      <main className={`mx-auto max-w-6xl px-4 pb-36 sm:px-6 lg:px-8 ${qrMenuMode ? 'space-y-8 py-6' : 'space-y-14 py-12'}`}>
+      <main className={`mx-auto max-w-7xl px-4 pb-36 sm:px-6 lg:px-8 ${qrMenuMode ? 'space-y-8 py-6' : 'space-y-14 py-12'}`}>
         {isOrderingPaused && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
             <div className="flex items-center gap-2">
@@ -1291,12 +1445,58 @@ export function VendorWebsiteView({
 
         {/* About + Service Areas */}
         {!qrMenuMode && (
-        <section className="grid grid-cols-1 gap-8 border-b border-border pb-10 lg:grid-cols-12">
+        <section id="vendor-about" className="grid grid-cols-1 gap-8 border-b border-border pb-10 lg:grid-cols-12">
           <div className="lg:col-span-8">
             <h2 className="text-xl font-extrabold text-foreground">About {vendor.name}</h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground sm:text-base">
               {getEffectiveVendorDescription(vendor)}
             </p>
+            {(vendor.ownerName || vendor.ownerPhoto) && (() => {
+              const isBakerProfile =
+                vendor.marketplace !== 'party' &&
+                /(baker|cake|dessert)/i.test(vendor.category || '');
+              const displayName = vendor.ownerName?.trim() || vendor.name;
+              const initials = displayName
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((part) => part[0]?.toUpperCase() || '')
+                .join('');
+              return (
+                <div className="mt-4 flex items-center gap-3.5 rounded-2xl border border-border bg-muted/35 p-3.5">
+                  {vendor.ownerPhoto ? (
+                    <img
+                      src={vendor.ownerPhoto}
+                      alt={`${displayName} — ${isBakerProfile ? 'Baker & Owner' : 'Owner'} of ${vendor.name}`}
+                      width={56}
+                      height={56}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="size-14 shrink-0 rounded-full border border-border object-cover"
+                    />
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="grid size-14 shrink-0 place-items-center rounded-full border border-brand-border bg-brand-soft text-base font-extrabold text-brand"
+                    >
+                      {initials || 'B'}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      {isBakerProfile ? 'Meet the Baker' : 'Meet the Owner'}
+                    </p>
+                    <p className="truncate text-sm font-extrabold text-foreground">
+                      {displayName}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {isBakerProfile ? 'Head Baker & Owner' : 'Founder & Owner'} · {vendor.name}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
             {(() => {
               const oc = vendor.orderingConfig;
               const pills: string[] = [];
@@ -1593,23 +1793,33 @@ export function VendorWebsiteView({
               ? 0
               : catalogSourceProducts.filter((p) => p.foodType === 'non-veg').length;
             const hasFoodTypeTags = !isPartyStore && (vegCount > 0 || nonVegCount > 0);
-            const menuSections = Array.from(
-              new Set(
-                catalogSourceProducts
-                  .map((p) => p.menuSection?.trim())
-                  .filter((s): s is string => Boolean(s))
-              )
+            const categories = buildStorefrontCategories(catalogSourceProducts, isPartyStore);
+            const priceBuckets = buildStorefrontPriceBuckets(catalogSourceProducts, currency);
+            const dietaryTags = buildStorefrontDietaryTags(catalogSourceProducts, isPartyStore);
+            const hasOutOfStockItems = catalogSourceProducts.some((p) => p.inStock === false);
+            const quickOrderCount = catalogSourceProducts.filter(
+              (p) => typeof p.advanceHours === 'number' && p.advanceHours <= 24
+            ).length;
+            const useSidebarLayout = shouldShowStorefrontSidebar(
+              catalogSourceProducts,
+              categories
             );
-            const displayedProducts = catalogSourceProducts.filter((p) => {
-              if (foodFilter !== 'all' && p.foodType !== foodFilter) return false;
-              if (
-                selectedSection !== 'all' &&
-                (p.menuSection?.trim() || '') !== selectedSection
-              ) {
-                return false;
-              }
-              return true;
-            });
+            const displayedProducts = filterAndSortStorefrontProducts(
+              catalogSourceProducts,
+              catalogFilters,
+              { currency, isPartyStore, priceBuckets }
+            );
+            const activeFilterCount = countActiveStorefrontFilters(catalogFilters);
+            const activeCategoryLabel =
+              catalogFilters.categoryId === 'all'
+                ? isPartyStore
+                  ? 'Event Packages & Services'
+                  : hasCustomBuilder && !showIndividualInPackages
+                    ? 'Ready-Made Packages & Deals'
+                    : 'All Menu Items'
+                : categories.find((c) => c.id === catalogFilters.categoryId)?.label ||
+                  'Selected Category';
+            const resetCatalogFilters = () => setCatalogFilters(DEFAULT_STOREFRONT_FILTER_STATE);
 
             return (
               <>
@@ -1681,125 +1891,120 @@ export function VendorWebsiteView({
                   />
                 ) : (
                   <>
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+                <div className="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-wide text-brand">
+                    <p className="text-xs font-medium text-muted-foreground">
                       {isPartyStore
                         ? hideDirectWhatsApp
-                          ? 'Event Packages, Services & Quote Requests'
-                          : 'Event Packages, Services & WhatsApp Booking'
+                          ? 'Event Packages & Quote Requests'
+                          : 'Event Packages & Direct Booking'
                         : hasCustomBuilder && !showIndividualInPackages
                           ? 'Fixed Per-Plate Deals & Ready-Made Menus'
                           : hideDirectWhatsApp
                             ? allowDirectOrder
-                              ? 'One-Page Product Catalog & Order Basket'
-                              : 'One-Page Product Catalog & Quote Requests'
-                            : 'One-Page Product Catalog & WhatsApp Order Basket'}
+                              ? 'Store Catalog & Online Ordering'
+                              : 'Store Catalog & Instant Quotes'
+                            : 'Store Catalog & Direct Ordering'}
                     </p>
                     <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-                      {isPartyStore
-                        ? 'Event Packages & Services'
-                        : hasCustomBuilder && !showIndividualInPackages
-                          ? 'Ready-Made Packages & Deals'
-                          : 'Products, Counters & Packages'}
+                      {activeCategoryLabel}
                     </h2>
                   </div>
 
-                  {hasFoodTypeTags ? (
-                    <div
-                      className="flex flex-wrap items-center gap-1.5"
-                      role="group"
-                      aria-label="Filter menu by Veg or Non-Veg"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setFoodFilter('all')}
-                        className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-                          foodFilter === 'all'
-                            ? 'border-foreground bg-foreground text-background'
-                            : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        All ({catalogSourceProducts.length})
-                      </button>
-                      {vegCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setFoodFilter('veg')}
-                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-                            foodFilter === 'veg'
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-emerald-600/35 bg-card text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/40'
-                          }`}
-                        >
-                          <FoodTypeIcon foodType="veg" size="xs" />
-                          Veg ({vegCount})
-                        </button>
-                      )}
-                      {nonVegCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setFoodFilter('non-veg')}
-                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-                            foodFilter === 'non-veg'
-                              ? 'border-red-600 bg-red-600 text-white'
-                              : 'border-red-600/35 bg-card text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40'
-                          }`}
-                        >
-                          <FoodTypeIcon foodType="non-veg" size="xs" />
-                          Non-Veg ({nonVegCount})
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      {hideDirectWhatsApp
-                        ? allowDirectOrder
-                          ? 'Add items to order online or request a quote through FindMyBites.'
-                          : 'Browse items and tap Get quote to request pricing through FindMyBites.'
-                        : 'Add items to order online with UPI/Pickup/Delivery or chat on WhatsApp.'}
-                    </p>
-                  )}
-                </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {catalogSourceProducts.length > 0 && (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        Showing <strong className="text-foreground">{displayedProducts.length}</strong>{' '}
+                        of {catalogSourceProducts.length}{' '}
+                        {catalogSourceProducts.length === 1 ? 'item' : 'items'}
+                      </span>
+                    )}
 
-                {menuSections.length > 0 && (
-                  <div
-                    className="mt-4 flex flex-wrap items-center gap-1.5"
-                    role="tablist"
-                    aria-label="Filter menu by section"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSection('all')}
-                      className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-                        selectedSection === 'all'
-                          ? 'border-brand bg-brand text-brand-foreground'
-                          : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                      }`}
-                    >
-                      All Sections ({catalogSourceProducts.length})
-                    </button>
-                    {menuSections.map((sec) => {
-                      const secCount = catalogSourceProducts.filter(
-                        (p) => (p.menuSection?.trim() || '') === sec
-                      ).length;
-                      return (
+                    {/* Compact Veg/Non-Veg toggle only when small menu doesn't use sidebar */}
+                    {!useSidebarLayout && hasFoodTypeTags && (
+                      <div
+                        className="inline-flex items-center gap-1 rounded-lg bg-muted/60 p-1"
+                        role="group"
+                        aria-label="Filter menu by Veg or Non-Veg"
+                      >
                         <button
-                          key={sec}
                           type="button"
-                          onClick={() => setSelectedSection(sec)}
-                          className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-                            selectedSection === sec
-                              ? 'border-brand bg-brand text-brand-foreground'
-                              : 'border-border bg-card text-muted-foreground hover:border-brand/50 hover:text-foreground'
+                          onClick={() =>
+                            setCatalogFilters((prev) => ({ ...prev, foodType: 'all' }))
+                          }
+                          className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                            catalogFilters.foodType === 'all'
+                              ? 'bg-background text-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground'
                           }`}
                         >
-                          {sec} ({secCount})
+                          All ({catalogSourceProducts.length})
                         </button>
-                      );
-                    })}
+                        {vegCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCatalogFilters((prev) => ({
+                                ...prev,
+                                foodType: prev.foodType === 'veg' ? 'all' : 'veg',
+                              }))
+                            }
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                              catalogFilters.foodType === 'veg'
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-foreground/80 hover:bg-background/70'
+                            }`}
+                          >
+                            <FoodTypeIcon foodType="veg" size="xs" />
+                            Veg ({vegCount})
+                          </button>
+                        )}
+                        {nonVegCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCatalogFilters((prev) => ({
+                                ...prev,
+                                foodType: prev.foodType === 'non-veg' ? 'all' : 'non-veg',
+                              }))
+                            }
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                              catalogFilters.foodType === 'non-veg'
+                                ? 'bg-red-600 text-white'
+                                : 'text-foreground/80 hover:bg-background/70'
+                            }`}
+                          >
+                            <FoodTypeIcon foodType="non-veg" size="xs" />
+                            Non-Veg ({nonVegCount})
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Desktop Sort Control */}
+                    {catalogSourceProducts.length >= 2 && (
+                      <label className="hidden items-center gap-2 text-xs text-muted-foreground lg:inline-flex">
+                        <span className="whitespace-nowrap">Sort</span>
+                        <select
+                          aria-label="Sort menu items"
+                          value={catalogFilters.sortBy}
+                          onChange={(e) =>
+                            setCatalogFilters((prev) => ({
+                              ...prev,
+                              sortBy: e.target.value as StorefrontSortKey,
+                            }))
+                          }
+                          className="h-9 cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                        >
+                          <option value="featured">Featured</option>
+                          <option value="price-asc">Price: Low to High</option>
+                          <option value="price-desc">Price: High to Low</option>
+                          <option value="name-asc">Name: A to Z</option>
+                        </select>
+                      </label>
+                    )}
                   </div>
-                )}
+                </div>
 
                 {vendor.products.length === 0 ? (
                   <div className="mt-6 rounded-2xl border border-dashed border-border bg-card p-8 text-center">
@@ -1923,8 +2128,7 @@ export function VendorWebsiteView({
                           type="button"
                           onClick={() => {
                             setShowIndividualInPackages(false);
-                            setFoodFilter('all');
-                            setSelectedSection('all');
+                            resetCatalogFilters();
                           }}
                           className="cursor-pointer font-bold text-brand hover:underline"
                         >
@@ -1932,7 +2136,122 @@ export function VendorWebsiteView({
                         </button>
                       </div>
                     )}
-                    <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+
+                    {/* Mobile / Tablet Category Bar + Filter & Sort Drawer (when adaptive sidebar applies) */}
+                    {useSidebarLayout && (
+                      <div className="mt-5">
+                        <StorefrontMobileFilterControls
+                          vendor={vendor}
+                          totalCatalogCount={catalogSourceProducts.length}
+                          filteredCount={displayedProducts.length}
+                          categories={categories}
+                          priceBuckets={priceBuckets}
+                          dietaryTags={dietaryTags}
+                          vegCount={vegCount}
+                          nonVegCount={nonVegCount}
+                          hasOutOfStockItems={hasOutOfStockItems}
+                          quickOrderCount={quickOrderCount}
+                          filters={catalogFilters}
+                          onChangeFilters={setCatalogFilters}
+                          onResetFilters={resetCatalogFilters}
+                          isPartyStore={isPartyStore}
+                          drawerOpen={mobileFilterOpen}
+                          onOpenDrawer={() => setMobileFilterOpen(true)}
+                          onCloseDrawer={() => setMobileFilterOpen(false)}
+                        />
+                      </div>
+                    )}
+
+                    <div
+                      className={`mt-6 ${
+                        useSidebarLayout
+                          ? 'grid grid-cols-1 items-start gap-8 lg:grid-cols-[260px_minmax(0,1fr)]'
+                          : ''
+                      }`}
+                    >
+                      {useSidebarLayout && (
+                        <StorefrontDesktopSidebar
+                          vendor={vendor}
+                          totalCatalogCount={catalogSourceProducts.length}
+                          filteredCount={displayedProducts.length}
+                          categories={categories}
+                          priceBuckets={priceBuckets}
+                          dietaryTags={dietaryTags}
+                          vegCount={vegCount}
+                          nonVegCount={nonVegCount}
+                          hasOutOfStockItems={hasOutOfStockItems}
+                          quickOrderCount={quickOrderCount}
+                          filters={catalogFilters}
+                          onChangeFilters={setCatalogFilters}
+                          onResetFilters={resetCatalogFilters}
+                          isPartyStore={isPartyStore}
+                        />
+                      )}
+
+                      <div className="min-w-0">
+                        {activeFilterCount > 0 && (
+                          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3 text-xs text-muted-foreground">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-foreground">Active filters:</span>
+                              {catalogFilters.categoryId !== 'all' && (
+                                <span>{activeCategoryLabel}</span>
+                              )}
+                              {catalogFilters.foodType !== 'all' && (
+                                <span>
+                                  {catalogFilters.foodType === 'veg' ? 'Veg only' : 'Non-Veg only'}
+                                </span>
+                              )}
+                              {catalogFilters.dietaryTag !== 'all' && (
+                                <span>
+                                  {dietaryTags.find((t) => t.value === catalogFilters.dietaryTag)
+                                    ?.label || catalogFilters.dietaryTag}
+                                </span>
+                              )}
+                              {catalogFilters.priceBucketId !== 'all' && (
+                                <span>
+                                  {priceBuckets.find((b) => b.id === catalogFilters.priceBucketId)
+                                    ?.label || 'Price range'}
+                                </span>
+                              )}
+                              {catalogFilters.inStockOnly && <span>In stock</span>}
+                              {catalogFilters.quickOrderOnly && <span>Ready within 24h</span>}
+                              {catalogFilters.searchQuery.trim() && (
+                                <span>“{catalogFilters.searchQuery.trim()}”</span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={resetCatalogFilters}
+                              className="cursor-pointer font-semibold text-brand hover:underline whitespace-nowrap shrink-0"
+                            >
+                              Reset filters
+                            </button>
+                          </div>
+                        )}
+
+                        {displayedProducts.length === 0 ? (
+                          <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center">
+                            <p className="text-base font-bold text-foreground">
+                              No menu items match your current filters
+                            </p>
+                            <p className="mt-1.5 text-xs text-muted-foreground">
+                              Try switching categories, clearing your search, or resetting price and
+                              dietary filters.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={resetCatalogFilters}
+                              className="mt-4 inline-flex cursor-pointer items-center justify-center rounded-lg bg-foreground px-4 py-2 text-xs font-bold text-background transition-opacity hover:opacity-90"
+                            >
+                              Reset all filters
+                            </button>
+                          </div>
+                        ) : (
+                    <div
+                      className={`grid grid-cols-1 gap-6 sm:grid-cols-2 ${
+                        useSidebarLayout ? 'xl:grid-cols-3' : 'lg:grid-cols-3'
+                      }`}
+                    >
                   {displayedProducts.map((product) => {
                     const isSelected = activeProduct?.id === product.id;
                     const hasVariants = Boolean(product.variants && product.variants.length > 0);
@@ -2392,7 +2711,10 @@ export function VendorWebsiteView({
                       </div>
                     );
                   })}
-                </div>
+                    </div>
+                        )}
+                      </div>
+                    </div>
                   </>
                 )}
                   </>
@@ -3104,7 +3426,7 @@ export function VendorWebsiteView({
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
         {allowDirectOrder && basketItems.length > 0 && basketExpanded && (
           <div className="border-b border-border bg-background/95">
-            <div className="mx-auto max-w-6xl px-4 py-3 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                   {hideDirectWhatsApp ? 'Your Order Basket' : 'Your WhatsApp Order Basket'}
@@ -3175,7 +3497,7 @@ export function VendorWebsiteView({
           </div>
         )}
 
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           {basketItems.length > 0 ? (
             <button
               type="button"

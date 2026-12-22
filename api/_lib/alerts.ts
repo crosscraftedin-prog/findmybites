@@ -7,6 +7,8 @@
 
 export type AdminAlertKind =
   | 'new_quote_lead'
+  | 'lead_whatsapp_send_failed'
+  | 'lead_no_baker_accepted'
   | 'new_booking'
   | 'new_direct_order'
   | 'new_event_request'
@@ -19,6 +21,7 @@ export interface AdminAlertPayload {
   title: string;
   lines: string[];
   url?: string;
+  emailOnly?: boolean;
 }
 
 const ALERT_TIMEOUT_MS = 4000;
@@ -67,7 +70,14 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
   const alertFromEmail =
     (process.env.ALERT_FROM_EMAIL || '').trim() || 'FindMyBites Alerts <onboarding@resend.dev>';
 
-  if (!webhookUrl && !(telegramToken && telegramChatId) && !(resendKey && alertToEmail)) {
+  if (payload.emailOnly) {
+    if (!(resendKey && alertToEmail)) {
+      console.warn(
+        `[AdminAlert] Email alert skipped for "${payload.kind}" (${safeTrim(payload.title, 120)}): RESEND_API_KEY / ALERT_TO_EMAIL not configured.`
+      );
+      return;
+    }
+  } else if (!webhookUrl && !(telegramToken && telegramChatId) && !(resendKey && alertToEmail)) {
     console.warn(
       `[AdminAlert] No external alert channel configured for "${payload.kind}" (${safeTrim(payload.title, 120)}). Set RESEND_API_KEY (+ ALERT_TO_EMAIL), TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or ALERT_WEBHOOK_URL to receive instant notifications. New listings remain visible in the Admin dashboard badge.`
     );
@@ -91,7 +101,7 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
 
   const tasks: Promise<void>[] = [];
 
-  if (telegramToken && telegramChatId) {
+  if (!payload.emailOnly && telegramToken && telegramChatId) {
     const tgUrl = `https://api.telegram.org/bot${encodeURIComponent(telegramToken)}/sendMessage`;
     tasks.push(
       fetchWithTimeout(tgUrl, {
@@ -106,7 +116,7 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
     );
   }
 
-  if (webhookUrl && /^https:\/\//i.test(webhookUrl)) {
+  if (!payload.emailOnly && webhookUrl && /^https:\/\//i.test(webhookUrl)) {
     tasks.push(
       fetchWithTimeout(webhookUrl, {
         method: 'POST',

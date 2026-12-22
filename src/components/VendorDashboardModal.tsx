@@ -713,6 +713,8 @@ export function VendorDashboardModal({
   // Storefront full editor state
   const [editSaveError, setEditSaveError] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [editOwnerName, setEditOwnerName] = useState('');
+  const [editOwnerPhoto, setEditOwnerPhoto] = useState('');
   const [editCategory, setEditCategory] = useState('');
   const [editExtraCategories, setEditExtraCategories] = useState<string[]>([]);
   const [editTagline, setEditTagline] = useState('');
@@ -829,6 +831,8 @@ export function VendorDashboardModal({
       setEditingVendorId(v.id);
       setEditSaveError(null);
       setEditName(v.name);
+      setEditOwnerName(v.ownerName || '');
+      setEditOwnerPhoto(v.ownerPhoto || '');
       setEditCategory(v.category);
       setEditExtraCategories(
         Array.isArray(v.extraCategories)
@@ -1372,6 +1376,8 @@ export function VendorDashboardModal({
 
       await updateVendorInCloud(vendor.id, {
         name: editName,
+        ownerName: editOwnerName.trim(),
+        ownerPhoto: editOwnerPhoto,
         category: resolvedPrimaryCategory,
         extraCategories: cleanedExtraCategories,
         tagline: editTagline,
@@ -1466,6 +1472,22 @@ export function VendorDashboardModal({
       setEditLogo(dataUrl);
     } catch {
       onNotify('Could not process logo image. Try JPG or PNG.');
+    }
+  };
+
+  const handleEditOwnerPhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFile(file, {
+        maxWidth: 320,
+        maxHeight: 320,
+        quality: 0.82,
+        maxChars: 75000,
+      });
+      setEditOwnerPhoto(dataUrl);
+    } catch {
+      onNotify('Could not process baker/owner photo. Try JPG or PNG.');
     }
   };
 
@@ -3045,7 +3067,7 @@ export function VendorDashboardModal({
 
                               {editSection === 'basics' && (
                               <div className="space-y-3">
-                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                 <div>
                                   <label className="block text-[11px] font-semibold text-foreground">
                                     Business Name
@@ -3055,6 +3077,19 @@ export function VendorDashboardModal({
                                     required
                                     value={editName}
                                     onChange={(e) => setEditName(e.target.value)}
+                                    className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-foreground">
+                                    {v.marketplace === 'party' ? 'Owner Name (Optional)' : 'Baker / Owner Name (Optional)'}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    maxLength={80}
+                                    value={editOwnerName}
+                                    onChange={(e) => setEditOwnerName(e.target.value)}
+                                    placeholder="e.g. Priya Sharma"
                                     className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
                                   />
                                 </div>
@@ -4160,6 +4195,56 @@ export function VendorDashboardModal({
                               {/* Branding + Plan (Free vs Business · Monthly Auto-Pay or Yearly 2 Months Free) */}
                               {editSection === 'photos' && (
                               <div className="space-y-4">
+                              {/* Baker / Owner Portrait Preview & Upload */}
+                              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background/80 p-3">
+                                <div className="flex items-center gap-3">
+                                  <div className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-full border border-border bg-muted">
+                                    {editOwnerPhoto ? (
+                                      <img
+                                        src={editOwnerPhoto}
+                                        alt={editOwnerName || 'Baker or owner portrait'}
+                                        className="h-full w-full object-cover"
+                                        width={48}
+                                        height={48}
+                                      />
+                                    ) : (
+                                      <ChefHat className="size-5 text-muted-foreground" aria-hidden="true" />
+                                    )}
+                                  </div>
+                                  <div>
+                                    <p className="text-xs font-bold text-foreground">
+                                      {v.marketplace === 'party' ? 'Owner Photo' : 'Baker / Owner Photo'}
+                                    </p>
+                                    <p className="text-[11px] text-muted-foreground">
+                                      {editOwnerName.trim()
+                                        ? `Shown alongside "${editOwnerName.trim()}" on your storefront`
+                                        : 'Shown in the Meet the Baker / Owner section on your storefront'}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand">
+                                    <ImagePlus className="size-3.5" aria-hidden="true" />
+                                    {editOwnerPhoto ? 'Change Owner Photo' : 'Upload Owner Photo'}
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      onChange={(e) => void handleEditOwnerPhotoUpload(e)}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                  {editOwnerPhoto && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditOwnerPhoto('')}
+                                      className="cursor-pointer rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-muted-foreground hover:border-red-500/40 hover:text-red-500"
+                                    >
+                                      Remove
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
                               <div className="flex flex-wrap items-center gap-2">
                                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:border-brand hover:text-brand">
                                   <ImagePlus className="size-3.5" aria-hidden="true" />

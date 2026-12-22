@@ -315,6 +315,34 @@ export function VendorCard({
             ) : null}
           </div>
 
+          {(vendor.ownerName || vendor.ownerPhoto) && (
+            <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+              {vendor.ownerPhoto && (
+                <img
+                  src={vendor.ownerPhoto}
+                  alt={vendor.ownerName ? `${vendor.ownerName} — ${vendor.name}` : `${vendor.name} owner`}
+                  width={20}
+                  height={20}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="size-5 shrink-0 rounded-full border border-border object-cover"
+                />
+              )}
+              <span className="truncate font-medium text-foreground/80">
+                {vendor.ownerName
+                  ? `${
+                      vendor.marketplace !== 'party' && /(baker|cake|dessert)/i.test(vendor.category || '')
+                        ? 'Baked by'
+                        : 'By'
+                    } ${vendor.ownerName}`
+                  : vendor.marketplace !== 'party' && /(baker|cake|dessert)/i.test(vendor.category || '')
+                    ? 'Baker & Owner'
+                    : 'Owner'}
+              </span>
+            </div>
+          )}
+
           <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{vendor.tagline}</p>
 
           <div className="mt-2.5 flex items-center gap-1.5 text-xs text-muted-foreground">

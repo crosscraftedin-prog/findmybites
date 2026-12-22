@@ -97,6 +97,7 @@ export interface SubmitLeadResult {
   routingMode?: LeadRoutingMode;
   vendorName?: string;
   avgReplyHours?: number | null;
+  quietHoursActive?: boolean;
 }
 
 export async function submitCustomerLead(
@@ -369,6 +370,76 @@ export async function purgeExpiredLeadCustomerData(
   lastPurgeAtIso?: string;
 }> {
   return leadApiFetch('/leads/admin/purge-expired', {
+    method: 'POST',
+    user,
+    body: {},
+  });
+}
+
+export interface BakerRespondLeadDetails {
+  reference: string;
+  vendorName: string;
+  status: PlatformLead['status'];
+  itemNeeded: string;
+  dateNeeded: string;
+  locality: string;
+  budgetInr?: number;
+  notes?: string;
+  customerNameMasked?: string;
+  createdAtIso?: string;
+  acceptedAtIso?: string;
+  declinedAtIso?: string;
+  lostReason?: string;
+  customerName?: string;
+  customerPhone?: string;
+  vendorReplyWaUrl?: string | null;
+}
+
+export interface BakerRespondActionResult {
+  ok: boolean;
+  action: 'accepted' | 'declined';
+  lead?: BakerRespondLeadDetails;
+  reassignmentOutcome?: 'reassigned' | 'queued_quiet_hours' | 'exhausted' | 'already_reassigned';
+  message?: string;
+}
+
+export async function fetchBakerRespondLead(
+  token: string
+): Promise<{ ok: boolean; lead: BakerRespondLeadDetails }> {
+  return leadApiFetch<{ ok: boolean; lead: BakerRespondLeadDetails }>(
+    `/leads/respond/${encodeURIComponent(token)}`
+  );
+}
+
+export async function submitBakerLeadResponse(
+  token: string,
+  payload: { action: 'accept' | 'decline'; reason?: string }
+): Promise<BakerRespondActionResult> {
+  return leadApiFetch<BakerRespondActionResult>(
+    `/leads/respond/${encodeURIComponent(token)}`,
+    {
+      method: 'POST',
+      body: payload,
+    }
+  );
+}
+
+export interface LeadRoutingSchedulerSummary {
+  ok: true;
+  quietHoursPaused: boolean;
+  checkedCount: number;
+  releasedQueuedCount: number;
+  reminded30mCount: number;
+  reassigned2hCount: number;
+  noBakerAlertedCount: number;
+  reviewInvitesSentCount: number;
+  ranAtIso: string;
+}
+
+export async function triggerAdminLeadScheduler(
+  user: User
+): Promise<LeadRoutingSchedulerSummary> {
+  return leadApiFetch<LeadRoutingSchedulerSummary>('/leads/admin/run-scheduler', {
     method: 'POST',
     user,
     body: {},

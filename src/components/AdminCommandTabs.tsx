@@ -3825,51 +3825,19 @@ export function AdminCampaignsTab({
           </label>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-brand/25 bg-brand-soft/20 p-3.5">
-          <div>
-            <label className="mb-1 block text-xs font-bold text-foreground">
-              Lead Routing Mode
-            </label>
-            <select
-              value={leadRoutingMode}
-              onChange={(e) => setLeadRoutingMode(e.target.value as LeadRoutingMode)}
-              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
-            >
-              <option value="admin_review">
-                Admin review first (default — leads wait for me)
-              </option>
-              <option value="admin_review_auto">
-                Admin review + auto-send after timer
-              </option>
-              <option value="direct_to_vendor">
-                Direct to vendor (immediate — old behaviour)
-              </option>
-            </select>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              Switching modes applies cleanly to new leads without losing or duplicating existing
-              ones. Every mode change is logged in the Audit Log.
-            </p>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-bold text-foreground">
-              Auto-Send Delay (N Minutes)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={1440}
-              step={1}
-              value={leadAutoSendMinutes}
-              onChange={(e) => setLeadAutoSendMinutes(e.target.value)}
-              disabled={leadRoutingMode !== 'admin_review_auto'}
-              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none disabled:opacity-50"
-            />
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              Default: 45 minutes · Used in <strong>Admin review + auto-send</strong> mode to
-              automatically release pending leads to the customer&apos;s chosen vendor once the
-              timer runs out.
-            </p>
-          </div>
+        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 space-y-1">
+          <p className="text-xs font-extrabold text-emerald-950 dark:text-emerald-200">
+            Automatic WhatsApp Lead Routing (Always Active)
+          </p>
+          <p className="text-[11px] leading-relaxed text-emerald-900/85 dark:text-emerald-200/85">
+            Every saved lead automatically sends approved WhatsApp templates to the baker (with a
+            private Accept/Decline link) and the customer (confirmation). On Accept, the customer
+            receives the baker&apos;s direct WhatsApp chat link. The server scheduler automatically
+            reminds at <strong>30 minutes</strong>, reassigns to another matching baker at{' '}
+            <strong>2 hours</strong> or on <strong>Decline</strong>, pauses overnight from{' '}
+            <strong>9:00 PM to 9:00 AM IST</strong>, sends post-event review invites, and emails you
+            only if a send fails or no baker accepts.
+          </p>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">

@@ -18,9 +18,7 @@ import {
 } from 'lucide-react';
 import { formatMoney, type Vendor } from '../data/vendors';
 import {
-  DEFAULT_LEAD_ROUTING_MODE,
   type LeadRoutingMode,
-  isAdminReviewRoutingMode,
   normalizeIndianMobile,
 } from '../data/leads';
 import {
@@ -60,7 +58,6 @@ export function LeadQuoteModal({
   initialItem,
   initialProductId,
   defaultLocality,
-  leadRoutingMode = DEFAULT_LEAD_ROUTING_MODE,
   user,
   onClose,
   onOpenPrivacyPolicy,
@@ -74,7 +71,6 @@ export function LeadQuoteModal({
   const [guestCount, setGuestCount] = useState('');
   const [notes, setNotes] = useState('');
   const [consentAccepted, setConsentAccepted] = useState(false);
-  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [whatsappMarketingOptIn, setWhatsappMarketingOptIn] = useState(false);
   const [honeypot, setHoneypot] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -115,7 +111,6 @@ export function LeadQuoteModal({
     );
     setNotes('');
     setConsentAccepted(false);
-    setWhatsappOptIn(false);
     setWhatsappMarketingOptIn(false);
     setHoneypot('');
     setErrorMsg(null);
@@ -129,17 +124,15 @@ export function LeadQuoteModal({
     }
 
     let cancelled = false;
-    if (!isAdminReviewRoutingMode(leadRoutingMode)) {
-      void fetchVendorResponseHint(vendor.id).then((res) => {
-        if (!cancelled) {
-          setAvgReplyHoursHint(res.avgReplyHours);
-        }
-      });
-    }
+    void fetchVendorResponseHint(vendor.id).then((res) => {
+      if (!cancelled) {
+        setAvgReplyHoursHint(res.avgReplyHours);
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [vendor, initialItem, initialProductId, defaultLocality, leadRoutingMode, user]);
+  }, [vendor, initialItem, initialProductId, defaultLocality, user]);
 
   useEffect(() => {
     if (!vendor) return;
@@ -187,7 +180,7 @@ export function LeadQuoteModal({
 
     if (!consentAccepted) {
       setErrorMsg(
-        'Please tick the consent box to share these details with FindMyBites and the vendors it chooses.'
+        `Please tick the consent box to share your details with ${vendor.name} (or another matching baker if unavailable) and receive WhatsApp updates.`
       );
       return;
     }
@@ -228,7 +221,7 @@ export function LeadQuoteModal({
           budgetInr: parsedBudget && parsedBudget > 0 ? Math.round(parsedBudget) : undefined,
           notes: combinedNotes,
           consentAccepted: true,
-          whatsappOptIn,
+          whatsappOptIn: true,
           whatsappMarketingOptIn,
           website: honeypot,
         },
@@ -242,8 +235,7 @@ export function LeadQuoteModal({
     }
   };
 
-  const isAdminFirst = isAdminReviewRoutingMode(result?.routingMode ?? leadRoutingMode);
-  const replyHoursToShow = isAdminFirst ? null : (result?.avgReplyHours ?? avgReplyHoursHint);
+  const replyHoursToShow = result?.avgReplyHours ?? avgReplyHoursHint;
 
   return (
     <div
@@ -264,13 +256,11 @@ export function LeadQuoteModal({
               Get a Quote on FindMyBites
             </p>
             <h2 id="lead-quote-modal-title" className="mt-0.5 truncate text-lg font-extrabold text-foreground">
-              {result && isAdminFirst ? 'Request received' : vendor.name}
+              {vendor.name}
             </h2>
-            {!(result && isAdminFirst) && (
-              <p className="truncate text-xs text-muted-foreground">
-                {vendor.category} · {vendor.area ? `${vendor.area}, ` : ''}{vendor.city}
-              </p>
-            )}
+            <p className="truncate text-xs text-muted-foreground">
+              {vendor.category} · {vendor.area ? `${vendor.area}, ` : ''}{vendor.city}
+            </p>
           </div>
           <button
             type="button"
@@ -289,21 +279,16 @@ export function LeadQuoteModal({
                 <span className="mx-auto grid size-12 place-items-center rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 className="size-6" aria-hidden="true" />
                 </span>
-                {isAdminFirst ? (
-                  <h3 className="mt-3 text-base font-extrabold text-foreground leading-snug">
-                    Request received. We will match you with the right baker and they will reply to
-                    you soon.
-                  </h3>
-                ) : (
-                  <>
-                    <h3 className="mt-3 text-lg font-extrabold text-foreground">
-                      Request sent to {result.vendorName || vendor.name}.
-                    </h3>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Keep your reference number handy while the vendor reviews your request.
-                    </p>
-                  </>
-                )}
+                <h3 className="mt-3 text-lg font-extrabold text-foreground">
+                  {result.quietHoursActive
+                    ? `Request saved for ${result.vendorName || vendor.name}`
+                    : `Request sent to ${result.vendorName || vendor.name}`}
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                  {result.quietHoursActive
+                    ? 'We have sent your WhatsApp confirmation. Because it is overnight quiet hours (9:00 PM – 9:00 AM IST), we will alert the baker at 9:00 AM IST and send you their direct WhatsApp chat link as soon as they accept.'
+                    : 'We have sent your WhatsApp confirmation and alerted the baker automatically. As soon as they accept, you will receive their direct WhatsApp chat link. If they are unavailable within 2 hours, we will automatically match another local baker.'}
+                </p>
 
                 <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-border bg-background px-3.5 py-2">
                   <span className="text-[11px] font-semibold uppercase text-muted-foreground">
@@ -326,7 +311,7 @@ export function LeadQuoteModal({
                   </button>
                 </div>
 
-                {!isAdminFirst && replyHoursToShow !== null && (
+                {replyHoursToShow !== null && (
                   <p className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-full bg-background/80 px-3 py-1 text-xs font-semibold text-foreground">
                     <Clock className="size-3.5 text-brand" aria-hidden="true" />
                     Usually replies within {replyHoursToShow}{' '}
@@ -358,7 +343,7 @@ export function LeadQuoteModal({
                 />
               </div>
 
-              {!isAdminFirst && avgReplyHoursHint !== null && (
+              {avgReplyHoursHint !== null && (
                 <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                   <Clock className="size-3.5" aria-hidden="true" />
                   Usually replies within {avgReplyHoursHint}{' '}
@@ -409,9 +394,8 @@ export function LeadQuoteModal({
                   />
                 </div>
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  {isAdminFirst
-                    ? 'Your number stays masked until a matched vendor accepts your request.'
-                    : `Your number stays masked until ${vendor.name} accepts your request.`}
+                  Your number stays masked until {vendor.name} (or a matched baker if unavailable)
+                  accepts your request.
                 </p>
               </div>
 
@@ -547,8 +531,11 @@ export function LeadQuoteModal({
                   className="mt-0.5 size-4 shrink-0 accent-[#ef6c22]"
                 />
                 <span className="leading-relaxed text-muted-foreground">
-                  I agree to share these details with FindMyBites and the vendors it chooses to
-                  respond to my request. Read our{' '}
+                  I agree to share these details with <strong className="text-foreground">{vendor.name}</strong>,
+                  or with another matching baker on FindMyBites if they are unavailable, and to
+                  receive WhatsApp updates for this enquiry (confirmation, baker chat link, and a
+                  post-event review invite; reply <strong>STOP</strong> anytime to opt out). Read
+                  our{' '}
                   {onOpenPrivacyPolicy ? (
                     <button
                       type="button"
@@ -569,20 +556,6 @@ export function LeadQuoteModal({
                     </a>
                   )}
                   .
-                </span>
-              </label>
-
-              {/* Optional WhatsApp Cloud Notification Opt-In (unchecked by default) */}
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/70 bg-muted/20 p-2.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={whatsappOptIn}
-                  onChange={(e) => setWhatsappOptIn(e.target.checked)}
-                  className="mt-0.5 size-4 shrink-0 accent-[#16a34a]"
-                />
-                <span className="leading-relaxed text-muted-foreground">
-                  <strong className="text-foreground">Optional:</strong> Send me a WhatsApp
-                  confirmation for this enquiry (reply <strong>STOP</strong> anytime to opt out).
                 </span>
               </label>
 

@@ -1063,6 +1063,12 @@ const EXTRA_CATEGORIES_LINK_ID = '__fmb_extra_categories__';
 const LEGAL_CONSENT_LINK_ID = '__fmb_legal_consent__';
 const UTM_ATTRIBUTION_LINK_ID = '__fmb_utm_attribution__';
 export const WHATSAPP_FLOW_META_LINK_ID = '__fmb_wa_flow_meta__';
+const OWNER_PROFILE_LINK_ID = '__fmb_owner_profile__';
+
+interface StoredOwnerProfile {
+  name?: string;
+  photo?: string;
+}
 
 export interface StoredWhatsAppFlowMeta {
   source: 'whatsapp_flow' | 'web';
@@ -1414,6 +1420,7 @@ function extractGbpAndCustomLinks(raw: unknown): {
   legalConsent?: StoredLegalConsent;
   utmAttribution?: StoredUtmAttribution;
   whatsappFlowMeta?: StoredWhatsAppFlowMeta;
+  ownerProfile?: StoredOwnerProfile;
 } {
   if (!Array.isArray(raw)) return {};
   let googleMapsUrl: string | undefined;
@@ -1423,6 +1430,7 @@ function extractGbpAndCustomLinks(raw: unknown): {
   let legalConsent: StoredLegalConsent | undefined;
   let utmAttribution: StoredUtmAttribution | undefined;
   let whatsappFlowMeta: StoredWhatsAppFlowMeta | undefined;
+  let ownerProfile: StoredOwnerProfile | undefined;
   const regular: Array<{ id: string; title: string; url: string; badge?: string }> = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
@@ -1507,6 +1515,27 @@ function extractGbpAndCustomLinks(raw: unknown): {
       }
       continue;
     }
+    if (id === OWNER_PROFILE_LINK_ID) {
+      const p =
+        obj.profile && typeof obj.profile === 'object'
+          ? (obj.profile as Record<string, unknown>)
+          : {};
+      const cleanName =
+        typeof p.name === 'string' && p.name.trim()
+          ? stripHtmlAndControl(p.name).slice(0, 80)
+          : undefined;
+      const cleanPhoto =
+        typeof p.photo === 'string' && p.photo.trim()
+          ? normalizeLocalAssetImageUrl(p.photo)
+          : undefined;
+      if (cleanName || cleanPhoto) {
+        ownerProfile = {
+          ...(cleanName ? { name: cleanName } : {}),
+          ...(cleanPhoto ? { photo: cleanPhoto } : {}),
+        };
+      }
+      continue;
+    }
     if (url && typeof obj.title === 'string' && obj.title.trim()) {
       regular.push({
         id: id || `link-${regular.length + 1}`,
@@ -1525,6 +1554,7 @@ function extractGbpAndCustomLinks(raw: unknown): {
     legalConsent,
     utmAttribution,
     whatsappFlowMeta,
+    ownerProfile,
   };
 }
 
@@ -1540,7 +1570,8 @@ function buildStoredCustomLinks(
   allowPaidOrderingFeatures = true,
   newLegalConsent?: StoredLegalConsent,
   resetPhoneVerified = false,
-  newUtmAttribution?: StoredUtmAttribution
+  newUtmAttribution?: StoredUtmAttribution,
+  nextOwnerProfile?: { name?: string | null; photo?: string | null }
 ): Array<Record<string, unknown>> {
   const existing = extractGbpAndCustomLinks(existingRaw);
   const regularSource = Array.isArray(nextCustomLinks)
@@ -1558,7 +1589,8 @@ function buildStoredCustomLinks(
       id === EXTRA_CATEGORIES_LINK_ID ||
       id === LEGAL_CONSENT_LINK_ID ||
       id === UTM_ATTRIBUTION_LINK_ID ||
-      id === WHATSAPP_FLOW_META_LINK_ID
+      id === WHATSAPP_FLOW_META_LINK_ID ||
+      id === OWNER_PROFILE_LINK_ID
     ) {
       continue;
     }
@@ -1660,6 +1692,29 @@ function buildStoredCustomLinks(
       meta: existing.whatsappFlowMeta,
     });
   }
+  const resolvedOwnerName =
+    nextOwnerProfile && nextOwnerProfile.name !== undefined
+      ? nextOwnerProfile.name
+        ? stripHtmlAndControl(nextOwnerProfile.name).slice(0, 80)
+        : undefined
+      : existing.ownerProfile?.name;
+  const resolvedOwnerPhoto =
+    nextOwnerProfile && nextOwnerProfile.photo !== undefined
+      ? nextOwnerProfile.photo
+        ? normalizeLocalAssetImageUrl(nextOwnerProfile.photo)
+        : undefined
+      : existing.ownerProfile?.photo;
+  if (resolvedOwnerName || resolvedOwnerPhoto) {
+    regular.push({
+      id: OWNER_PROFILE_LINK_ID,
+      title: 'Owner Profile',
+      url: '',
+      profile: {
+        ...(resolvedOwnerName ? { name: resolvedOwnerName } : {}),
+        ...(resolvedOwnerPhoto ? { photo: resolvedOwnerPhoto } : {}),
+      },
+    });
+  }
   return regular;
 }
 
@@ -1668,6 +1723,8 @@ export const PUBLIC_VENDOR_ALLOWLIST_KEYS = [
   'status',
   'slug',
   'name',
+  'ownerName',
+  'ownerPhoto',
   'marketplace',
   'category',
   'extraCategories',
@@ -1830,7 +1887,10 @@ export function rowToVendor(
     legalConsent,
     utmAttribution: linkUtmAttribution,
     whatsappFlowMeta,
+    ownerProfile,
   } = extractGbpAndCustomLinks(row.custom_links);
+  const resolvedOwnerName = ownerProfile?.name || undefined;
+  const resolvedOwnerPhoto = ownerProfile?.photo || undefined;
   const nativeUtm = sanitizeUtmAttribution({
     utm_source: row.utm_source,
     utm_medium: row.utm_medium,
@@ -1849,6 +1909,8 @@ export function rowToVendor(
       row.status === 'paused' || row.status === 'pending_review' ? row.status : 'active',
     slug: typeof row.slug === 'string' ? row.slug : sanitizeSlug(row.id),
     name: typeof row.name === 'string' ? row.name : 'Vendor',
+    ...(resolvedOwnerName ? { ownerName: resolvedOwnerName } : {}),
+    ...(resolvedOwnerPhoto ? { ownerPhoto: resolvedOwnerPhoto } : {}),
     ...(opts.includeLegalConsent && legalConsent?.leadTermsAcceptedAt
       ? {
           leadTermsAcceptedAt: legalConsent.leadTermsAcceptedAt,
@@ -3343,6 +3405,14 @@ export function createSupabaseApiRouter(): MicroRouter {
       const logo = vendor.logo
         ? await uploadDataUrlIfNeeded(supabase, vendor.logo, `vendors/${vendorId}/logo`)
         : null;
+      const ownerPhoto =
+        typeof vendor.ownerPhoto === 'string' && vendor.ownerPhoto.trim()
+          ? await uploadDataUrlIfNeeded(supabase, vendor.ownerPhoto, `vendors/${vendorId}/owner`)
+          : null;
+      const ownerNameClean =
+        typeof vendor.ownerName === 'string' && vendor.ownerName.trim()
+          ? stripHtmlAndControl(vendor.ownerName).slice(0, 80)
+          : undefined;
       const gallery = Array.isArray(vendor.gallery)
         ? (
             await Promise.all(
@@ -3486,7 +3556,10 @@ export function createSupabaseApiRouter(): MicroRouter {
           false,
           sanitizeUtmAttribution(
             (vendor as Record<string, unknown>).utmAttribution ?? req.body?.utmAttribution
-          )
+          ),
+          ownerNameClean || ownerPhoto
+            ? { name: ownerNameClean ?? null, photo: ownerPhoto ?? null }
+            : undefined
         ),
         claim_status: 'none',
         created_at: nowIso,
@@ -3734,6 +3807,8 @@ export function createSupabaseApiRouter(): MicroRouter {
       const effectiveIsPaid = effectivePlanTier === 'business' || effectivePlanTier === 'pro';
 
       const hasShopVisibilityUpdate = isValidVendorShopVisibility(updates.shopVisibility);
+      const hasOwnerProfileUpdate =
+        updates.ownerName !== undefined || updates.ownerPhoto !== undefined;
       if (
         Array.isArray(updates.customLinks) ||
         updates.googleMapsUrl !== undefined ||
@@ -3742,6 +3817,7 @@ export function createSupabaseApiRouter(): MicroRouter {
         hasShopVisibilityUpdate ||
         updates.extraCategories !== undefined ||
         updates.category !== undefined ||
+        hasOwnerProfileUpdate ||
         phoneChangedByNonAdmin
       ) {
         const resolvedPrimaryCategory = String(
@@ -3761,6 +3837,19 @@ export function createSupabaseApiRouter(): MicroRouter {
                   shopVisibility: updates.shopVisibility,
                 }
               : undefined;
+        let nextOwnerPhotoResolved: string | null | undefined = undefined;
+        if (updates.ownerPhoto !== undefined) {
+          nextOwnerPhotoResolved =
+            typeof updates.ownerPhoto === 'string' && updates.ownerPhoto.trim()
+              ? await uploadDataUrlIfNeeded(supabase, updates.ownerPhoto, `vendors/${vendorId}/owner`)
+              : null;
+        }
+        const nextOwnerNameResolved: string | null | undefined =
+          updates.ownerName !== undefined
+            ? typeof updates.ownerName === 'string' && updates.ownerName.trim()
+              ? stripHtmlAndControl(updates.ownerName).slice(0, 80)
+              : null
+            : undefined;
         patch.custom_links = buildStoredCustomLinks(
           existing.custom_links,
           updates.customLinks,
@@ -3772,7 +3861,11 @@ export function createSupabaseApiRouter(): MicroRouter {
           admin,
           admin || effectiveIsPaid,
           undefined,
-          phoneChangedByNonAdmin
+          phoneChangedByNonAdmin,
+          undefined,
+          hasOwnerProfileUpdate
+            ? { name: nextOwnerNameResolved, photo: nextOwnerPhotoResolved }
+            : undefined
         );
       }
       if (updates.monthlyAutoPay === false) {

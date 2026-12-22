@@ -12,11 +12,12 @@ export type LeadUnlockMode = 'free_for_all' | 'business_only' | 'paid';
 
 export type LeadRoutingMode = 'direct_to_vendor' | 'admin_review' | 'admin_review_auto';
 
-export const DEFAULT_LEAD_ROUTING_MODE: LeadRoutingMode = 'admin_review';
+export const DEFAULT_LEAD_ROUTING_MODE: LeadRoutingMode = 'direct_to_vendor';
 export const DEFAULT_LEAD_AUTO_SEND_MINUTES = 45;
 
-export function isAdminReviewRoutingMode(mode?: LeadRoutingMode | null): boolean {
-  return (mode || DEFAULT_LEAD_ROUTING_MODE) !== 'direct_to_vendor';
+export function isAdminReviewRoutingMode(_mode?: LeadRoutingMode | null): boolean {
+  // Lead routing is fully automatic; no manual admin-review hold step
+  return false;
 }
 
 export const LEAD_POLICY_VERSION = '2026-12-07';
@@ -84,6 +85,22 @@ export interface PlatformLead {
   assignedVendorIds?: string[];
   customerReassignNote?: string;
   piiDeletedAtIso?: string;
+  declinedAtIso?: string;
+  pendingAutoReassign?: boolean;
+  noBakerAcceptedAlertAtIso?: string;
+  reviewInviteSentAtIso?: string;
+  whatsappDeliveries?: Array<{
+    dispatchKey: string;
+    recipientRole: 'baker' | 'customer';
+    toLast4: string;
+    trigger: string;
+    status: 'queued_quiet_hours' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped';
+    messageId?: string;
+    reason?: string;
+    error?: string;
+    createdAtIso: string;
+    updatedAtIso: string;
+  }>;
 }
 
 export interface VendorResponsiveness {

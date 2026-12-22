@@ -24,14 +24,20 @@ export type WhatsAppTriggerKey =
   | 'admin_new_listing'
   | 'vendor_welcome'
   | 'vendor_new_order_or_lead'
+  | 'vendor_lead_request'
+  | 'vendor_lead_reminder'
   | 'customer_confirmation'
+  | 'customer_lead_accepted'
   | 'review_invite';
 
 export const ALLOWED_WHATSAPP_TRIGGERS: readonly WhatsAppTriggerKey[] = [
   'admin_new_listing',
   'vendor_welcome',
   'vendor_new_order_or_lead',
+  'vendor_lead_request',
+  'vendor_lead_reminder',
   'customer_confirmation',
+  'customer_lead_accepted',
   'review_invite',
 ] as const;
 
@@ -262,7 +268,10 @@ export function createDefaultWhatsAppCloudState(): WhatsAppCloudStoredState {
       admin_new_listing: createDefaultTriggerConfig(),
       vendor_welcome: createDefaultTriggerConfig(),
       vendor_new_order_or_lead: createDefaultTriggerConfig(),
+      vendor_lead_request: createDefaultTriggerConfig(),
+      vendor_lead_reminder: createDefaultTriggerConfig(),
       customer_confirmation: createDefaultTriggerConfig(),
+      customer_lead_accepted: createDefaultTriggerConfig(),
       review_invite: createDefaultTriggerConfig(),
     },
     marketingTemplates: createDefaultMarketingTemplates(),
@@ -1037,6 +1046,7 @@ export async function notifyWhatsAppTrigger(
     to?: string | null;
     params: Array<string | number>;
     optedIn: boolean;
+    skipOptInCheck?: boolean;
     fetchImpl?: typeof fetch;
   }
 ): Promise<SendWhatsAppTemplateResult> {
@@ -1068,8 +1078,8 @@ export async function notifyWhatsAppTrigger(
 
     return await sendWhatsAppTemplate(recipientPhone, triggerCfg.templateName, input.params, {
       languageCode: triggerCfg.languageCode || 'en',
-      optedIn: trigger === 'admin_new_listing' ? true : input.optedIn,
-      skipOptInCheck: trigger === 'admin_new_listing',
+      optedIn: trigger === 'admin_new_listing' || input.skipOptInCheck ? true : input.optedIn,
+      skipOptInCheck: trigger === 'admin_new_listing' || Boolean(input.skipOptInCheck),
       trigger,
       supabase,
       fetchImpl: input.fetchImpl,
@@ -1081,6 +1091,25 @@ export async function notifyWhatsAppTrigger(
     );
     return { ok: false, skipped: true, reason: 'network_error' };
   }
+}
+
+export interface WhatsAppDeliveryStatusUpdate {
+  messageId: string;
+  status: string;
+  errorCode?: string;
+  errorMessage?: string;
+  receivedAtIso: string;
+}
+
+type DeliveryStatusHook = (
+  supabase: SupabaseClient | null,
+  update: WhatsAppDeliveryStatusUpdate
+) => Promise<void>;
+
+let deliveryStatusHook: DeliveryStatusHook | null = null;
+
+export function registerWhatsAppDeliveryStatusHook(hook: DeliveryStatusHook | null): void {
+  deliveryStatusHook = hook;
 }
 
 // ============================================================================
@@ -2074,18 +2103,33 @@ export async function processWhatsAppWebhookPayload(
             typeof firstErr?.title === 'string'
               ? scrubWhatsAppSecrets(firstErr.title).slice(0, 140)
               : undefined;
+          const statusVal = typeof st.status === 'string' ? st.status.slice(0, 32) : 'unknown';
+          const statusMsgId = typeof st.id === 'string' ? st.id.slice(0, 120) : undefined;
           newEvents.push({
             id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
             receivedAtIso: nowIso,
             kind: 'status',
             webhookField: field || 'messages',
             phoneNumberIdLast4,
-            status: typeof st.status === 'string' ? st.status.slice(0, 32) : 'unknown',
-            messageId: typeof st.id === 'string' ? st.id.slice(0, 120) : undefined,
+            status: statusVal,
+            messageId: statusMsgId,
             fromLast4: parsedRecipient.ok ? parsedRecipient.last4 : undefined,
             replyErrorCode: errCode,
             replyErrorMessage: errTitle,
           });
+          if (statusMsgId && deliveryStatusHook) {
+            try {
+              await deliveryStatusHook(supabase, {
+                messageId: statusMsgId,
+                status: statusVal,
+                errorCode: errCode,
+                errorMessage: errTitle,
+                receivedAtIso: nowIso,
+              });
+            } catch {
+              // Non-fatal: webhook must always return 200 fast
+            }
+          }
         }
       }
 

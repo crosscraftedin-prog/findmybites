@@ -4,7 +4,9 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { createClient } from '@supabase/supabase-js';
 import { createSupabaseApiRouter } from './api/_lib/supabaseApi.js';
+import { runLeadRoutingScheduler } from './api/_lib/leadsApi.js';
 import { isLoyaltyModuleEnabled } from './api/_lib/loyaltyApi.js';
 import { runJoshEventPlanner } from './api/_lib/joshPlanner.js';
 import { generateProductCopy } from './api/_lib/productAiWriter.js';
@@ -12,6 +14,7 @@ import { guardEventPlannerRequest, guardProductCopyRequest } from './api/_lib/ai
 import { buildDynamicSitemapXml } from './api/sitemap.js';
 import seoCrawlerHandler, { captureSeoRender } from './api/seo.js';
 import cronPurgeLeadsHandler from './api/cron/purge-leads.js';
+import cronLeadRoutingHandler from './api/cron/lead-routing.js';
 import whatsappWebhookHandler from './api/whatsapp/webhook.js';
 import whatsappFlowHandler from './api/whatsapp/flow.js';
 import { resolveSeoDirectoryRoute } from './src/utils/seoDirectory.js';
@@ -34,6 +37,9 @@ app.use(
 app.use('/api/db', createSupabaseApiRouter());
 app.all('/api/cron/purge-leads', (req, res) => {
   void cronPurgeLeadsHandler(req, res);
+});
+app.all('/api/cron/lead-routing', (req, res) => {
+  void cronLeadRoutingHandler(req, res);
 });
 app.all('/api/whatsapp/webhook', (req, res) => {
   void whatsappWebhookHandler(req, res);
@@ -139,7 +145,8 @@ function isKnownSpaRoute(pathname: string): boolean {
       segments[0] === 'fmb' ||
       segments[0] === 'city' ||
       segments[0] === 'category' ||
-      segments[0] === 'box-and-bite'
+      segments[0] === 'box-and-bite' ||
+      segments[0] === 'lead-respond'
     ) {
       return true;
     }
@@ -167,6 +174,7 @@ app.get('/robots.txt', (req, res) => {
       'Disallow: /api/',
       'Disallow: /admin',
       'Disallow: /claim',
+      'Disallow: /lead-respond/',
       '',
       'User-agent: OAI-SearchBot',
       'Allow: /',
@@ -224,7 +232,14 @@ app.get('/sitemap.xml', async (req, res) => {
 app.use((req, res, next) => {
   if (req.method === 'GET') {
     const clean = (req.path || '/').replace(/\/+$/, '').toLowerCase();
-    if (clean === '/s' || clean.startsWith('/s/') || clean === '/c' || clean.startsWith('/c/')) {
+    if (
+      clean === '/s' ||
+      clean.startsWith('/s/') ||
+      clean === '/c' ||
+      clean.startsWith('/c/') ||
+      clean === '/lead-respond' ||
+      clean.startsWith('/lead-respond/')
+    ) {
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       res.setHeader('Cache-Control', 'no-store');
     } else if (
@@ -608,7 +623,53 @@ async function startServer() {
 
   httpServer.listen(port, host, () => {
     console.log(`FindMyBites × PimpMyParty server listening on http://${host}:${port}`);
+    startLeadRoutingBackgroundScheduler();
   });
+}
+
+function startLeadRoutingBackgroundScheduler(): void {
+  if (process.env.DISABLE_LEAD_SCHEDULER === 'true') return;
+  const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
+  const supabaseKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!supabaseUrl || !supabaseKey) return;
+
+  const supabase = createClient(supabaseUrl, supabaseKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  let running = false;
+  const runTick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const summary = await runLeadRoutingScheduler(supabase);
+      const totalActions =
+        summary.releasedQueuedCount +
+        summary.reminded30mCount +
+        summary.reassigned2hCount +
+        summary.reviewInvitesSentCount;
+      if (totalActions > 0) {
+        console.log('[LeadRoutingScheduler] Completed tick:', summary);
+      }
+    } catch (err) {
+      console.error(
+        '[LeadRoutingScheduler] Tick failed:',
+        err instanceof Error ? err.message : err
+      );
+    } finally {
+      running = false;
+    }
+  };
+
+  // Run once shortly after boot (for overnight queued alerts) and every 5 minutes thereafter.
+  const initialTimer = setTimeout(() => {
+    void runTick();
+  }, 20_000);
+  if (typeof initialTimer.unref === 'function') initialTimer.unref();
+
+  const interval = setInterval(() => {
+    void runTick();
+  }, 5 * 60 * 1000);
+  if (typeof interval.unref === 'function') interval.unref();
 }
 
 startServer();

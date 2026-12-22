@@ -266,6 +266,31 @@ export function VendorBioLinkView({
               )}
             </div>
 
+            {(vendor.ownerName || vendor.ownerPhoto) && (
+              <div className={`mt-1.5 flex items-center justify-center gap-1.5 text-xs font-semibold ${t.subText}`}>
+                {vendor.ownerPhoto && (
+                  <img
+                    src={vendor.ownerPhoto}
+                    alt={vendor.ownerName ? `${vendor.ownerName} — ${vendor.name}` : `${vendor.name} owner`}
+                    width={20}
+                    height={20}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="size-5 shrink-0 rounded-full border border-white/60 object-cover"
+                  />
+                )}
+                {vendor.ownerName && (
+                  <span>
+                    {vendor.marketplace !== 'party' && /(baker|cake|dessert)/i.test(vendor.category || '')
+                      ? 'Baked by'
+                      : 'By'}{' '}
+                    {vendor.ownerName}
+                  </span>
+                )}
+              </div>
+            )}
+
             <p className={`mt-1 text-xs font-mono font-semibold ${t.subText}`}>
               findmybites.com/fmb/{handle}
             </p>

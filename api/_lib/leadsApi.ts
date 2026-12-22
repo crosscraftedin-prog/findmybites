@@ -19,7 +19,30 @@ import {
 import {
   notifyWhatsAppTrigger,
   recordCustomerMarketingOptIn,
+  registerWhatsAppDeliveryStatusHook,
+  type WhatsAppDeliveryStatusUpdate,
 } from './whatsappCloudApi.ts';
+import {
+  AUTO_REASSIGN_MINUTES,
+  AUTO_REMINDER_MINUTES,
+  MAX_AUTO_ASSIGNED_VENDORS,
+  applyDeliveryStatusUpdateToDispatches,
+  buildBakerRespondUrl,
+  buildCustomerToBakerWhatsAppChatUrl,
+  computeActiveIstMinutes,
+  dispatchLeadWhatsAppIdempotent,
+  emailAdminLeadSendFailure,
+  emailAdminNoBakerAccepted,
+  findBestMatchingFallbackVendor,
+  generateBakerActionNonce,
+  isAfterEventDateIst,
+  isIstQuietHours,
+  parseBakerActionToken,
+  resolvePublicSiteOrigin,
+  verifyBakerActionSecret,
+  type LeadDispatchPersistenceAdapter,
+  type LeadWhatsAppDeliveryEntry,
+} from './leadRoutingEngine.ts';
 
 export const LEAD_NOTE_PREFIX = '[FMB_LEAD_V1]';
 export const LEAD_POLICY_VERSION = '2026-12-07';
@@ -40,7 +63,7 @@ export type LeadStatus =
 export type LeadUnlockMode = 'free_for_all' | 'business_only' | 'paid';
 export type LeadRoutingMode = 'direct_to_vendor' | 'admin_review' | 'admin_review_auto';
 
-export const DEFAULT_LEAD_ROUTING_MODE: LeadRoutingMode = 'admin_review';
+export const DEFAULT_LEAD_ROUTING_MODE: LeadRoutingMode = 'direct_to_vendor';
 export const DEFAULT_LEAD_AUTO_SEND_MINUTES = 45;
 
 export type DecodedUser = NonNullable<ApiRequest['user']>;
@@ -105,6 +128,14 @@ interface StoredLeadEnvelope {
   assignedVendorIds: string[];
   customerReassignNote?: string;
   piiDeletedAtIso?: string;
+  // Automatic routing, private baker action link, and delivery tracking
+  bakerActionNonce?: string;
+  declinedAtIso?: string;
+  pendingAutoReassign?: boolean;
+  noBakerAcceptedAlertAtIso?: string;
+  reviewInviteSentAtIso?: string;
+  dispatches?: Record<string, LeadWhatsAppDeliveryEntry>;
+  adminFailureAlertsSent?: Record<string, string>;
 }
 
 export interface LeadsRouteDeps {
@@ -623,80 +654,823 @@ export async function runLeadRetentionPurge(
   };
 }
 
-export async function runAutoSendPendingLeads(
-  supabase: SupabaseClient,
-  recordAudit?: LeadsRouteDeps['recordAdminAuditLog']
-): Promise<{ autoSentCount: number; checked: number }> {
-  const leadSettings = await fetchLeadSettings(supabase);
-  if (leadSettings.leadRoutingMode !== 'admin_review_auto') {
-    return { autoSentCount: 0, checked: 0 };
+function buildLeadReviewUrl(params: {
+  vendorId: string;
+  vendorSlug?: string;
+  reference: string;
+  customerName?: string;
+}): string {
+  const origin = resolvePublicSiteOrigin();
+  const slug = (params.vendorSlug || '').trim();
+  const reviewSecret = (process.env.REVIEW_TOKEN_SECRET || '').trim();
+  if (slug && reviewSecret.length >= 32) {
+    const jti = crypto.randomBytes(16).toString('hex');
+    const exp = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    const payload = {
+      jti,
+      vendorId: params.vendorId,
+      orderReference: params.reference,
+      orderVerifiedInFindMyBites: true,
+      inviteSource: 'lead',
+      ...(params.customerName ? { customerName: params.customerName } : {}),
+      exp,
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sig = crypto.createHmac('sha256', reviewSecret).update(encoded).digest('base64url');
+    const token = `${encoded}.${sig}`;
+    return `${origin}/v/${encodeURIComponent(slug)}?reviewRef=${encodeURIComponent(params.reference)}&reviewToken=${encodeURIComponent(token)}#reviews`;
   }
-  const delayMinutes = Math.max(1, Math.min(1440, leadSettings.leadAutoSendMinutes || DEFAULT_LEAD_AUTO_SEND_MINUTES));
-  const cutoffIso = new Date(Date.now() - delayMinutes * 60_000).toISOString();
+  return slug ? `${origin}/v/${encodeURIComponent(slug)}#reviews` : `${origin}/`;
+}
 
-  const { data: pendingRows, error } = await supabase
+function createSupabaseLeadDispatchAdapter(
+  supabase: SupabaseClient
+): LeadDispatchPersistenceAdapter<StoredLeadEnvelope> {
+  return {
+    async loadRow(leadId: string) {
+      const { data, error } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', leadId)
+        .maybeSingle();
+      if (error || !data) return null;
+      const env = parseLeadEnvelope(data as Record<string, unknown>);
+      if (!env) return null;
+      return { row: data as Record<string, unknown>, env };
+    },
+    async atomicClaimDispatch(
+      leadId: string,
+      prevUpdatedAt: string,
+      nextEnv: StoredLeadEnvelope,
+      nowIso: string
+    ) {
+      let q = supabase
+        .from('bookings')
+        .update({
+          notes: encodeLeadEnvelope(nextEnv),
+          updated_at: nowIso,
+        })
+        .eq('id', leadId);
+      if (prevUpdatedAt) {
+        q = q.eq('updated_at', prevUpdatedAt);
+      }
+      const { data, error } = await q.select('id');
+      return !error && Array.isArray(data) && data.length > 0;
+    },
+    async saveEnv(leadId: string, nextEnv: StoredLeadEnvelope, nowIso: string) {
+      await supabase
+        .from('bookings')
+        .update({
+          notes: encodeLeadEnvelope(nextEnv),
+          updated_at: nowIso,
+        })
+        .eq('id', leadId);
+    },
+  };
+}
+
+async function sendBakerLeadRequestWhatsApp(
+  supabase: SupabaseClient,
+  row: Record<string, unknown>,
+  env: StoredLeadEnvelope,
+  opts: {
+    bakerWhatsapp?: string | null;
+    isReminder?: boolean;
+    now?: Date;
+    fetchImpl?: typeof fetch;
+  }
+) {
+  const leadId = String(row.id || '');
+  const reference = String(row.reference || leadId);
+  const vendorName = String(row.vendor_name || 'Baker');
+  const dispatchKey = opts.isReminder ? 'baker_reminder_30m' : 'baker_new_lead';
+  const trigger = opts.isReminder ? 'vendor_lead_reminder' : 'vendor_lead_request';
+  const adapter = createSupabaseLeadDispatchAdapter(supabase);
+
+  let bakerWa = (opts.bakerWhatsapp || '').trim();
+  if (!bakerWa) {
+    const { data: vRow } = await supabase
+      .from('vendors')
+      .select('whatsapp_number')
+      .eq('id', String(row.vendor_id || ''))
+      .maybeSingle();
+    bakerWa = typeof vRow?.whatsapp_number === 'string' ? vRow.whatsapp_number.trim() : '';
+  }
+
+  const nonce = env.bakerActionNonce || generateBakerActionNonce();
+  if (!env.bakerActionNonce) {
+    env.bakerActionNonce = nonce;
+    await adapter.saveEnv(leadId, env, new Date().toISOString());
+  }
+
+  const respondUrl = buildBakerRespondUrl(leadId, nonce);
+  const itemSummary = env.locality ? `${env.itemNeeded} (${env.locality})` : env.itemNeeded;
+
+  if (!bakerWa) {
+    // No WhatsApp number registered on baker — record failure and alert admin via email
+    const nowIso = (opts.now ?? new Date()).toISOString();
+    const loaded = await adapter.loadRow(leadId);
+    if (loaded) {
+      const nextEnv = loaded.env;
+      nextEnv.dispatches = {
+        ...(nextEnv.dispatches || {}),
+        [dispatchKey]: {
+          dispatchKey,
+          recipientRole: 'baker',
+          toLast4: '••••',
+          trigger,
+          status: 'failed',
+          reason: 'missing_vendor_whatsapp',
+          error: 'Baker does not have a valid WhatsApp number on file.',
+          createdAtIso: nowIso,
+          updatedAtIso: nowIso,
+        },
+      };
+      const shouldEmail = !nextEnv.adminFailureAlertsSent?.[dispatchKey];
+      if (shouldEmail) {
+        nextEnv.adminFailureAlertsSent = {
+          ...(nextEnv.adminFailureAlertsSent || {}),
+          [dispatchKey]: nowIso,
+        };
+      }
+      await adapter.saveEnv(leadId, nextEnv, nowIso);
+      if (shouldEmail) {
+        await emailAdminLeadSendFailure({
+          reference,
+          leadId,
+          vendorName,
+          recipientRole: 'baker',
+          trigger,
+          reason: 'missing_vendor_whatsapp',
+          error: 'Baker does not have a valid WhatsApp number on file.',
+        });
+      }
+    }
+    return { status: 'failed' as const, reason: 'missing_vendor_whatsapp' };
+  }
+
+  const params = opts.isReminder
+    ? [reference, `${env.itemNeeded} · ${env.dateNeeded}`, respondUrl]
+    : [reference, itemSummary, env.dateNeeded, respondUrl];
+
+  return dispatchLeadWhatsAppIdempotent(supabase, adapter, {
+    leadId,
+    reference,
+    vendorName,
+    dispatchKey,
+    recipientRole: 'baker',
+    to: bakerWa,
+    trigger,
+    params,
+    respectQuietHours: true,
+    now: opts.now,
+    fetchImpl: opts.fetchImpl,
+  });
+}
+
+async function sendCustomerLeadConfirmationWhatsApp(
+  supabase: SupabaseClient,
+  row: Record<string, unknown>,
+  env: StoredLeadEnvelope,
+  opts: { now?: Date; fetchImpl?: typeof fetch } = {}
+) {
+  if (!env.customerPhone || env.piiDeletedAtIso) return null;
+  const leadId = String(row.id || '');
+  const reference = String(row.reference || leadId);
+  const vendorName = String(row.vendor_name || 'FindMyBites');
+  const adapter = createSupabaseLeadDispatchAdapter(supabase);
+
+  return dispatchLeadWhatsAppIdempotent(supabase, adapter, {
+    leadId,
+    reference,
+    vendorName,
+    dispatchKey: 'customer_confirmation',
+    recipientRole: 'customer',
+    to: env.customerPhone,
+    trigger: 'customer_confirmation',
+    params: [env.customerName || 'Customer', vendorName, reference],
+    respectQuietHours: false,
+    now: opts.now,
+    fetchImpl: opts.fetchImpl,
+  });
+}
+
+async function sendCustomerLeadAcceptedWhatsApp(
+  supabase: SupabaseClient,
+  row: Record<string, unknown>,
+  env: StoredLeadEnvelope,
+  opts: { bakerWhatsapp?: string | null; now?: Date; fetchImpl?: typeof fetch } = {}
+) {
+  if (!env.customerPhone || env.piiDeletedAtIso) return null;
+  const leadId = String(row.id || '');
+  const reference = String(row.reference || leadId);
+  const vendorName = String(row.vendor_name || 'Your baker');
+  const adapter = createSupabaseLeadDispatchAdapter(supabase);
+
+  let bakerWa = (opts.bakerWhatsapp || '').trim();
+  let vendorSlug = '';
+  if (!bakerWa) {
+    const { data: vRow } = await supabase
+      .from('vendors')
+      .select('whatsapp_number, slug')
+      .eq('id', String(row.vendor_id || ''))
+      .maybeSingle();
+    bakerWa = typeof vRow?.whatsapp_number === 'string' ? vRow.whatsapp_number.trim() : '';
+    vendorSlug = typeof vRow?.slug === 'string' ? vRow.slug.trim() : '';
+  }
+
+  const chatUrl =
+    buildCustomerToBakerWhatsAppChatUrl({
+      bakerWhatsapp: bakerWa,
+      bakerName: vendorName,
+      reference,
+      itemNeeded: env.itemNeeded,
+      dateNeeded: env.dateNeeded,
+    }) ||
+    (vendorSlug
+      ? `${resolvePublicSiteOrigin()}/v/${encodeURIComponent(vendorSlug)}`
+      : resolvePublicSiteOrigin());
+
+  return dispatchLeadWhatsAppIdempotent(supabase, adapter, {
+    leadId,
+    reference,
+    vendorName,
+    dispatchKey: 'customer_accepted',
+    recipientRole: 'customer',
+    to: env.customerPhone,
+    trigger: 'customer_lead_accepted',
+    params: [env.customerName || 'Customer', vendorName, chatUrl],
+    respectQuietHours: false,
+    now: opts.now,
+    fetchImpl: opts.fetchImpl,
+  });
+}
+
+async function sendCustomerPostEventReviewWhatsApp(
+  supabase: SupabaseClient,
+  row: Record<string, unknown>,
+  env: StoredLeadEnvelope,
+  opts: { now?: Date; fetchImpl?: typeof fetch } = {}
+) {
+  if (!env.customerPhone || env.piiDeletedAtIso) return null;
+  const leadId = String(row.id || '');
+  const reference = String(row.reference || leadId);
+  const vendorId = String(row.vendor_id || '');
+  const vendorName = String(row.vendor_name || 'FindMyBites');
+  const adapter = createSupabaseLeadDispatchAdapter(supabase);
+
+  const { data: vRow } = await supabase
+    .from('vendors')
+    .select('slug')
+    .eq('id', vendorId)
+    .maybeSingle();
+  const vendorSlug = typeof vRow?.slug === 'string' ? vRow.slug.trim() : undefined;
+
+  const reviewUrl = buildLeadReviewUrl({
+    vendorId,
+    vendorSlug,
+    reference,
+    customerName: env.customerName,
+  });
+
+  const result = await dispatchLeadWhatsAppIdempotent(supabase, adapter, {
+    leadId,
+    reference,
+    vendorName,
+    dispatchKey: 'customer_review',
+    recipientRole: 'customer',
+    to: env.customerPhone,
+    trigger: 'review_invite',
+    params: [env.customerName || 'Customer', vendorName, reviewUrl],
+    respectQuietHours: true,
+    now: opts.now,
+    fetchImpl: opts.fetchImpl,
+  });
+
+  if (result.status === 'sent' || result.status === 'delivered' || result.status === 'read' || result.status === 'skipped') {
+    const loaded = await adapter.loadRow(leadId);
+    if (loaded && !loaded.env.reviewInviteSentAtIso) {
+      loaded.env.reviewInviteSentAtIso = (opts.now ?? new Date()).toISOString();
+      await adapter.saveEnv(leadId, loaded.env, loaded.env.reviewInviteSentAtIso);
+    }
+  }
+
+  return result;
+}
+
+async function autoReassignLeadToNextBaker(
+  supabase: SupabaseClient,
+  sourceRow: Record<string, unknown>,
+  sourceEnv: StoredLeadEnvelope,
+  opts: {
+    triggerReason: string;
+    alreadyMarkedLost?: boolean;
+    now?: Date;
+    recordAudit?: LeadsRouteDeps['recordAdminAuditLog'];
+  }
+): Promise<{
+  outcome: 'reassigned' | 'queued_quiet_hours' | 'no_baker_available' | 'already_handled';
+  newLeadId?: string;
+  newVendorName?: string;
+}> {
+  const now = opts.now ?? new Date();
+  const nowIso = now.toISOString();
+  const leadId = String(sourceRow.id || '');
+  const groupId = safeId(sourceEnv.groupId || leadId);
+
+  if (sourceEnv.piiDeletedAtIso) {
+    return { outcome: 'already_handled' };
+  }
+
+  // If overnight quiet hours (9pm–9am IST), mark pendingAutoReassign and pause until 9am IST
+  if (isIstQuietHours(now)) {
+    sourceEnv.pendingAutoReassign = true;
+    await supabase
+      .from('bookings')
+      .update({
+        notes: encodeLeadEnvelope(sourceEnv),
+        updated_at: nowIso,
+      })
+      .eq('id', leadId);
+    return { outcome: 'queued_quiet_hours' };
+  }
+
+  // Atomically mark current row lost (unless already marked lost by Decline handler)
+  if (!opts.alreadyMarkedLost) {
+    const nextSourceEnv: StoredLeadEnvelope = {
+      ...sourceEnv,
+      status: 'lost',
+      lostAtIso: sourceEnv.lostAtIso || nowIso,
+      lostReason: opts.triggerReason,
+      pendingAutoReassign: false,
+    };
+    const { data: claimed, error: claimErr } = await supabase
+      .from('bookings')
+      .update({
+        notes: encodeLeadEnvelope(nextSourceEnv),
+        status: bookingStatusForLead('lost'),
+        updated_at: nowIso,
+      })
+      .eq('id', leadId)
+      .or('notes.ilike.%"status":"new"%,notes.ilike.%"status":"seen"%')
+      .select('id');
+    if (claimErr || !Array.isArray(claimed) || claimed.length === 0) {
+      return { outcome: 'already_handled' };
+    }
+    sourceEnv = nextSourceEnv;
+  } else if (sourceEnv.pendingAutoReassign) {
+    sourceEnv.pendingAutoReassign = false;
+    await supabase
+      .from('bookings')
+      .update({
+        notes: encodeLeadEnvelope(sourceEnv),
+        updated_at: nowIso,
+      })
+      .eq('id', leadId);
+  }
+
+  // Scan all rows in this lead group to enforce MAX_AUTO_ASSIGNED_VENDORS and avoid double-assigning if another accepted
+  const escapedGroup = escapeLikePattern(groupId);
+  const { data: matchedRows } = await supabase
     .from('bookings')
     .select('*')
     .like('id', 'lead-%')
-    .like('notes', '%"status":"pending_review"%')
-    .lte('created_at', cutoffIso)
+    .or(`id.eq.${groupId},notes.ilike.%"groupId":"${escapedGroup}"%`)
     .order('created_at', { ascending: true })
-    .limit(100);
-  if (error || !Array.isArray(pendingRows) || pendingRows.length === 0) {
-    return { autoSentCount: 0, checked: 0 };
+    .limit(20);
+
+  const groupRows: Array<{ row: Record<string, unknown>; env: StoredLeadEnvelope }> = [];
+  const triedVendorIds = new Set<string>(sourceEnv.assignedVendorIds || [String(sourceRow.vendor_id || '')]);
+  const triedVendorNames: string[] = [];
+  let alreadyNotifiedNoBaker = false;
+
+  for (const r of (matchedRows || []) as Array<Record<string, unknown>>) {
+    const env = parseLeadEnvelope(r);
+    if (!env) continue;
+    if ((env.groupId || String(r.id)) !== groupId) continue;
+    groupRows.push({ row: r, env });
+    triedVendorIds.add(String(r.vendor_id || ''));
+    const vn = String(r.vendor_name || '').trim();
+    if (vn && !triedVendorNames.includes(vn)) triedVendorNames.push(vn);
+    if (
+      env.status === 'accepted' ||
+      env.status === 'replied' ||
+      env.status === 'ordered' ||
+      Boolean(env.acceptedAtIso)
+    ) {
+      return { outcome: 'already_handled' };
+    }
+    if (env.noBakerAcceptedAlertAtIso) {
+      alreadyNotifiedNoBaker = true;
+    }
   }
 
-  const nowIso = new Date().toISOString();
-  let autoSentCount = 0;
+  let nextVendor = null;
+  if (triedVendorIds.size < MAX_AUTO_ASSIGNED_VENDORS) {
+    nextVendor = await findBestMatchingFallbackVendor(supabase, {
+      excludeVendorIds: triedVendorIds,
+      category: String(sourceRow.vendor_category || 'Bakers & Cakes'),
+      city: String(sourceRow.vendor_city || 'Hyderabad'),
+      locality: sourceEnv.locality || '',
+    });
+  }
 
-  for (const r of pendingRows as Array<Record<string, unknown>>) {
-    const rowId = String(r.id || '');
-    const vendorId = String(r.vendor_id || '');
-    if (!rowId || !vendorId || vendorId === 'platform-event-planner') continue;
-
-    const env = parseLeadEnvelope(r);
-    if (!env || env.status !== 'pending_review' || env.piiDeletedAtIso) continue;
-
-    const createdMs = Date.parse(String(r.created_at || ''));
-    if (Number.isFinite(createdMs) && Date.now() - createdMs < delayMinutes * 60_000) {
-      continue;
-    }
-
-    env.status = 'new';
-    env.sentToVendorAtIso = nowIso;
-    env.sentBy = 'auto';
-
-    // Atomic conditional update prevents duplicates if multiple requests trigger the sweep concurrently
-    const { data: updatedRows, error: updErr } = await supabase
-      .from('bookings')
-      .update({
-        notes: encodeLeadEnvelope(env),
-        status: bookingStatusForLead('new'),
-        updated_at: nowIso,
-      })
-      .eq('id', rowId)
-      .like('notes', '%"status":"pending_review"%')
-      .select('id');
-
-    if (!updErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
-      autoSentCount += 1;
-      if (recordAudit) {
-        await recordAudit(
+  if (!nextVendor) {
+    if (!alreadyNotifiedNoBaker) {
+      for (const gr of groupRows) {
+        gr.env.noBakerAcceptedAlertAtIso = nowIso;
+        gr.env.pendingAutoReassign = false;
+        await supabase
+          .from('bookings')
+          .update({ notes: encodeLeadEnvelope(gr.env), updated_at: nowIso })
+          .eq('id', String(gr.row.id));
+      }
+      await emailAdminNoBakerAccepted({
+        reference: String(sourceRow.reference || leadId),
+        itemNeeded: sourceEnv.itemNeeded,
+        dateNeeded: sourceEnv.dateNeeded,
+        locality: sourceEnv.locality,
+        triedVendorNames,
+      });
+      if (opts.recordAudit) {
+        await opts.recordAudit(
           supabase,
-          { uid: 'auto-send', email: 'auto@system' },
+          { uid: 'auto-routing', email: 'auto@system' },
           {
-            action: 'lead_auto_sent',
+            action: 'lead_no_baker_accepted',
             targetType: 'lead',
-            targetId: rowId,
-            targetLabel: `${String(r.reference || rowId)} -> ${String(r.vendor_name || 'Vendor')}`,
-            details: `Auto-sent to chosen vendor after ${delayMinutes} min timer expired.`,
+            targetId: leadId,
+            targetLabel: String(sourceRow.reference || leadId),
+            details: `No matching baker accepted after trying ${triedVendorNames.length} baker(s): ${triedVendorNames.join(', ')}. Admin emailed.`,
           }
         );
       }
     }
+    return { outcome: 'no_baker_available' };
   }
 
-  return { autoSentCount, checked: pendingRows.length };
+  const nextVendorId = String(nextVendor.id);
+  const nextVendorName = String(nextVendor.name || 'Baker').slice(0, 120);
+  const updatedAssignedIds = Array.from(new Set([...triedVendorIds, nextVendorId]));
+  const randCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const newLeadId = `lead-${Date.now()}-${randCode.toLowerCase()}`;
+  const baseRef = String(sourceRow.reference || leadId).replace(/-R\d+$/i, '');
+  const newRef = `${baseRef}-R${updatedAssignedIds.length - 1}`;
+
+  const clonedEnv: StoredLeadEnvelope = {
+    v: 1,
+    groupId,
+    status: 'new',
+    chosenVendorId: sourceEnv.chosenVendorId || String(sourceRow.vendor_id || ''),
+    chosenVendorName: sourceEnv.chosenVendorName || String(sourceRow.vendor_name || ''),
+    routingModeAtCreate: 'direct_to_vendor',
+    sentToVendorAtIso: nowIso,
+    sentBy: 'auto',
+    customerName: sourceEnv.customerName,
+    customerPhone: sourceEnv.customerPhone,
+    phoneLast4: sourceEnv.phoneLast4,
+    phoneHash: sourceEnv.phoneHash,
+    itemNeeded: sourceEnv.itemNeeded,
+    ...(sourceEnv.productId ? { productId: sourceEnv.productId } : {}),
+    dateNeeded: sourceEnv.dateNeeded,
+    locality: sourceEnv.locality,
+    ...(sourceEnv.budgetInr ? { budgetInr: sourceEnv.budgetInr } : {}),
+    ...(sourceEnv.notes ? { notes: sourceEnv.notes } : {}),
+    consentAcceptedAt: sourceEnv.consentAcceptedAt,
+    consentPolicyVersion: sourceEnv.consentPolicyVersion,
+    ...(sourceEnv.whatsappOptIn ? { whatsappOptIn: true } : {}),
+    reminderCount: 0,
+    reassignedFromLeadId: leadId,
+    assignedVendorIds: updatedAssignedIds,
+    bakerActionNonce: generateBakerActionNonce(),
+  };
+
+  const insertRow = {
+    id: newLeadId,
+    reference: newRef,
+    customer_id: String(sourceRow.customer_id || 'lead-guest'),
+    vendor_id: nextVendorId,
+    vendor_owner_id: String(nextVendor.owner_id || 'platform'),
+    vendor_name: nextVendorName,
+    vendor_city: String(nextVendor.city || sourceRow.vendor_city || 'Hyderabad').slice(0, 120),
+    vendor_category: String(nextVendor.category || sourceRow.vendor_category || 'Bakers & Cakes').slice(0, 80),
+    package_name: sourceEnv.itemNeeded.slice(0, 240),
+    estimated_usd: Number(sourceRow.estimated_usd || 0),
+    event_date: sourceEnv.dateNeeded,
+    guests: 1,
+    customer_name: `Customer •••• ${sourceEnv.phoneLast4}`,
+    customer_email: 'lead-private',
+    notes: encodeLeadEnvelope(clonedEnv),
+    status: bookingStatusForLead('new'),
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  const { error: insErr } = await supabase.from('bookings').insert(insertRow);
+  if (insErr) throw new Error(insErr.message);
+
+  for (const gr of groupRows) {
+    gr.env.assignedVendorIds = updatedAssignedIds;
+    gr.env.pendingAutoReassign = false;
+    await supabase
+      .from('bookings')
+      .update({ notes: encodeLeadEnvelope(gr.env), updated_at: nowIso })
+      .eq('id', String(gr.row.id));
+  }
+
+  // Automatically notify the new matching baker via approved WhatsApp template
+  await sendBakerLeadRequestWhatsApp(supabase, insertRow, clonedEnv, {
+    bakerWhatsapp: typeof nextVendor.whatsapp_number === 'string' ? nextVendor.whatsapp_number : '',
+    isReminder: false,
+    now,
+  });
+
+  if (opts.recordAudit) {
+    await opts.recordAudit(
+      supabase,
+      { uid: 'auto-routing', email: 'auto@system' },
+      {
+        action: 'lead_auto_reassigned',
+        targetType: 'lead',
+        targetId: newLeadId,
+        targetLabel: `${newRef} -> ${nextVendorName}`,
+        details: `Auto-reassigned from ${String(sourceRow.vendor_name)} (${opts.triggerReason}) to matching baker ${nextVendorName} (${updatedAssignedIds.length}/${MAX_AUTO_ASSIGNED_VENDORS}).`,
+      }
+    );
+  }
+
+  return {
+    outcome: 'reassigned',
+    newLeadId,
+    newVendorName: nextVendorName,
+  };
+}
+
+export async function syncLeadWhatsAppDeliveryStatus(
+  supabase: SupabaseClient | null,
+  update: WhatsAppDeliveryStatusUpdate
+): Promise<void> {
+  if (!supabase || !update.messageId) return;
+  const escapedMsgId = escapeLikePattern(update.messageId);
+  const { data: rows, error } = await supabase
+    .from('bookings')
+    .select('*')
+    .like('id', 'lead-%')
+    .ilike('notes', `%"messageId":"${escapedMsgId}"%`)
+    .limit(5);
+  if (error || !Array.isArray(rows) || rows.length === 0) return;
+
+  for (const row of rows as Array<Record<string, unknown>>) {
+    const env = parseLeadEnvelope(row);
+    if (!env) continue;
+    const applied = applyDeliveryStatusUpdateToDispatches(env.dispatches, update);
+    if (!applied.changed) continue;
+    env.dispatches = applied.nextDispatches;
+
+    let shouldEmailFailure = false;
+    if (applied.failedEntry) {
+      const alertKey = `webhook_fail:${applied.failedEntry.dispatchKey}`;
+      if (!env.adminFailureAlertsSent?.[alertKey]) {
+        env.adminFailureAlertsSent = {
+          ...(env.adminFailureAlertsSent || {}),
+          [alertKey]: update.receivedAtIso,
+        };
+        shouldEmailFailure = true;
+      }
+    }
+
+    await supabase
+      .from('bookings')
+      .update({
+        notes: encodeLeadEnvelope(env),
+        updated_at: update.receivedAtIso,
+      })
+      .eq('id', String(row.id));
+
+    if (shouldEmailFailure && applied.failedEntry) {
+      await emailAdminLeadSendFailure({
+        reference: String(row.reference || row.id),
+        leadId: String(row.id),
+        vendorName: String(row.vendor_name || 'Baker'),
+        recipientRole: applied.failedEntry.recipientRole,
+        trigger: applied.failedEntry.trigger,
+        reason: applied.failedEntry.reason || 'webhook_delivery_failed',
+        error: applied.failedEntry.error,
+      });
+    }
+  }
+}
+
+export interface LeadRoutingSchedulerResult {
+  ok: true;
+  quietHoursPaused: boolean;
+  checkedCount: number;
+  releasedQueuedCount: number;
+  reminded30mCount: number;
+  reassigned2hCount: number;
+  noBakerAlertedCount: number;
+  reviewInvitesSentCount: number;
+  ranAtIso: string;
+}
+
+/**
+ * Scheduled server job for automatic lead routing:
+ * - Pauses overnight 9:00 PM – 9:00 AM IST (no baker pings, reminders, reassignments, or reviews overnight)
+ * - Releases leads queued during overnight quiet hours (and any legacy pending_review leads)
+ * - Reminds baker after 30 active daytime minutes
+ * - Auto-reassigns to next matching baker after 2 active daytime hours (or pending overnight Decline)
+ * - Sends post-event review requests after dateNeeded for accepted leads
+ */
+export async function runLeadRoutingScheduler(
+  supabase: SupabaseClient,
+  opts: {
+    now?: Date;
+    recordAudit?: LeadsRouteDeps['recordAdminAuditLog'];
+  } = {}
+): Promise<LeadRoutingSchedulerResult> {
+  const now = opts.now ?? new Date();
+  const nowIso = now.toISOString();
+
+  if (isIstQuietHours(now)) {
+    return {
+      ok: true,
+      quietHoursPaused: true,
+      checkedCount: 0,
+      releasedQueuedCount: 0,
+      reminded30mCount: 0,
+      reassigned2hCount: 0,
+      noBakerAlertedCount: 0,
+      reviewInvitesSentCount: 0,
+      ranAtIso: nowIso,
+    };
+  }
+
+  const thirtyFiveDaysAgoIso = new Date(now.getTime() - 35 * 24 * 60 * 60 * 1000).toISOString();
+  const { data: rows, error } = await supabase
+    .from('bookings')
+    .select('*')
+    .like('id', 'lead-%')
+    .gte('created_at', thirtyFiveDaysAgoIso)
+    .neq('customer_email', 'deleted')
+    .order('created_at', { ascending: true })
+    .limit(250);
+
+  if (error || !Array.isArray(rows) || rows.length === 0) {
+    return {
+      ok: true,
+      quietHoursPaused: false,
+      checkedCount: 0,
+      releasedQueuedCount: 0,
+      reminded30mCount: 0,
+      reassigned2hCount: 0,
+      noBakerAlertedCount: 0,
+      reviewInvitesSentCount: 0,
+      ranAtIso: nowIso,
+    };
+  }
+
+  let releasedQueuedCount = 0;
+  let reminded30mCount = 0;
+  let reassigned2hCount = 0;
+  let noBakerAlertedCount = 0;
+  let reviewInvitesSentCount = 0;
+
+  for (const row of rows as Array<Record<string, unknown>>) {
+    const leadId = String(row.id || '');
+    const vendorId = String(row.vendor_id || '');
+    if (!leadId || !vendorId || vendorId === 'platform-event-planner') continue;
+
+    const env = parseLeadEnvelope(row);
+    if (!env || env.piiDeletedAtIso || env.spamReported || env.status === 'rejected_spam') continue;
+
+    // 1. Auto-release any legacy pending_review leads immediately
+    if (env.status === 'pending_review') {
+      env.status = 'new';
+      env.sentToVendorAtIso = nowIso;
+      env.sentBy = 'auto';
+      env.bakerActionNonce = env.bakerActionNonce || generateBakerActionNonce();
+      const { data: claimed } = await supabase
+        .from('bookings')
+        .update({
+          notes: encodeLeadEnvelope(env),
+          status: bookingStatusForLead('new'),
+          updated_at: nowIso,
+        })
+        .eq('id', leadId)
+        .like('notes', '%"status":"pending_review"%')
+        .select('id');
+      if (Array.isArray(claimed) && claimed.length > 0) {
+        releasedQueuedCount += 1;
+        await sendBakerLeadRequestWhatsApp(supabase, row, env, { isReminder: false, now });
+      }
+      continue;
+    }
+
+    // 2. Process declined leads that waited overnight for auto-reassignment
+    if (env.status === 'lost' && env.pendingAutoReassign) {
+      const reassignRes = await autoReassignLeadToNextBaker(supabase, row, env, {
+        triggerReason: env.lostReason || 'Baker declined overnight',
+        alreadyMarkedLost: true,
+        now,
+        recordAudit: opts.recordAudit,
+      });
+      if (reassignRes.outcome === 'reassigned') reassigned2hCount += 1;
+      else if (reassignRes.outcome === 'no_baker_available') noBakerAlertedCount += 1;
+      continue;
+    }
+
+    // 3. Active unaccepted leads (new or seen)
+    if (env.status === 'new' || env.status === 'seen') {
+      const bakerDispatch = env.dispatches?.baker_new_lead;
+
+      // 3a. Release baker alert queued during overnight quiet hours (resetting timer to 9am wake-up)
+      if (bakerDispatch?.status === 'queued_quiet_hours') {
+        env.sentToVendorAtIso = nowIso;
+        await supabase
+          .from('bookings')
+          .update({ notes: encodeLeadEnvelope(env), updated_at: nowIso })
+          .eq('id', leadId);
+        const sendRes = await sendBakerLeadRequestWhatsApp(supabase, row, env, {
+          isReminder: false,
+          now,
+        });
+        if (sendRes.status === 'sent') releasedQueuedCount += 1;
+        continue;
+      }
+
+      const sentAtMs = Date.parse(env.sentToVendorAtIso || String(row.created_at || ''));
+      if (!Number.isFinite(sentAtMs)) continue;
+      const activeMins = computeActiveIstMinutes(sentAtMs, now.getTime());
+
+      // 3b. Reassign at 2 active hours (120 mins)
+      if (activeMins >= AUTO_REASSIGN_MINUTES) {
+        const reassignRes = await autoReassignLeadToNextBaker(supabase, row, env, {
+          triggerReason: 'No baker response within 2 active hours — auto-reassigned',
+          now,
+          recordAudit: opts.recordAudit,
+        });
+        if (reassignRes.outcome === 'reassigned') reassigned2hCount += 1;
+        else if (reassignRes.outcome === 'no_baker_available') noBakerAlertedCount += 1;
+        continue;
+      }
+
+      // 3c. Remind baker at 30 active minutes (only once, prevented by idempotent dispatchKey)
+      if (activeMins >= AUTO_REMINDER_MINUTES && !env.dispatches?.baker_reminder_30m) {
+        const remRes = await sendBakerLeadRequestWhatsApp(supabase, row, env, {
+          isReminder: true,
+          now,
+        });
+        if (remRes.status === 'sent') {
+          reminded30mCount += 1;
+          const adapter = createSupabaseLeadDispatchAdapter(supabase);
+          const refreshed = await adapter.loadRow(leadId);
+          if (refreshed) {
+            refreshed.env.reminderCount = Number(refreshed.env.reminderCount || 0) + 1;
+            refreshed.env.lastReminderAtIso = nowIso;
+            refreshed.env.lastReminderBy = 'auto-scheduler';
+            await adapter.saveEnv(leadId, refreshed.env, nowIso);
+          }
+        }
+      }
+      continue;
+    }
+
+    // 4. Post-event review request for accepted / replied / ordered leads after event date
+    if (
+      (env.status === 'accepted' || env.status === 'replied' || env.status === 'ordered') &&
+      !env.reviewInviteSentAtIso &&
+      !env.dispatches?.customer_review &&
+      isAfterEventDateIst(env.dateNeeded, now)
+    ) {
+      const revRes = await sendCustomerPostEventReviewWhatsApp(supabase, row, env, { now });
+      if (revRes && revRes.status === 'sent') {
+        reviewInvitesSentCount += 1;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    quietHoursPaused: false,
+    checkedCount: rows.length,
+    releasedQueuedCount,
+    reminded30mCount,
+    reassigned2hCount,
+    noBakerAlertedCount,
+    reviewInvitesSentCount,
+    ranAtIso: nowIso,
+  };
+}
+
+export async function runAutoSendPendingLeads(
+  supabase: SupabaseClient,
+  recordAudit?: LeadsRouteDeps['recordAdminAuditLog']
+): Promise<{ autoSentCount: number; checked: number }> {
+  const res = await runLeadRoutingScheduler(supabase, { recordAudit });
+  return {
+    autoSentCount: res.releasedQueuedCount,
+    checked: res.checkedCount,
+  };
 }
 
 function serializeLeadForClient(
@@ -782,6 +1556,11 @@ function serializeLeadForClient(
     assignedVendorIds: Array.isArray(env.assignedVendorIds) ? env.assignedVendorIds : [String(row.vendor_id || '')],
     customerReassignNote: env.customerReassignNote,
     piiDeletedAtIso: env.piiDeletedAtIso,
+    declinedAtIso: env.declinedAtIso,
+    pendingAutoReassign: Boolean(env.pendingAutoReassign),
+    noBakerAcceptedAlertAtIso: env.noBakerAcceptedAlertAtIso,
+    reviewInviteSentAtIso: env.reviewInviteSentAtIso,
+    whatsappDeliveries: env.dispatches ? Object.values(env.dispatches) : [],
   };
 }
 
@@ -907,6 +1686,9 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
     verifyFirebaseIdToken,
   } = deps;
 
+  // Register webhook delivery status sync hook for lead WhatsApp messages
+  registerWhatsAppDeliveryStatusHook(syncLeadWhatsAppDeliveryStatus);
+
   // 1. Public funnel open tracker (rate-limited per IP, no PII)
   router.post('/leads/track-open', async (req, res) => {
     try {
@@ -928,14 +1710,10 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
     }
   });
 
-  // 2. Public real vendor response-time hint (never invents data, returns null if no accepted leads or in admin-first routing)
+  // 2. Public real vendor response-time hint (never invents data, returns null if no accepted leads)
   router.get('/leads/vendor-response-hint/:vendorId', async (req, res) => {
     try {
       const supabase = getSupabase();
-      const leadSettings = await fetchLeadSettings(supabase);
-      if (leadSettings.leadRoutingMode !== 'direct_to_vendor') {
-        return res.json({ avgReplyHours: null, sampleCount: 0 });
-      }
       const vendorId = safeId(req.params.vendorId);
       if (!vendorId) return res.json({ avgReplyHours: null, sampleCount: 0 });
       const { data, error } = await supabase
@@ -1140,13 +1918,14 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         }
       }
 
-      const nowIso = new Date().toISOString();
+      const now = new Date();
+      const nowIso = now.toISOString();
       const randCode = crypto.randomBytes(3).toString('hex').toUpperCase();
       const leadId = `lead-${Date.now()}-${randCode.toLowerCase()}`;
       const reference = `FMB-L${randCode}`;
 
-      const isAdminFirst = leadSettings.leadRoutingMode !== 'direct_to_vendor';
-      const initialStatus: LeadStatus = isAdminFirst ? 'pending_review' : 'new';
+      // Fully automatic lead routing — no manual admin-review hold step
+      const initialStatus: LeadStatus = 'new';
 
       const envelope: StoredLeadEnvelope = {
         v: 1,
@@ -1154,8 +1933,9 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         status: initialStatus,
         chosenVendorId: String(vendorRow.id),
         chosenVendorName: String(vendorRow.name || 'Vendor').slice(0, 120),
-        routingModeAtCreate: leadSettings.leadRoutingMode,
-        ...(isAdminFirst ? {} : { sentToVendorAtIso: nowIso, sentBy: 'direct' as const }),
+        routingModeAtCreate: 'direct_to_vendor',
+        sentToVendorAtIso: nowIso,
+        sentBy: 'auto',
         customerName,
         customerPhone: phoneCheck.normalized,
         phoneLast4: phoneCheck.last4,
@@ -1168,7 +1948,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         ...(notes ? { notes } : {}),
         consentAcceptedAt: nowIso,
         consentPolicyVersion: LEAD_POLICY_VERSION,
-        ...(body.whatsappOptIn === true ? { whatsappOptIn: true } : {}),
+        whatsappOptIn: true,
         ...(body.whatsappMarketingOptIn === true
           ? {
               whatsappMarketingOptIn: true,
@@ -1178,6 +1958,7 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
           : {}),
         reminderCount: 0,
         assignedVendorIds: [String(vendorRow.id)],
+        bakerActionNonce: generateBakerActionNonce(),
       };
 
       const row = {
@@ -1205,70 +1986,47 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       const { error: insertErr } = await supabase.from('bookings').insert(row);
       if (insertErr) throw new Error(insertErr.message);
 
-      // Compute REAL vendor average reply hours only in direct_to_vendor mode
+      // Compute REAL vendor average reply hours
       let avgReplyHours: number | null = null;
-      if (!isAdminFirst) {
-        const { data: priorVendorLeads } = await supabase
-          .from('bookings')
-          .select('id, notes, created_at')
-          .eq('vendor_id', vendorId)
-          .like('id', 'lead-%')
-          .limit(100);
-        const minsList: number[] = [];
-        for (const r of (priorVendorLeads || []) as Array<Record<string, unknown>>) {
-          const env = parseLeadEnvelope(r);
-          if (
-            !env ||
-            env.spamReported ||
-            env.status === 'pending_review' ||
-            env.status === 'rejected_spam' ||
-            !env.acceptedAtIso
-          ) {
-            continue;
-          }
-          const m = computeResponseMinutes(
-            env.sentToVendorAtIso || String(r.created_at || ''),
-            env.acceptedAtIso
-          );
-          if (m !== null) minsList.push(m);
+      const { data: priorVendorLeads } = await supabase
+        .from('bookings')
+        .select('id, notes, created_at')
+        .eq('vendor_id', vendorId)
+        .like('id', 'lead-%')
+        .limit(100);
+      const minsList: number[] = [];
+      for (const r of (priorVendorLeads || []) as Array<Record<string, unknown>>) {
+        const env = parseLeadEnvelope(r);
+        if (
+          !env ||
+          env.spamReported ||
+          env.status === 'pending_review' ||
+          env.status === 'rejected_spam' ||
+          !env.acceptedAtIso
+        ) {
+          continue;
         }
-        if (minsList.length > 0) {
-          const avgMins = minsList.reduce((a, b) => a + b, 0) / minsList.length;
-          avgReplyHours = Math.max(0.5, Math.round((avgMins / 60) * 10) / 10);
-        }
+        const m = computeResponseMinutes(
+          env.sentToVendorAtIso || String(r.created_at || ''),
+          env.acceptedAtIso
+        );
+        if (m !== null) minsList.push(m);
+      }
+      if (minsList.length > 0) {
+        const avgMins = minsList.reduce((a, b) => a + b, 0) / minsList.length;
+        avgReplyHours = Math.max(0.5, Math.round((avgMins / 60) * 10) / 10);
       }
 
-      // Fire non-blocking admin alert (non-sensitive summary only: ref, vendor, city, item, date)
-      void sendAdminAlert({
-        kind: 'new_quote_lead',
-        title: `${isAdminFirst ? '[Pending Review] ' : ''}New Quote Lead (${reference})`,
-        lines: [
-          `Ref: ${reference}`,
-          `Vendor: ${String(vendorRow.name)}`,
-          `City: ${String(vendorRow.city || 'Hyderabad')}`,
-          `Item: ${itemNeeded}`,
-          `Date: ${dateNeeded}`,
-        ],
-        url: 'https://www.findmybites.com/?admin=leads',
-      });
-
-      // WhatsApp Cloud API Trigger #3: Vendor alert on new direct lead (opt-in required)
-      if (!isAdminFirst && vendorRow.whatsapp_number) {
-        void notifyWhatsAppTrigger(supabase, 'vendor_new_order_or_lead', {
-          to: String(vendorRow.whatsapp_number),
-          params: [reference, itemNeeded, dateNeeded],
-          optedIn: extractVendorWhatsappOptInFromCustomLinks(vendorRow.custom_links),
-        });
-      }
-
-      // WhatsApp Cloud API Trigger #4: Customer confirmation (explicit opt-in required)
-      if (body.whatsappOptIn === true) {
-        void notifyWhatsAppTrigger(supabase, 'customer_confirmation', {
-          to: phoneCheck.normalized,
-          params: [customerName, isAdminFirst ? 'FindMyBites' : String(vendorRow.name), reference],
-          optedIn: true,
-        });
-      }
+      // Automatically send approved WhatsApp templates to baker (with private Accept/Decline link,
+      // pausing 9pm–9am IST) and customer (immediate confirmation). Admin is emailed ONLY if a send fails.
+      await Promise.allSettled([
+        sendBakerLeadRequestWhatsApp(supabase, row, envelope, {
+          bakerWhatsapp: typeof vendorRow.whatsapp_number === 'string' ? vendorRow.whatsapp_number : '',
+          isReminder: false,
+          now,
+        }),
+        sendCustomerLeadConfirmationWhatsApp(supabase, row, envelope, { now }),
+      ]);
 
       // Separate customer marketing opt-in (cake & event offers near me; unchecked by default)
       if (body.whatsappMarketingOptIn === true) {
@@ -1283,16 +2041,287 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         });
       }
 
-      // Return ONLY non-PII confirmation fields; in admin modes omit vendorName and avgReplyHours
       res.status(201).json({
         ok: true,
         leadId,
         reference,
-        routingMode: leadSettings.leadRoutingMode,
-        ...(isAdminFirst ? {} : { vendorName: String(vendorRow.name), avgReplyHours }),
+        routingMode: 'direct_to_vendor',
+        vendorName: String(vendorRow.name),
+        avgReplyHours,
+        quietHoursActive: isIstQuietHours(now),
       });
     } catch (err) {
       handleApiError(res, err, 'Could not submit your quote request. Please try again.');
+    }
+  });
+
+  // 3c. Private Tokenized Baker Lead Response (GET summary / POST Accept or Decline)
+  router.get('/leads/respond/:token', async (req, res) => {
+    try {
+      const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('lead-respond-get', clientIp),
+        15 * 60,
+        40
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' });
+      }
+
+      const parsed = parseBakerActionToken(req.params.token);
+      if (!parsed) {
+        return res.status(404).json({ error: 'Invalid or expired lead link.' });
+      }
+
+      const { data: row, error } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', parsed.leadId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!row) return res.status(404).json({ error: 'Invalid or expired lead link.' });
+
+      const env = parseLeadEnvelope(row as Record<string, unknown>);
+      if (!env || !verifyBakerActionSecret(parsed.leadId, env.bakerActionNonce, parsed.secret)) {
+        return res.status(404).json({ error: 'Invalid or expired lead link.' });
+      }
+      if (env.piiDeletedAtIso) {
+        return res.status(410).json({ error: 'This enquiry has expired and customer data was removed.' });
+      }
+
+      // Mark seen when baker opens the link for the first time
+      if (env.status === 'new') {
+        const nowIso = new Date().toISOString();
+        env.status = 'seen';
+        env.seenAtIso = env.seenAtIso || nowIso;
+        await supabase
+          .from('bookings')
+          .update({
+            notes: encodeLeadEnvelope(env),
+            status: bookingStatusForLead('seen'),
+            updated_at: nowIso,
+          })
+          .eq('id', parsed.leadId);
+      }
+
+      const isAccepted =
+        env.status === 'accepted' ||
+        env.status === 'replied' ||
+        env.status === 'ordered' ||
+        Boolean(env.acceptedAtIso);
+      const customerDigits = isAccepted ? env.customerPhone.replace(/\D/g, '') : '';
+      const vendorReplyWaUrl =
+        isAccepted && customerDigits.length >= 10
+          ? `https://wa.me/${customerDigits}?text=${encodeURIComponent(
+              `Hi ${env.customerName || 'there'}, this is ${String(row.vendor_name)} replying to your FindMyBites enquiry (${String(row.reference)}) for "${env.itemNeeded}" needed on ${env.dateNeeded}.`
+            )}`
+          : null;
+
+      return res.json({
+        ok: true,
+        lead: {
+          reference: String(row.reference || parsed.leadId),
+          vendorName: String(row.vendor_name || 'Baker'),
+          status: env.status,
+          itemNeeded: env.itemNeeded,
+          dateNeeded: env.dateNeeded,
+          locality: env.locality,
+          budgetInr: env.budgetInr,
+          notes: env.notes,
+          customerNameMasked: `Customer •••• ${env.phoneLast4}`,
+          createdAtIso: String(row.created_at || ''),
+          acceptedAtIso: env.acceptedAtIso,
+          declinedAtIso: env.declinedAtIso,
+          lostReason: env.lostReason,
+          ...(isAccepted
+            ? {
+                customerName: env.customerName,
+                customerPhone: env.customerPhone,
+                vendorReplyWaUrl,
+              }
+            : {}),
+        },
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not load this enquiry.');
+    }
+  });
+
+  router.post('/leads/respond/:token', async (req, res) => {
+    try {
+      const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('lead-respond-post', clientIp),
+        15 * 60,
+        25
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' });
+      }
+
+      const parsed = parseBakerActionToken(req.params.token);
+      if (!parsed) {
+        return res.status(404).json({ error: 'Invalid or expired lead link.' });
+      }
+
+      const actionRaw = typeof req.body?.action === 'string' ? req.body.action.trim().toLowerCase() : '';
+      if (actionRaw !== 'accept' && actionRaw !== 'decline') {
+        return res.status(400).json({ error: 'Action must be "accept" or "decline".' });
+      }
+      const declineReason = stripHtmlAndControl(req.body?.reason, 200);
+
+      const { data: row, error } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', parsed.leadId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!row) return res.status(404).json({ error: 'Invalid or expired lead link.' });
+
+      const env = parseLeadEnvelope(row as Record<string, unknown>);
+      if (!env || !verifyBakerActionSecret(parsed.leadId, env.bakerActionNonce, parsed.secret)) {
+        return res.status(404).json({ error: 'Invalid or expired lead link.' });
+      }
+      if (env.piiDeletedAtIso) {
+        return res.status(410).json({ error: 'This enquiry has expired.' });
+      }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+
+      if (actionRaw === 'accept') {
+        if (env.status === 'lost' || env.status === 'rejected_spam' || env.declinedAtIso) {
+          return res.status(409).json({
+            error: 'This enquiry was already declined or reassigned to another baker.',
+          });
+        }
+
+        const alreadyAccepted = Boolean(env.acceptedAtIso);
+        if (!alreadyAccepted) {
+          env.status = 'accepted';
+          env.seenAtIso = env.seenAtIso || nowIso;
+          env.acceptedAtIso = nowIso;
+          const { data: updated, error: updErr } = await supabase
+            .from('bookings')
+            .update({
+              notes: encodeLeadEnvelope(env),
+              status: bookingStatusForLead('accepted'),
+              updated_at: nowIso,
+            })
+            .eq('id', parsed.leadId)
+            .or('notes.ilike.%"status":"new"%,notes.ilike.%"status":"seen"%')
+            .select('id');
+          if (updErr) throw new Error(updErr.message);
+          if (!Array.isArray(updated) || updated.length === 0) {
+            return res.status(409).json({
+              error: 'This enquiry was already updated. Please refresh the page.',
+            });
+          }
+        }
+
+        // Send customer the direct WhatsApp chat link via approved template (idempotent)
+        await sendCustomerLeadAcceptedWhatsApp(supabase, row as Record<string, unknown>, env, {
+          now,
+        });
+
+        const customerDigits = env.customerPhone.replace(/\D/g, '');
+        const vendorReplyWaUrl =
+          customerDigits.length >= 10
+            ? `https://wa.me/${customerDigits}?text=${encodeURIComponent(
+                `Hi ${env.customerName || 'there'}, this is ${String(row.vendor_name)} replying to your FindMyBites enquiry (${String(row.reference)}) for "${env.itemNeeded}" needed on ${env.dateNeeded}.`
+              )}`
+            : null;
+
+        return res.json({
+          ok: true,
+          action: 'accepted',
+          lead: {
+            reference: String(row.reference || parsed.leadId),
+            vendorName: String(row.vendor_name || 'Baker'),
+            status: 'accepted',
+            itemNeeded: env.itemNeeded,
+            dateNeeded: env.dateNeeded,
+            locality: env.locality,
+            budgetInr: env.budgetInr,
+            notes: env.notes,
+            acceptedAtIso: env.acceptedAtIso,
+            customerName: env.customerName,
+            customerPhone: env.customerPhone,
+            vendorReplyWaUrl,
+          },
+        });
+      }
+
+      // action === 'decline'
+      if (
+        env.status === 'accepted' ||
+        env.status === 'replied' ||
+        env.status === 'ordered' ||
+        Boolean(env.acceptedAtIso)
+      ) {
+        return res.status(409).json({
+          error: 'You have already accepted this enquiry.',
+        });
+      }
+      if (env.status === 'lost' || env.declinedAtIso) {
+        return res.json({
+          ok: true,
+          action: 'declined',
+          message: 'This enquiry has already been declined and passed to another matching baker.',
+        });
+      }
+
+      env.status = 'lost';
+      env.declinedAtIso = nowIso;
+      env.lostAtIso = nowIso;
+      env.lostReason = declineReason || 'Baker declined via private link';
+
+      const { data: updated, error: updErr } = await supabase
+        .from('bookings')
+        .update({
+          notes: encodeLeadEnvelope(env),
+          status: bookingStatusForLead('lost'),
+          updated_at: nowIso,
+        })
+        .eq('id', parsed.leadId)
+        .or('notes.ilike.%"status":"new"%,notes.ilike.%"status":"seen"%')
+        .select('id');
+      if (updErr) throw new Error(updErr.message);
+      if (!Array.isArray(updated) || updated.length === 0) {
+        return res.status(409).json({
+          error: 'This enquiry was already updated.',
+        });
+      }
+
+      const reassignResult = await autoReassignLeadToNextBaker(
+        supabase,
+        row as Record<string, unknown>,
+        env,
+        {
+          triggerReason: env.lostReason,
+          alreadyMarkedLost: true,
+          now,
+          recordAudit: recordAdminAuditLog,
+        }
+      );
+
+      return res.json({
+        ok: true,
+        action: 'declined',
+        reassignmentOutcome: reassignResult.outcome,
+        message:
+          reassignResult.outcome === 'reassigned'
+            ? 'Thank you for letting us know. We have automatically passed this enquiry to another matching baker.'
+            : reassignResult.outcome === 'queued_quiet_hours'
+              ? 'Thank you for letting us know. We will pass this enquiry to another matching baker at 9:00 AM IST.'
+              : 'Thank you for letting us know. Our team has been notified to assist the customer.',
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not process your response.');
     }
   });
 
@@ -1737,6 +2766,9 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         })
         .eq('id', leadId);
       if (updErr) throw new Error(updErr.message);
+
+      // Automatically send the customer their direct WhatsApp chat link with the accepting baker (idempotent)
+      await sendCustomerLeadAcceptedWhatsApp(supabase, row as Record<string, unknown>, env);
 
       res.json({
         lead: serializeLeadForClient(row as Record<string, unknown>, env, {
@@ -3004,7 +4036,20 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
     }
   });
 
-  // 15. Secret-protected Daily Retention Purge Cron Route (for Hostinger cron or Vercel cron)
+  // 14b. Admin Manual Lead Routing Scheduler Trigger (runs 30m reminder, 2h auto-reassign, quiet-hour flush, post-event reviews)
+  router.post('/leads/admin/run-scheduler', requireAdmin, async (_req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const result = await runLeadRoutingScheduler(supabase, {
+        recordAudit: recordAdminAuditLog,
+      });
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err, 'Could not run automatic lead routing scheduler.');
+    }
+  });
+
+  // 15. Secret-protected Daily Retention Purge & Lead Routing Cron Route (for Hostinger cron)
   const handleCronPurge: RouteHandler = async (req, res) => {
     try {
       const supabase = getSupabase();
@@ -3024,8 +4069,8 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
         return res.status(authCheck.status).json({ error: authCheck.error });
       }
 
-      const [autoSendResult, purgeResult, stampPurgeResult] = await Promise.all([
-        runAutoSendPendingLeads(supabase, recordAdminAuditLog),
+      const [routingResult, purgeResult, stampPurgeResult] = await Promise.all([
+        runLeadRoutingScheduler(supabase, { recordAudit: recordAdminAuditLog }),
         runLeadRetentionPurge(
           supabase,
           { uid: 'cron', email: 'cron@system', source: 'cron' },
@@ -3039,7 +4084,8 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       ]);
       res.json({
         ...purgeResult,
-        autoSentCount: autoSendResult.autoSentCount,
+        autoSentCount: routingResult.releasedQueuedCount,
+        leadRouting: routingResult,
         stampMembersPurgedCount: stampPurgeResult.purgedMembersCount,
         stampRetentionMonths: stampPurgeResult.retentionMonths,
       });
