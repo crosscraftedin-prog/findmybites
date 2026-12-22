@@ -142,6 +142,15 @@ import { QrPosterModal } from './QrPosterModal';
 import { StateCoveragePicker } from './StateCoveragePicker';
 import { VendorGoogleToolkit } from './VendorGoogleToolkit';
 import { VendorLeadsInbox } from './VendorLeadsInbox';
+import {
+  OrderWorkspaceViewMode,
+  VendorKitchenBoardView,
+} from './VendorKitchenBoardView';
+import {
+  CURATED_STOREFRONT_ACCENTS,
+  extractDominantBrandColorFromImage,
+  normalizeHexColor,
+} from '../utils/brandColorExtractor';
 import { BusinessLoyaltyHubTab } from './loyalty/BusinessLoyaltyHubTab';
 import { VendorStampCardTab } from './stamps/VendorStampCardTab';
 import type { LeadUnlockMode, PlatformLead } from '../data/leads';
@@ -744,6 +753,9 @@ export function VendorDashboardModal({
   );
   const [razorpayBillingCycle, setRazorpayBillingCycle] = useState<BillingCycle>('monthly');
   const [editLogo, setEditLogo] = useState('');
+  const [editBrandAccentColor, setEditBrandAccentColor] = useState('');
+  const [extractingBrandColor, setExtractingBrandColor] = useState(false);
+  const [orderWorkspaceMode, setOrderWorkspaceMode] = useState<OrderWorkspaceViewMode>('board');
   const [editCover, setEditCover] = useState('');
   const [editGallery, setEditGallery] = useState<string[]>([]);
   const [editState, setEditState] = useState('');
@@ -958,6 +970,7 @@ export function VendorDashboardModal({
       setEditOrderUpiId(oc?.upiId || '');
       setEditOrderUpiName(oc?.upiPayeeName || v.name);
       setEditOrderPaymentLink(oc?.paymentLinkUrl || '');
+      setEditBrandAccentColor(oc?.brandAccentColor || '');
       setEditOrderPromoCodes(oc?.promoCodes ? [...oc.promoCodes] : []);
       setNewPromoCode('');
       setNewPromoType('percent');
@@ -1342,6 +1355,9 @@ export function VendorDashboardModal({
         ...(vendor.orderingConfig?.stampCardsEnabled
           ? { stampCardsEnabled: true }
           : {}),
+        ...(normalizeHexColor(editBrandAccentColor)
+          ? { brandAccentColor: normalizeHexColor(editBrandAccentColor)! }
+          : {}),
         timeSlots: parsedSlots.length > 0 ? parsedSlots : [...DEFAULT_ORDERING_TIME_SLOTS],
         ...(editOrderUpiId.trim() ? { upiId: editOrderUpiId.trim().slice(0, 80) } : {}),
         ...(editOrderUpiName.trim() ? { upiPayeeName: editOrderUpiName.trim().slice(0, 80) } : {}),
@@ -1470,8 +1486,36 @@ export function VendorDashboardModal({
         maxChars: 55000,
       });
       setEditLogo(dataUrl);
+      // Auto-pick a harmonious storefront accent color from the uploaded logo if none is chosen yet
+      if (!editBrandAccentColor) {
+        const extracted = await extractDominantBrandColorFromImage(dataUrl);
+        if (extracted) {
+          setEditBrandAccentColor(extracted);
+          onNotify(`Matched your storefront brand color (${extracted}) to your logo!`);
+        }
+      }
     } catch {
       onNotify('Could not process logo image. Try JPG or PNG.');
+    }
+  };
+
+  const handleExtractBrandColorFromLogo = async () => {
+    const source = editLogo || editCover;
+    if (!source) {
+      onNotify('Upload a logo or cover photo first to auto-pick your brand color.');
+      return;
+    }
+    setExtractingBrandColor(true);
+    try {
+      const extracted = await extractDominantBrandColorFromImage(source);
+      if (extracted) {
+        setEditBrandAccentColor(extracted);
+        onNotify(`Picked storefront accent color ${extracted} from your brand image.`);
+      } else {
+        onNotify('Could not extract a bright accent color from that image. Pick a swatch below.');
+      }
+    } finally {
+      setExtractingBrandColor(false);
     }
   };
 
@@ -4266,6 +4310,81 @@ export function VendorDashboardModal({
                                     className="hidden"
                                   />
                                 </label>
+                              </div>
+
+                              {/* Storefront Custom Brand Color (Logo-Matched Theme) */}
+                              <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <p className="text-xs font-bold text-foreground">
+                                      Storefront Brand Color Theme
+                                    </p>
+                                    <p className="text-[11px] text-muted-foreground">
+                                      Styles your standalone website buttons, badges, and category highlights.
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    {(editLogo || editCover) && (
+                                      <button
+                                        type="button"
+                                        disabled={extractingBrandColor}
+                                        onClick={() => void handleExtractBrandColorFromLogo()}
+                                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-brand/40 bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand hover:bg-brand hover:text-brand-foreground disabled:opacity-50"
+                                      >
+                                        <Sparkles className="size-3" aria-hidden="true" />
+                                        {extractingBrandColor ? 'Picking…' : 'Match Logo'}
+                                      </button>
+                                    )}
+                                    {editBrandAccentColor && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditBrandAccentColor('')}
+                                        className="cursor-pointer rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                                      >
+                                        Reset Default
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {CURATED_STOREFRONT_ACCENTS.map((preset) => {
+                                    const active =
+                                      normalizeHexColor(editBrandAccentColor) === preset.hex;
+                                    return (
+                                      <button
+                                        key={preset.hex}
+                                        type="button"
+                                        onClick={() => setEditBrandAccentColor(preset.hex)}
+                                        title={`${preset.name} (${preset.hex})`}
+                                        aria-label={`Select ${preset.name} brand color`}
+                                        className={`size-6 cursor-pointer rounded-full border-2 transition-transform hover:scale-110 ${
+                                          active
+                                            ? 'border-foreground scale-110 ring-2 ring-foreground/25'
+                                            : 'border-white shadow-xs'
+                                        }`}
+                                        style={{ backgroundColor: preset.hex }}
+                                      />
+                                    );
+                                  })}
+                                  <label
+                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-semibold text-foreground"
+                                    title="Pick any custom hex brand color"
+                                  >
+                                    <input
+                                      type="color"
+                                      value={normalizeHexColor(editBrandAccentColor) || '#ef6c22'}
+                                      onChange={(e) => setEditBrandAccentColor(e.target.value)}
+                                      className="size-4 cursor-pointer rounded border-0 bg-transparent p-0"
+                                    />
+                                    <span className="font-mono text-[10px]">
+                                      {normalizeHexColor(editBrandAccentColor) || 'Default'}
+                                    </span>
+                                  </label>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
                                 <select
                                   aria-label="Listing plan tier"
                                   value={editPlanTier}
@@ -6314,43 +6433,57 @@ export function VendorDashboardModal({
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {/* Live Order Stage Filter Bar */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(
-                      [
-                        { id: 'all', label: 'All' },
-                        { id: 'New Order', label: 'New Orders' },
-                        { id: 'Accepted', label: 'Accepted' },
-                        { id: 'Preparing', label: 'Preparing' },
-                        { id: 'Out for Delivery', label: 'Out for Delivery' },
-                        { id: 'Completed', label: 'Completed' },
-                        { id: 'Cancelled', label: 'Cancelled' },
-                      ] as const
-                    ).map((st) => {
-                      const count =
-                        st.id === 'all'
-                          ? vendorLeads.length
-                          : vendorLeads.filter((l) => l.status === st.id).length;
-                      return (
-                        <button
-                          key={st.id}
-                          type="button"
-                          onClick={() => setOrderStatusFilter(st.id)}
-                          className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
-                            orderStatusFilter === st.id
-                              ? 'border-brand bg-brand text-brand-foreground'
-                              : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                          }`}
-                        >
-                          {st.label} ({count})
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <VendorKitchenBoardView
+                    orders={vendorLeads}
+                    vendors={myVendors}
+                    currency={currency}
+                    busyId={busyId}
+                    viewMode={orderWorkspaceMode}
+                    onChangeViewMode={setOrderWorkspaceMode}
+                    onUpdateStatus={(leadId, status) => void handleLeadStatus(leadId, status)}
+                    buildWhatsAppHref={buildOrderStatusWhatsAppHref}
+                    onNotify={onNotify}
+                  />
 
-                  <div className="space-y-3">
-                    {vendorLeads
-                      .filter(
+                  {orderWorkspaceMode === 'list' && (
+                    <>
+                      {/* Live Order Stage Filter Bar */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'all', label: 'All' },
+                            { id: 'New Order', label: 'New Orders' },
+                            { id: 'Accepted', label: 'Accepted' },
+                            { id: 'Preparing', label: 'Preparing' },
+                            { id: 'Out for Delivery', label: 'Out for Delivery' },
+                            { id: 'Completed', label: 'Completed' },
+                            { id: 'Cancelled', label: 'Cancelled' },
+                          ] as const
+                        ).map((st) => {
+                          const count =
+                            st.id === 'all'
+                              ? vendorLeads.length
+                              : vendorLeads.filter((l) => l.status === st.id).length;
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => setOrderStatusFilter(st.id)}
+                              className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                                orderStatusFilter === st.id
+                                  ? 'border-brand bg-brand text-brand-foreground'
+                                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                              }`}
+                            >
+                              {st.label} ({count})
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="space-y-3">
+                        {vendorLeads
+                          .filter(
                         (lead) =>
                           orderStatusFilter === 'all' || lead.status === orderStatusFilter
                       )
@@ -6504,7 +6637,9 @@ export function VendorDashboardModal({
                           </div>
                         );
                       })}
-                  </div>
+                      </div>
+                    </>
+                  )}
                 </div>
                   )}
                 </div>

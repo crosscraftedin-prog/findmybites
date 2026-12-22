@@ -812,6 +812,7 @@ export interface VendorOrderingConfig {
   marketingOptIn?: boolean;
   marketingOptInAtIso?: string;
   marketingOptInSource?: string;
+  brandAccentColor?: string;
 }
 
 export function isVendorFssaiVerified(

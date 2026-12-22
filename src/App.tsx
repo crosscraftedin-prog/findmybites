@@ -252,6 +252,7 @@ import {
   vendorCoversState,
   vendorMatchesCategory,
 } from './data/vendors';
+import { BakerSavingsCalculatorSection } from './components/BakerSavingsCalculatorSection';
 import {
   fetchAdminPendingLeadCount,
   fetchVendorPlatformLeads,
@@ -4812,6 +4813,12 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* 6B. FOR HOME BAKERS & CAKE SHOPS — 0% COMMISSION SAVINGS CALCULATOR */}
+        <BakerSavingsCalculatorSection
+          currency={currency}
+          onCreateFreeStorefront={() => handleOpenListModal('free')}
+        />
 
         {/* 7. SIMPLE 3-PLAN PRICING (FREE + BUSINESS + CAFE & SHOP) */}
         <section id="pricing" className="border-b border-border bg-background">

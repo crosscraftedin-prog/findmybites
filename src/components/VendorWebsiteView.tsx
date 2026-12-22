@@ -37,6 +37,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
+import { buildBrandThemeCssVars } from '../utils/brandColorExtractor';
 import {
   BookingEnquiry,
   CloudVendorMetric,
@@ -728,6 +729,7 @@ export function VendorWebsiteView({
   return (
     <div
       data-ecosystem={vendor.marketplace === 'party' ? 'PIMPMYPARTY' : 'FINDMYBITES'}
+      style={buildBrandThemeCssVars(vendor.orderingConfig?.brandAccentColor)}
       className="fixed inset-0 z-50 overflow-y-auto bg-background text-foreground"
       role="dialog"
       aria-modal="true"

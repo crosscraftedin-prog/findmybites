@@ -8586,7 +8586,7 @@ export function createSupabaseApiRouter(): MicroRouter {
     created_at: string;
   }
 
-  let loggedAnalyticsTableFallback = false;
+  let analyticsTableUnavailable = false;
 
   function shouldFallbackFromAnalyticsTable(err: { code?: string; message?: string } | null): boolean {
     if (!err) return false;
@@ -8660,24 +8660,20 @@ export function createSupabaseApiRouter(): MicroRouter {
         created_at: new Date().toISOString(),
       };
 
-      const { error: insertErr } = await supabase.from('analytics_events').insert(eventRecord);
-      if (!insertErr) {
-        return res.status(201).json({ ok: true, id: eventRecord.id, storageMode: 'table' });
+      if (!analyticsTableUnavailable) {
+        const { error: insertErr } = await supabase.from('analytics_events').insert(eventRecord);
+        if (!insertErr) {
+          return res.status(201).json({ ok: true, id: eventRecord.id, storageMode: 'table' });
+        }
+
+        if (!shouldFallbackFromAnalyticsTable(insertErr)) {
+          console.error('[analytics/event] table insert failed:', insertErr.message);
+          return res.status(500).json({ ok: false, error: 'Failed to log analytics event.' });
+        }
+        analyticsTableUnavailable = true;
       }
 
-      if (!shouldFallbackFromAnalyticsTable(insertErr)) {
-        console.error('[analytics/event] table insert failed:', insertErr.message);
-        return res.status(500).json({ ok: false, error: 'Failed to log analytics event.' });
-      }
-      if (!loggedAnalyticsTableFallback) {
-        loggedAnalyticsTableFallback = true;
-        console.warn(
-          '[analytics] Falling back to site_settings log because analytics_events returned:',
-          insertErr.message
-        );
-      }
-
-      // Fallback before SQL migration/grant is applied: append to capped ring buffer in site_settings
+      // Fallback when analytics_events table is not yet migrated/granted: append to capped ring buffer in site_settings
       const { data: existingRow } = await supabase
         .from('site_settings')
         .select('site_keywords')
@@ -8739,22 +8735,25 @@ export function createSupabaseApiRouter(): MicroRouter {
       let events: StoredCampaignEvent[] = [];
       let storageMode: 'table' | 'site_settings_fallback' = 'table';
 
-      const { data: tableRows, error: tableErr } = await supabase
-        .from('analytics_events')
-        .select('id, event_name, path, utm_source, utm_medium, utm_campaign, utm_content, props, created_at')
-        .order('created_at', { ascending: false })
-        .limit(500);
+      let useFallback = analyticsTableUnavailable;
+      if (!useFallback) {
+        const { data: tableRows, error: tableErr } = await supabase
+          .from('analytics_events')
+          .select('id, event_name, path, utm_source, utm_medium, utm_campaign, utm_content, props, created_at')
+          .order('created_at', { ascending: false })
+          .limit(500);
 
-      if (!tableErr && Array.isArray(tableRows)) {
-        events = tableRows as StoredCampaignEvent[];
-      } else if (shouldFallbackFromAnalyticsTable(tableErr)) {
-        if (!loggedAnalyticsTableFallback && tableErr) {
-          loggedAnalyticsTableFallback = true;
-          console.warn(
-            '[analytics] Reading from site_settings fallback because analytics_events returned:',
-            tableErr.message
-          );
+        if (!tableErr && Array.isArray(tableRows)) {
+          events = tableRows as StoredCampaignEvent[];
+        } else if (shouldFallbackFromAnalyticsTable(tableErr)) {
+          analyticsTableUnavailable = true;
+          useFallback = true;
+        } else if (tableErr) {
+          throw new Error(tableErr.message);
         }
+      }
+
+      if (useFallback) {
         storageMode = 'site_settings_fallback';
         const { data: fallbackRow } = await supabase
           .from('site_settings')
@@ -8771,8 +8770,6 @@ export function createSupabaseApiRouter(): MicroRouter {
             events = [];
           }
         }
-      } else if (tableErr) {
-        throw new Error(tableErr.message);
       }
 
       const countsByEvent: Record<string, number> = {};
