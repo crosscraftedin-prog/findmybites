@@ -20,6 +20,46 @@ export const HYDERABAD_LOCALITIES = [
   'Toli Chowki',
 ] as const;
 
+export const HYDERABAD_AREA_DROPDOWN_OPTIONS = [
+  'Ameerpet',
+  'AS Rao Nagar',
+  'Attapur',
+  'Bachupally',
+  'Banjara Hills',
+  'Begumpet',
+  'Bowenpally',
+  'Chandanagar',
+  'Dilsukhnagar',
+  'Financial District',
+  'Gachibowli',
+  'Himayatnagar',
+  'Hitech City',
+  'Jubilee Hills',
+  'Kokapet',
+  'Kompally',
+  'Kondapur',
+  'KPHB',
+  'Kukatpally',
+  'LB Nagar',
+  'Madhapur',
+  'Malkajgiri',
+  'Manikonda',
+  'Mehdipatnam',
+  'Miyapur',
+  'Nallagandla',
+  'Nizampet',
+  'Pragathi Nagar',
+  'Sainikpuri',
+  'Secunderabad',
+  'Shamshabad',
+  'Somajiguda',
+  'Tarnaka',
+  'Tellapur',
+  'Toli Chowki',
+  'Uppal',
+  'Alwal',
+] as const;
+
 export interface PhoneValidationResult {
   ok: boolean;
   digits: string;

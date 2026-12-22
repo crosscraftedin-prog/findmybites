@@ -90,6 +90,7 @@ import { requestBrowserGpsLocation, resolveRegionFromCoords } from '../utils/geo
 import { validateVendorLeadModeContactText } from '../utils/contactFilter';
 import {
   FREE_PLAN_MAX_PRODUCTS,
+  HYDERABAD_AREA_DROPDOWN_OPTIONS,
   HYDERABAD_LOCALITIES,
   hasDisallowedText,
   normalizeWhatsAppNumber,
@@ -108,7 +109,10 @@ import {
   mapAuthErrorMessage,
   signInWithGoogle,
 } from '../firebase';
-import { ensureUserProfile } from '../services/firestoreService';
+import {
+  ensureUserProfile,
+  submitPublicClaimLaterVendor,
+} from '../services/firestoreService';
 
 const ONBOARDING_DRAFT_KEY = 'fmb_onboarding_draft_v1';
 
@@ -245,6 +249,8 @@ export function ListBusinessModal({
   );
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [createdVendor, setCreatedVendor] = useState<Vendor | null>(null);
+  const [createdViaClaimLater, setCreatedViaClaimLater] = useState(false);
+  const [customAreaMode, setCustomAreaMode] = useState(false);
   const [copiedLiveLink, setCopiedLiveLink] = useState(false);
   const [copiedIgLink, setCopiedIgLink] = useState(false);
   const [sharedOnWhatsApp, setSharedOnWhatsApp] = useState(false);
@@ -267,8 +273,8 @@ export function ListBusinessModal({
   const [allStatesCoverage, setAllStatesCoverage] = useState(false);
   const [serviceStates, setServiceStates] = useState<string[]>([]);
   const [area, setArea] = useState('');
-  const [latInput, setLatInput] = useState<string>(String(STATES_BY_COUNTRY[defaultCountry][0].lat));
-  const [lngInput, setLngInput] = useState<string>(String(STATES_BY_COUNTRY[defaultCountry][0].lng));
+  const [latInput, setLatInput] = useState<string>('');
+  const [lngInput, setLngInput] = useState<string>('');
   const [mapsPaste, setMapsPaste] = useState('');
   const [detectingGps, setDetectingGps] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -360,8 +366,9 @@ export function ListBusinessModal({
     setAllStatesCoverage(false);
     setServiceStates([]);
     setArea('');
-    setLatInput(String(firstState.lat));
-    setLngInput(String(firstState.lng));
+    setCustomAreaMode(false);
+    setLatInput('');
+    setLngInput('');
     setFormCurrency(COUNTRY_DEFAULT_CURRENCY[defaultCountry] || currency || 'INR');
     setWhatsappNumber('');
     setTagline('');
@@ -408,6 +415,7 @@ export function ListBusinessModal({
         planTier: allowPaidSelection ? initialPlanTier : 'free',
       });
       setCreatedVendor(null);
+      setCreatedViaClaimLater(false);
       setCopiedLiveLink(false);
       setCopiedIgLink(false);
       setSharedOnWhatsApp(false);
@@ -493,8 +501,8 @@ export function ListBusinessModal({
         const firstState = STATES_BY_COUNTRY[defaultCountry][0];
         setStateName(firstState.name);
         setCity(firstState.cities[0]);
-        setLatInput(String(firstState.lat));
-        setLngInput(String(firstState.lng));
+        setLatInput('');
+        setLngInput('');
         setFormCurrency(COUNTRY_DEFAULT_CURRENCY[defaultCountry] || currency || 'INR');
       }
     } else {
@@ -641,8 +649,8 @@ export function ListBusinessModal({
     setCustomCityMode(false);
     setAllStatesCoverage(false);
     setServiceStates([]);
-    setLatInput(String(firstState.lat));
-    setLngInput(String(firstState.lng));
+    setLatInput('');
+    setLngInput('');
 
     // Auto-switch currency to match the selected country and keep prices sensible
     const nextCurrency = COUNTRY_DEFAULT_CURRENCY[nextCountry];
@@ -663,20 +671,13 @@ export function ListBusinessModal({
     if (found) {
       setCity(found.cities[0]);
       setCustomCityMode(false);
-      setLatInput(String(found.lat));
-      setLngInput(String(found.lng));
+      setLatInput('');
+      setLngInput('');
     }
   };
 
   const handleCityChange = (nextCity: string) => {
     setCity(nextCity);
-    const matched = LAUNCH_CITY_PRESETS.find(
-      (c) => c.city.toLowerCase() === nextCity.trim().toLowerCase()
-    );
-    if (matched) {
-      setLatInput(String(matched.lat));
-      setLngInput(String(matched.lng));
-    }
   };
 
   const handleCurrencyChange = (nextCurr: CurrencyCode) => {
@@ -1003,7 +1004,7 @@ export function ListBusinessModal({
     }
   };
 
-  const submitStorefront = async (confirmDuplicatePhone = false) => {
+  const submitStorefront = async (confirmDuplicatePhone = false, claimLaterMode = false) => {
     setSubmitError(null);
     setStepError(null);
     if (!confirmDuplicatePhone) {
@@ -1062,7 +1063,8 @@ export function ListBusinessModal({
     }
 
     if (isPaidPlan && billingCycle === 'monthly' && !autoPayAccepted) return;
-    if (!user) {
+    const useClaimLater = !user && (claimLaterMode || !(isPaidPlan && razorpayLive));
+    if (!user && !useClaimLater) {
       await onSignIn();
       return;
     }
@@ -1075,14 +1077,16 @@ export function ListBusinessModal({
     const matchedState = statesForCountry.find((s) => s.name === stateName);
     const fallback = COUNTRY_DEFAULT_COORDS[country];
 
-    const parsedLat = Number(latInput);
-    const parsedLng = Number(lngInput);
+    const hasManualLat = latInput.trim() !== '';
+    const hasManualLng = lngInput.trim() !== '';
+    const parsedLat = hasManualLat ? Number(latInput) : NaN;
+    const parsedLng = hasManualLng ? Number(lngInput) : NaN;
     const lat =
-      Number.isFinite(parsedLat) && parsedLat >= -90 && parsedLat <= 90
+      hasManualLat && Number.isFinite(parsedLat) && parsedLat >= -90 && parsedLat <= 90 && parsedLat !== 0
         ? parsedLat
         : (matchedCity?.lat ?? matchedState?.lat ?? fallback.lat);
     const lng =
-      Number.isFinite(parsedLng) && parsedLng >= -180 && parsedLng <= 180
+      hasManualLng && Number.isFinite(parsedLng) && parsedLng >= -180 && parsedLng <= 180 && parsedLng !== 0
         ? parsedLng
         : (matchedCity?.lng ?? matchedState?.lng ?? fallback.lng);
 
@@ -1305,26 +1309,34 @@ export function ListBusinessModal({
     });
 
     try {
-      const saved = await onAddVendor(newVendor, {
-        wantsBusinessCheckout: razorpayLive && isPaidPlan,
-        requestedPlanTier: isPaidPlan ? (planTier === 'pro' ? 'pro' : 'business') : undefined,
-        billingCycle,
-        legalConsentAccepted: legalConsentAccepted || isAdminCreator,
-        leadTermsAccepted: leadTermsAccepted || isAdminCreator,
-        confirmDuplicatePhone,
-      });
+      const saved = useClaimLater
+        ? await submitPublicClaimLaterVendor(newVendor, {
+            legalConsentAccepted,
+            leadTermsAccepted,
+            confirmDuplicatePhone,
+          })
+        : await onAddVendor(newVendor, {
+            wantsBusinessCheckout: razorpayLive && isPaidPlan,
+            requestedPlanTier: isPaidPlan ? (planTier === 'pro' ? 'pro' : 'business') : undefined,
+            billingCycle,
+            legalConsentAccepted: legalConsentAccepted || isAdminCreator,
+            leadTermsAccepted: leadTermsAccepted || isAdminCreator,
+            confirmDuplicatePhone,
+          });
       trackEvent('listing_published', {
         vendorSlug: (saved ?? newVendor).slug,
         status: (saved ?? newVendor).status || 'active',
         category: (saved ?? newVendor).category,
         city: (saved ?? newVendor).city,
+        claimLater: useClaimLater,
       });
       resetFormAndClearDraft();
 
       // If going straight into Razorpay Business checkout, close this modal so checkout opens cleanly
-      if (razorpayLive && isPaidPlan && !isAdminCreator) {
+      if (!useClaimLater && razorpayLive && isPaidPlan && !isAdminCreator) {
         onClose();
       } else {
+        setCreatedViaClaimLater(useClaimLater);
         setCreatedVendor(saved ?? newVendor);
       }
     } catch (err) {
@@ -1353,7 +1365,7 @@ export function ListBusinessModal({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void submitStorefront(false);
+    void submitStorefront(false, !user && !(isPaidPlan && razorpayLive));
   };
 
   const livePhonePreview = whatsappNumber.trim()
@@ -1422,12 +1434,18 @@ export function ListBusinessModal({
               </span>
               <div>
                 <h2 className="text-lg font-extrabold text-foreground">
-                  {isPendingApproval ? 'Storefront Submitted for Quick Review!' : 'Your Free Storefront is Live!'}
+                  {createdViaClaimLater
+                    ? 'Free Listing Submitted — Claim Later!'
+                    : isPendingApproval
+                      ? 'Storefront Submitted for Quick Review!'
+                      : 'Your Free Storefront is Live!'}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  {isPendingApproval
-                    ? 'Our team reviews new listings quickly. You can already share or add more items.'
-                    : 'Share your storefront link on WhatsApp Status & Instagram right now.'}
+                  {createdViaClaimLater
+                    ? 'No sign-in or GPS needed now. We will review & publish your bakery quickly and send a WhatsApp claim code so you can edit or add GPS anytime.'
+                    : isPendingApproval
+                      ? 'Our team reviews new listings quickly. You can already share or add more items.'
+                      : 'Share your storefront link on WhatsApp Status & Instagram right now.'}
                 </p>
               </div>
             </div>
@@ -1463,11 +1481,15 @@ export function ListBusinessModal({
                 {copiedLiveLink ? 'Copied!' : 'Copy link'}
               </button>
             </div>
-            {isPendingApproval && (
+            {createdViaClaimLater ? (
+              <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
+                Your free listing is queued for review as an unclaimed storefront. We will WhatsApp you a private passcode so you can claim it, add more photos, or set a GPS pin later.
+              </p>
+            ) : isPendingApproval ? (
               <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
                 While waiting for approval, you can add more photos, delivery areas &amp; menu items from your Vendor Dashboard.
               </p>
-            )}
+            ) : null}
           </div>
 
           {/* WhatsApp Share + QR Poster */}
@@ -1562,7 +1584,7 @@ export function ListBusinessModal({
           </div>
 
           <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-            {onOpenDashboard && (
+            {onOpenDashboard && !createdViaClaimLater && (
               <button
                 type="button"
                 onClick={() => {
@@ -1851,12 +1873,18 @@ export function ListBusinessModal({
               )}
             </div>
 
-            {/* Field 3: City & Locality (Hyderabad-first quick tap) */}
+            {/* Field 3: City & Manual Area Dropdown (GPS Optional — no GPS needed now) */}
             <div className="rounded-xl border border-border bg-muted/25 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="biz-area-quick" className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                <label
+                  htmlFor={isHyderabadSelected ? 'biz-area-select' : 'biz-area-quick'}
+                  className="flex items-center gap-1.5 text-xs font-bold text-foreground"
+                >
                   <MapPin className="size-3.5 text-brand" aria-hidden="true" />
-                  3. City &amp; Locality <span className="text-rose-500">*</span>
+                  3. Area / Locality <span className="text-rose-500">*</span>
+                  <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    No GPS needed now
+                  </span>
                 </label>
                 <button
                   type="button"
@@ -1867,53 +1895,106 @@ export function ListBusinessModal({
                 </button>
               </div>
 
-              {isHyderabadSelected && (
-                <div className="mt-2.5">
-                  <p className="text-[11px] text-muted-foreground">
-                    Tap your Hyderabad / Secunderabad area (helps local customers find you):
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {HYDERABAD_LOCALITIES.map((loc) => {
-                      const active = area.trim().toLowerCase() === loc.toLowerCase();
-                      return (
-                        <button
-                          key={loc}
-                          type="button"
-                          onClick={() => {
-                            setArea(loc);
-                            if (loc === 'Secunderabad') {
-                              handleCityChange('Secunderabad');
-                            } else {
-                              handleCityChange('Hyderabad');
-                            }
-                          }}
-                          className={`min-h-[34px] cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                            active
-                              ? 'border-brand bg-brand text-brand-foreground'
-                              : 'border-border bg-background text-foreground hover:border-brand/60'
-                          }`}
-                        >
-                          {loc}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              <p className="mt-1.5 text-[11px] text-muted-foreground">
+                Pick your area from the dropdown below — no GPS needed now. You can add a GPS pin or claim &amp; update your store later.
+              </p>
 
-              <input
-                id="biz-area-quick"
-                type="text"
-                maxLength={100}
-                value={area}
-                onChange={(e) => setArea(e.target.value)}
-                placeholder={
-                  isHyderabadSelected
-                    ? 'Or type another area (e.g. Sainikpuri, Attapur, Financial District)'
-                    : `Area / locality in ${city}`
-                }
-                className="mt-2.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
-              />
+              {isHyderabadSelected && (() => {
+                const matchedOption = HYDERABAD_AREA_DROPDOWN_OPTIONS.find(
+                  (opt) => opt.toLowerCase() === area.trim().toLowerCase()
+                );
+                const dropdownValue = customAreaMode
+                  ? '__other__'
+                  : matchedOption
+                    ? matchedOption
+                    : area.trim()
+                      ? '__other__'
+                      : '';
+                return (
+                  <div className="mt-2.5 space-y-2.5">
+                    <select
+                      id="biz-area-select"
+                      value={dropdownValue}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__other__') {
+                          setCustomAreaMode(true);
+                          if (matchedOption) setArea('');
+                        } else {
+                          setCustomAreaMode(false);
+                          setArea(val);
+                          if (val === 'Secunderabad') {
+                            handleCityChange('Secunderabad');
+                          } else if (val) {
+                            handleCityChange('Hyderabad');
+                          }
+                        }
+                      }}
+                      className="min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm font-medium text-foreground focus:border-brand focus:outline-none"
+                    >
+                      <option value="">Select your Hyderabad / Secunderabad area…</option>
+                      {HYDERABAD_AREA_DROPDOWN_OPTIONS.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {loc}
+                        </option>
+                      ))}
+                      <option value="__other__">Other / Type my area…</option>
+                    </select>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {HYDERABAD_LOCALITIES.slice(0, 10).map((loc) => {
+                        const active = !customAreaMode && area.trim().toLowerCase() === loc.toLowerCase();
+                        return (
+                          <button
+                            key={loc}
+                            type="button"
+                            onClick={() => {
+                              setCustomAreaMode(false);
+                              setArea(loc);
+                              if (loc === 'Secunderabad') {
+                                handleCityChange('Secunderabad');
+                              } else {
+                                handleCityChange('Hyderabad');
+                              }
+                            }}
+                            className={`min-h-[32px] cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                              active
+                                ? 'border-brand bg-brand text-brand-foreground'
+                                : 'border-border bg-background text-foreground hover:border-brand/60'
+                            }`}
+                          >
+                            {loc}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(customAreaMode || (area.trim() !== '' && !matchedOption)) && (
+                      <input
+                        id="biz-area-quick"
+                        type="text"
+                        maxLength={100}
+                        value={area}
+                        onChange={(e) => setArea(e.target.value)}
+                        placeholder="Type your area / locality (e.g. Yapral, Nagole, Ameenpur)"
+                        className="min-h-[44px] w-full rounded-xl border border-brand/60 bg-background px-3.5 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+                      />
+                    )}
+                  </div>
+                );
+              })()}
+
+              {!isHyderabadSelected && (
+                <input
+                  id="biz-area-quick"
+                  type="text"
+                  maxLength={100}
+                  value={area}
+                  onChange={(e) => setArea(e.target.value)}
+                  placeholder={`Type your area / locality in ${city}`}
+                  className="mt-2.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+                />
+              )}
 
               {showLocationPicker && (
                 <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-border/70 pt-3 sm:grid-cols-3">
@@ -2881,25 +2962,25 @@ export function ListBusinessModal({
             </div>
           </div>
 
-          {/* 3. Location + Exact Latitude & Longitude */}
+          {/* 3. Location (Manual Area · GPS Optional) */}
           <div className="space-y-4 border-t border-border pt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
                 <MapPin className="size-3.5 text-brand" aria-hidden="true" />
-                3. Storefront Location &amp; Map Coordinates (Lat / Lng)
+                3. Storefront Location (Manual Area · GPS Optional — add later)
               </p>
               <button
                 type="button"
                 disabled={detectingGps}
                 onClick={() => void handleDetectVendorGps()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-brand px-3.5 py-1.5 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover disabled:opacity-60"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-brand/50 bg-brand-soft/60 px-3.5 py-1.5 text-xs font-bold text-brand shadow-xs transition-colors hover:bg-brand-soft disabled:opacity-60"
               >
                 {detectingGps ? (
                   <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                 ) : (
                   <LocateFixed className="size-3.5" aria-hidden="true" />
                 )}
-                {detectingGps ? 'Detecting GPS…' : 'Use My Current Location (Lat & Lng)'}
+                {detectingGps ? 'Detecting GPS…' : 'Optional: Add GPS Pin'}
               </button>
             </div>
 
@@ -3013,14 +3094,60 @@ export function ListBusinessModal({
                 <label htmlFor="biz-area" className="block text-xs font-semibold text-foreground">
                   Area / Locality
                 </label>
-                <input
-                  id="biz-area"
-                  type="text"
-                  value={area}
-                  onChange={(e) => setArea(e.target.value)}
-                  placeholder="Kompally / Jubilee Hills"
-                  className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
-                />
+                {isHyderabadSelected ? (
+                  <>
+                    <select
+                      id="biz-area"
+                      value={
+                        customAreaMode
+                          ? '__other__'
+                          : HYDERABAD_AREA_DROPDOWN_OPTIONS.find(
+                              (opt) => opt.toLowerCase() === area.trim().toLowerCase()
+                            ) || (area.trim() ? '__other__' : '')
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__other__') {
+                          setCustomAreaMode(true);
+                        } else {
+                          setCustomAreaMode(false);
+                          setArea(val);
+                        }
+                      }}
+                      className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
+                    >
+                      <option value="">Select Area…</option>
+                      {HYDERABAD_AREA_DROPDOWN_OPTIONS.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {loc}
+                        </option>
+                      ))}
+                      <option value="__other__">Other / Type my area…</option>
+                    </select>
+                    {(customAreaMode ||
+                      (area.trim() !== '' &&
+                        !HYDERABAD_AREA_DROPDOWN_OPTIONS.some(
+                          (opt) => opt.toLowerCase() === area.trim().toLowerCase()
+                        ))) && (
+                      <input
+                        type="text"
+                        value={area}
+                        onChange={(e) => setArea(e.target.value)}
+                        placeholder="Type your area (e.g. Kompally)"
+                        className="mt-1.5 w-full rounded-lg border border-brand/60 bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
+                      />
+                    )}
+                  </>
+                ) : (
+                  <input
+                    id="biz-area"
+                    type="text"
+                    value={area}
+                    onChange={(e) => setArea(e.target.value)}
+                    placeholder="Kompally / Jubilee Hills"
+                    className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
+                  />
+                )}
               </div>
             </div>
 
@@ -3052,7 +3179,7 @@ export function ListBusinessModal({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label htmlFor="biz-lat" className="block text-xs font-semibold text-foreground">
-                    Latitude (Lat)
+                    Latitude (Optional)
                   </label>
                   <input
                     id="biz-lat"
@@ -3060,16 +3187,15 @@ export function ListBusinessModal({
                     step="any"
                     min={-90}
                     max={90}
-                    required
                     value={latInput}
                     onChange={(e) => setLatInput(e.target.value)}
-                    placeholder="17.3850"
+                    placeholder="Optional — leave blank"
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
                   />
                 </div>
                 <div>
                   <label htmlFor="biz-lng" className="block text-xs font-semibold text-foreground">
-                    Longitude (Lng)
+                    Longitude (Optional)
                   </label>
                   <input
                     id="biz-lng"
@@ -3077,10 +3203,9 @@ export function ListBusinessModal({
                     step="any"
                     min={-180}
                     max={180}
-                    required
                     value={lngInput}
                     onChange={(e) => setLngInput(e.target.value)}
-                    placeholder="78.4867"
+                    placeholder="Optional — leave blank"
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
                   />
                 </div>
@@ -3089,14 +3214,14 @@ export function ListBusinessModal({
                     htmlFor="biz-maps-paste"
                     className="block text-xs font-semibold text-foreground"
                   >
-                    Or Paste Google Maps Link
+                    Or Paste Google Maps Link (Optional)
                   </label>
                   <input
                     id="biz-maps-paste"
                     type="text"
                     value={mapsPaste}
                     onChange={(e) => handleMapsLinkPaste(e.target.value)}
-                    placeholder="Paste Maps URL or 17.53, 78.48"
+                    placeholder="Optional — add later"
                     className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
                   />
                 </div>
@@ -3104,8 +3229,7 @@ export function ListBusinessModal({
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-[11px] text-muted-foreground">
                 <span>
-                  Click once to auto-capture your exact storefront GPS coordinates for Near Me
-                  search.
+                  GPS is optional — no GPS needed now. You can add a GPS pin later after claiming your store.
                 </span>
                 <button
                   type="button"
@@ -3118,7 +3242,7 @@ export function ListBusinessModal({
                   ) : (
                     <LocateFixed className="size-3.5" aria-hidden="true" />
                   )}
-                  {detectingGps ? 'Getting Coordinates…' : 'Get Lat & Lng Now'}
+                  {detectingGps ? 'Getting Coordinates…' : 'Optional: Get Lat & Lng'}
                 </button>
               </div>
             </div>
@@ -4023,10 +4147,10 @@ export function ListBusinessModal({
                 <Cloud className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
                 <div>
                   <p className="font-extrabold text-foreground">
-                    Almost done! Quick sign in so you can edit your store anytime
+                    Submit FREE right now &amp; claim later — or sign in now
                   </p>
                   <p className="mt-0.5 text-muted-foreground">
-                    1-tap Google or 10-digit Mobile Number — your draft stays saved.
+                    No login or GPS needed to list your bakery today. Tap <strong>Submit Free Listing (Claim Later)</strong> below and we&apos;ll send your WhatsApp claim passcode, or sign in now to manage your store immediately.
                   </p>
                 </div>
               </div>
@@ -4063,12 +4187,12 @@ export function ListBusinessModal({
                       <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
                     </svg>
                   )}
-                  Continue with Google
+                  Sign in with Google
                 </button>
                 <button
                   type="button"
                   onClick={() => void onSignIn()}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-extrabold text-brand-foreground hover:bg-brand-hover whitespace-nowrap"
+                  className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-4 py-2 text-xs font-extrabold text-foreground hover:border-brand hover:bg-accent whitespace-nowrap"
                 >
                   <LogIn className="size-3.5" aria-hidden="true" />
                   Use Mobile Number / Email
@@ -4101,7 +4225,9 @@ export function ListBusinessModal({
                     <button
                       type="button"
                       disabled={submitting}
-                      onClick={() => void submitStorefront(true)}
+                      onClick={() =>
+                        void submitStorefront(true, !user && !(isPaidPlan && razorpayLive))
+                      }
                       className="min-h-[38px] cursor-pointer rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
                     >
                       Yes, create a 2nd store with this number
@@ -4178,7 +4304,7 @@ export function ListBusinessModal({
                     : !user
                       ? isPaidPlan && razorpayLive
                         ? 'Sign In & Continue to Razorpay'
-                        : 'Sign In & Publish Free Storefront'
+                        : 'Submit Free Listing (Claim Later)'
                       : isPaidPlan && razorpayLive
                         ? 'Continue to Razorpay Checkout'
                         : 'Publish Free Storefront'}

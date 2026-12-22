@@ -3250,6 +3250,390 @@ export function createSupabaseApiRouter(): MicroRouter {
     }
   );
 
+  // Public "Claim Later" free storefront signup (no Google login required upfront;
+  // always saved as pending_review + unclaimed + free plan, strictly rate-limited)
+  router.post('/vendors/public-signup', async (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const vendor = (body.vendor && typeof body.vendor === 'object'
+        ? body.vendor
+        : body) as Record<string, unknown>;
+
+      // Require explicit Terms, Privacy, Refund & Lead-Terms acceptance
+      if (body.legalConsentAccepted !== true) {
+        return res.status(400).json({
+          error:
+            'Please accept the Terms of Service, Privacy Policy & Refund Policy before submitting your store.',
+        });
+      }
+      if (body.leadTermsAccepted !== true) {
+        return res.status(400).json({
+          error:
+            'Please agree to the Vendor responsibilities for leads in the Terms before submitting your store.',
+        });
+      }
+
+      assertCleanUserText(vendor.name, 'Business name');
+      assertCleanUserText(vendor.tagline, 'Headline');
+      assertCleanUserText(vendor.description, 'Description');
+      assertCleanUserText(vendor.promoBanner, 'Promo banner');
+      assertCleanUserText(vendor.christmasOffer, 'Seasonal offer');
+
+      const rawName = stripHtmlAndControl(String(vendor.name || '')).trim();
+      if (rawName.length < 2) {
+        return res.status(400).json({
+          error: 'Please enter your Business / Home Kitchen Name (at least 2 characters).',
+        });
+      }
+
+      const rawCity = stripHtmlAndControl(String(vendor.city || 'Hyderabad')).trim();
+      const rawArea = stripHtmlAndControl(String(vendor.area || '')).trim();
+      if (rawCity.length < 2 || rawArea.length < 2) {
+        return res.status(400).json({
+          error: 'Please choose your Area / Locality from the dropdown (no GPS needed now).',
+        });
+      }
+
+      const resolvedCountry = clampStr(vendor.country, 2, 60, 'India');
+      const normalizedWhatsApp = validateAndNormalizePhone(vendor.whatsappNumber, resolvedCountry);
+
+      if (!Array.isArray(vendor.products) || vendor.products.length === 0) {
+        return res.status(400).json({
+          error: 'Please add at least 1 cake or menu item with a price to submit your free listing.',
+        });
+      }
+      if (vendor.products.length > FREE_PLAN_MAX_PRODUCTS) {
+        return res.status(400).json({
+          error: `Free Plan stores can list up to ${FREE_PLAN_MAX_PRODUCTS} products. Remove extra items to continue.`,
+        });
+      }
+
+      const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+
+      // Strict per-IP and per-phone rate limits for unauthenticated Claim-Later submissions
+      const ipRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('vendor-public-signup-ip', clientIp),
+        60 * 60,
+        3
+      );
+      if (!ipRl.allowed) {
+        return res.status(429).json({
+          error: `Too many store submissions from this network. Please try again in ${Math.ceil(ipRl.retryAfterSeconds / 60)} minute(s).`,
+          retryAfterSeconds: ipRl.retryAfterSeconds,
+        });
+      }
+      const phoneRl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('vendor-public-signup-phone', normalizedWhatsApp),
+        60 * 60,
+        2
+      );
+      if (!phoneRl.allowed) {
+        return res.status(429).json({
+          error: `A listing was already submitted for this WhatsApp number recently. Please try again in ${Math.ceil(phoneRl.retryAfterSeconds / 60)} minute(s).`,
+          retryAfterSeconds: phoneRl.retryAfterSeconds,
+        });
+      }
+      await enforceImageUploadRateLimit(
+        supabase,
+        `public-signup:${clientIp}`,
+        clientIp,
+        countInlineDataUrls(vendor)
+      );
+
+      const { data: postLeadCtrl } = await supabase
+        .from('site_settings')
+        .select('promo_enabled')
+        .eq('id', 'lead_controls')
+        .maybeSingle();
+      const postLeadMasterOn = postLeadCtrl ? Boolean(postLeadCtrl.promo_enabled) : true;
+      const postVendorOrderingCfg =
+        vendor.orderingConfig && typeof vendor.orderingConfig === 'object'
+          ? (vendor.orderingConfig as Record<string, unknown>)
+          : undefined;
+      const postStoreLeadModeOn =
+        postLeadMasterOn && postVendorOrderingCfg?.leadModeEnabled !== false;
+      if (postStoreLeadModeOn) {
+        const contactBlockErr = validateVendorLeadModeContactText(vendor);
+        if (contactBlockErr) {
+          return res.status(400).json({ error: contactBlockErr });
+        }
+      }
+
+      // Check for duplicate WhatsApp number unless explicitly confirmed
+      if (body.confirmDuplicatePhone !== true) {
+        const suffix10 = normalizedWhatsApp.slice(-10);
+        const { data: dupRows } = await supabase
+          .from('vendors')
+          .select('id, name, slug, whatsapp_number, status')
+          .in('whatsapp_number', [normalizedWhatsApp, suffix10])
+          .limit(1);
+        const dup = Array.isArray(dupRows) && dupRows.length > 0 ? dupRows[0] : null;
+        if (dup) {
+          return res.status(409).json({
+            error: `A store named "${String(dup.name || 'Existing Store')}" is already registered with this WhatsApp number.`,
+            code: 'DUPLICATE_PHONE',
+            existingVendorName: String(dup.name || 'Existing Store'),
+            existingVendorSlug: String(dup.slug || ''),
+          });
+        }
+      }
+
+      let vendorId = sanitizeId(
+        `${sanitizeSlug(vendor.slug || rawName)}-${Date.now().toString().slice(-4)}`,
+        'vendor'
+      );
+      const { data: existingIdRow } = await supabase
+        .from('vendors')
+        .select('id')
+        .eq('id', vendorId)
+        .maybeSingle();
+      if (existingIdRow) {
+        vendorId = sanitizeId(
+          `${vendorId.slice(0, 96)}-${crypto.randomBytes(3).toString('hex')}`,
+          'vendor'
+        );
+      }
+
+      const slug = await ensureUniqueVendorSlug(supabase, vendor.slug || rawName);
+
+      const rawImage =
+        typeof vendor.image === 'string' && vendor.image.trim() !== '/src/assets/images/cat-bakers.png'
+          ? vendor.image
+          : DEFAULT_FALLBACK_IMAGE;
+      const image =
+        (await uploadDataUrlIfNeeded(supabase, rawImage, `vendors/${vendorId}/cover`)) ||
+        DEFAULT_FALLBACK_IMAGE;
+      const logo = vendor.logo
+        ? await uploadDataUrlIfNeeded(supabase, vendor.logo, `vendors/${vendorId}/logo`)
+        : null;
+      const ownerPhoto =
+        typeof vendor.ownerPhoto === 'string' && vendor.ownerPhoto.trim()
+          ? await uploadDataUrlIfNeeded(supabase, vendor.ownerPhoto, `vendors/${vendorId}/owner`)
+          : null;
+      const ownerNameClean =
+        typeof vendor.ownerName === 'string' && vendor.ownerName.trim()
+          ? stripHtmlAndControl(vendor.ownerName).slice(0, 80)
+          : undefined;
+      const products = await normalizeProductsForStorage(
+        supabase,
+        vendorId,
+        vendor.products,
+        FREE_PLAN_MAX_PRODUCTS
+      );
+      if (products.length === 0) {
+        return res.status(400).json({
+          error: 'Please add at least 1 valid cake or menu item with a price.',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const legalConsentRecord: StoredLegalConsent = {
+        acceptedAt: nowIso,
+        acceptedByUid: 'unclaimed-signup',
+        termsVersion: LEGAL_CONSENT_VERSION,
+        privacyVersion: LEGAL_CONSENT_VERSION,
+        leadTermsAcceptedAt: nowIso,
+        leadTermsVersion: LEGAL_CONSENT_VERSION,
+      };
+      const resolvedCategory = clampStr(vendor.category, 2, 80, 'Bakers & Cakes');
+      const resolvedCity = clampStr(rawCity, 2, 80, 'Hyderabad');
+      const resolvedArea = clampStr(rawArea, 2, 100, resolvedCity);
+
+      // GPS is optional: fall back cleanly to Hyderabad city-center coordinates if omitted/blank
+      const rawLat =
+        vendor.lat !== '' && vendor.lat !== null && vendor.lat !== undefined
+          ? Number(vendor.lat)
+          : NaN;
+      const rawLng =
+        vendor.lng !== '' && vendor.lng !== null && vendor.lng !== undefined
+          ? Number(vendor.lng)
+          : NaN;
+      const resolvedLat =
+        Number.isFinite(rawLat) && rawLat >= -90 && rawLat <= 90 && rawLat !== 0
+          ? rawLat
+          : 17.385;
+      const resolvedLng =
+        Number.isFinite(rawLng) && rawLng >= -180 && rawLng <= 180 && rawLng !== 0
+          ? rawLng
+          : 78.4867;
+
+      const row = {
+        id: vendorId,
+        owner_id: 'unclaimed-signup',
+        slug,
+        name: clampStr(rawName, 2, 100, 'My Vendor Studio'),
+        marketplace: vendor.marketplace === 'party' ? 'party' : 'food',
+        category: resolvedCategory,
+        country: resolvedCountry,
+        state: clampStr(vendor.state, 1, 80, 'Telangana'),
+        city: resolvedCity,
+        area: resolvedArea,
+        lat: resolvedLat,
+        lng: resolvedLng,
+        whatsapp_number: normalizedWhatsApp,
+        plan_tier: 'free',
+        monthly_auto_pay: false,
+        price_tier:
+          vendor.priceTier === '$' ||
+          vendor.priceTier === '$$' ||
+          vendor.priceTier === '$$$' ||
+          vendor.priceTier === '$$$$'
+            ? vendor.priceTier
+            : '$$',
+        starting_price_usd: Math.max(0, Math.min(100000, Number(vendor.startingPriceUsd) || 0)),
+        rating: 0,
+        review_count: 0,
+        response_time: clampStr(
+          vendor.responseTime || 'Replies within 30 mins on WhatsApp',
+          2,
+          80,
+          'Replies within 30 mins on WhatsApp'
+        ),
+        verified: false,
+        status: 'pending_review',
+        tagline: clampStr(vendor.tagline, 1, 200, `${resolvedCategory} in ${resolvedArea}`),
+        description: clampStr(
+          vendor.description || vendor.tagline,
+          1,
+          1500,
+          `${resolvedCategory} in ${resolvedArea}, ${resolvedCity} — explore menus & request quotes on FindMyBites.`
+        ),
+        promo_banner: null,
+        christmas_special: Boolean(vendor.christmasSpecial),
+        christmas_offer:
+          typeof vendor.christmasOffer === 'string' && vendor.christmasOffer.trim()
+            ? stripHtmlAndControl(vendor.christmasOffer).slice(0, 160) || null
+            : null,
+        service_areas: Array.isArray(vendor.serviceAreas)
+          ? vendor.serviceAreas
+              .map((s) => stripHtmlAndControl(String(s)).slice(0, 100))
+              .filter(Boolean)
+              .slice(0, 25)
+          : [resolvedArea, resolvedCity],
+        all_states_coverage: false,
+        service_states: [],
+        specialties: Array.isArray(vendor.specialties)
+          ? vendor.specialties
+              .map((s) => stripHtmlAndControl(String(s)).slice(0, 100))
+              .filter(Boolean)
+              .slice(0, 10)
+          : [resolvedCategory],
+        image,
+        logo,
+        gallery: [],
+        products,
+        custom_builder_enabled: false,
+        custom_builder_mode: null,
+        custom_builder_min_qty: null,
+        custom_builder_packaging_usd: null,
+        bio_handle: sanitizeBioHandle(vendor.bioHandle),
+        bio_theme: null,
+        instagram_handle:
+          typeof vendor.instagramHandle === 'string' && vendor.instagramHandle.trim()
+            ? stripHtmlAndControl(vendor.instagramHandle).slice(0, 80)
+            : null,
+        custom_links: buildStoredCustomLinks(
+          [],
+          vendor.customLinks,
+          vendor.googleMapsUrl,
+          vendor.googleReviewUrl,
+          vendor.orderingConfig && typeof vendor.orderingConfig === 'object'
+            ? { leadModeEnabled: true, ...(vendor.orderingConfig as Record<string, unknown>) }
+            : { enabled: true, leadModeEnabled: true },
+          vendor.extraCategories,
+          resolvedCategory,
+          false,
+          false,
+          legalConsentRecord,
+          false,
+          sanitizeUtmAttribution(
+            (vendor as Record<string, unknown>).utmAttribution ?? req.body?.utmAttribution
+          ),
+          ownerNameClean || ownerPhoto
+            ? { name: ownerNameClean ?? null, photo: ownerPhoto ?? null }
+            : undefined
+        ),
+        claim_status: 'pending',
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+
+      const savedUtm = sanitizeUtmAttribution(
+        (vendor as Record<string, unknown>).utmAttribution ?? req.body?.utmAttribution
+      );
+      const rowWithUtm: Record<string, unknown> = {
+        ...row,
+        ...(savedUtm
+          ? {
+              utm_source: savedUtm.utm_source ?? null,
+              utm_medium: savedUtm.utm_medium ?? null,
+              utm_campaign: savedUtm.utm_campaign ?? null,
+              utm_content: savedUtm.utm_content ?? null,
+            }
+          : {}),
+      };
+
+      let inserted = await supabase.from('vendors').insert(rowWithUtm).select('*').single();
+      if (
+        inserted.error &&
+        savedUtm &&
+        /utm_source|utm_medium|utm_campaign|utm_content|column/i.test(inserted.error.message || '')
+      ) {
+        inserted = await supabase.from('vendors').insert(row).select('*').single();
+      }
+      const { data, error } = inserted;
+      if (error) throw new Error(error.message);
+
+      const utmLogPart = savedUtm
+        ? ` · utm=${[savedUtm.utm_source, savedUtm.utm_medium, savedUtm.utm_campaign].filter(Boolean).join('/')}`
+        : '';
+
+      await recordAdminAuditLog(supabase, undefined, {
+        action: 'vendor_public_claim_later_signup',
+        targetType: 'vendor',
+        targetId: vendorId,
+        targetLabel: row.name,
+        details: `claimLater=true · status=pending_review · area=${resolvedArea} · city=${resolvedCity} · category=${resolvedCategory} · products=${products.length} · terms=${LEGAL_CONSENT_VERSION}${utmLogPart}`,
+      });
+
+      const storefrontUrl = `https://www.findmybites.com/v/${encodeURIComponent(String(row.slug || vendorId))}`;
+      const utmSummary = savedUtm
+        ? [savedUtm.utm_source, savedUtm.utm_medium, savedUtm.utm_campaign, savedUtm.utm_content]
+            .filter(Boolean)
+            .join(' / ')
+        : 'Direct / Meta Ad';
+
+      void sendAdminAlert({
+        kind: 'new_vendor_listing',
+        title: `New Claim-Later Listing: ${row.name}`,
+        lines: [
+          `Area / City: ${resolvedArea}, ${resolvedCity} (GPS optional)`,
+          `Category: ${resolvedCategory}`,
+          `WhatsApp: ${row.whatsapp_number}`,
+          `Products added: ${products.length} · Status: pending_review (Claim Later)`,
+          `UTM Attribution: ${utmSummary}`,
+          `Storefront: ${storefrontUrl}`,
+        ],
+        url: 'https://www.findmybites.com/?admin=approvals',
+      });
+
+      void notifyWhatsAppTrigger(supabase, 'admin_new_listing', {
+        params: [row.name, `${resolvedArea}, ${resolvedCity}`, resolvedCategory, 'pending_review (claim later)'],
+        optedIn: true,
+      });
+
+      res.status(201).json({
+        vendor: rowToVendor(data as Record<string, unknown>),
+        claimLater: true,
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Failed to submit free listing.');
+    }
+  });
+
   router.post('/vendors', requireAuth, async (req: AuthedRequest, res) => {
     try {
       const supabase = getSupabase();

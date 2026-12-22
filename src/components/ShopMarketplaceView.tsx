@@ -38,6 +38,7 @@ import {
 } from '../utils/shopVisibility';
 import { slugifySeoSegment } from '../utils/seoDirectory';
 import { computeReliableDistanceKm } from '../utils/locationNormalization';
+import { FoodCounterConveyor } from './FoodCounterConveyor';
 
 interface ShopMarketplaceViewProps {
   vendors: Vendor[];
@@ -461,6 +462,21 @@ export function ShopMarketplaceView({
 
   const visibleEntries = filteredEntries.slice(0, visibleCount);
 
+  // Food-only entries for the interactive Bakery & Food Counter conveyor belt
+  const foodConveyorEntries = useMemo(
+    () =>
+      marketplaceFilter === 'party'
+        ? []
+        : filteredEntries.filter((entry) => entry.vendor.marketplace === 'food'),
+    [filteredEntries, marketplaceFilter]
+  );
+
+  const entryLookupByKey = useMemo(() => {
+    const map = new Map<string, CatalogProductEntry>();
+    for (const entry of allEntries) map.set(entry.key, entry);
+    return map;
+  }, [allEntries]);
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       {/* Sticky Top Header */}
@@ -710,6 +726,21 @@ export function ShopMarketplaceView({
             </div>
           </div>
         </section>
+
+        {/* Interactive Food & Bakery Conveyor Counter (Food vendors only) */}
+        {foodConveyorEntries.length > 0 && (
+          <FoodCounterConveyor
+            entries={foodConveyorEntries}
+            currency={currency}
+            siteSettings={siteSettings}
+            onOpenPreview={(entryKey) => {
+              const matched = entryLookupByKey.get(entryKey);
+              if (matched) openPreview(matched);
+            }}
+            onSelectVendor={onSelectVendor}
+            onGetQuote={onGetQuote}
+          />
+        )}
 
         {/* Results Count Line */}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">

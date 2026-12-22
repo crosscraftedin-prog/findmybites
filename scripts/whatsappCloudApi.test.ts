@@ -29,6 +29,7 @@ import {
   sendWhatsAppTemplate,
   TRIGGER_EXPECTED_PARAM_COUNT,
   updateAdminWhatsAppSettings,
+  VENDOR_AD_WELCOME_REPLY_TEXT,
   WHATSAPP_GRAPH_API_VERSION,
 } from '../api/_lib/whatsappCloudApi.ts';
 import { buildForwardToVendorWhatsAppUrl } from '../src/data/leads.ts';
@@ -1006,7 +1007,9 @@ async function run() {
     assert.equal(detectInboundKeywordIntent('cake'), 'customer_help');
     assert.equal(detectInboundKeywordIntent('ORDER'), 'customer_help');
     assert.equal(detectInboundKeywordIntent('birthday event'), 'customer_help');
-    assert.equal(detectInboundKeywordIntent('hello friend'), null);
+    assert.equal(detectInboundKeywordIntent('hello friend'), 'vendor_ad_welcome');
+    assert.equal(detectInboundKeywordIntent('Hello! Can I get more info?'), 'vendor_ad_welcome');
+    assert.equal(detectInboundKeywordIntent('random xyzzy'), null);
 
     const outboundPayloads: Array<Record<string, unknown>> = [];
     const mockFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -2438,6 +2441,185 @@ async function run() {
     assert.equal(decoded.includes('9999988888'), false, 'Customer phone must never appear in forward summary');
     assert.equal(decoded.includes('Secret Customer Name'), false, 'Customer name must never appear in forward summary');
     assert.equal(decoded.includes('admin'), false, 'Admin URLs must never appear in forward summary');
+  });
+
+  // =========================================================================
+  // 26. Vendor ad lead auto-reply on "Hello can I get more info" + any first
+  //     inbound message (once only, no follow-up spam, STOP still respected)
+  // =========================================================================
+  await test('26. Auto-replies to Hello/info and any first message with baker onboarding prompt without spamming follow-ups or opted-out numbers', async () => {
+    setAllEnv();
+    resetWhatsAppMemoryStateForTests();
+
+    const outboundPayloads: Array<Record<string, unknown>> = [];
+    const mockFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      outboundPayloads.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({ messages: [{ id: `wamid.AD_WELCOME_${outboundPayloads.length}` }] }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+
+    // 1) Ad lead messages "Hello! Can I get more info?"
+    const r1 = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848076111',
+                      id: 'wamid.AD_LEAD_1',
+                      type: 'text',
+                      text: { body: 'Hello! Can I get more info?' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(r1.keywordRepliesTriggered, 1);
+    assert.equal(outboundPayloads.length, 1);
+    assert.equal(outboundPayloads[0].type, 'text');
+    assert.equal(
+      (outboundPayloads[0].text as Record<string, unknown>).body,
+      'Hi thanks for messaging FindMyBites! Please share your menu with pricing, bakery name and area. Listing is FREE on www.findmybites.com.'
+    );
+    assert.equal(
+      VENDOR_AD_WELCOME_REPLY_TEXT,
+      'Hi thanks for messaging FindMyBites! Please share your menu with pricing, bakery name and area. Listing is FREE on www.findmybites.com.'
+    );
+    assert.equal(/home baker|5 photos|gps/i.test(VENDOR_AD_WELCOME_REPLY_TEXT), false);
+
+    // 2) Brand-new sender sends arbitrary first message (no keyword match) -> greeted ONCE
+    const r2 = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848076222',
+                      id: 'wamid.FIRST_MSG_1',
+                      type: 'text',
+                      text: { body: 'Saw your Instagram reel today' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(r2.keywordRepliesTriggered, 1);
+    assert.equal(outboundPayloads.length, 2);
+    assert.equal(
+      (outboundPayloads[1].text as Record<string, unknown>).body,
+      VENDOR_AD_WELCOME_REPLY_TEXT
+    );
+
+    // 3) Same sender replies with their bakery name & area -> must NOT spam welcome again
+    const r3 = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848076222',
+                      id: 'wamid.FIRST_MSG_2',
+                      type: 'text',
+                      text: { body: 'Sweet Cravings, Kompally — sending 5 photos next' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(r3.keywordRepliesTriggered, 0);
+    assert.equal(outboundPayloads.length, 2);
+
+    // 4) Opted-out sender (STOP) receives ZERO auto-reply even on "Hello can I get more info"
+    await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848076333',
+                      id: 'wamid.STOP_FIRST',
+                      type: 'text',
+                      text: { body: 'STOP' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    const beforeBlockedCount = outboundPayloads.length;
+    const r4 = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848076333',
+                      id: 'wamid.AFTER_STOP_HELLO',
+                      type: 'text',
+                      text: { body: 'Hello can I get more info?' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(r4.keywordRepliesTriggered, 0);
+    assert.equal(outboundPayloads.length, beforeBlockedCount);
   });
 
   console.log(`\nAll ${passed} WhatsApp Cloud API, Flow & Public Allowlist tests passed!`);

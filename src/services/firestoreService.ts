@@ -277,6 +277,30 @@ export async function createVendorInCloud(
   return res.vendor;
 }
 
+export async function submitPublicClaimLaterVendor(
+  vendor: Vendor,
+  extra?: {
+    legalConsentAccepted?: boolean;
+    leadTermsAccepted?: boolean;
+    confirmDuplicatePhone?: boolean;
+  }
+): Promise<Vendor> {
+  const resolvedUtm = vendor.utmAttribution ?? getStoredUtmAttribution() ?? undefined;
+  const res = await apiFetch<{ vendor: Vendor; claimLater?: boolean }>('/vendors/public-signup', {
+    method: 'POST',
+    requireAuth: false,
+    body: {
+      vendor: resolvedUtm ? { ...vendor, utmAttribution: resolvedUtm } : vendor,
+      ...(resolvedUtm ? { utmAttribution: resolvedUtm } : {}),
+      legalConsentAccepted: extra?.legalConsentAccepted === true,
+      leadTermsAccepted: extra?.leadTermsAccepted === true,
+      confirmDuplicatePhone: extra?.confirmDuplicatePhone === true,
+    },
+  });
+  emitTopics('vendors');
+  return res.vendor;
+}
+
 export async function acceptMyVendorLeadTermsInCloud(): Promise<{
   ok: boolean;
   updatedCount: number;
@@ -1609,6 +1633,7 @@ export interface AdminWhatsAppWebhookEvent {
   optOutAction?: 'opted_out' | 'opted_in';
   keywordMatched?:
     | 'vendor_signup'
+    | 'vendor_ad_welcome'
     | 'customer_help'
     | 'marketing_optin_yes'
     | 'marketing_optin_no'

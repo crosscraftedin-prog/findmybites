@@ -171,6 +171,7 @@ export interface WhatsAppWebhookEventEntry {
   optOutAction?: 'opted_out' | 'opted_in';
   keywordMatched?:
     | 'vendor_signup'
+    | 'vendor_ad_welcome'
     | 'customer_help'
     | 'marketing_optin_yes'
     | 'marketing_optin_no'
@@ -215,6 +216,7 @@ export interface WhatsAppCloudStoredState {
   lastWebhookKind?: string | null;
   lastWebhookField?: string | null;
   optOuts: Record<string, WhatsAppOptOutRecord>;
+  greetedSenders?: Record<string, string>;
   webhookEvents: WhatsAppWebhookEventEntry[];
   sendAuditLog: WhatsAppSendAuditEntry[];
   updatedAtIso: string;
@@ -275,6 +277,7 @@ export interface SendWhatsAppTemplateResult {
 // In-memory state fallback / cache (primarily for tests or before Supabase is configured)
 let memoryState: WhatsAppCloudStoredState | null = null;
 const memoryOptOuts = new Set<string>();
+const memoryGreetedSenders = new Set<string>();
 const memoryKeywordRateLimits = new Map<string, { count: number; resetAtMs: number }>();
 
 export interface StoredCustomerMarketingOptIn {
@@ -373,6 +376,7 @@ export function createDefaultWhatsAppCloudState(): WhatsAppCloudStoredState {
     lastWebhookKind: null,
     lastWebhookField: null,
     optOuts: {},
+    greetedSenders: {},
     webhookEvents: [],
     sendAuditLog: [],
     updatedAtIso: new Date().toISOString(),
@@ -382,6 +386,7 @@ export function createDefaultWhatsAppCloudState(): WhatsAppCloudStoredState {
 export function resetWhatsAppMemoryStateForTests(): void {
   memoryState = null;
   memoryOptOuts.clear();
+  memoryGreetedSenders.clear();
   memoryMarketingOptIns = null;
   memoryKeywordRateLimits.clear();
 }
@@ -647,20 +652,48 @@ export function detectOptOutKeyword(text: unknown): 'stop' | 'start' | null {
   return null;
 }
 
+export const VENDOR_AD_WELCOME_REPLY_TEXT =
+  'Hi thanks for messaging FindMyBites! Please share your menu with pricing, bakery name and area. Listing is FREE on www.findmybites.com.';
+
 const VENDOR_SIGNUP_KEYWORDS = new Set(['list', 'join', 'bakery']);
 const CUSTOMER_HELP_KEYWORDS = new Set(['cake', 'cakes', 'order', 'event', 'events']);
+const VENDOR_AD_INFO_KEYWORDS = new Set([
+  'hello',
+  'hi',
+  'hey',
+  'hii',
+  'hiii',
+  'info',
+  'information',
+  'details',
+  'detail',
+  'more',
+  'interested',
+  'register',
+  'signup',
+  'namaste',
+  'help',
+  'how',
+  'price',
+  'cost',
+  'charges',
+  'free',
+]);
 
-export function detectInboundKeywordIntent(text: unknown): 'vendor_signup' | 'customer_help' | null {
+export function detectInboundKeywordIntent(
+  text: unknown
+): 'vendor_signup' | 'customer_help' | 'vendor_ad_welcome' | null {
   const normalized = String(text ?? '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!normalized || normalized.length > 80) return null;
+  if (!normalized || normalized.length > 300) return null;
   const words = normalized.split(' ');
   if (words.some((w) => VENDOR_SIGNUP_KEYWORDS.has(w))) return 'vendor_signup';
   if (words.some((w) => CUSTOMER_HELP_KEYWORDS.has(w))) return 'customer_help';
+  if (words.some((w) => VENDOR_AD_INFO_KEYWORDS.has(w))) return 'vendor_ad_welcome';
   return null;
 }
 
@@ -775,6 +808,18 @@ function hydrateStoredState(raw: unknown): WhatsAppCloudStoredState {
     ? ''
     : rawStoredAdminPhone;
 
+  const greetedSenders: Record<string, string> = {};
+  if (obj.greetedSenders && typeof obj.greetedSenders === 'object') {
+    for (const [k, v] of Object.entries(obj.greetedSenders as Record<string, unknown>).slice(
+      0,
+      MAX_OPT_OUT_RECORDS
+    )) {
+      if (typeof k === 'string' && typeof v === 'string') {
+        greetedSenders[k.slice(0, 64)] = v.slice(0, 40);
+      }
+    }
+  }
+
   return {
     version: 1,
     adminAlertPhone: safeAdminAlertPhone,
@@ -785,6 +830,7 @@ function hydrateStoredState(raw: unknown): WhatsAppCloudStoredState {
     lastWebhookField:
       typeof obj.lastWebhookField === 'string' ? obj.lastWebhookField.slice(0, 48) : null,
     optOuts,
+    greetedSenders,
     webhookEvents,
     sendAuditLog,
     updatedAtIso: typeof obj.updatedAtIso === 'string' ? obj.updatedAtIso : defaults.updatedAtIso,
@@ -1712,7 +1758,12 @@ async function postGraphMessage(
 
 export async function sendWhatsAppInteractiveReply(
   to: string,
-  kind: 'vendor_signup' | 'customer_help' | 'marketing_optin_ack' | 'marketing_optout_ack',
+  kind:
+    | 'vendor_signup'
+    | 'vendor_ad_welcome'
+    | 'customer_help'
+    | 'marketing_optin_ack'
+    | 'marketing_optout_ack',
   options: {
     supabase?: SupabaseClient | null;
     fetchImpl?: typeof fetch;
@@ -1889,6 +1940,18 @@ export async function sendWhatsAppInteractiveReply(
         },
       };
     }
+  } else if (kind === 'vendor_ad_welcome') {
+    primaryMode = 'text';
+    messageBody = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: parsed.graphDigits,
+      type: 'text',
+      text: {
+        preview_url: true,
+        body: VENDOR_AD_WELCOME_REPLY_TEXT,
+      },
+    };
   } else if (kind === 'customer_help') {
     primaryMode = 'button';
     fallbackTextBody = {
@@ -2391,9 +2454,28 @@ export async function processWhatsAppWebhookPayload(
               replyErrorMessage = r.errorMessage;
             }
           } else {
-            const intent = detectInboundKeywordIntent(inboundText);
+            const explicitIntent = detectInboundKeywordIntent(inboundText);
+            const senderHash = parsedFrom.ok ? hashPhoneForOptOut(parsedFrom.e164) : '';
+            const alreadyGreeted =
+              Boolean(senderHash) &&
+              (memoryGreetedSenders.has(senderHash) || Boolean(state.greetedSenders?.[senderHash]));
+            const isFirstMessageFallback =
+              !explicitIntent &&
+              parsedFrom.ok &&
+              !alreadyGreeted &&
+              inboundText.trim().length > 0;
+            const intent = explicitIntent || (isFirstMessageFallback ? 'vendor_ad_welcome' : null);
             if (intent) {
               keywordMatched = intent;
+              if (intent === 'vendor_ad_welcome' && senderHash) {
+                memoryGreetedSenders.add(senderHash);
+                state.greetedSenders = state.greetedSenders || {};
+                state.greetedSenders[senderHash] = nowIso;
+                const keys = Object.keys(state.greetedSenders);
+                if (keys.length > MAX_OPT_OUT_RECORDS) {
+                  delete state.greetedSenders[keys[0]];
+                }
+              }
               if (!parsedFrom.ok) {
                 replyResult = 'skipped:invalid_phone';
                 replyErrorMessage = parsedFrom.error;
