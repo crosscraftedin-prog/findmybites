@@ -88,6 +88,7 @@ import { VendorCustomBoxBuilder } from './VendorCustomBoxBuilder';
 import { humanizeSeoSegment, slugifySeoSegment } from '../utils/seoDirectory';
 import {
   getEffectiveVendorDescription,
+  getEffectiveVendorTagline,
   getSpecificServiceAreas,
 } from '../utils/vendorCatalogRules';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
@@ -1224,7 +1225,17 @@ export function VendorWebsiteView({
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1">
                 <MapPin className="size-3.5" aria-hidden="true" />
-                {humanizeSeoSegment(vendor.area || '')}, {humanizeSeoSegment(vendor.city || '')}, {humanizeSeoSegment(vendor.state || '')} · {vendor.country}
+                {(() => {
+                  const cleanArea = normalizeLocationDisplay(vendor.area || '');
+                  const cleanCity = normalizeLocationDisplay(vendor.city || '') || humanizeSeoSegment(vendor.city || '');
+                  const cleanState = normalizeLocationDisplay(vendor.state || '') || humanizeSeoSegment(vendor.state || '');
+                  const placeParts = [
+                    cleanArea && cleanArea.toLowerCase() !== cleanCity.toLowerCase() ? cleanArea : '',
+                    cleanCity,
+                    cleanState,
+                  ].filter(Boolean);
+                  return `${placeParts.join(', ')} · ${vendor.country}`;
+                })()}
               </span>
               {(() => {
                 const covBadge = getVendorCoverageLabel(vendor, effectiveLocationLabel);
@@ -1296,9 +1307,14 @@ export function VendorWebsiteView({
               </div>
             )}
 
-            <p className="mt-3 text-base leading-relaxed text-white/85 sm:text-lg">
-              {vendor.tagline}
-            </p>
+            {(() => {
+              const cleanTagline = getEffectiveVendorTagline(vendor);
+              return cleanTagline ? (
+                <p className="mt-3 text-base leading-relaxed text-white/85 sm:text-lg">
+                  {cleanTagline}
+                </p>
+              ) : null;
+            })()}
 
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               {isPaid && vendor.orderingConfig?.festivalPreorderOpen && (

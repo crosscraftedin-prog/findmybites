@@ -16,6 +16,7 @@ import {
   buildLlmsMarkdownFromSettings,
   buildOrganizationAlternateNames,
   buildOrganizationSameAs,
+  normalizeOfficialSupportPhone,
   normalizePhoneForSchema,
   parseDiscoverySettingsJson,
   validateGoogleBusinessProfileUrl,
@@ -69,8 +70,11 @@ import {
 import {
   areAllVendorsInHyderabad,
   getEffectiveVendorDescription,
+  getEffectiveVendorTagline,
   getSpecificServiceAreas,
   isActualCakeOrBakeryVendor,
+  isJunkOrTestVendor,
+  normalizeAndDedupeVendorProducts,
   vendorHasConfirmedEggless,
   vendorMatchesSeoCategoryStrict,
 } from '../src/utils/vendorCatalogRules.ts';
@@ -79,7 +83,7 @@ const SITE_ORIGIN = 'https://www.findmybites.com';
 const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-cover.png`;
 const DEFAULT_OG_IMAGE_ALT = 'FindMyBites Hyderabad - Custom Cakes, Catering & Party Vendors';
 const DEFAULT_CONTACT_EMAIL = 'hello@findmybites.com';
-const DEFAULT_CONTACT_PHONE = '+91 90526 81374';
+const DEFAULT_CONTACT_PHONE = '+91 77998 74374';
 const LEGAL_ENTITY_NAME = 'JOSHUASUSHEEL KUMAR GOWADA';
 const MEDIA_BUCKET = 'marketplace-media';
 const BOXBITE_CATALOG_OBJECT = 'box-and-bite/catalog.json';
@@ -241,6 +245,7 @@ interface VendorRecord {
   googleMapsUrl?: string;
   instagramUrl?: string;
   isDemo?: boolean;
+  christmasSpecial?: boolean;
   shopVisibility?: VendorShopVisibility;
   orderingConfig?: {
     shopVisibility?: VendorShopVisibility;
@@ -412,7 +417,7 @@ function hasCustomPhoto(vendor: VendorRecord): boolean {
 }
 
 function isIndexableVendor(vendor: VendorRecord): boolean {
-  return !vendor.isDemo && vendor.products.length > 0 && hasCustomPhoto(vendor);
+  return !vendor.isDemo && !isJunkOrTestVendor(vendor) && vendor.products.length > 0 && hasCustomPhoto(vendor);
 }
 
 function extractExtraCategories(customLinks: unknown): string[] {
@@ -541,6 +546,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       adminFeaturedInShop: p.adminFeaturedInShop === true ? true : undefined,
     });
   }
+  const dedupedProducts = normalizeAndDedupeVendorProducts(products);
 
   const city =
     typeof row.city === 'string' && row.city.trim()
@@ -563,7 +569,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
     typeof row.starting_price_usd === 'number' && Number.isFinite(row.starting_price_usd) && row.starting_price_usd > 0
       ? row.starting_price_usd
       : 0;
-  const pricedProducts = products.map((p) => p.priceUsd).filter((n) => n > 0);
+  const pricedProducts = dedupedProducts.map((p) => p.priceUsd).filter((n) => n > 0);
   const startingPriceUsd =
     rawStarting > 0 ? rawStarting : pricedProducts.length > 0 ? Math.min(...pricedProducts) : 0;
 
@@ -635,9 +641,10 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       row.isDemo === true ||
       isDemoVendorKey(slug) ||
       (typeof row.bio_handle === 'string' && isDemoVendorKey(row.bio_handle)),
+    christmasSpecial: Boolean(row.christmas_special),
     shopVisibility: extractShopVisibility(row.custom_links),
     orderingConfig: extractOrderingConfig(row.custom_links),
-    products,
+    products: dedupedProducts,
   };
 }
 
@@ -935,10 +942,11 @@ async function fetchSiteContactAndPayment(): Promise<SiteContactAndPayment> {
         typeof contactRow?.site_title === 'string' && contactRow.site_title.trim()
           ? contactRow.site_title.trim()
           : DEFAULT_CONTACT_EMAIL,
-      contactPhone:
+      contactPhone: normalizeOfficialSupportPhone(
         typeof contactRow?.site_description === 'string' && contactRow.site_description.trim()
           ? contactRow.site_description.trim()
-          : DEFAULT_CONTACT_PHONE,
+          : DEFAULT_CONTACT_PHONE
+      ),
       grievanceOfficerName,
       grievanceOfficerAddress,
       leadRetentionDays,
@@ -1313,10 +1321,11 @@ function renderVendorListItemHtml(
     sampleProducts.length > 0
       ? `<p style="margin:3px 0 0;color:#555;font-size:13px;">Menu items: ${sampleProducts.join(' · ')}</p>`
       : '';
+  const cleanTagline = getEffectiveVendorTagline(v);
   return `<li style="margin-bottom:14px;">
     <a href="${SITE_ORIGIN}/v/${encodeURIComponent(v.slug)}" style="font-weight:700;color:#d95b16;text-decoration:none;">${escapeHtml(v.name)}</a>
     <span> — ${escapeHtml(v.category)} in ${escapeHtml(areaLabel)}${deliveryNote}${distanceText}${priceText}${leadTimeText}${egglessText}${ratingText}${statusBadge}</span>
-    ${v.tagline ? `<p style="margin:4px 0 0;color:#444;font-size:14px;">${escapeHtml(v.tagline)}</p>` : ''}
+    ${cleanTagline ? `<p style="margin:4px 0 0;color:#444;font-size:14px;">${escapeHtml(cleanTagline)}</p>` : ''}
     ${productsLine}
   </li>`;
 }
@@ -2300,7 +2309,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         h1: `${catLabel} in FindMyBites Shop`,
         introParagraph: isEmptyCat
           ? `Explore custom cakes, bakery treats, and celebration packages on FindMyBites Shop.`
-          : `Browse ${catMatches.length} available ${catLabel.toLowerCase()} items from verified local stores.`,
+          : `Browse ${catMatches.length} available ${catLabel.toLowerCase()} items from local stores.`,
         bodyHtml: itemsHtml,
         footerHtml: buildActiveFooterHtml(indexableAll, contact),
         siteContact: contact,

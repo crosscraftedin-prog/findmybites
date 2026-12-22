@@ -77,7 +77,7 @@ const DEFAULT_LLMS_TXT = `# FindMyBites
 ## Company, Contact & Legal
 
 - [About FindMyBites](https://www.findmybites.com/about): Platform overview and Hyderabad coverage.
-- [Contact Us](https://www.findmybites.com/contact): Reach FindMyBites Hyderabad via hello@findmybites.com or +91 90526 81374.
+- [Contact Us](https://www.findmybites.com/contact): Reach FindMyBites Hyderabad via hello@findmybites.com or +91 77998 74374.
 - [Terms & Conditions](https://www.findmybites.com/terms): Platform and independent vendor terms.
 - [Privacy Policy](https://www.findmybites.com/privacy): Customer and vendor data privacy policy.
 - [Refund & Cancellation Policy](https://www.findmybites.com/refund-policy): Order cancellation and refund terms.

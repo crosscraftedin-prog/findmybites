@@ -168,13 +168,10 @@ const COUNTRY_PHONE_CODES: Record<Exclude<LaunchCountry, 'All'>, string> = {
   Nepal: '977',
 };
 
-const FOOD_DEFAULT_TAGLINE = 'Handcrafted custom cakes, plum cakes & party desserts';
-const FOOD_DEFAULT_DESCRIPTION =
-  'Freshly baked to order with premium ingredients. Message us on WhatsApp for custom birthday cakes, wedding tiers, and festive hampers.';
-const PARTY_DEFAULT_TAGLINE =
-  'Complete event planning, custom decor & seamless celebration management';
-const PARTY_DEFAULT_DESCRIPTION =
-  'End-to-end event setup, theme styling, and on-site coordination for weddings, birthdays, corporate events & private celebrations. Message us on WhatsApp for custom packages.';
+const FOOD_DEFAULT_TAGLINE = '';
+const FOOD_DEFAULT_DESCRIPTION = '';
+const PARTY_DEFAULT_TAGLINE = '';
+const PARTY_DEFAULT_DESCRIPTION = '';
 
 function getSiteOrigin(): string {
   if (typeof window !== 'undefined') {
@@ -478,9 +475,7 @@ export function AdminPanelModal({
   const [confirmRegenerateId, setConfirmRegenerateId] = useState<string | null>(null);
   const [adminFssaiNumber, setAdminFssaiNumber] = useState('');
   const [christmasSpecial, setChristmasSpecial] = useState(false);
-  const [christmasOffer, setChristmasOffer] = useState(
-    'Christmas Plum Cakes, Yule Logs & Festive Gift Boxes · Pre-orders Open'
-  );
+  const [christmasOffer, setChristmasOffer] = useState('');
   const [customBuilderEnabled, setCustomBuilderEnabled] = useState(false);
   const [customBuilderMode, setCustomBuilderMode] = useState<CustomBuilderMode>('snackbox');
   const [customBuilderMinQty, setCustomBuilderMinQty] = useState(10);
@@ -825,22 +820,8 @@ export function AdminPanelModal({
     }
 
     if (nextIsParty) {
-      if (!tagline.trim() || tagline.trim() === FOOD_DEFAULT_TAGLINE) {
-        setTagline(PARTY_DEFAULT_TAGLINE);
-      }
-      if (!description.trim() || description.trim() === FOOD_DEFAULT_DESCRIPTION) {
-        setDescription(PARTY_DEFAULT_DESCRIPTION);
-      }
       setChristmasSpecial(false);
       setCustomBuilderEnabled(false);
-    } else {
-      if (!tagline.trim() || tagline.trim() === PARTY_DEFAULT_TAGLINE) {
-        setTagline(FOOD_DEFAULT_TAGLINE);
-      }
-      if (!description.trim() || description.trim() === PARTY_DEFAULT_DESCRIPTION) {
-        setDescription(FOOD_DEFAULT_DESCRIPTION);
-      }
-      setChristmasSpecial(true);
     }
   };
 

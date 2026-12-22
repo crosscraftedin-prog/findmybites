@@ -33,7 +33,11 @@ import {
   suggestBuilderModeForCategory,
 } from '../data/vendors';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
-import { vendorHasConfirmedEggless } from '../utils/vendorCatalogRules';
+import {
+  getEffectiveVendorTagline,
+  normalizeAndDedupeVendorProducts,
+  vendorHasConfirmedEggless,
+} from '../utils/vendorCatalogRules';
 
 interface VendorCardProps {
   vendor: Vendor;
@@ -84,9 +88,11 @@ export function VendorCard({
     browsingCity && cityDisplay.trim().toLowerCase() !== browsingCity.trim().toLowerCase()
   );
   const reliableDistanceKm =
-    typeof distanceKm === 'number' && Number.isFinite(distanceKm) && distanceKm >= 0.1
+    typeof distanceKm === 'number' && Number.isFinite(distanceKm) && distanceKm >= 0.2
       ? distanceKm
       : null;
+  const cleanTagline = getEffectiveVendorTagline(vendor);
+  const cleanProductCount = normalizeAndDedupeVendorProducts(vendor.products).length;
   const confirmedLeadTimeHours =
     typeof vendor.orderingConfig?.minAdvanceHours === 'number' &&
     Number.isFinite(vendor.orderingConfig.minAdvanceHours) &&
@@ -343,7 +349,9 @@ export function VendorCard({
             </div>
           )}
 
-          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{vendor.tagline}</p>
+          {cleanTagline && (
+            <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{cleanTagline}</p>
+          )}
 
           <div className="mt-2.5 flex items-center gap-1.5 text-xs text-muted-foreground">
             <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
@@ -405,13 +413,13 @@ export function VendorCard({
                 >
                   <span className="truncate">
                     {vendor.category}
-                    {vendor.products.length > 0
-                      ? ` · ${vendor.products.length} ${
+                    {cleanProductCount > 0
+                      ? ` · ${cleanProductCount} ${
                           vendor.marketplace === 'party'
-                            ? vendor.products.length === 1
+                            ? cleanProductCount === 1
                               ? 'package'
                               : 'packages'
-                            : vendor.products.length === 1
+                            : cleanProductCount === 1
                               ? 'product'
                               : 'products'
                         }`

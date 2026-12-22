@@ -2407,7 +2407,7 @@ export function BusinessLoyaltyHubTab({
                     type="text"
                     value={waDisplayPhone}
                     onChange={(e) => setWaDisplayPhone(e.target.value)}
-                    placeholder="+91 90526 81374"
+                    placeholder="+91 77998 74374"
                     className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-3 text-xs"
                   />
                 </div>

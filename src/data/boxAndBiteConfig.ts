@@ -97,8 +97,8 @@ export const BOX_AND_BITE_CONFIG: BoxAndBiteConfig = {
   },
   contact: {
     email: 'gifting@boxandbite.in',
-    whatsappDigits: '919052681374',
-    phoneDisplay: '+91 90526 81374',
+    whatsappDigits: '917799874374',
+    phoneDisplay: '+91 77998 74374',
     conciergeHours: 'Mon – Sat · 9:30 AM to 7:00 PM IST',
     dispatchHub: 'Hyderabad, Mumbai & Bengaluru Partner Kitchens',
     serviceCoverage: 'Single-office bulk drops & pan-India multi-address dispatch',

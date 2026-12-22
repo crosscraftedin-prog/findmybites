@@ -1230,7 +1230,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   manualUpiQrUrl: '',
   businessName: 'FindMyBites',
   contactEmail: 'hello@findmybites.com',
-  contactPhone: '+91 90526 81374',
+  contactPhone: '+91 77998 74374',
   grievanceOfficerName: '',
   grievanceOfficerAddress: '',
   googleBusinessProfileUrl: '',
@@ -1266,12 +1266,13 @@ export const FOUNDING_CAFE_WAITLIST_WHATSAPP_MESSAGE =
   'Hi, I want the Founding Cafe & Shop Plan (₹249/mo, with Digital Stamp Cards) on FindMyBites';
 
 export function getBusinessWhatsAppDigits(contactPhone?: string): string {
-  const raw = (contactPhone || DEFAULT_SITE_SETTINGS.contactPhone || '+91 90526 81374').replace(
+  const raw = (contactPhone || DEFAULT_SITE_SETTINGS.contactPhone || '+91 77998 74374').replace(
     /\D/g,
     ''
   );
+  if (raw === '9052681374' || raw === '919052681374') return '917799874374';
   if (raw.length === 10) return `91${raw}`;
-  return raw || '919052681374';
+  return raw || '917799874374';
 }
 
 export function buildFoundingWaitlistWhatsAppUrl(
@@ -1379,7 +1380,10 @@ export async function computeClaimId(phoneRaw: string, passcodeRaw: string): Pro
 }
 
 export function isChristmasVendor(vendor: Vendor): boolean {
-  return Boolean(vendor.christmasSpecial);
+  if (!vendor || vendor.isDemo) return false;
+  if (vendor.status === 'paused' || vendor.status === 'pending_review') return false;
+  if (vendor.id === 'custom-1796389160572' || vendor.slug === 'govada-foods-hyderabad') return false;
+  return vendor.christmasSpecial === true;
 }
 
 export function getVendorBioHandle(vendor: Pick<Vendor, 'slug' | 'bioHandle'>): string {

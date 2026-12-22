@@ -199,13 +199,15 @@ export const FOR_BAKERS_FAQS: readonly ForBakersFaqItem[] = [
 ] as const;
 
 export function buildForBakersWhatsAppHelpUrl(contactPhone?: string): string {
-  const rawDigits = (contactPhone || '+919052681374').replace(/[^0-9]/g, '');
-  const normalized =
-    rawDigits.length === 10
+  const rawDigits = (contactPhone || '+917799874374').replace(/[^0-9]/g, '');
+  const isRetired = rawDigits === '9052681374' || rawDigits === '919052681374';
+  const normalized = isRetired
+    ? '917799874374'
+    : rawDigits.length === 10
       ? `91${rawDigits}`
       : rawDigits.length >= 10
         ? rawDigits
-        : '919052681374';
+        : '917799874374';
   return `https://wa.me/${normalized}?text=${encodeURIComponent(FOR_BAKERS_WHATSAPP_HELP_MESSAGE)}`;
 }
 

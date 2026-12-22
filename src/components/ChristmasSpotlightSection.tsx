@@ -36,6 +36,8 @@ import {
 } from '../data/vendors';
 import type { CustomMenuDish } from '../data/christmasMenu';
 import { ChristmasCustomMenuBuilder } from './ChristmasCustomMenuBuilder';
+import { normalizeLocationDisplay } from '../utils/locationNormalization';
+import { getEffectiveVendorTagline } from '../utils/vendorCatalogRules';
 
 type FestiveTab = 'all' | 'dinner-lunch' | 'bakers' | 'hampers' | 'catering' | 'decor';
 
@@ -300,11 +302,11 @@ export function ChristmasSpotlightSection({
                   )
                 : null;
               const festiveHeadline =
-                vendor.christmasOffer ||
-                vendor.promoBanner ||
-                (vendor.category.includes('Baker')
-                  ? 'Taking Christmas Plum Cake, Yule Log & NYE Pre-Orders!'
-                  : 'Christmas & New Year 2026 Festive Bookings Open');
+                (vendor.christmasSpecial && vendor.christmasOffer?.trim()) ||
+                vendor.promoBanner?.trim() ||
+                '';
+              const cleanTagline = getEffectiveVendorTagline(vendor);
+              const cityDisplay = normalizeLocationDisplay(vendor.city || '') || vendor.city;
 
               return (
                 <article
@@ -327,7 +329,7 @@ export function ChristmasSpotlightSection({
                     <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
                       <div className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#C81E3A] to-[#991B1B] px-2.5 py-1 text-[11px] font-extrabold text-white shadow-md">
                         <Snowflake className="size-3 text-amber-200" aria-hidden="true" />
-                        {vendor.christmasSpecial ? 'Christmas Special' : 'Festive Pick'}
+                        Christmas Special
                       </div>
                       {builderModeConfig && (
                         <div className="inline-flex items-center gap-1 rounded-full bg-neutral-950/85 px-2.5 py-1 text-[11px] font-extrabold text-amber-200 ring-1 ring-amber-400/70 shadow-md backdrop-blur-md">
@@ -378,9 +380,9 @@ export function ChristmasSpotlightSection({
                       <span className="inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
                         <MapPin className="size-3 text-amber-300" aria-hidden="true" />
                         {selectedCity &&
-                        vendor.city.trim().toLowerCase() !== selectedCity.trim().toLowerCase()
+                        cityDisplay.trim().toLowerCase() !== selectedCity.trim().toLowerCase()
                           ? `Delivers to ${selectedCity}`
-                          : `${vendor.city}, ${vendor.country}`}
+                          : `${cityDisplay}, ${vendor.country}`}
                       </span>
                       <span className="rounded-full bg-black/70 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 backdrop-blur-sm">
                         from {formatMoney(vendor.startingPriceUsd, currency)}
@@ -389,11 +391,13 @@ export function ChristmasSpotlightSection({
                   </div>
 
                   <div className="flex flex-1 flex-col p-4">
-                    {/* Festive Offer Highlight Bar */}
-                    <div className="mb-2.5 rounded-xl border border-amber-300/30 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100">
-                      <Sparkles className="mr-1 inline size-3.5 text-amber-300" aria-hidden="true" />
-                      {festiveHeadline}
-                    </div>
+                    {/* Festive Offer Highlight Bar — only when real vendor offer is set */}
+                    {festiveHeadline && (
+                      <div className="mb-2.5 rounded-xl border border-amber-300/30 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100">
+                        <Sparkles className="mr-1 inline size-3.5 text-amber-300" aria-hidden="true" />
+                        {festiveHeadline}
+                      </div>
+                    )}
 
                     <div
                       role="button"
@@ -432,9 +436,11 @@ export function ChristmasSpotlightSection({
                         )}
                       </div>
 
-                      <p className="mt-1 line-clamp-2 text-xs text-emerald-100/80">
-                        {vendor.tagline}
-                      </p>
+                      {cleanTagline && (
+                        <p className="mt-1 line-clamp-2 text-xs text-emerald-100/80">
+                          {cleanTagline}
+                        </p>
+                      )}
 
                       <div className="mt-2.5 flex items-center justify-between text-xs text-emerald-100/85">
                         <span className="truncate font-semibold text-white">{vendor.category}</span>

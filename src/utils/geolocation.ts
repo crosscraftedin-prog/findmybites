@@ -3,6 +3,7 @@ import {
   STATES_BY_COUNTRY,
   haversineKm,
 } from '../data/vendors';
+import { normalizeLocationDisplay } from './locationNormalization';
 
 export interface ResolvedGpsLocation {
   lat: number;
@@ -173,16 +174,18 @@ export async function resolveRegionFromCoords(
       if (addr) {
         const cc = (addr.country_code || '').toLowerCase();
         const mappedCountry = COUNTRY_CODE_MAP[cc];
-        const rawCity =
+        const rawCity = normalizeLocationDisplay(
           addr.city ||
-          addr.town ||
-          addr.village ||
-          addr.municipality ||
-          addr.state_district ||
-          addr.county ||
-          '';
-        const rawArea =
-          addr.suburb || addr.neighbourhood || addr.quarter || addr.city_district || '';
+            addr.town ||
+            addr.village ||
+            addr.municipality ||
+            addr.state_district ||
+            addr.county ||
+            ''
+        );
+        const rawArea = normalizeLocationDisplay(
+          addr.suburb || addr.neighbourhood || addr.quarter || addr.city_district || ''
+        );
         const rawState = addr.state || addr.region || '';
 
         if (mappedCountry) {

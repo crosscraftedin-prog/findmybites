@@ -462,15 +462,6 @@ export function ShopMarketplaceView({
 
   const visibleEntries = filteredEntries.slice(0, visibleCount);
 
-  // Food-only entries for the interactive Bakery & Food Counter conveyor belt
-  const foodConveyorEntries = useMemo(
-    () =>
-      marketplaceFilter === 'party'
-        ? []
-        : filteredEntries.filter((entry) => entry.vendor.marketplace === 'food'),
-    [filteredEntries, marketplaceFilter]
-  );
-
   const entryLookupByKey = useMemo(() => {
     const map = new Map<string, CatalogProductEntry>();
     for (const entry of allEntries) map.set(entry.key, entry);
@@ -727,10 +718,12 @@ export function ShopMarketplaceView({
           </div>
         </section>
 
-        {/* Interactive Food & Bakery Conveyor Counter (Food vendors only) */}
-        {foodConveyorEntries.length > 0 && (
+        {/* Interactive Counter Conveyor (Food & Bakery, Party & Events, and All) */}
+        {filteredEntries.length > 0 && (
           <FoodCounterConveyor
-            entries={foodConveyorEntries}
+            entries={filteredEntries}
+            catalogEntries={allEntries}
+            mode={marketplaceFilter}
             currency={currency}
             siteSettings={siteSettings}
             onOpenPreview={(entryKey) => {

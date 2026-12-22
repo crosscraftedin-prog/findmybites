@@ -52,6 +52,8 @@ import {
 } from '../../src/utils/shopVisibility.ts';
 import {
   DEFAULT_BUSINESS_NAME,
+  DEFAULT_SUPPORT_PHONE,
+  normalizeOfficialSupportPhone,
   parseDiscoverySettingsJson,
   sanitizeVerificationMetaContent,
   validateGoogleBusinessProfileUrl,
@@ -67,6 +69,10 @@ import {
   normalizeLocationDisplay,
   normalizeServiceAreas,
 } from '../../src/utils/locationNormalization.ts';
+import {
+  isJunkOrTestVendor,
+  normalizeAndDedupeVendorProducts,
+} from '../../src/utils/vendorCatalogRules.ts';
 
 const FALLBACK_ADMIN_EMAIL = 'crosscraftedin@gmail.com';
 let warnedMissingAdminEmailsEnv = false;
@@ -109,27 +115,37 @@ function normalizeLocalAssetImageUrl(raw: unknown): string | undefined {
 
 function normalizeVendorProducts(rawProducts: unknown): unknown[] {
   if (!Array.isArray(rawProducts)) return [];
-  return rawProducts.map((item) => {
-    if (!item || typeof item !== 'object') return item;
-    const prod = item as Record<string, unknown>;
-    const nextImage =
-      typeof prod.image === 'string' ? normalizeLocalAssetImageUrl(prod.image) : undefined;
-    const rawGallery = Array.isArray(prod.gallery) ? prod.gallery : null;
-    const nextGallery = rawGallery
-      ? rawGallery.map((g) => (typeof g === 'string' ? normalizeLocalAssetImageUrl(g) || g : g))
-      : undefined;
-    const imageChanged = typeof prod.image === 'string' && nextImage !== prod.image;
-    const galleryChanged =
-      rawGallery !== null &&
-      nextGallery !== undefined &&
-      nextGallery.some((val, idx) => val !== rawGallery[idx]);
-    if (!imageChanged && !galleryChanged) return item;
-    return {
-      ...prod,
-      ...(imageChanged ? { image: nextImage } : {}),
-      ...(galleryChanged ? { gallery: nextGallery } : {}),
-    };
-  });
+  const imageNormalized = rawProducts
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((prod) => {
+      const nextImage =
+        typeof prod.image === 'string' ? normalizeLocalAssetImageUrl(prod.image) : undefined;
+      const rawGallery = Array.isArray(prod.gallery) ? prod.gallery : null;
+      const nextGallery = rawGallery
+        ? rawGallery.map((g) => (typeof g === 'string' ? normalizeLocalAssetImageUrl(g) || g : g))
+        : undefined;
+      const imageChanged = typeof prod.image === 'string' && nextImage !== prod.image;
+      const galleryChanged =
+        rawGallery !== null &&
+        nextGallery !== undefined &&
+        nextGallery.some((val, idx) => val !== rawGallery[idx]);
+      if (!imageChanged && !galleryChanged) return prod;
+      return {
+        ...prod,
+        ...(imageChanged ? { image: nextImage } : {}),
+        ...(galleryChanged ? { gallery: nextGallery } : {}),
+      };
+    });
+  return normalizeAndDedupeVendorProducts(
+    imageNormalized as Array<{
+      id?: string;
+      name?: string;
+      description?: string;
+      priceUsd?: number;
+      serves?: string;
+      variants?: Array<{ id?: string; label?: string; priceUsd?: number; serves?: string }>;
+    }>
+  );
 }
 
 const FIREBASE_CERTS_URL =
@@ -1965,7 +1981,9 @@ export function rowToVendor(
         : undefined,
     christmasSpecial: Boolean(row.christmas_special),
     christmasOffer:
-      typeof row.christmas_offer === 'string' && row.christmas_offer.trim()
+      Boolean(row.christmas_special) &&
+      typeof row.christmas_offer === 'string' &&
+      row.christmas_offer.trim()
         ? row.christmas_offer
         : undefined,
     bioHandle:
@@ -2890,16 +2908,21 @@ export function createSupabaseApiRouter(): MicroRouter {
       }
 
       const leadModeMasterEnabled = leadSettingsRow ? Boolean(leadSettingsRow.promo_enabled) : true;
-      const vendors = (data || []).map((raw) => {
-        const r = raw as Record<string, unknown>;
-        const mapped = rowToVendor(r);
-        const storeLeadModeOn =
-          leadModeMasterEnabled && mapped.orderingConfig?.leadModeEnabled !== false;
-        const isOwner = Boolean(callerUid && String(r.owner_id || '') === callerUid);
-        return toPublicVendorResponse(mapped as unknown as Record<string, unknown>, {
-          redactContactForLeadMode: storeLeadModeOn && !callerIsAdmin && !isOwner,
+      const vendors = (data || [])
+        .map((raw) => {
+          const r = raw as Record<string, unknown>;
+          const mapped = rowToVendor(r);
+          return { r, mapped };
+        })
+        .filter(({ mapped }) => callerIsAdmin || !isJunkOrTestVendor(mapped as never))
+        .map(({ r, mapped }) => {
+          const storeLeadModeOn =
+            leadModeMasterEnabled && mapped.orderingConfig?.leadModeEnabled !== false;
+          const isOwner = Boolean(callerUid && String(r.owner_id || '') === callerUid);
+          return toPublicVendorResponse(mapped as unknown as Record<string, unknown>, {
+            redactContactForLeadMode: storeLeadModeOn && !callerIsAdmin && !isOwner,
+          });
         });
-      });
       res.json({ vendors });
     } catch (err) {
       handleApiError(res, err, 'Failed to load vendors.');
@@ -3867,13 +3890,8 @@ export function createSupabaseApiRouter(): MicroRouter {
         ),
         verified: admin ? Boolean(vendor.verified) : false,
         status: resolvedStatus,
-        tagline: clampStr(vendor.tagline, 1, 200, `${resolvedCategory} in ${resolvedCity}`),
-        description: clampStr(
-          vendor.description || vendor.tagline,
-          1,
-          1500,
-          `${resolvedCategory} in ${resolvedCity} — explore menus, free QR menu & ordering on FindMyBites.`
-        ),
+        tagline: clampStr(vendor.tagline, 0, 200, ''),
+        description: clampStr(vendor.description || vendor.tagline, 0, 1500, ''),
         promo_banner:
           typeof vendor.promoBanner === 'string' && vendor.promoBanner.trim()
             ? stripHtmlAndControl(vendor.promoBanner).slice(0, 140) || null
@@ -6634,8 +6652,8 @@ export function createSupabaseApiRouter(): MicroRouter {
           ...(contactRow &&
           typeof contactRow.site_description === 'string' &&
           contactRow.site_description.trim()
-            ? { contactPhone: contactRow.site_description.trim() }
-            : {}),
+            ? { contactPhone: normalizeOfficialSupportPhone(contactRow.site_description.trim()) }
+            : { contactPhone: DEFAULT_SUPPORT_PHONE }),
           ...(grievanceOfficerName ? { grievanceOfficerName } : {}),
           ...(grievanceOfficerAddress ? { grievanceOfficerAddress } : {}),
           googleBusinessProfileUrl: discoveryCfg.googleBusinessProfileUrl,
@@ -6776,8 +6794,8 @@ export function createSupabaseApiRouter(): MicroRouter {
       if (hasDiscoveryPayload) {
         const effectiveContactPhone =
           typeof s.contactPhone === 'string' && s.contactPhone.trim()
-            ? s.contactPhone.trim()
-            : '+91 90526 81374';
+            ? normalizeOfficialSupportPhone(s.contactPhone.trim())
+            : DEFAULT_SUPPORT_PHONE;
         const gbpCheck = validateGoogleBusinessProfileUrl(s.googleBusinessProfileUrl);
         if (!gbpCheck.ok) return res.status(400).json({ error: gbpCheck.error });
         const reviewCheck = validateGoogleReviewUrl(s.googleReviewUrl);
@@ -6852,7 +6870,9 @@ export function createSupabaseApiRouter(): MicroRouter {
         typeof s.grievanceOfficerAddress === 'string'
       ) {
         const contactEmail = clampStr(s.contactEmail, 3, 120, 'hello@findmybites.com');
-        const contactPhone = clampStr(s.contactPhone, 5, 40, '+91 90526 81374');
+        const contactPhone = normalizeOfficialSupportPhone(
+          clampStr(s.contactPhone, 5, 40, DEFAULT_SUPPORT_PHONE)
+        );
         const grievanceOfficerName = clampStr(s.grievanceOfficerName, 0, 120, '');
         const grievanceOfficerAddress = clampStr(s.grievanceOfficerAddress, 0, 300, '');
         const grievanceJson =

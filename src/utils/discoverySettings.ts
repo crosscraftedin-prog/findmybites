@@ -25,13 +25,24 @@ export const DEFAULT_ORGANIZATION_ALTERNATE_NAMES = [
   'BOX & BITE by FindMyBites',
 ] as const;
 export const DEFAULT_SUPPORT_EMAIL = 'hello@findmybites.com';
-export const DEFAULT_SUPPORT_PHONE = '+91 90526 81374';
+export const DEFAULT_SUPPORT_PHONE = '+91 77998 74374';
+const RETIRED_SUPPORT_PHONE_DIGITS = new Set(['9052681374', '919052681374']);
 const DEFAULT_COMMISSION_POLICY = APPROVED_OFFER_TEXT;
 
+export function normalizeOfficialSupportPhone(contactPhone?: string | null): string {
+  const trimmed = String(contactPhone || '').trim();
+  if (!trimmed) return DEFAULT_SUPPORT_PHONE;
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits || RETIRED_SUPPORT_PHONE_DIGITS.has(digits)) {
+    return DEFAULT_SUPPORT_PHONE;
+  }
+  return trimmed;
+}
+
 export function normalizeSupportPhoneDigits(contactPhone?: string): string {
-  const digits = (contactPhone || DEFAULT_SUPPORT_PHONE).replace(/\D/g, '');
+  const digits = normalizeOfficialSupportPhone(contactPhone).replace(/\D/g, '');
   if (digits.length === 10) return `91${digits}`;
-  return digits || '919052681374';
+  return digits || '917799874374';
 }
 
 export function normalizePhoneForSchema(contactPhone?: string): string {

@@ -3124,7 +3124,7 @@ export function AdminCampaignsTab({
     siteSettings.contactEmail || 'hello@findmybites.com'
   );
   const [contactPhone, setContactPhone] = useState(
-    siteSettings.contactPhone || '+91 90526 81374'
+    siteSettings.contactPhone || '+91 77998 74374'
   );
   const [grievanceOfficerName, setGrievanceOfficerName] = useState(
     siteSettings.grievanceOfficerName || ''
@@ -3211,7 +3211,7 @@ export function AdminCampaignsTab({
     setPromoCtaLabel(siteSettings.promoCtaLabel);
     setBusinessName(siteSettings.businessName || DEFAULT_BUSINESS_NAME);
     setContactEmail(siteSettings.contactEmail || 'hello@findmybites.com');
-    setContactPhone(siteSettings.contactPhone || '+91 90526 81374');
+    setContactPhone(siteSettings.contactPhone || '+91 77998 74374');
     setGrievanceOfficerName(siteSettings.grievanceOfficerName || '');
     setGrievanceOfficerAddress(siteSettings.grievanceOfficerAddress || '');
     setGoogleBusinessProfileUrl(siteSettings.googleBusinessProfileUrl || '');
@@ -3367,7 +3367,7 @@ export function AdminCampaignsTab({
     }
 
     const trimmedBusinessName = businessName.trim() || DEFAULT_BUSINESS_NAME;
-    const trimmedPhone = contactPhone.trim() || '+91 90526 81374';
+    const trimmedPhone = contactPhone.trim() || '+91 77998 74374';
     const gbpCheck = validateGoogleBusinessProfileUrl(googleBusinessProfileUrl);
     if (!gbpCheck.ok) {
       setValidationError(gbpCheck.error);
@@ -4085,7 +4085,7 @@ export function AdminCampaignsTab({
               maxLength={40}
               value={contactPhone}
               onChange={(e) => setContactPhone(e.target.value)}
-              placeholder="+91 90526 81374"
+              placeholder="+91 77998 74374"
               className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-brand focus:outline-none"
             />
           </div>

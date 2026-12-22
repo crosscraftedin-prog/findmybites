@@ -45,7 +45,7 @@ const FIVE_STEPS = [
   {
     step: '03',
     title: 'Instant WhatsApp OTP Wallet Login',
-    forOutlet: 'Capture 100% verified Indian mobile numbers with clean marketing consent in one tap.',
+    forOutlet: 'Capture OTP-verified Indian mobile numbers with clean marketing consent in one tap.',
     forDiner: 'Enter your 10-digit WhatsApp number, enter the 6-digit OTP, and switch between 7 Indian languages.',
   },
   {

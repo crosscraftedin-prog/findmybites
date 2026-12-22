@@ -24,6 +24,7 @@ export interface VendorOrderingConfigLike {
 }
 
 export interface VendorCatalogLike {
+  id?: string;
   slug?: string;
   name: string;
   marketplace?: 'food' | 'party' | string;
@@ -43,6 +44,10 @@ export interface VendorCatalogLike {
   orderingConfig?: VendorOrderingConfigLike;
   customBuilderMinQty?: number;
   isDemo?: boolean;
+  verified?: boolean;
+  planTier?: string;
+  christmasSpecial?: boolean;
+  christmasOffer?: string;
 }
 
 const CAKE_BAKERY_PRODUCT_RE =
@@ -257,9 +262,10 @@ export function vendorMatchesSeoCategoryStrict(v: VendorCatalogLike, rawCatSlug:
   }
 
   if (catSlug === 'christmas-cakes') {
+    const hasChristmasProduct = /\b(christmas|plum\s*cake|yule\s*log|xmas)\b/i.test(productHaystack);
     return (
       isActualCakeOrBakeryVendor(v) &&
-      /\b(christmas|plum\s*cake|xmas|festive\s*cake)\b/.test(haystack)
+      (v.christmasSpecial === true || hasChristmasProduct)
     );
   }
 
@@ -295,20 +301,108 @@ export function vendorMatchesSeoCategoryStrict(v: VendorCatalogLike, rawCatSlug:
   return false;
 }
 
+const KNOWN_JUNK_VENDOR_IDS = new Set(['custom-1796389160572']);
+const KNOWN_JUNK_VENDOR_SLUGS = new Set(['govada-foods-hyderabad']);
+
+const STOCK_PLACEHOLDER_IMG_RE =
+  /(\/src\/assets\/images\/|cat-bakers\.png|unsplash\.com|pexels\.com|placeholder|og-cover\.png)/i;
+
+/**
+ * Identifies junk/test storefront rows (such as the unverified "Govada Foods" test record
+ * whose only product is a stock-photo item named "govada foods") so they never pollute
+ * public directories, hero counts, Shop, Christmas Spotlight, SSR pages, or sitemaps.
+ * Never affects real verified businesses like "Govada catering & events".
+ */
+export function isJunkOrTestVendor(v: VendorCatalogLike | null | undefined): boolean {
+  if (!v) return true;
+  const id = String(v.id || '').trim().toLowerCase();
+  const slug = String(v.slug || '').trim().toLowerCase();
+  if (id && KNOWN_JUNK_VENDOR_IDS.has(id)) return true;
+  if (slug && KNOWN_JUNK_VENDOR_SLUGS.has(slug)) return true;
+
+  if (v.verified) return false;
+  if (v.planTier === 'business' || v.planTier === 'pro') return false;
+
+  const products = Array.isArray(v.products) ? v.products : [];
+  if (products.length === 1) {
+    const normVendor = String(v.name || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    const onlyProd = products[0];
+    const normProd = String(onlyProd?.name || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    const isStockImg = !onlyProd?.image || STOCK_PLACEHOLDER_IMG_RE.test(String(onlyProd.image));
+    if (normVendor && normProd === normVendor && isStockImg) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const BOILERPLATE_SUFFIX_RE =
+  /\s*Published(?:\s+directly)?\s+on\s+FindMyBites(?:\s*[×x]\s*PimpMyParty)?\s+with\s+a\s+dedicated[\s\S]*$/i;
+
+const BOILERPLATE_TAGLINE_PATTERNS: RegExp[] = [
+  /^Handcrafted custom cakes,\s*plum cakes\s*&\s*party desserts\.?$/i,
+  /^Complete event planning,\s*custom decor\s*&\s*seamless celebration management\.?$/i,
+  /·\s*Request a Quote on FindMyBites\.?$/i,
+  /·\s*Direct WhatsApp Orders\.?$/i,
+  /—\s*explore menus,\s*free QR menu\s*&\s*ordering on FindMyBites\.?$/i,
+  /^Published(?:\s+directly)?\s+on\s+FindMyBites\b/i,
+  /^Listed on FindMyBites\b/i,
+];
+
+const BOILERPLATE_DESC_PATTERNS: RegExp[] = [
+  /^Freshly baked to order with premium ingredients\.\s*Message us on WhatsApp for custom birthday cakes,\s*wedding tiers,\s*and festive hampers\.?$/i,
+  /^End-to-end event setup,\s*theme styling,\s*and on-site coordination for weddings,\s*birthdays,\s*corporate events\s*&\s*private celebrations\.?/i,
+  /^Published(?:\s+directly)?\s+on\s+FindMyBites\s*[×x]\s*PimpMyParty\s+with\s+a\s+dedicated/i,
+  /^(Handcrafted|Professional)\s+.+\s+serving\s+.+\.$/i,
+  /^Listed on FindMyBites\b/i,
+  /·\s*Request a Quote on FindMyBites\.?$/i,
+  /·\s*Direct WhatsApp Orders\.?$/i,
+  /—\s*explore menus,\s*free QR menu\s*&\s*ordering on FindMyBites\.?$/i,
+];
+
+const BOILERPLATE_PRODUCT_DESC_RE =
+  /^(Direct WhatsApp booking|Custom quote\s*&\s*order booking)\s+with\s+.+/i;
+
+/**
+ * Removes auto-appended FindMyBites boilerplate suffixes while preserving any genuine
+ * vendor-written intro sentence (e.g. Bite Bloom's real tagline before "Published directly...").
+ */
+export function stripBoilerplateSuffix(text?: string | null): string {
+  return String(text || '')
+    .replace(BOILERPLATE_SUFFIX_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isBoilerplateTagline(tagline?: string | null): boolean {
+  const clean = stripBoilerplateSuffix(tagline);
+  if (!clean) return true;
+  return BOILERPLATE_TAGLINE_PATTERNS.some((re) => re.test(clean));
+}
+
+export function getEffectiveVendorTagline(v: Pick<VendorCatalogLike, 'tagline'>): string {
+  const cleaned = stripBoilerplateSuffix(v.tagline);
+  if (!cleaned || isBoilerplateTagline(cleaned)) return '';
+  return cleaned;
+}
+
 /**
  * Detects auto-generated boilerplate descriptions so they are never shown as unique
  * vendor copy and are flagged in the Admin Data Completeness checklist.
  */
 export function isBoilerplateDescription(desc?: string | null): boolean {
-  const clean = (desc || '').trim();
+  const clean = stripBoilerplateSuffix(desc);
   if (clean.length < 25) return true;
-  if (/Published on FindMyBites\s*[×x]\s*PimpMyParty\s+with a dedicated storefront/i.test(clean)) {
+  if (BOILERPLATE_DESC_PATTERNS.some((re) => re.test(clean))) {
     return true;
   }
-  if (/^(Handcrafted|Professional)\s+.+\s+serving\s+.+\.$/i.test(clean)) {
-    return true;
-  }
-  if (/^Listed on FindMyBites\b/i.test(clean)) {
+  if (BOILERPLATE_TAGLINE_PATTERNS.some((re) => re.test(clean))) {
     return true;
   }
   return false;
@@ -327,9 +421,10 @@ export function buildFactualVendorSummary(v: VendorCatalogLike): string {
       ? `${areaDisplay}, ${cityDisplay}`
       : cityDisplay;
   const itemCount = (v.products || []).filter((p) => Boolean((p.name || '').trim())).length;
-  const itemPhrase =
-    itemCount > 0 ? ` with ${itemCount} listed ${itemCount === 1 ? 'item' : 'items'}` : '';
-  return `${v.name} is a ${v.category} kitchen in ${place}${itemPhrase} on FindMyBites.`;
+  const noun = v.marketplace === 'party' ? (itemCount === 1 ? 'package' : 'packages') : itemCount === 1 ? 'item' : 'items';
+  const itemPhrase = itemCount > 0 ? ` with ${itemCount} listed ${noun}` : '';
+  const kindWord = v.marketplace === 'party' ? 'service' : 'store';
+  return `${v.name} — ${v.category} ${kindWord} in ${place}${itemPhrase}.`;
 }
 
 /**
@@ -337,11 +432,162 @@ export function buildFactualVendorSummary(v: VendorCatalogLike): string {
  * otherwise returns the factual summary.
  */
 export function getEffectiveVendorDescription(v: VendorCatalogLike): string {
-  const raw = (v.description || '').trim();
-  if (raw && !isBoilerplateDescription(raw)) {
-    return raw;
+  const stripped = stripBoilerplateSuffix(v.description);
+  if (stripped && !isBoilerplateDescription(stripped)) {
+    return stripped;
+  }
+  const realTagline = getEffectiveVendorTagline(v);
+  if (realTagline && realTagline.length >= 18) {
+    return realTagline;
   }
   return buildFactualVendorSummary(v);
+}
+
+export function cleanProductName(raw?: string | null): string {
+  return String(raw || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\bSoked\b/g, 'Soaked')
+    .replace(/\bsoked\b/g, 'soaked')
+    .trim();
+}
+
+export function cleanProductDescription(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (BOILERPLATE_PRODUCT_DESC_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
+function parseWeightKg(serves?: string | null): number | null {
+  const s = String(serves || '').trim().toLowerCase();
+  const kgMatch = s.match(/(\d+(?:\.\d+)?)\s*kg\b/);
+  if (kgMatch) return parseFloat(kgMatch[1]);
+  const gMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b/);
+  if (gMatch) return parseFloat(gMatch[1]) / 1000;
+  return null;
+}
+
+/**
+ * Cleans product titles (collapsing double spaces & fixing known typos like "Soked" -> "Soaked"),
+ * strips boilerplate auto-descriptions, and deduplicates duplicate product names within a single
+ * vendor by merging coherent weight/size options into variants and dropping anomalous duplicates.
+ */
+export function normalizeAndDedupeVendorProducts<
+  T extends {
+    id?: string;
+    name?: string;
+    description?: string;
+    priceUsd?: number;
+    serves?: string;
+    variants?: Array<{ id?: string; label?: string; priceUsd?: number; serves?: string }>;
+  },
+>(rawProducts: ReadonlyArray<T> | null | undefined): T[] {
+  if (!Array.isArray(rawProducts) || rawProducts.length === 0) return [];
+
+  const grouped = new Map<string, T[]>();
+  const order: string[] = [];
+
+  for (const item of rawProducts) {
+    if (!item || typeof item !== 'object') continue;
+    const cleanedName = cleanProductName(item.name);
+    if (!cleanedName) continue;
+    const cleanedDesc =
+      typeof item.description === 'string' ? cleanProductDescription(item.description) : item.description;
+    const cleanedItem: T = {
+      ...item,
+      name: cleanedName,
+      ...(typeof item.description === 'string' ? { description: cleanedDesc } : {}),
+    };
+    const key = cleanedName.toLowerCase();
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, [cleanedItem]);
+      order.push(key);
+    } else {
+      existing.push(cleanedItem);
+    }
+  }
+
+  const out: T[] = [];
+  for (const key of order) {
+    const items = grouped.get(key)!;
+    if (items.length === 1) {
+      out.push(items[0]);
+      continue;
+    }
+
+    // Multiple entries share the exact same product name on this vendor.
+    // Check if they represent coherent weight/size options (smaller weight costs <= larger weight)
+    // vs. accidental/corrupted duplicates (e.g. 0.5 kg priced higher than 1 kg).
+    const sorted = [...items].sort((a, b) => {
+      const wa = parseWeightKg(a.serves);
+      const wb = parseWeightKg(b.serves);
+      if (wa !== null && wb !== null && wa !== wb) return wa - wb;
+      return (Number(a.priceUsd) || 0) - (Number(b.priceUsd) || 0);
+    });
+
+    // Drop any smaller-weight duplicate whose price is anomalously higher than a larger-weight entry
+    const coherent: T[] = [];
+    for (const candidate of sorted) {
+      const wCand = parseWeightKg(candidate.serves);
+      const pCand = Number(candidate.priceUsd) || 0;
+      const isAnomalousPrice =
+        wCand !== null &&
+        pCand > 0 &&
+        sorted.some((other) => {
+          const wOther = parseWeightKg(other.serves);
+          const pOther = Number(other.priceUsd) || 0;
+          return wOther !== null && wOther > wCand && pOther > 0 && pCand > pOther * 1.15;
+        });
+      if (isAnomalousPrice) continue;
+      // Avoid duplicate serves+price pairs
+      const dupServe = coherent.some(
+        (c) =>
+          String(c.serves || '').trim().toLowerCase() ===
+            String(candidate.serves || '').trim().toLowerCase() &&
+          Math.abs((Number(c.priceUsd) || 0) - pCand) < 0.05
+      );
+      if (!dupServe) coherent.push(candidate);
+    }
+
+    const usable = coherent.length > 0 ? coherent : [sorted[0]];
+    if (usable.length === 1) {
+      out.push(usable[0]);
+      continue;
+    }
+
+    // Merge distinct coherent sizes into one clean product with variants
+    const primary = usable[0];
+    const existingVariants = Array.isArray(primary.variants) ? primary.variants : [];
+    const mergedVariants =
+      existingVariants.length > 0
+        ? existingVariants
+        : usable
+            .filter((u) => (Number(u.priceUsd) || 0) > 0)
+            .map((u, idx) => ({
+              id: u.id || `var-${idx}`,
+              label: (u.serves || `Option ${idx + 1}`).trim(),
+              priceUsd: Number(u.priceUsd) || 0,
+              serves: u.serves || undefined,
+            }));
+
+    const minPrice = usable.reduce((min, u) => {
+      const p = Number(u.priceUsd) || 0;
+      return p > 0 && (min === 0 || p < min) ? p : min;
+    }, 0);
+
+    out.push({
+      ...primary,
+      priceUsd: minPrice > 0 ? minPrice : primary.priceUsd,
+      serves: usable
+        .map((u) => (u.serves || '').trim())
+        .filter(Boolean)
+        .join(' / ') || primary.serves,
+      ...(mergedVariants.length > 1 ? { variants: mergedVariants } : {}),
+    });
+  }
+
+  return out;
 }
 
 export interface VendorCompletenessItem {

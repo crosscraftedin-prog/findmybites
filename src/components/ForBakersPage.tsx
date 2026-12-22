@@ -71,7 +71,7 @@ const BENEFIT_ICONS: Record<string, typeof Store> = {
 
 export function ForBakersPage({
   razorpayLive = false,
-  contactPhone = '+91 90526 81374',
+  contactPhone = '+91 77998 74374',
   contactEmail = 'hello@findmybites.com',
   commissionPolicyText = DEFAULT_COMMISSION_POLICY_TEXT,
   exampleVendor = null,
@@ -85,7 +85,11 @@ export function ForBakersPage({
   const cafeShopPlan = getCafeShopPlan();
   const resolvedOfferText = normalizeOfferPolicyText(commissionPolicyText);
   const resolvedEmail = (contactEmail || '').trim() || 'hello@findmybites.com';
-  const resolvedPhone = (contactPhone || '').trim() || '+91 90526 81374';
+  const rawPhoneDigits = (contactPhone || '').replace(/\D/g, '');
+  const resolvedPhone =
+    !rawPhoneDigits || rawPhoneDigits === '9052681374' || rawPhoneDigits === '919052681374'
+      ? '+91 77998 74374'
+      : (contactPhone || '').trim();
   const whatsAppHelpUrl = buildForBakersWhatsAppHelpUrl(resolvedPhone);
 
   useEffect(() => {
@@ -512,8 +516,8 @@ export function ForBakersPage({
                 >
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="text-lg font-extrabold text-foreground">{plan.name}</h3>
-                    <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                      Optional
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                      {razorpayLive ? 'Optional' : 'Waitlist · Coming Soon'}
                     </span>
                   </div>
                   <div className="mt-3 flex flex-wrap items-baseline gap-2">
@@ -526,9 +530,9 @@ export function ForBakersPage({
                     <span className="text-xs text-muted-foreground">/ month</span>
                   </div>
                   <p className="mt-1 text-xs font-medium text-muted-foreground">
-                    Founding price for first {plan.foundingVendorLimit ?? 50} paid stores (shared
-                    across both paid plans) · Regular ₹{regularPrice}/mo or ₹
-                    {yearlyPrice.toLocaleString('en-IN')}/yr (2 months free) · 30-day free trial.
+                    {razorpayLive
+                      ? `Founding price for first ${plan.foundingVendorLimit ?? 50} paid stores (shared across both paid plans) · Regular ₹${regularPrice}/mo or ₹${yearlyPrice.toLocaleString('en-IN')}/yr (2 months free) · 30-day free trial.`
+                      : `No payment collected today · Founding waitlist price (₹${foundingPrice}/mo vs regular ₹${regularPrice}/mo) locked for the first ${plan.foundingVendorLimit ?? 50} shops when billing opens.`}
                   </p>
                   <p className="mt-2 text-xs text-muted-foreground">{plan.tagline}</p>
 
@@ -564,7 +568,7 @@ export function ForBakersPage({
                       className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand"
                     >
                       <MessageCircle className="size-4 text-[#25D366]" aria-hidden="true" />
-                      <span>Join optional Founding waitlist</span>
+                      <span>Join Founding Waitlist (No Charge Today)</span>
                     </a>
                   )}
                 </div>

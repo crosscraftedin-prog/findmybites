@@ -196,8 +196,17 @@ const GENERIC_AREA_SLUGS = new Set([
   'rajasthan',
 ]);
 
-export function slugifyLocationSegment(raw: string): string {
+const MUNICIPAL_WARD_PREFIX_RE = /\bward\s*(?:no\.?\s*)?\d+\b[\s,:-]*/gi;
+
+export function stripMunicipalWardPrefix(raw?: string | null): string {
   return String(raw || '')
+    .replace(MUNICIPAL_WARD_PREFIX_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function slugifyLocationSegment(raw: string): string {
+  return stripMunicipalWardPrefix(raw)
     .toLowerCase()
     .trim()
     .replace(/&/g, 'and')
@@ -241,9 +250,7 @@ function titleCaseToken(token: string, index: number): string {
 }
 
 export function normalizeLocationDisplay(raw?: string | null): string {
-  const trimmed = String(raw || '')
-    .trim()
-    .replace(/\s+/g, ' ');
+  const trimmed = stripMunicipalWardPrefix(raw);
   if (!trimmed) return '';
 
   const lower = trimmed.toLowerCase();
@@ -292,6 +299,12 @@ export function getCanonicalLocationRedirectPath(pathname: string): string | nul
   const fixedSegments = segments.map((seg) => {
     if (!seg) return seg;
     const lower = seg.toLowerCase();
+    const wardMatch = lower.match(/^ward-(?:no-)?\d+-(.+)$/);
+    if (wardMatch && wardMatch[1]) {
+      changed = true;
+      const stripped = wardMatch[1];
+      return SLUG_TYPO_MAP[stripped] || stripped;
+    }
     const mapped = SLUG_TYPO_MAP[lower];
     if (mapped && mapped !== lower) {
       changed = true;
@@ -383,13 +396,21 @@ export function computeReliableDistanceKm(
   const vendorCoords = resolveReliableVendorCoords(vendor);
   if (!vendorCoords) return null;
 
+  // Never compute distance when both the user's location and the vendor's stored pin are generic city-center fallbacks.
+  if (
+    isGenericFallbackCoords(fromCoords.lat, fromCoords.lng) &&
+    isGenericFallbackCoords(vendor.lat, vendor.lng)
+  ) {
+    return null;
+  }
+
   const km = haversineDistanceKm(
     fromCoords.lat,
     fromCoords.lng,
     vendorCoords.lat,
     vendorCoords.lng
   );
-  if (!Number.isFinite(km) || km < 0) return null;
+  if (!Number.isFinite(km) || km < 0.2) return null;
 
   // Guard: never display ~0 m for a vendor whose normalized area is clearly different from
   // the browsing locality.

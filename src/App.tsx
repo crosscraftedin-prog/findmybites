@@ -48,6 +48,7 @@ import { captureUtmParamsFromUrl } from './utils/utmAttribution';
 import { selectRealHyderabadExampleBaker } from './data/forBakersContent';
 import {
   buildHomepageFaqs,
+  normalizeOfficialSupportPhone,
   validateGoogleBusinessProfileUrl,
   validateGoogleReviewUrl,
 } from './utils/discoverySettings';
@@ -81,6 +82,8 @@ import {
 } from './utils/locationNormalization';
 import {
   isActualCakeOrBakeryVendor,
+  isJunkOrTestVendor,
+  normalizeAndDedupeVendorProducts,
   vendorMatchesSeoCategoryStrict,
 } from './utils/vendorCatalogRules';
 
@@ -1217,9 +1220,28 @@ export default function App() {
 
   const activeNonDemoVendors = useMemo(
     () =>
-      allVendors.filter(
-        (v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review'
-      ),
+      allVendors
+        .filter(
+          (v) =>
+            !v.isDemo &&
+            v.status !== 'paused' &&
+            v.status !== 'pending_review' &&
+            !isJunkOrTestVendor(v)
+        )
+        .map((v) => {
+          const cleanArea = normalizeLocationDisplay(v.area || '') || normalizeLocationDisplay(v.city || '') || v.area;
+          const cleanCity = normalizeLocationDisplay(v.city || '') || v.city;
+          const cleanState = normalizeLocationDisplay(v.state || '') || v.state;
+          const dedupedProducts = normalizeAndDedupeVendorProducts(v.products);
+          return {
+            ...v,
+            area: cleanArea,
+            city: cleanCity,
+            state: cleanState,
+            christmasOffer: v.christmasSpecial === true ? v.christmasOffer : undefined,
+            products: dedupedProducts,
+          };
+        }),
     [allVendors]
   );
 
@@ -2915,7 +2937,7 @@ export default function App() {
       }
     }
     for (const v of hydVendors) {
-      const areaNorm = (v.area || '').trim().toLowerCase();
+      const areaNorm = normalizeLocationDisplay(v.area || '').trim().toLowerCase();
       if (areaNorm && areaNorm !== 'city center') {
         localities.add(areaNorm);
       }
@@ -2924,15 +2946,15 @@ export default function App() {
   }, [activeNonDemoVendors]);
 
   const hero = HERO_META[ecosystem];
-  // Compute hero counts from the exact same data used to render the vendor cards below
-  // (no inflated "+" suffixes and never count unclaimed listings as Verified).
+  // Compute hero counts strictly from live active non-demo DB vendors matching the visible directory
+  // (never inflate counts, never count junk/unclaimed listings as Verified).
   const visibleListedVendorCount = filteredVendors.length;
   const visibleVerifiedVendorCount = filteredVendors.filter(
-    (v) => v.claimStatus !== 'pending' && Boolean(v.verified)
+    (v) => v.status === 'active' && !v.isDemo && v.claimStatus !== 'pending' && v.verified === true
   ).length;
   const heroStats = [
     {
-      label: 'Local Vendors',
+      label: 'Active Vendors',
       value: visibleListedVendorCount,
       suffix: '',
       icon: Users,
@@ -3918,7 +3940,7 @@ export default function App() {
                     isRecentlyShared={recentlySharedVendorId === vendor.id}
                     distanceKm={
                       userCoords
-                        ? haversineKm(userCoords.lat, userCoords.lng, vendor.lat, vendor.lng)
+                        ? computeReliableDistanceKm(userCoords, vendor)
                         : null
                     }
                     browsingState={selectedState !== 'All' ? selectedState : undefined}
@@ -4839,7 +4861,7 @@ export default function App() {
 
               {!razorpayLive && (
                 <p className="mt-4 inline-flex items-center justify-center rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
-                  Online plan payments open soon. Free plan available now.
+                  Free Plan (₹0 forever) is live now. Paid plans are on the Founding Waitlist — online billing opens soon, no payment collected today.
                 </p>
               )}
 
@@ -4912,17 +4934,23 @@ export default function App() {
                       <span
                         className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                           plan.id === 'free'
-                            ? 'bg-muted text-muted-foreground'
-                            : isPro
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-brand text-brand-foreground'
+                            ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                            : !razorpayLive
+                              ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                              : isPro
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-brand text-brand-foreground'
                         }`}
                       >
-                        {isPaid && pricingBillingCycle === 'annual'
-                          ? '2 Months Free'
-                          : showFoundingInr
-                            ? `Founding · First ${plan.foundingVendorLimit ?? 50}`
-                            : plan.badge}
+                        {plan.id === 'free'
+                          ? 'Live Now · ₹0 Forever'
+                          : !razorpayLive
+                            ? 'Waitlist · Coming Soon'
+                            : pricingBillingCycle === 'annual'
+                              ? '2 Months Free'
+                              : showFoundingInr
+                                ? `Founding · First ${plan.foundingVendorLimit ?? 50}`
+                                : plan.badge}
                       </span>
                     </div>
 
@@ -4945,8 +4973,8 @@ export default function App() {
                     </div>
                     {isPaid && !razorpayLive ? (
                       <p className="mt-1.5 inline-flex w-fit items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
-                        Founding Offer ₹{plan.foundingMonthlyInr ?? 199}/mo for the first{' '}
-                        {plan.foundingVendorLimit ?? 50} shops. Payments opening soon.
+                        Waitlist Only · No charge today · Founding rate ₹{plan.foundingMonthlyInr ?? 199}/mo locked for first{' '}
+                        {plan.foundingVendorLimit ?? 50} shops when billing opens.
                       </p>
                     ) : showFoundingInr ? (
                       <p className="mt-1.5 inline-flex w-fit items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
@@ -4983,7 +5011,7 @@ export default function App() {
                         className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#1ebe5d]"
                       >
                         <MessageCircle className="size-4" aria-hidden="true" />
-                        Join Founding {plan.name} waitlist
+                        Join Founding {plan.name} Waitlist (No Charge Today)
                       </a>
                     ) : (
                       <button
@@ -5757,10 +5785,9 @@ export default function App() {
                     siteSettings.contactEmail?.trim() ||
                     DEFAULT_SITE_SETTINGS.contactEmail ||
                     'hello@findmybites.com';
-                  const footerPhone =
-                    siteSettings.contactPhone?.trim() ||
-                    DEFAULT_SITE_SETTINGS.contactPhone ||
-                    '+91 90526 81374';
+                  const footerPhone = normalizeOfficialSupportPhone(
+                    siteSettings.contactPhone?.trim() || DEFAULT_SITE_SETTINGS.contactPhone
+                  );
                   const footerPhoneDigits = footerPhone.replace(/[^\d+]/g, '');
                   const gbpFooterCheck = validateGoogleBusinessProfileUrl(
                     siteSettings.googleBusinessProfileUrl

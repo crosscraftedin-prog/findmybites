@@ -11,6 +11,8 @@ import { isLoyaltyModuleEnabled } from './_lib/loyaltyApi.ts';
 import { normalizeLocationSlug } from '../src/utils/locationNormalization.ts';
 import {
   isActualCakeOrBakeryVendor,
+  isJunkOrTestVendor,
+  normalizeAndDedupeVendorProducts,
   vendorHasConfirmedEggless,
   type VendorCatalogLike,
 } from '../src/utils/vendorCatalogRules.ts';
@@ -219,8 +221,23 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
       if (bio && DEMO_VENDOR_SLUGS.has(bio)) continue;
 
       // Require real catalog products for either storefront or Shop
-      const products = Array.isArray(row.products) ? row.products : [];
-      if (products.length === 0) continue;
+      const rawProducts = Array.isArray(row.products) ? row.products : [];
+      if (rawProducts.length === 0) continue;
+      if (
+        isJunkOrTestVendor({
+          slug,
+          name: slug,
+          category: row.category || '',
+          products: rawProducts as Array<{ name?: string; image?: string }>,
+        })
+      ) {
+        continue;
+      }
+      const products = normalizeAndDedupeVendorProducts(
+        rawProducts.filter((rawProd): rawProd is Record<string, unknown> =>
+          Boolean(rawProd && typeof rawProd === 'object')
+        ) as Array<{ id?: string; name?: string; description?: string; priceUsd?: number; serves?: string }>
+      ) as unknown as Array<Record<string, unknown>>;
 
       const isStorefrontIndexable = hasCustomPhoto(row.image);
       const extraCategoryNames = extractExtraCategoryNames(row.custom_links);
@@ -233,9 +250,7 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
         extraCategories: extraCategoryNames,
         shopVisibility,
       };
-      const validProducts: ShopProductLike[] = products.filter((rawProd) =>
-        Boolean(rawProd && typeof rawProd === 'object')
-      ) as unknown as ShopProductLike[];
+      const validProducts: ShopProductLike[] = products as unknown as ShopProductLike[];
       const shownShopProductSlugs: string[] = [];
       for (const p of validProducts) {
         if (isProductShownInShop(vendorForShop, p)) {

@@ -1028,9 +1028,7 @@ export function ListBusinessModal({
     const cleanName = sanitizePlainText(name, 100);
     const cleanCity = sanitizePlainText(city, 80);
     const cleanArea = sanitizePlainText(area, 100) || cleanCity;
-    const cleanTagline =
-      sanitizePlainText(tagline, 200) ||
-      `${category} in ${cleanArea}${cleanArea !== cleanCity ? `, ${cleanCity}` : ''} · Request a Quote on FindMyBites`;
+    const cleanTagline = sanitizePlainText(tagline, 200);
 
     const contactErr = validateVendorLeadModeContactText({
       tagline,
