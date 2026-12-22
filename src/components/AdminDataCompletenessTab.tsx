@@ -33,6 +33,7 @@ import {
 import {
   VendorCompletenessItem,
   computeVendorCompleteness,
+  filterPublicVendorProducts,
   getConfirmedAdvanceNoticeHours,
   getSpecificServiceAreas,
   hasExactVendorCoordinates,
@@ -41,7 +42,7 @@ import {
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import { formatUtmBadgeLabel } from '../utils/utmAttribution';
 import { compressImageFile } from '../utils/imageUpload';
-import { updateVendorInCloud } from '../services/firestoreService';
+import { generateStoreBioWithAi, updateVendorInCloud } from '../services/firestoreService';
 
 type CompletenessKey = VendorCompletenessItem['key'];
 type QuickFixFieldKey = CompletenessKey | 'ownerProfile';
@@ -259,6 +260,7 @@ function InlineQuickFixPanel({
   const [bioDraft, setBioDraft] = useState(() =>
     isBoilerplateDescription(vendor.description) ? '' : (vendor.description || '').trim()
   );
+  const [aiWritingBio, setAiWritingBio] = useState(false);
 
   // 8) Baker / Owner Name & Photo state
   const [ownerNameDraft, setOwnerNameDraft] = useState(vendor.ownerName || '');
@@ -1076,6 +1078,74 @@ function InlineQuickFixPanel({
                 Current text is flagged as templated: &ldquo;{vendor.description.trim()}&rdquo;
               </p>
             )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-muted-foreground">
+                Draft from {vendor.name}&rsquo;s real menu &amp; area, or edit below:
+              </span>
+              <button
+                type="button"
+                disabled={aiWritingBio}
+                onClick={async () => {
+                  setAiWritingBio(true);
+                  setError(null);
+                  try {
+                    const visible = filterPublicVendorProducts(vendor.products);
+                    const source = visible.length > 0 ? visible : vendor.products || [];
+                    const menuItems = source.map((p) => p.name).filter(Boolean).slice(0, 12);
+                    const dietaryTags = Array.from(
+                      new Set(
+                        source.flatMap((p) => (Array.isArray(p.dietaryTags) ? p.dietaryTags : []))
+                      )
+                    ).slice(0, 8);
+                    const deliveryParts: string[] = [];
+                    if (vendor.orderingConfig?.deliveryEnabled !== false)
+                      deliveryParts.push('local delivery');
+                    if (vendor.orderingConfig?.pickupEnabled !== false)
+                      deliveryParts.push('self-pickup');
+                    const result = await generateStoreBioWithAi({
+                      vendorName: vendor.name,
+                      category: vendor.category,
+                      extraCategories: vendor.extraCategories,
+                      area: vendor.area,
+                      city: vendor.city,
+                      serviceAreas: getSpecificServiceAreas(vendor),
+                      menuItems,
+                      dietaryTags,
+                      deliverySummary:
+                        deliveryParts.length > 0 ? deliveryParts.join(' & ') : undefined,
+                      existingNotes:
+                        bioDraft.trim() && !isBoilerplateDescription(bioDraft)
+                          ? bioDraft.trim()
+                          : undefined,
+                    });
+                    if (result.description) {
+                      setBioDraft(result.description);
+                    }
+                  } catch (err) {
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : 'AI Bio Writer could not draft copy right now.'
+                    );
+                  } finally {
+                    setAiWritingBio(false);
+                  }
+                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground disabled:opacity-50"
+              >
+                {aiWritingBio ? (
+                  <>
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                    Writing…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="size-3" aria-hidden="true" />
+                    Write with AI
+                  </>
+                )}
+              </button>
+            </div>
             <textarea
               rows={3}
               value={bioDraft}

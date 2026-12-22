@@ -117,6 +117,7 @@ import {
   acceptMyVendorLeadTermsInCloud,
   deleteVendorInCloud,
   generateProductCopyWithAi,
+  generateStoreBioWithAi,
   refreshCloudVendors,
   submitEventQuoteInCloud,
   subscribeVendorMetric,
@@ -132,7 +133,9 @@ import {
 } from '../utils/vendorValidation';
 import {
   computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
   getConfirmedAdvanceNoticeHours,
+  isBoilerplateDescription,
 } from '../utils/vendorCatalogRules';
 import {
   findPhoneOrContactMatch,
@@ -812,11 +815,13 @@ export function VendorDashboardModal({
   const [addingCustomSection, setAddingCustomSection] = useState(false);
   const [newSectionInput, setNewSectionInput] = useState('');
 
-  // PART 6: AI Writer state (Business Plan product editor)
+  // AI Writer state (product editor & store bio editor)
   const [prodAiWriting, setProdAiWriting] = useState(false);
   const [prodAiError, setProdAiError] = useState<string | null>(null);
   const [prodAiInstagramCaption, setProdAiInstagramCaption] = useState('');
   const [copiedAiCaption, setCopiedAiCaption] = useState(false);
+  const [storeBioAiWriting, setStoreBioAiWriting] = useState(false);
+  const [storeBioAiError, setStoreBioAiError] = useState<string | null>(null);
 
   // Order Board filter state
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
@@ -1847,6 +1852,61 @@ export function VendorDashboardModal({
       );
     } finally {
       setProdAiWriting(false);
+    }
+  };
+
+  const handleWriteStoreBioWithAi = async (vendor: Vendor) => {
+    const storeName = editName.trim() || vendor.name.trim();
+    if (!storeName) {
+      setStoreBioAiError('Enter your business or bakery name first.');
+      return;
+    }
+    setStoreBioAiError(null);
+    setStoreBioAiWriting(true);
+    try {
+      const visibleProducts = filterPublicVendorProducts(vendor.products);
+      const sourceProducts = visibleProducts.length > 0 ? visibleProducts : vendor.products || [];
+      const menuItems = sourceProducts.map((p) => p.name).filter(Boolean).slice(0, 12);
+      const dietaryTags = Array.from(
+        new Set(
+          sourceProducts.flatMap((p) => (Array.isArray(p.dietaryTags) ? p.dietaryTags : []))
+        )
+      ).slice(0, 8);
+      const deliveryParts: string[] = [];
+      if (editOrderDelivery) deliveryParts.push('local delivery');
+      if (editOrderPickup) deliveryParts.push('self-pickup');
+      const rawDraft = editDescription.trim();
+      const existingNotes = rawDraft && !isBoilerplateDescription(rawDraft) ? rawDraft : undefined;
+
+      const result = await generateStoreBioWithAi({
+        vendorName: storeName,
+        category: editCategory.trim() || vendor.category,
+        extraCategories: editExtraCategories,
+        area: editArea.trim() || vendor.area,
+        city: editCity.trim() || vendor.city,
+        serviceAreas: editExtraCities
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        menuItems,
+        dietaryTags,
+        deliverySummary: deliveryParts.length > 0 ? deliveryParts.join(' & ') : undefined,
+        existingNotes,
+      });
+
+      if (result.description) {
+        setEditDescription(result.description);
+      }
+      if (result.tagline && (!editTagline.trim() || isBoilerplateDescription(editTagline))) {
+        setEditTagline(result.tagline);
+      }
+      onNotify('AI drafted your bakery/store description — review & edit before saving.');
+    } catch (err) {
+      setStoreBioAiError(
+        err instanceof Error ? err.message : 'AI Bio Writer could not draft a description right now.'
+      );
+    } finally {
+      setStoreBioAiWriting(false);
     }
   };
 
@@ -3284,16 +3344,46 @@ export function VendorDashboardModal({
                               </div>
 
                               <div>
-                                <label className="block text-[11px] font-semibold text-foreground">
-                                  About Description
-                                </label>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <label className="block text-[11px] font-semibold text-foreground">
+                                    About Description
+                                  </label>
+                                  <button
+                                    type="button"
+                                    disabled={storeBioAiWriting}
+                                    onClick={() => void handleWriteStoreBioWithAi(v)}
+                                    title="Use AI to write or polish your bakery/store bio from your name, area & menu items"
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-brand bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground disabled:opacity-50"
+                                  >
+                                    {storeBioAiWriting ? (
+                                      <>
+                                        <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                        Writing…
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Sparkles className="size-3" aria-hidden="true" />
+                                        Write with AI
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
                                 <textarea
-                                  rows={2}
+                                  rows={3}
                                   required
                                   value={editDescription}
-                                  onChange={(e) => setEditDescription(e.target.value)}
+                                  onChange={(e) => {
+                                    setEditDescription(e.target.value);
+                                    setStoreBioAiError(null);
+                                  }}
+                                  placeholder="Tell customers about your bakery, specialties, or event services — or click Write with AI."
                                   className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
                                 />
+                                {storeBioAiError && (
+                                  <p className="mt-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                    {storeBioAiError}
+                                  </p>
+                                )}
                               </div>
 
                               {/* Starting Price Box Editor */}

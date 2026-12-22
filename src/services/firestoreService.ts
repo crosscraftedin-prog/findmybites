@@ -647,6 +647,52 @@ export async function generateProductCopyWithAi(payload: {
   };
 }
 
+export async function generateStoreBioWithAi(payload: {
+  vendorName: string;
+  category?: string;
+  extraCategories?: string[];
+  area?: string;
+  city?: string;
+  serviceAreas?: string[];
+  menuItems?: string[];
+  dietaryTags?: string[];
+  deliverySummary?: string;
+  existingNotes?: string;
+}): Promise<{ description: string; tagline: string }> {
+  const authHdr = await getAuthHeader();
+  const response = await fetch('/api/ai/product-copy', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHdr,
+    },
+    body: JSON.stringify({
+      ...payload,
+      mode: 'store_bio',
+    }),
+  });
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { error: text };
+    }
+  }
+  if (!response.ok) {
+    throw new Error(
+      typeof parsed.error === 'string' && parsed.error.trim()
+        ? parsed.error
+        : `AI Bio Writer failed (${response.status})`
+    );
+  }
+  return {
+    description: typeof parsed.description === 'string' ? parsed.description : '',
+    tagline: typeof parsed.tagline === 'string' ? parsed.tagline : '',
+  };
+}
+
 // ============================================================================
 // CUSTOMER REVIEWS (/api/db/reviews)
 // ============================================================================

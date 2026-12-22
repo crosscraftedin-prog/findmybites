@@ -1,21 +1,28 @@
 import { GoogleGenAI } from '@google/genai';
 
 export interface ProductCopyRequest {
-  productName: string;
+  mode?: 'product' | 'store_bio';
+  productName?: string;
   category?: string;
+  extraCategories?: string[];
   vendorName?: string;
+  area?: string;
   city?: string;
+  serviceAreas?: string[];
   priceLabel?: string;
   existingNotes?: string;
   foodType?: string;
   dietaryTags?: string[];
   variants?: string[];
+  menuItems?: string[];
+  deliverySummary?: string;
   imageDataUrl?: string;
 }
 
 export interface ProductCopyResponse {
   description: string;
   instagramCaption: string;
+  tagline?: string;
 }
 
 export class ProductCopyError extends Error {
@@ -161,8 +168,14 @@ function classifyError(err: unknown): {
 export async function generateProductCopy(
   input: ProductCopyRequest
 ): Promise<ProductCopyResponse> {
+  const mode = input.mode === 'store_bio' ? 'store_bio' : 'product';
   const productName = String(input.productName || '').trim().slice(0, 120);
-  if (!productName) {
+  const vendorName = String(input.vendorName || '').trim().slice(0, 100);
+  if (mode === 'store_bio') {
+    if (!vendorName) {
+      throw new ProductCopyError(400, 'Business or bakery name is required to write a store bio.');
+    }
+  } else if (!productName) {
     throw new ProductCopyError(400, 'Product name is required to write copy.');
   }
 
@@ -175,10 +188,16 @@ export async function generateProductCopy(
   }
 
   const category = String(input.category || 'Home Bakery & Catering').trim().slice(0, 80);
-  const vendorName = String(input.vendorName || '').trim().slice(0, 100);
+  const extraCategories = Array.isArray(input.extraCategories)
+    ? input.extraCategories.map((c) => String(c || '').trim()).filter(Boolean).slice(0, 5)
+    : [];
+  const area = String(input.area || '').trim().slice(0, 80);
   const city = String(input.city || 'Hyderabad').trim().slice(0, 60);
+  const serviceAreas = Array.isArray(input.serviceAreas)
+    ? input.serviceAreas.map((a) => String(a || '').trim()).filter(Boolean).slice(0, 10)
+    : [];
   const priceLabel = String(input.priceLabel || '').trim().slice(0, 40);
-  const existingNotes = String(input.existingNotes || '').trim().slice(0, 300);
+  const existingNotes = String(input.existingNotes || '').trim().slice(0, 400);
   const foodType =
     input.foodType === 'veg' ? 'Vegetarian' : input.foodType === 'non-veg' ? 'Non-Veg' : '';
   const dietaryTags = Array.isArray(input.dietaryTags)
@@ -187,8 +206,12 @@ export async function generateProductCopy(
   const variants = Array.isArray(input.variants)
     ? input.variants.map((vr) => String(vr || '').trim()).filter(Boolean).slice(0, 10)
     : [];
+  const menuItems = Array.isArray(input.menuItems)
+    ? input.menuItems.map((m) => String(m || '').trim()).filter(Boolean).slice(0, 12)
+    : [];
+  const deliverySummary = String(input.deliverySummary || '').trim().slice(0, 120);
   const cityTag = city.replace(/[^a-zA-Z0-9]/g, '') || 'Hyderabad';
-  const parsedImage = parseOptionalImage(input.imageDataUrl);
+  const parsedImage = mode === 'store_bio' ? null : parseOptionalImage(input.imageDataUrl);
 
   const ai = new GoogleGenAI({
     apiKey,
@@ -200,45 +223,84 @@ export async function generateProductCopy(
   });
 
   const systemInstruction =
-    'You are a concise, authentic menu copywriter for local home bakers, cake artists, caterers, and event vendors on FindMyBites. Preserve every factual detail from the vendor notes, dietary tags, and sizes, and never fabricate dietary claims (like eggless, sugar-free, vegan, or gluten-free) unless stated in the input. Always return valid JSON matching the requested schema.';
+    mode === 'store_bio'
+      ? 'You write warm, natural, factual "About" bios for local home bakers, cake artists, cloud kitchens, caterers, and party vendors on FindMyBites. Ground every sentence strictly in the provided store name, category, area/city, actual listed menu items, dietary tags, and vendor notes. NEVER invent years of experience, awards, FSSAI/certifications, unmentioned neighborhoods, or unmentioned dietary claims (such as eggless, sugar-free, vegan, or gluten-free). Never use generic filler phrases like "Discover local homemade" or "trusted local vendor". Always return valid JSON matching the requested schema.'
+      : 'You are a concise, authentic menu copywriter for local home bakers, cake artists, caterers, and event vendors on FindMyBites. Preserve every factual detail from the vendor notes, dietary tags, and sizes, and never fabricate dietary claims (like eggless, sugar-free, vegan, or gluten-free) unless stated in the input. Always return valid JSON matching the requested schema.';
 
   const buildPromptText = (withImage: boolean) =>
-    [
-      `Write appetizing, accurate sales copy for this local celebration product:`,
-      `Product Name: ${productName}`,
-      vendorName ? `Store Name: ${vendorName}` : '',
-      `Category: ${category}`,
-      `City: ${city}`,
-      priceLabel ? `Price: ${priceLabel}` : '',
-      foodType ? `Food Type: ${foodType}` : '',
-      dietaryTags.length > 0 ? `Dietary / Sweetener Tags: ${dietaryTags.join(', ')}` : '',
-      variants.length > 0 ? `Sizes / Variants: ${variants.join(' | ')}` : '',
-      existingNotes ? `Vendor Draft / Notes to polish: ${existingNotes}` : '',
-      ``,
-      `Return JSON with exactly two fields:`,
-      `1. "description": 1–2 short, mouth-watering sentences (max 200 characters) polishing the product details (ingredients, dietary traits, weight/size, taste, or inclusions) for a menu card. Keep it natural and factual — no hype spam or unmentioned claims.`,
-      `2. "instagramCaption": A warm, engaging Instagram caption (2–3 short lines + 5–7 relevant local hashtags including #${cityTag}) inviting customers to order directly via link in bio or WhatsApp.`,
-      withImage
-        ? `Use the attached product photo to accurately describe visible details (frosting, toppings, colours, packaging, or presentation).`
-        : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
+    mode === 'store_bio'
+      ? [
+          `Write an authentic, customer-friendly storefront "About" bio and short tagline for this local vendor:`,
+          `Business Name: ${vendorName}`,
+          `Primary Category: ${category}`,
+          extraCategories.length > 0 ? `Other Categories: ${extraCategories.join(', ')}` : '',
+          area && area.toLowerCase() !== city.toLowerCase()
+            ? `Location: ${area}, ${city}`
+            : `Location: ${city}`,
+          serviceAreas.length > 0 ? `Service Areas: ${serviceAreas.join(', ')}` : '',
+          menuItems.length > 0 ? `Listed Menu Items: ${menuItems.join(', ')}` : '',
+          dietaryTags.length > 0 ? `Vendor-Marked Dietary Options: ${dietaryTags.join(', ')}` : '',
+          deliverySummary ? `Fulfillment: ${deliverySummary}` : '',
+          existingNotes ? `Vendor Draft / Notes to polish: ${existingNotes}` : '',
+          ``,
+          `Return JSON with exactly two fields:`,
+          `1. "description": 2–3 natural, inviting sentences (120–320 characters) describing what this vendor makes or offers, highlighting specific listed items/styles and their locality if provided. Keep it 100% factual—do not invent unmentioned dishes, neighborhoods, years of experience, or dietary claims.`,
+          `2. "tagline": A crisp 1-line storefront subtitle (max 75 characters) capturing their specialty and locality.`,
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : [
+          `Write appetizing, accurate sales copy for this local celebration product:`,
+          `Product Name: ${productName}`,
+          vendorName ? `Store Name: ${vendorName}` : '',
+          `Category: ${category}`,
+          `City: ${city}`,
+          priceLabel ? `Price: ${priceLabel}` : '',
+          foodType ? `Food Type: ${foodType}` : '',
+          dietaryTags.length > 0 ? `Dietary / Sweetener Tags: ${dietaryTags.join(', ')}` : '',
+          variants.length > 0 ? `Sizes / Variants: ${variants.join(' | ')}` : '',
+          existingNotes ? `Vendor Draft / Notes to polish: ${existingNotes}` : '',
+          ``,
+          `Return JSON with exactly two fields:`,
+          `1. "description": 1–2 short, mouth-watering sentences (max 200 characters) polishing the product details (ingredients, dietary traits, weight/size, taste, or inclusions) for a menu card. Keep it natural and factual — no hype spam or unmentioned claims.`,
+          `2. "instagramCaption": A warm, engaging Instagram caption (2–3 short lines + 5–7 relevant local hashtags including #${cityTag}) inviting customers to order directly via link in bio or WhatsApp.`,
+          withImage
+            ? `Use the attached product photo to accurately describe visible details (frosting, toppings, colours, packaging, or presentation).`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
 
-  const responseSchema = {
-    type: 'object',
-    properties: {
-      description: {
-        type: 'string',
-        description: 'Short 1-2 sentence storefront product description (max 220 chars).',
-      },
-      instagramCaption: {
-        type: 'string',
-        description: 'Ready-to-post Instagram caption with local hashtags.',
-      },
-    },
-    required: ['description', 'instagramCaption'],
-  };
+  const responseSchema =
+    mode === 'store_bio'
+      ? {
+          type: 'object',
+          properties: {
+            description: {
+              type: 'string',
+              description: 'Warm, factual 2-3 sentence storefront About bio (120-340 chars).',
+            },
+            tagline: {
+              type: 'string',
+              description: 'Concise 1-line storefront tagline (max 80 chars).',
+            },
+          },
+          required: ['description', 'tagline'],
+        }
+      : {
+          type: 'object',
+          properties: {
+            description: {
+              type: 'string',
+              description: 'Short 1-2 sentence storefront product description (max 220 chars).',
+            },
+            instagramCaption: {
+              type: 'string',
+              description: 'Ready-to-post Instagram caption with local hashtags.',
+            },
+          },
+          required: ['description', 'instagramCaption'],
+        };
 
   const models = resolveCandidateModels();
   let lastError: ReturnType<typeof classifyError> | null = null;
@@ -289,8 +351,17 @@ export async function generateProductCopy(
       }
 
       const parsed = JSON.parse(rawText) as Partial<ProductCopyResponse>;
-      const description = String(parsed.description || '').trim().slice(0, 260);
+      const description = String(parsed.description || '')
+        .trim()
+        .slice(0, mode === 'store_bio' ? 450 : 260);
       const instagramCaption = String(parsed.instagramCaption || '').trim().slice(0, 700);
+      const tagline = String(parsed.tagline || '').trim().slice(0, 90);
+      if (mode === 'store_bio') {
+        if (!description) {
+          throw new Error(`No store bio returned from model ${modelId}`);
+        }
+        return { description, tagline, instagramCaption: '' };
+      }
       if (!description && !instagramCaption) {
         throw new Error(`No copy fields returned from model ${modelId}`);
       }

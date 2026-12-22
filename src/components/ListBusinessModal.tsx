@@ -28,6 +28,7 @@ import {
   RotateCcw,
   Share2,
   Snowflake,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -111,6 +112,7 @@ import {
 } from '../firebase';
 import {
   ensureUserProfile,
+  generateStoreBioWithAi,
   submitPublicClaimLaterVendor,
 } from '../services/firestoreService';
 
@@ -281,6 +283,8 @@ export function ListBusinessModal({
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [tagline, setTagline] = useState('');
   const [description, setDescription] = useState('');
+  const [bioAiWriting, setBioAiWriting] = useState(false);
+  const [bioAiError, setBioAiError] = useState<string | null>(null);
   const [selectedDeliveryAreas, setSelectedDeliveryAreas] = useState<string[]>([]);
   const [minAdvanceHoursInput, setMinAdvanceHoursInput] = useState('');
   const [deliveryFeeInput, setDeliveryFeeInput] = useState('');
@@ -2451,23 +2455,96 @@ export function ListBusinessModal({
                 {/* Optional: Real Business Description, Delivery Areas & Ordering Info */}
                 <div className="space-y-3 rounded-xl border border-border bg-background p-3.5">
                   <div>
-                    <label htmlFor="biz-description" className="block text-xs font-bold text-foreground">
-                      About your kitchen or service{' '}
-                      <span className="font-normal text-muted-foreground">(Optional)</span>
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="biz-description" className="block text-xs font-bold text-foreground">
+                        About your kitchen or service{' '}
+                        <span className="font-normal text-muted-foreground">(Optional)</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={bioAiWriting}
+                        onClick={async () => {
+                          if (!name.trim()) {
+                            setBioAiError('Enter your business or bakery name above first.');
+                            return;
+                          }
+                          if (!user) {
+                            setBioAiError('Sign in with Google above to use Write with AI.');
+                            return;
+                          }
+                          setBioAiError(null);
+                          setBioAiWriting(true);
+                          try {
+                            const menuItems = products
+                              .map((p) => p.name.trim())
+                              .filter(Boolean)
+                              .slice(0, 12);
+                            const dietaryTags = Array.from(
+                              new Set(products.flatMap((p) => p.dietaryTags || []))
+                            ).slice(0, 8);
+                            const res = await generateStoreBioWithAi({
+                              vendorName: name.trim(),
+                              category,
+                              extraCategories,
+                              area: area.trim() || undefined,
+                              city: city.trim() || undefined,
+                              serviceAreas: selectedDeliveryAreas,
+                              menuItems,
+                              dietaryTags,
+                              existingNotes: description.trim() || undefined,
+                            });
+                            if (res.description) {
+                              setDescription(res.description);
+                            }
+                            if (res.tagline && !tagline.trim()) {
+                              setTagline(res.tagline);
+                            }
+                          } catch (err) {
+                            setBioAiError(
+                              err instanceof Error
+                                ? err.message
+                                : 'AI Bio Writer could not draft copy right now.'
+                            );
+                          } finally {
+                            setBioAiWriting(false);
+                          }
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-brand bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground disabled:opacity-50"
+                      >
+                        {bioAiWriting ? (
+                          <>
+                            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                            Writing…
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="size-3" aria-hidden="true" />
+                            Write with AI
+                          </>
+                        )}
+                      </button>
+                    </div>
                     <textarea
                       id="biz-description"
-                      rows={2}
+                      rows={3}
                       maxLength={600}
                       value={description}
-                      onChange={(e) => setDescription(e.target.value)}
+                      onChange={(e) => {
+                        setDescription(e.target.value);
+                        setBioAiError(null);
+                      }}
                       placeholder={
                         marketplace === 'party'
-                          ? 'e.g. Custom balloon decor and birthday setups across Madhapur & Gachibowli.'
-                          : 'e.g. Freshly baked custom birthday cakes, bento cakes & chocolate truffles made to order in Madhapur.'
+                          ? 'e.g. Custom balloon decor and birthday setups across Hyderabad.'
+                          : 'e.g. Freshly baked custom birthday cakes and brownies made to order — or tap Write with AI.'
                       }
                       className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/70 focus:border-brand focus:outline-none"
                     />
+                    {bioAiError && (
+                      <p className="mt-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                        {bioAiError}
+                      </p>
+                    )}
                   </div>
 
                   {city.trim().toLowerCase() === 'hyderabad' && (

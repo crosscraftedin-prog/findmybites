@@ -185,25 +185,31 @@ export async function guardProductCopyRequest(
     return { ok: false, status: 401, error: 'Invalid or expired sign-in session.' };
   }
 
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as ProductCopyRequest;
+  const mode = body.mode === 'store_bio' ? 'store_bio' : 'product';
+
   const admin = isRootAdmin(decoded);
   let ownsBusiness = false;
+  let ownsStore = false;
   if (!admin) {
     ownsBusiness = await userOwnsActiveBusinessVendor(decoded.uid);
     if (!ownsBusiness) {
-      const ownsStore = await userOwnsAnyVendor(decoded.uid);
-      if (!ownsStore) {
+      ownsStore = await userOwnsAnyVendor(decoded.uid);
+      if (!ownsStore && mode !== 'store_bio') {
         return {
           ok: false,
           status: 403,
           error: 'Create or claim a storefront first to use the AI Description Writer.',
         };
       }
+    } else {
+      ownsStore = true;
     }
   }
 
-  // Per-user daily quota (20/day free stores, 40/day paid stores, 200/day admins)
+  // Per-user daily quota (10/day new signups, 20/day free stores, 40/day paid stores, 200/day admins)
   const supabase = getSupabaseOrNull();
-  const dailyLimit = admin ? 200 : ownsBusiness ? 40 : 20;
+  const dailyLimit = admin ? 200 : ownsBusiness ? 40 : ownsStore ? 20 : 10;
   const rl = await checkServerlessRateLimit(
     supabase,
     hashRateLimitKey('ai-product-copy-daily', decoded.uid),
@@ -219,8 +225,11 @@ export async function guardProductCopyRequest(
     };
   }
 
-  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as ProductCopyRequest;
-  if (!body.productName || !String(body.productName).trim()) {
+  if (mode === 'store_bio') {
+    if (!body.vendorName || !String(body.vendorName).trim()) {
+      return { ok: false, status: 400, error: 'Business or bakery name is required.' };
+    }
+  } else if (!body.productName || !String(body.productName).trim()) {
     return { ok: false, status: 400, error: 'Product name is required.' };
   }
 
@@ -238,19 +247,46 @@ export async function guardProductCopyRequest(
         .filter(Boolean)
         .slice(0, 10)
     : undefined;
+  const sanitizedMenuItems = Array.isArray(body.menuItems)
+    ? body.menuItems
+        .map((m) => String(m || '').trim().slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 12)
+    : undefined;
+  const sanitizedServiceAreas = Array.isArray(body.serviceAreas)
+    ? body.serviceAreas
+        .map((a) => String(a || '').trim().slice(0, 60))
+        .filter(Boolean)
+        .slice(0, 10)
+    : undefined;
+  const sanitizedExtraCategories = Array.isArray(body.extraCategories)
+    ? body.extraCategories
+        .map((c) => String(c || '').trim().slice(0, 60))
+        .filter(Boolean)
+        .slice(0, 5)
+    : undefined;
   const sanitizedNotes =
     typeof body.existingNotes === 'string' && body.existingNotes.trim()
-      ? body.existingNotes.trim().slice(0, 300)
+      ? body.existingNotes.trim().slice(0, 400)
       : undefined;
 
   return {
     ok: true,
     data: {
       ...body,
+      mode,
+      area: typeof body.area === 'string' ? body.area.trim().slice(0, 80) : undefined,
+      deliverySummary:
+        typeof body.deliverySummary === 'string'
+          ? body.deliverySummary.trim().slice(0, 120)
+          : undefined,
       existingNotes: sanitizedNotes,
       foodType: sanitizedFoodType,
       dietaryTags: sanitizedDietaryTags,
       variants: sanitizedVariants,
+      menuItems: sanitizedMenuItems,
+      serviceAreas: sanitizedServiceAreas,
+      extraCategories: sanitizedExtraCategories,
     },
   };
 }
