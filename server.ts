@@ -9,7 +9,7 @@ import { createSupabaseApiRouter } from './api/_lib/supabaseApi.js';
 import { runLeadRoutingScheduler } from './api/_lib/leadsApi.js';
 import { isLoyaltyModuleEnabled } from './api/_lib/loyaltyApi.js';
 import { runJoshEventPlanner } from './api/_lib/joshPlanner.js';
-import { generateProductCopy } from './api/_lib/productAiWriter.js';
+import { ProductCopyError, generateProductCopy } from './api/_lib/productAiWriter.js';
 import { guardEventPlannerRequest, guardProductCopyRequest } from './api/_lib/aiGuards.js';
 import { buildDynamicSitemapXml } from './api/sitemap.js';
 import seoCrawlerHandler, { captureSeoRender } from './api/seo.js';
@@ -428,9 +428,13 @@ app.post('/api/ai/product-copy', async (req, res) => {
     return res.json(result);
   } catch (err: unknown) {
     console.error('AI product copy error:', err);
-    return res.status(503).json({
-      error: 'AI Writer could not generate copy right now. Please try again.',
-    });
+    const httpStatus =
+      err instanceof ProductCopyError && err.httpStatus >= 400 ? err.httpStatus : 503;
+    const message =
+      err instanceof ProductCopyError
+        ? err.message
+        : 'AI Writer could not generate copy right now. Please try again.';
+    return res.status(httpStatus).json({ error: message });
   }
 });
 

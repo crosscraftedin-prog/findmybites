@@ -1518,6 +1518,7 @@ export function AdminPanelModal({
                 onClose();
                 onPreviewVendor(v);
               }}
+              onToast={onToast}
             />
           )}
 

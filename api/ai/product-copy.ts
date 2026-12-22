@@ -1,4 +1,4 @@
-import { generateProductCopy } from '../_lib/productAiWriter.js';
+import { ProductCopyError, generateProductCopy } from '../_lib/productAiWriter.js';
 import { guardProductCopyRequest } from '../_lib/aiGuards.js';
 
 interface VercelRequestLike {
@@ -35,8 +35,12 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return res.status(200).json(result);
   } catch (err) {
     console.error('[/api/ai/product-copy] Error:', err);
-    return res.status(500).json({
-      error: 'AI Writer could not generate copy right now. Please try again.',
-    });
+    const httpStatus =
+      err instanceof ProductCopyError && err.httpStatus >= 400 ? err.httpStatus : 503;
+    const message =
+      err instanceof ProductCopyError
+        ? err.message
+        : 'AI Writer could not generate copy right now. Please try again.';
+    return res.status(httpStatus).json({ error: message });
   }
 }
