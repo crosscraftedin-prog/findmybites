@@ -17,6 +17,8 @@ import {
   runStampRetentionPurge,
 } from './stampCardsApi.ts';
 import {
+  isFindMyBitesSenderPhone,
+  loadWhatsAppCloudState,
   notifyWhatsAppTrigger,
   recordCustomerMarketingOptIn,
   registerWhatsAppDeliveryStatusHook,
@@ -849,6 +851,55 @@ async function sendCustomerLeadConfirmationWhatsApp(
     to: env.customerPhone,
     trigger: 'customer_confirmation',
     params: [env.customerName || 'Customer', vendorName, reference],
+    respectQuietHours: false,
+    now: opts.now,
+    fetchImpl: opts.fetchImpl,
+  });
+}
+
+async function sendAdminLeadCopyWhatsApp(
+  supabase: SupabaseClient,
+  row: Record<string, unknown>,
+  env: StoredLeadEnvelope,
+  opts: { now?: Date; fetchImpl?: typeof fetch } = {}
+) {
+  const waState = await loadWhatsAppCloudState(supabase);
+  const triggerCfg = waState.triggers.admin_new_lead;
+  const adminPhone = (
+    waState.adminAlertPhone ||
+    process.env.WHATSAPP_ADMIN_ALERT_PHONE ||
+    ''
+  ).trim();
+  if (
+    !adminPhone ||
+    isFindMyBitesSenderPhone(adminPhone) ||
+    !triggerCfg ||
+    !triggerCfg.enabled ||
+    !triggerCfg.templateName ||
+    triggerCfg.manualApprovalStatus !== 'approved'
+  ) {
+    return {
+      status: 'skipped' as const,
+      reason:
+        !adminPhone || isFindMyBitesSenderPhone(adminPhone) ? 'invalid_phone' : 'trigger_disabled',
+    };
+  }
+
+  const leadId = String(row.id || '');
+  const reference = String(row.reference || leadId);
+  const vendorName = String(row.vendor_name || 'Vendor');
+  const itemSummary = env.locality ? `${env.itemNeeded} (${env.locality})` : env.itemNeeded;
+  const adapter = createSupabaseLeadDispatchAdapter(supabase);
+
+  return dispatchLeadWhatsAppIdempotent(supabase, adapter, {
+    leadId,
+    reference,
+    vendorName,
+    dispatchKey: 'admin_lead_copy',
+    recipientRole: 'admin',
+    to: adminPhone,
+    trigger: 'admin_new_lead',
+    params: [reference, vendorName, itemSummary, env.dateNeeded],
     respectQuietHours: false,
     now: opts.now,
     fetchImpl: opts.fetchImpl,
@@ -2018,15 +2069,16 @@ export function registerLeadsRoutes(router: MicroRouter, deps: LeadsRouteDeps): 
       }
 
       // Automatically send approved WhatsApp templates to baker (with private Accept/Decline link,
-      // pausing 9pm–9am IST) and customer (immediate confirmation). Admin is emailed ONLY if a send fails.
-      await Promise.allSettled([
-        sendBakerLeadRequestWhatsApp(supabase, row, envelope, {
-          bakerWhatsapp: typeof vendorRow.whatsapp_number === 'string' ? vendorRow.whatsapp_number : '',
-          isReminder: false,
-          now,
-        }),
-        sendCustomerLeadConfirmationWhatsApp(supabase, row, envelope, { now }),
-      ]);
+      // pausing 9pm–9am IST), customer (immediate confirmation), and FindMyBites admin alert WhatsApp
+      // (when enabled & approved). Executed sequentially on the lead row so atomic updated_at claims
+      // never collide and drop a recipient.
+      await sendBakerLeadRequestWhatsApp(supabase, row, envelope, {
+        bakerWhatsapp: typeof vendorRow.whatsapp_number === 'string' ? vendorRow.whatsapp_number : '',
+        isReminder: false,
+        now,
+      }).catch(() => {});
+      await sendCustomerLeadConfirmationWhatsApp(supabase, row, envelope, { now }).catch(() => {});
+      await sendAdminLeadCopyWhatsApp(supabase, row, envelope, { now }).catch(() => {});
 
       // Separate customer marketing opt-in (cake & event offers near me; unchecked by default)
       if (body.whatsappMarketingOptIn === true) {

@@ -1563,6 +1563,7 @@ export async function fetchCampaignAnalyticsInCloud(
 
 export type WhatsAppTriggerKey =
   | 'admin_new_listing'
+  | 'admin_new_lead'
   | 'vendor_welcome'
   | 'vendor_new_order_or_lead'
   | 'vendor_lead_request'

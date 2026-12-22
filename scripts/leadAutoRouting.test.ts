@@ -447,6 +447,147 @@ async function run() {
     assert.equal(step4.failedEntry?.reason, '131026');
   });
 
+  await test('11. Simultaneous baker, customer, and admin copy dispatches succeed on same lead', async () => {
+    const leadId = 'lead-simultaneous-001';
+    const store = createInMemoryAdapter(leadId, {});
+    const sentTriggers: Array<{ trigger: string; to: string }> = [];
+
+    const fakeNotify = async (
+      _sb: unknown,
+      trigger: string,
+      input: { to?: string }
+    ): Promise<SendWhatsAppTemplateResult> => {
+      sentTriggers.push({ trigger, to: String(input.to || '') });
+      return { ok: true, messageId: `wamid.${trigger}.001` };
+    };
+
+    const nightTime = istDate('2026-12-21', '22:15'); // IST quiet hours
+
+    const bakerRes = await dispatchLeadWhatsAppIdempotent(null, store.adapter, {
+      leadId,
+      reference: 'FMB-L-2001',
+      vendorName: 'Hyderabad Bakes',
+      dispatchKey: 'baker_new_lead',
+      recipientRole: 'baker',
+      to: '+919876543210',
+      trigger: 'vendor_lead_request',
+      params: ['FMB-L-2001', '2kg Cake (Jubilee Hills)', '2026-12-25', 'https://www.findmybites.com/lead-respond/x'],
+      respectQuietHours: true,
+      now: nightTime,
+      notifyImpl: fakeNotify as never,
+      emailFailImpl: async () => {},
+    });
+
+    const custRes = await dispatchLeadWhatsAppIdempotent(null, store.adapter, {
+      leadId,
+      reference: 'FMB-L-2001',
+      vendorName: 'Hyderabad Bakes',
+      dispatchKey: 'customer_confirmation',
+      recipientRole: 'customer',
+      to: '+919111222333',
+      trigger: 'customer_confirmation',
+      params: ['Asha', 'Hyderabad Bakes', 'FMB-L-2001'],
+      respectQuietHours: false,
+      now: nightTime,
+      notifyImpl: fakeNotify as never,
+      emailFailImpl: async () => {},
+    });
+
+    const adminRes = await dispatchLeadWhatsAppIdempotent(null, store.adapter, {
+      leadId,
+      reference: 'FMB-L-2001',
+      vendorName: 'Hyderabad Bakes',
+      dispatchKey: 'admin_lead_copy',
+      recipientRole: 'admin',
+      to: '+919000111222',
+      trigger: 'admin_new_lead',
+      params: ['FMB-L-2001', 'Hyderabad Bakes', '2kg Cake (Jubilee Hills)', '2026-12-25'],
+      respectQuietHours: false,
+      now: nightTime,
+      notifyImpl: fakeNotify as never,
+      emailFailImpl: async () => {},
+    });
+
+    assert.equal(bakerRes.status, 'queued_quiet_hours');
+    assert.equal(custRes.status, 'sent');
+    assert.equal(adminRes.status, 'sent');
+    assert.equal(sentTriggers.length, 2);
+    assert.equal(sentTriggers[0].trigger, 'customer_confirmation');
+    assert.equal(sentTriggers[1].trigger, 'admin_new_lead');
+    assert.equal(store.getEnv().dispatches?.admin_lead_copy?.recipientRole, 'admin');
+    assert.equal(store.getEnv().dispatches?.admin_lead_copy?.toLast4, '1222');
+  });
+
+  await test('12. Unconfigured optional admin copy marks skipped and sends no failure email', async () => {
+    const leadId = 'lead-admin-skip-001';
+    const store = createInMemoryAdapter(leadId, {});
+    let emailCalls = 0;
+
+    const res = await dispatchLeadWhatsAppIdempotent(null, store.adapter, {
+      leadId,
+      reference: 'FMB-L-2002',
+      vendorName: 'Hyderabad Bakes',
+      dispatchKey: 'admin_lead_copy',
+      recipientRole: 'admin',
+      to: '+919000111222',
+      trigger: 'admin_new_lead',
+      params: ['FMB-L-2002', 'Hyderabad Bakes', 'Brownie Box', '2026-12-25'],
+      respectQuietHours: false,
+      now: istDate('2026-12-21', '14:00'),
+      notifyImpl: (async () => ({
+        ok: false,
+        skipped: true,
+        reason: 'template_not_approved',
+      })) as never,
+      emailFailImpl: async () => {
+        emailCalls += 1;
+      },
+    });
+
+    assert.equal(res.status, 'skipped');
+    assert.equal(emailCalls, 0);
+    assert.equal(store.getEnv().dispatches?.admin_lead_copy?.status, 'skipped');
+  });
+
+  await test('13. Failed vendor template falls back cleanly to Admin delivery log badge without duplicate failure alerts', async () => {
+    const leadId = 'lead-fallback-badge-001';
+    const store = createInMemoryAdapter(leadId, {});
+    const emailedRoles: string[] = [];
+
+    const res = await dispatchLeadWhatsAppIdempotent(null, store.adapter, {
+      leadId,
+      reference: 'FMB-L-2003',
+      vendorName: 'Secunderabad Treats',
+      dispatchKey: 'baker_new_lead',
+      recipientRole: 'baker',
+      to: '+919848044444',
+      trigger: 'vendor_lead_request',
+      params: ['FMB-L-2003', '1kg Plum Cake (Secunderabad)', '2026-12-26', 'https://www.findmybites.com/lead-respond/tok'],
+      respectQuietHours: false,
+      now: istDate('2026-12-21', '15:00'),
+      notifyImpl: (async () => ({
+        ok: false,
+        skipped: true,
+        reason: 'template_not_approved',
+        error: 'Template not approved in Meta yet',
+      })) as never,
+      emailFailImpl: async (p) => {
+        emailedRoles.push(`${p.recipientRole}:${p.reason}`);
+      },
+    });
+
+    assert.equal(res.status, 'failed');
+    assert.equal(res.reason, 'template_not_approved');
+    assert.equal(emailedRoles.length, 1);
+    assert.equal(emailedRoles[0], 'baker:template_not_approved');
+
+    const badgeEntry = store.getEnv().dispatches?.baker_new_lead;
+    assert.ok(badgeEntry, 'Failed template must be recorded for Admin Leads delivery badge');
+    assert.equal(badgeEntry?.status, 'failed');
+    assert.equal(badgeEntry?.reason, 'template_not_approved');
+    assert.equal(badgeEntry?.toLast4, '4444');
+  });
+
   console.log(`\nAll ${passed} automatic lead routing tests passed.`);
 }
 

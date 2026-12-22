@@ -4788,6 +4788,18 @@ export function createSupabaseApiRouter(): MicroRouter {
         });
       }
 
+      // WhatsApp Cloud API: Simultaneous FindMyBites admin WhatsApp copy (if enabled & approved)
+      void notifyWhatsAppTrigger(supabase, 'admin_new_lead', {
+        params: [
+          row.reference,
+          row.vendor_name,
+          row.vendor_city ? `${row.package_name} (${row.vendor_city})` : row.package_name,
+          row.event_date,
+        ],
+        optedIn: true,
+        skipOptInCheck: true,
+      });
+
       // Separate customer marketing opt-in (cake & event offers near me; unchecked by default)
       if (b.whatsappMarketingOptIn === true && directCustomerPhone) {
         void recordCustomerMarketingOptIn(supabase, {

@@ -44,30 +44,53 @@ interface AdminWhatsAppSettingsCardProps {
   onToast: (msg: string) => void;
 }
 
+const FINDMYBITES_SENDER_DIGITS = '917799874374';
+
+function isFindMyBitesSenderInput(raw: string): boolean {
+  const digits = raw.replace(/\D/g, '');
+  return digits === FINDMYBITES_SENDER_DIGITS || digits === '7799874374' || digits === '07799874374';
+}
+
 const TRIGGER_META: Array<{
   key: WhatsAppTriggerKey;
   title: string;
+  metaCategory: 'Utility' | 'Marketing';
   description: string;
   paramsHint: string;
   placeholder: string;
+  pendingNote?: string;
 }> = [
   {
     key: 'admin_new_listing',
     title: 'Admin alert on new listing',
-    description: 'Notifies your admin alert WhatsApp number when a vendor submits a new storefront.',
+    metaCategory: 'Utility',
+    description: 'Notifies your personal Admin Alert WhatsApp number when a vendor submits a new storefront.',
     paramsHint: '{{1}} Store name · {{2}} Area & City · {{3}} Category · {{4}} Status',
     placeholder: 'admin_new_listing_alert',
   },
   {
+    key: 'admin_new_lead',
+    title: 'Admin copy on new lead & order (simultaneous)',
+    metaCategory: 'Utility',
+    description:
+      'Sends an instant WhatsApp alert to your personal Admin Alert WhatsApp number (even during quiet hours) at the same time the vendor is notified.',
+    paramsHint: '{{1}} Reference · {{2}} Vendor name · {{3}} Item & Locality · {{4}} Date needed',
+    placeholder: 'admin_new_lead_copy',
+    pendingNote:
+      'Not yet submitted in Meta — create Utility template "admin_new_lead_copy" with body: "New FindMyBites enquiry {{1}} for {{2}}: {{3}} needed on {{4}}. Open Admin Leads to forward to a backup vendor." Leave disabled until Meta approves.',
+  },
+  {
     key: 'vendor_welcome',
     title: 'Vendor welcome on publish',
-    description: 'Sent when a storefront goes live (only if the vendor opted in).',
+    metaCategory: 'Marketing',
+    description: 'Sent when a storefront goes live (only if the vendor opted in). Approved in Meta as Marketing.',
     paramsHint: '{{1}} Store name · {{2}} Storefront URL',
     placeholder: 'vendor_welcome_published',
   },
   {
     key: 'vendor_new_order_or_lead',
     title: 'Vendor alert on direct order',
+    metaCategory: 'Utility',
     description: 'Sent to opted-in vendors when a direct checkout order arrives.',
     paramsHint: '{{1}} Reference · {{2}} Item / Package · {{3}} Date needed',
     placeholder: 'vendor_new_order_alert',
@@ -75,13 +98,15 @@ const TRIGGER_META: Array<{
   {
     key: 'vendor_lead_request',
     title: 'Baker alert on new quote lead (auto-routed)',
-    description: 'Sent automatically when a lead is saved or reassigned. Includes lead details + private Accept/Decline link.',
+    metaCategory: 'Utility',
+    description: 'Sent automatically when a lead is saved or reassigned (paused 9pm–9am IST). Includes lead details + private Accept/Decline link.',
     paramsHint: '{{1}} Reference · {{2}} Item & Locality · {{3}} Date needed · {{4}} Private Accept/Decline link',
     placeholder: 'vendor_new_lead_request',
   },
   {
     key: 'vendor_lead_reminder',
     title: 'Baker 30-min lead reminder (auto-scheduled)',
+    metaCategory: 'Utility',
     description: 'Sent automatically 30 active minutes after routing (paused 9pm–9am IST) if the baker has not responded.',
     paramsHint: '{{1}} Reference · {{2}} Item & Date · {{3}} Private Accept/Decline link',
     placeholder: 'vendor_lead_reminder_30m',
@@ -89,6 +114,7 @@ const TRIGGER_META: Array<{
   {
     key: 'customer_confirmation',
     title: 'Customer confirmation',
+    metaCategory: 'Utility',
     description: 'Sent automatically to customers when a quote lead or direct order is saved.',
     paramsHint: '{{1}} Customer name · {{2}} Store / FindMyBites · {{3}} Reference',
     placeholder: 'customer_order_confirmation',
@@ -96,6 +122,7 @@ const TRIGGER_META: Array<{
   {
     key: 'customer_lead_accepted',
     title: 'Customer baker accepted + chat link',
+    metaCategory: 'Utility',
     description: 'Sent automatically to the customer when a baker accepts their quote lead, with direct WhatsApp chat link.',
     paramsHint: '{{1}} Customer name · {{2}} Baker name · {{3}} Direct WhatsApp chat link',
     placeholder: 'customer_baker_accepted_chat',
@@ -103,6 +130,7 @@ const TRIGGER_META: Array<{
   {
     key: 'review_invite',
     title: 'Review invite after order / event date',
+    metaCategory: 'Utility',
     description: 'Sent automatically after the event date for accepted quote leads or completed orders.',
     paramsHint: '{{1}} Customer name · {{2}} Store name · {{3}} Review link',
     placeholder: 'customer_review_invite',
@@ -173,22 +201,28 @@ export function AdminWhatsAppSettingsCard({
   const [triggers, setTriggers] = useState<Record<WhatsAppTriggerKey, AdminWhatsAppTriggerConfig>>(
     () => ({
       admin_new_listing: {
+        enabled: true,
+        templateName: 'admin_new_listing_alert',
+        languageCode: 'en',
+        manualApprovalStatus: 'approved',
+      },
+      admin_new_lead: {
         enabled: false,
-        templateName: '',
+        templateName: 'admin_new_lead_copy',
         languageCode: 'en',
         manualApprovalStatus: 'not_submitted',
       },
       vendor_welcome: {
-        enabled: false,
-        templateName: '',
+        enabled: true,
+        templateName: 'vendor_welcome_published',
         languageCode: 'en',
-        manualApprovalStatus: 'not_submitted',
+        manualApprovalStatus: 'approved',
       },
       vendor_new_order_or_lead: {
-        enabled: false,
-        templateName: '',
+        enabled: true,
+        templateName: 'vendor_new_order_alert',
         languageCode: 'en',
-        manualApprovalStatus: 'not_submitted',
+        manualApprovalStatus: 'approved',
       },
       vendor_lead_request: {
         enabled: false,
@@ -203,10 +237,10 @@ export function AdminWhatsAppSettingsCard({
         manualApprovalStatus: 'not_submitted',
       },
       customer_confirmation: {
-        enabled: false,
-        templateName: '',
+        enabled: true,
+        templateName: 'customer_order_confirmation',
         languageCode: 'en',
-        manualApprovalStatus: 'not_submitted',
+        manualApprovalStatus: 'approved',
       },
       customer_lead_accepted: {
         enabled: false,
@@ -215,10 +249,10 @@ export function AdminWhatsAppSettingsCard({
         manualApprovalStatus: 'not_submitted',
       },
       review_invite: {
-        enabled: false,
-        templateName: '',
+        enabled: true,
+        templateName: 'customer_review_invite',
         languageCode: 'en',
-        manualApprovalStatus: 'not_submitted',
+        manualApprovalStatus: 'approved',
       },
     })
   );
@@ -268,7 +302,7 @@ export function AdminWhatsAppSettingsCard({
       ]);
       setData(res);
       setAdminAlertPhone(res.adminAlertPhone || '');
-      setTriggers(res.triggers);
+      setTriggers((prev) => ({ ...prev, ...res.triggers }));
       if (res.marketingTemplates) {
         setMarketingTemplates(res.marketingTemplates);
       }
@@ -336,6 +370,12 @@ export function AdminWhatsAppSettingsCard({
 
   const handleSave = async () => {
     setErrorMsg(null);
+    if (isFindMyBitesSenderInput(adminAlertPhone)) {
+      setErrorMsg(
+        'Admin Alert WhatsApp number cannot be the FindMyBites sender number (+91 77998 74374). Enter your personal WhatsApp number instead.'
+      );
+      return;
+    }
     setSaving(true);
     try {
       const saved = await saveAdminWhatsAppSettings(
@@ -375,7 +415,7 @@ export function AdminWhatsAppSettingsCard({
       );
       setData(saved);
       setAdminAlertPhone(saved.adminAlertPhone || '');
-      setTriggers(saved.triggers);
+      setTriggers((prev) => ({ ...prev, ...saved.triggers }));
       if (saved.marketingTemplates) {
         setMarketingTemplates(saved.marketingTemplates);
       }
@@ -1007,25 +1047,41 @@ export function AdminWhatsAppSettingsCard({
                 htmlFor="wa-admin-alert-phone"
                 className="mb-1 block text-xs font-bold text-foreground"
               >
-                Admin Alert WhatsApp Number (India E.164)
+                Admin Alert WhatsApp Number (Personal India E.164 — Required for Admin Alerts)
               </label>
               <input
                 id="wa-admin-alert-phone"
                 type="tel"
                 value={adminAlertPhone}
                 onChange={(e) => setAdminAlertPhone(e.target.value)}
-                placeholder="+919876543210"
-                className="w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand focus:outline-none"
+                placeholder="Enter your personal +91 WhatsApp number"
+                className={`w-full rounded-xl border bg-background px-3 py-2 font-mono text-xs text-foreground focus:outline-none ${
+                  isFindMyBitesSenderInput(adminAlertPhone)
+                    ? 'border-rose-500 focus:border-rose-500'
+                    : 'border-border focus:border-brand'
+                }`}
               />
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Receives &ldquo;Admin alert on new listing&rdquo; notifications when that template
-                is enabled &amp; approved.
-              </p>
+              {isFindMyBitesSenderInput(adminAlertPhone) ? (
+                <p className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                  Do not use FindMyBites sender (+91 77998 74374) as recipient. Enter Josh&apos;s
+                  personal WhatsApp number instead.
+                </p>
+              ) : !adminAlertPhone.trim() ? (
+                <p className="mt-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  Enter your personal WhatsApp number (+91...) and click Save to start receiving
+                  admin listing &amp; lead alerts. Never use +91 77998 74374.
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Receives &ldquo;Admin alert on new listing&rdquo; and simultaneous &ldquo;Admin
+                  copy on new lead &amp; order&rdquo; WhatsApp alerts when enabled &amp; approved.
+                </p>
+              )}
             </div>
             <div className="rounded-xl border border-border/80 bg-muted/25 p-3 text-[11px] leading-relaxed text-muted-foreground">
               <p className="font-bold text-foreground">Strict Guardrails Active</p>
               <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                <li>Only Indian mobile numbers (+91) are accepted.</li>
+                <li>Only Indian mobile numbers (+91) are accepted; sender +91 77998 74374 is blocked as recipient.</li>
                 <li>
                   Templates send only when manually marked &ldquo;Approved in Meta&rdquo;.
                 </li>
@@ -1037,14 +1093,14 @@ export function AdminWhatsAppSettingsCard({
             </div>
           </div>
 
-          {/* Manual Template Names & Approval Statuses (5 Utility Triggers) */}
+          {/* Manual Template Names & Approval Statuses */}
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h5 className="text-xs font-extrabold text-foreground">
-                Utility Template Registry (5 Allowed Triggers)
+                Utility Template Registry ({TRIGGER_META.length} Triggers · 5 Meta-Approved Active)
               </h5>
               <span className="text-[11px] text-muted-foreground">
-                Enter exact Meta template names and update status manually after Meta reviews them.
+                5 Meta-verified templates are prefilled; admin_new_lead_copy stays disabled until Meta approves it.
               </span>
             </div>
 
@@ -1058,23 +1114,39 @@ export function AdminWhatsAppSettingsCard({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-extrabold text-foreground">
-                          <input
-                            type="checkbox"
-                            checked={cfg.enabled}
-                            onChange={(e) =>
-                              updateTriggerField(item.key, 'enabled', e.target.checked)
-                            }
-                            className="size-4 accent-[#16a34a]"
-                          />
-                          {item.title}
-                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-extrabold text-foreground">
+                            <input
+                              type="checkbox"
+                              checked={cfg.enabled}
+                              onChange={(e) =>
+                                updateTriggerField(item.key, 'enabled', e.target.checked)
+                              }
+                              className="size-4 accent-[#16a34a]"
+                            />
+                            {item.title}
+                          </label>
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                              item.metaCategory === 'Marketing'
+                                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                            }`}
+                          >
+                            {item.metaCategory}
+                          </span>
+                        </div>
                         <p className="mt-0.5 text-[11px] text-muted-foreground">
                           {item.description}
                         </p>
                         <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
                           Variables: {item.paramsHint}
                         </p>
+                        {item.pendingNote && cfg.manualApprovalStatus !== 'approved' && (
+                          <p className="mt-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
+                            {item.pendingNote}
+                          </p>
+                        )}
                       </div>
 
                       {cfg.lastMetaStatusEvent && (

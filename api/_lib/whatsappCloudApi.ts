@@ -22,6 +22,7 @@ export const REQUIRED_WHATSAPP_ENV_VARS = [
 
 export type WhatsAppTriggerKey =
   | 'admin_new_listing'
+  | 'admin_new_lead'
   | 'vendor_welcome'
   | 'vendor_new_order_or_lead'
   | 'vendor_lead_request'
@@ -32,6 +33,7 @@ export type WhatsAppTriggerKey =
 
 export const ALLOWED_WHATSAPP_TRIGGERS: readonly WhatsAppTriggerKey[] = [
   'admin_new_listing',
+  'admin_new_lead',
   'vendor_welcome',
   'vendor_new_order_or_lead',
   'vendor_lead_request',
@@ -40,6 +42,66 @@ export const ALLOWED_WHATSAPP_TRIGGERS: readonly WhatsAppTriggerKey[] = [
   'customer_lead_accepted',
   'review_invite',
 ] as const;
+
+// FindMyBites official WhatsApp Business sender number — MUST NEVER be used as an admin recipient
+export const FINDMYBITES_SENDER_WHATSAPP_E164 = '+917799874374';
+
+// Exact 5 templates verified Active/Approved in Meta WhatsApp Manager (checked 22 Dec 2026).
+// admin_new_lead_copy does NOT exist yet in Meta and MUST remain not_submitted / disabled until approved.
+export const META_VERIFIED_APPROVED_TEMPLATES: Partial<
+  Record<
+    WhatsAppTriggerKey,
+    {
+      templateName: string;
+      languageCode: string;
+      category: 'UTILITY' | 'MARKETING';
+      paramCount: number;
+    }
+  >
+> = {
+  admin_new_listing: {
+    templateName: 'admin_new_listing_alert',
+    languageCode: 'en',
+    category: 'UTILITY',
+    paramCount: 4,
+  },
+  vendor_welcome: {
+    templateName: 'vendor_welcome_published',
+    languageCode: 'en',
+    category: 'MARKETING',
+    paramCount: 2,
+  },
+  vendor_new_order_or_lead: {
+    templateName: 'vendor_new_order_alert',
+    languageCode: 'en',
+    category: 'UTILITY',
+    paramCount: 3,
+  },
+  customer_confirmation: {
+    templateName: 'customer_order_confirmation',
+    languageCode: 'en',
+    category: 'UTILITY',
+    paramCount: 3,
+  },
+  review_invite: {
+    templateName: 'customer_review_invite',
+    languageCode: 'en',
+    category: 'UTILITY',
+    paramCount: 3,
+  },
+};
+
+export const TRIGGER_EXPECTED_PARAM_COUNT: Record<WhatsAppTriggerKey, number> = {
+  admin_new_listing: 4,
+  admin_new_lead: 4,
+  vendor_welcome: 2,
+  vendor_new_order_or_lead: 3,
+  vendor_lead_request: 4,
+  vendor_lead_reminder: 3,
+  customer_confirmation: 3,
+  customer_lead_accepted: 3,
+  review_invite: 3,
+};
 
 export type ManualTemplateApprovalStatus =
   | 'not_submitted'
@@ -263,16 +325,48 @@ function createDefaultMarketingTemplates(): Record<
 export function createDefaultWhatsAppCloudState(): WhatsAppCloudStoredState {
   return {
     version: 1,
+    // Intentionally empty — Josh must enter his personal WhatsApp number in Admin UI (never hardcoded, never sender +91 77998 74374)
     adminAlertPhone: '',
     triggers: {
-      admin_new_listing: createDefaultTriggerConfig(),
-      vendor_welcome: createDefaultTriggerConfig(),
-      vendor_new_order_or_lead: createDefaultTriggerConfig(),
+      admin_new_listing: {
+        enabled: true,
+        templateName: 'admin_new_listing_alert',
+        languageCode: 'en',
+        manualApprovalStatus: 'approved',
+      },
+      admin_new_lead: {
+        enabled: false,
+        templateName: 'admin_new_lead_copy',
+        languageCode: 'en',
+        manualApprovalStatus: 'not_submitted',
+      },
+      vendor_welcome: {
+        enabled: true,
+        templateName: 'vendor_welcome_published',
+        languageCode: 'en',
+        manualApprovalStatus: 'approved',
+      },
+      vendor_new_order_or_lead: {
+        enabled: true,
+        templateName: 'vendor_new_order_alert',
+        languageCode: 'en',
+        manualApprovalStatus: 'approved',
+      },
       vendor_lead_request: createDefaultTriggerConfig(),
       vendor_lead_reminder: createDefaultTriggerConfig(),
-      customer_confirmation: createDefaultTriggerConfig(),
+      customer_confirmation: {
+        enabled: true,
+        templateName: 'customer_order_confirmation',
+        languageCode: 'en',
+        manualApprovalStatus: 'approved',
+      },
       customer_lead_accepted: createDefaultTriggerConfig(),
-      review_invite: createDefaultTriggerConfig(),
+      review_invite: {
+        enabled: true,
+        templateName: 'customer_review_invite',
+        languageCode: 'en',
+        manualApprovalStatus: 'approved',
+      },
     },
     marketingTemplates: createDefaultMarketingTemplates(),
     lastWebhookAtIso: null,
@@ -393,6 +487,16 @@ export function scrubWhatsAppSecrets(raw: string): string {
  * Accepts: "9848012345", "09848012345", "919848012345", "+91 98480-12345".
  * Rejects non-Indian numbers, landlines, short/long numbers, and invalid prefixes (<6).
  */
+export function isFindMyBitesSenderPhone(raw: unknown): boolean {
+  if (typeof raw !== 'string' || !raw.trim()) return false;
+  const parsed = normalizeIndianE164(raw);
+  if (parsed.ok) {
+    return parsed.e164 === FINDMYBITES_SENDER_WHATSAPP_E164;
+  }
+  const digits = raw.replace(/\D/g, '');
+  return digits === '917799874374' || digits === '7799874374' || digits === '07799874374';
+}
+
 export function normalizeIndianE164(
   rawPhone: unknown
 ): { ok: true; e164: string; graphDigits: string; last4: string } | { ok: false; error: string } {
@@ -577,9 +681,26 @@ function hydrateStoredState(raw: unknown): WhatsAppCloudStoredState {
           ALLOWED_MANUAL_TEMPLATE_STATUSES.includes(rawStatus as ManualTemplateApprovalStatus)
             ? (rawStatus as ManualTemplateApprovalStatus)
             : 'not_submitted';
+        const storedTemplateName =
+          typeof e.templateName === 'string' ? sanitizeTemplateName(e.templateName) : '';
+        const storedEnabled = Boolean(e.enabled);
+
+        // If an older DB row still has an untouched blank entry for one of the 5 Meta-verified
+        // approved templates, prefill from defaults while preserving any explicit admin edits.
+        const isUntouchedBlank =
+          !storedTemplateName && manualApprovalStatus === 'not_submitted' && !storedEnabled;
+        if (isUntouchedBlank && META_VERIFIED_APPROVED_TEMPLATES[key]) {
+          triggers[key] = { ...defaults.triggers[key] };
+          continue;
+        }
+        if (key === 'admin_new_lead' && isUntouchedBlank) {
+          triggers[key] = { ...defaults.triggers.admin_new_lead };
+          continue;
+        }
+
         triggers[key] = {
-          enabled: Boolean(e.enabled),
-          templateName: typeof e.templateName === 'string' ? sanitizeTemplateName(e.templateName) : '',
+          enabled: storedEnabled,
+          templateName: storedTemplateName,
           languageCode: sanitizeLanguageCode(e.languageCode || 'en'),
           manualApprovalStatus,
           ...(typeof e.lastMetaStatusEvent === 'string' && e.lastMetaStatusEvent
@@ -648,9 +769,15 @@ function hydrateStoredState(raw: unknown): WhatsAppCloudStoredState {
     }
   }
 
+  const rawStoredAdminPhone =
+    typeof obj.adminAlertPhone === 'string' ? obj.adminAlertPhone.slice(0, 32) : '';
+  const safeAdminAlertPhone = isFindMyBitesSenderPhone(rawStoredAdminPhone)
+    ? ''
+    : rawStoredAdminPhone;
+
   return {
     version: 1,
-    adminAlertPhone: typeof obj.adminAlertPhone === 'string' ? obj.adminAlertPhone.slice(0, 32) : '',
+    adminAlertPhone: safeAdminAlertPhone,
     triggers,
     marketingTemplates,
     lastWebhookAtIso: typeof obj.lastWebhookAtIso === 'string' ? obj.lastWebhookAtIso : null,
@@ -1068,18 +1195,27 @@ export async function notifyWhatsAppTrigger(
       return { ok: false, skipped: true, reason: 'template_not_approved' };
     }
 
-    const recipientPhone =
-      trigger === 'admin_new_listing'
-        ? (input.to || state.adminAlertPhone || '').trim()
-        : String(input.to || '').trim();
+    const isAdminTrigger = trigger === 'admin_new_listing' || trigger === 'admin_new_lead';
+    const envAdminPhone = (process.env.WHATSAPP_ADMIN_ALERT_PHONE || '').trim();
+    const recipientPhone = isAdminTrigger
+      ? (input.to || state.adminAlertPhone || envAdminPhone || '').trim()
+      : String(input.to || '').trim();
     if (!recipientPhone) {
       return { ok: false, skipped: true, reason: 'invalid_phone' };
+    }
+    if (isAdminTrigger && isFindMyBitesSenderPhone(recipientPhone)) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: 'invalid_phone',
+        error: 'Admin alert recipient cannot be the FindMyBites sender number (+91 77998 74374).',
+      };
     }
 
     return await sendWhatsAppTemplate(recipientPhone, triggerCfg.templateName, input.params, {
       languageCode: triggerCfg.languageCode || 'en',
-      optedIn: trigger === 'admin_new_listing' || input.skipOptInCheck ? true : input.optedIn,
-      skipOptInCheck: trigger === 'admin_new_listing' || Boolean(input.skipOptInCheck),
+      optedIn: isAdminTrigger || input.skipOptInCheck ? true : input.optedIn,
+      skipOptInCheck: isAdminTrigger || Boolean(input.skipOptInCheck),
       trigger,
       supabase,
       fetchImpl: input.fetchImpl,
@@ -2425,6 +2561,14 @@ export async function updateAdminWhatsAppSettings(
         throw Object.assign(new Error(`Admin WhatsApp alert number: ${parsed.error}`), {
           status: 400,
         });
+      }
+      if (isFindMyBitesSenderPhone(parsed.e164)) {
+        throw Object.assign(
+          new Error(
+            'Admin Alert WhatsApp number cannot be the FindMyBites sender number (+91 77998 74374). Enter Josh\'s personal WhatsApp number instead.'
+          ),
+          { status: 400 }
+        );
       }
       state.adminAlertPhone = parsed.e164;
     }

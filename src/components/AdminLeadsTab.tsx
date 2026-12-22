@@ -34,6 +34,7 @@ import {
   LeadStatus,
   PlatformLead,
   VendorResponsiveness,
+  buildForwardToVendorWhatsAppUrl,
   formatLeadAge,
   formatResponseMinutes,
 } from '../data/leads';
@@ -91,7 +92,10 @@ const STATUS_LABEL: Record<LeadStatus, string> = {
 
 const WHATSAPP_DELIVERY_LABELS: Record<string, string> = {
   baker_initial: 'Baker Alert',
+  baker_new_lead: 'Baker Alert',
   customer_confirm: 'Customer Confirm',
+  customer_confirmation: 'Customer Confirm',
+  admin_lead_copy: 'Admin Copy',
   baker_reminder_30m: '30m Reminder',
   customer_accepted: 'Customer Chat Link',
   customer_review: 'Review Invite',
@@ -1391,6 +1395,19 @@ export function AdminLeadsTab({
                           <Send className="size-3.5" aria-hidden="true" />
                           Remind vendor
                         </button>
+
+                        {!lead.spamReported && (
+                          <a
+                            href={buildForwardToVendorWhatsAppUrl(lead)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Opens your WhatsApp contact picker with a clean, privacy-safe summary to forward to any vendor"
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-200"
+                          >
+                            <MessageCircle className="size-3.5" aria-hidden="true" />
+                            Forward on WhatsApp
+                          </a>
+                        )}
 
                         <button
                           type="button"

@@ -39,7 +39,7 @@ export type LeadWhatsAppDispatchStatus =
 
 export interface LeadWhatsAppDeliveryEntry {
   dispatchKey: string;
-  recipientRole: 'baker' | 'customer';
+  recipientRole: 'baker' | 'customer' | 'admin';
   toLast4: string;
   trigger: WhatsAppTriggerKey;
   status: LeadWhatsAppDispatchStatus;
@@ -251,18 +251,24 @@ export async function emailAdminLeadSendFailure(params: {
   reference: string;
   leadId: string;
   vendorName: string;
-  recipientRole: 'baker' | 'customer';
+  recipientRole: 'baker' | 'customer' | 'admin';
   trigger: WhatsAppTriggerKey;
   reason?: string;
   error?: string;
 }): Promise<void> {
+  const recipientLabel =
+    params.recipientRole === 'baker'
+      ? `Baker (${params.vendorName})`
+      : params.recipientRole === 'admin'
+        ? 'FindMyBites Admin WhatsApp'
+        : 'Customer';
   await sendAdminAlert({
     kind: 'lead_whatsapp_send_failed',
     emailOnly: true,
     title: `WhatsApp send failed for lead ${params.reference} (${params.recipientRole})`,
     lines: [
       `Ref: ${params.reference}`,
-      `Recipient: ${params.recipientRole === 'baker' ? `Baker (${params.vendorName})` : 'Customer'}`,
+      `Recipient: ${recipientLabel}`,
       `Template trigger: ${params.trigger}`,
       `Reason: ${params.reason || 'send_failed'}`,
       ...(params.error ? [`Details: ${params.error}`] : []),
@@ -435,7 +441,7 @@ export async function dispatchLeadWhatsAppIdempotent<TEnv extends LeadEnvelopeWi
     reference: string;
     vendorName: string;
     dispatchKey: string;
-    recipientRole: 'baker' | 'customer';
+    recipientRole: 'baker' | 'customer' | 'admin';
     to: string;
     trigger: WhatsAppTriggerKey;
     params: Array<string | number>;
@@ -540,9 +546,16 @@ export async function dispatchLeadWhatsAppIdempotent<TEnv extends LeadEnvelopeWi
   }
 
   const finishedIso = new Date().toISOString();
+  const isOptionalAdminSkip =
+    opts.recipientRole === 'admin' &&
+    sendResult.skipped === true &&
+    (sendResult.reason === 'trigger_disabled' ||
+      sendResult.reason === 'template_not_approved' ||
+      sendResult.reason === 'not_configured' ||
+      sendResult.reason === 'invalid_phone');
   const nextStatus: LeadWhatsAppDispatchStatus = sendResult.ok
     ? 'sent'
-    : sendResult.reason === 'opted_out'
+    : sendResult.reason === 'opted_out' || isOptionalAdminSkip
       ? 'skipped'
       : 'failed';
 

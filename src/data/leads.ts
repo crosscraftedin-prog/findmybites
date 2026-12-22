@@ -91,7 +91,7 @@ export interface PlatformLead {
   reviewInviteSentAtIso?: string;
   whatsappDeliveries?: Array<{
     dispatchKey: string;
-    recipientRole: 'baker' | 'customer';
+    recipientRole: 'baker' | 'customer' | 'admin';
     toLast4: string;
     trigger: string;
     status: 'queued_quiet_hours' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped';
@@ -215,3 +215,26 @@ export function formatReminderMessage(
     .replace(/\{dashboard link\}/gi, params.dashboardUrl)
     .replace(/\{dashboard_link\}/gi, params.dashboardUrl);
 }
+
+/**
+ * Builds a privacy-safe wa.me link (contact picker) to forward a lead summary
+ * from the admin's WhatsApp to a backup vendor. Explicitly excludes customer
+ * phone numbers, customer names, free-text notes, and internal admin URLs.
+ */
+export function buildForwardToVendorWhatsAppUrl(
+  lead: Pick<PlatformLead, 'reference' | 'itemNeeded' | 'locality' | 'dateNeeded' | 'budgetInr'>
+): string {
+  const lines = [
+    `New FindMyBites enquiry (${lead.reference}):`,
+    `• Item: ${lead.itemNeeded}`,
+    lead.locality ? `• Locality: ${lead.locality}` : '',
+    lead.dateNeeded ? `• Needed on: ${lead.dateNeeded}` : '',
+    typeof lead.budgetInr === 'number' && lead.budgetInr > 0
+      ? `• Budget: ₹${lead.budgetInr.toLocaleString('en-IN')}`
+      : '',
+    '',
+    'Reply YES with your quote if you can take this order.',
+  ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
+  return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
+}
+

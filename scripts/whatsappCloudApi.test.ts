@@ -12,10 +12,13 @@ import {
   createDefaultWhatsAppCloudState,
   detectInboundKeywordIntent,
   exportCustomerMarketingOptInsCsv,
+  FINDMYBITES_SENDER_WHATSAPP_E164,
   getAdminWhatsAppSettings,
   getCustomerMarketingSegments,
   getWhatsAppConfigStatus,
+  isFindMyBitesSenderPhone,
   manageWabaAppSubscription,
+  META_VERIFIED_APPROVED_TEMPLATES,
   normalizeIndianE164,
   notifyWhatsAppTrigger,
   processWhatsAppWebhookPayload,
@@ -24,9 +27,11 @@ import {
   saveWhatsAppCloudState,
   sendManualMarketingCampaign,
   sendWhatsAppTemplate,
+  TRIGGER_EXPECTED_PARAM_COUNT,
   updateAdminWhatsAppSettings,
   WHATSAPP_GRAPH_API_VERSION,
 } from '../api/_lib/whatsappCloudApi.ts';
+import { buildForwardToVendorWhatsAppUrl } from '../src/data/leads.ts';
 import {
   createSignedFlowToken,
   getWhatsAppFlowMemoryForTests,
@@ -390,9 +395,14 @@ async function run() {
     assert.ok(adminSettings.lastWebhookAtIso, 'lastWebhookAtIso must be recorded');
     assert.equal(adminSettings.optOutCount, 1);
     assert.equal(
-      adminSettings.triggers.vendor_welcome.manualApprovalStatus,
+      adminSettings.triggers.admin_new_lead.manualApprovalStatus,
       'not_submitted',
-      'Must never invent or auto-flip manual approval status'
+      'Must never invent or auto-flip manual approval status for unapproved templates'
+    );
+    assert.equal(
+      adminSettings.triggers.vendor_lead_request.manualApprovalStatus,
+      'not_submitted',
+      'Webhook template_status_update must never auto-flip unapproved triggers'
     );
 
     const serialized = JSON.stringify(adminSettings);
@@ -2199,6 +2209,235 @@ async function run() {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  // =========================================================================
+  // 23. Exact 5 Meta-approved templates prefilled + admin_new_lead_copy blocked
+  //     until Meta approves + adminAlertPhone never hardcoded & blocks sender
+  // =========================================================================
+  await test('23. Prefills exact 5 Meta-approved templates, keeps admin_new_lead_copy not_submitted, and blocks FindMyBites sender +91 77998 74374', async () => {
+    setAllEnv();
+    delete process.env.WHATSAPP_ADMIN_ALERT_PHONE;
+    resetWhatsAppMemoryStateForTests();
+
+    const settings = await getAdminWhatsAppSettings(null);
+    assert.equal(settings.adminAlertPhone, '', 'Admin Alert WhatsApp number must never be hardcoded');
+
+    // Verify exact 5 Active/Approved Meta templates (checked 22 Dec 2026)
+    assert.deepEqual(
+      {
+        admin_new_listing: [
+          settings.triggers.admin_new_listing.templateName,
+          settings.triggers.admin_new_listing.manualApprovalStatus,
+          settings.triggers.admin_new_listing.enabled,
+        ],
+        vendor_welcome: [
+          settings.triggers.vendor_welcome.templateName,
+          settings.triggers.vendor_welcome.manualApprovalStatus,
+          settings.triggers.vendor_welcome.enabled,
+        ],
+        vendor_new_order_or_lead: [
+          settings.triggers.vendor_new_order_or_lead.templateName,
+          settings.triggers.vendor_new_order_or_lead.manualApprovalStatus,
+          settings.triggers.vendor_new_order_or_lead.enabled,
+        ],
+        customer_confirmation: [
+          settings.triggers.customer_confirmation.templateName,
+          settings.triggers.customer_confirmation.manualApprovalStatus,
+          settings.triggers.customer_confirmation.enabled,
+        ],
+        review_invite: [
+          settings.triggers.review_invite.templateName,
+          settings.triggers.review_invite.manualApprovalStatus,
+          settings.triggers.review_invite.enabled,
+        ],
+      },
+      {
+        admin_new_listing: ['admin_new_listing_alert', 'approved', true],
+        vendor_welcome: ['vendor_welcome_published', 'approved', true],
+        vendor_new_order_or_lead: ['vendor_new_order_alert', 'approved', true],
+        customer_confirmation: ['customer_order_confirmation', 'approved', true],
+        review_invite: ['customer_review_invite', 'approved', true],
+      }
+    );
+
+    // admin_new_lead_copy does NOT exist yet in Meta — must stay not_submitted & disabled
+    assert.equal(settings.triggers.admin_new_lead.templateName, 'admin_new_lead_copy');
+    assert.equal(settings.triggers.admin_new_lead.manualApprovalStatus, 'not_submitted');
+    assert.equal(settings.triggers.admin_new_lead.enabled, false);
+
+    // Sender phone (+91 77998 74374) MUST be rejected as admin recipient in all formats
+    assert.equal(isFindMyBitesSenderPhone(FINDMYBITES_SENDER_WHATSAPP_E164), true);
+    assert.equal(isFindMyBitesSenderPhone('+91 77998 74374'), true);
+    assert.equal(isFindMyBitesSenderPhone('7799874374'), true);
+    assert.equal(isFindMyBitesSenderPhone('+919848012345'), false);
+
+    await assert.rejects(
+      () => updateAdminWhatsAppSettings(null, { adminAlertPhone: '+91 77998 74374' }),
+      /cannot be the FindMyBites sender/i
+    );
+    await assert.rejects(
+      () => updateAdminWhatsAppSettings(null, { adminAlertPhone: '7799874374' }),
+      /cannot be the FindMyBites sender/i
+    );
+
+    // Even if passed directly to notifyWhatsAppTrigger for an admin trigger, sender phone is blocked
+    let graphCalls = 0;
+    const mockFetch = (async () => {
+      graphCalls += 1;
+      return new Response(JSON.stringify({ messages: [{ id: 'wamid.SHOULD_NOT_SEND' }] }), {
+        status: 200,
+      });
+    }) as typeof fetch;
+
+    const blockedSender = await notifyWhatsAppTrigger(null, 'admin_new_listing', {
+      to: '+917799874374',
+      params: ['Test Bakery', 'Jubilee Hills, Hyderabad', 'Bakers & Cakes', 'pending_review'],
+      optedIn: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(blockedSender.ok, false);
+    assert.equal(blockedSender.reason, 'invalid_phone');
+    assert.equal(graphCalls, 0);
+
+    // admin_new_lead_copy MUST NOT send until Meta approves & Josh marks Approved + enables
+    const blockedUnapprovedAdminCopy = await notifyWhatsAppTrigger(null, 'admin_new_lead', {
+      to: '+919848055555',
+      params: ['FMB-9001', 'Test Bakery', '2kg Cake (Jubilee Hills)', '2026-12-28'],
+      optedIn: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(blockedUnapprovedAdminCopy.ok, false);
+    assert.equal(blockedUnapprovedAdminCopy.reason, 'trigger_disabled');
+    assert.equal(graphCalls, 0);
+  });
+
+  // =========================================================================
+  // 24. End-to-end dummy lead/order dispatch across all 5 Meta-approved
+  //     templates: verifies exact Meta variable counts + STOP opt-out
+  // =========================================================================
+  await test('24. End-to-end dummy lead/order sends match exact Meta template names & variable counts', async () => {
+    setAllEnv();
+    resetWhatsAppMemoryStateForTests();
+    await updateAdminWhatsAppSettings(null, { adminAlertPhone: '+919848071234' });
+
+    const sentPayloads: Array<{ template: string; to: string; params: string[] }> = [];
+    const mockFetch = (async (_url: unknown, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body || '{}')) as {
+        to: string;
+        template: {
+          name: string;
+          components: Array<{ type: string; parameters: Array<{ text: string }> }>;
+        };
+      };
+      const bodyParams = (parsed.template.components[0]?.parameters || []).map((p) => p.text);
+      sentPayloads.push({
+        template: parsed.template.name,
+        to: parsed.to,
+        params: bodyParams,
+      });
+      return new Response(
+        JSON.stringify({ messages: [{ id: `wamid.${parsed.template.name}.${sentPayloads.length}` }] }),
+        { status: 200 }
+      );
+    }) as typeof fetch;
+
+    const testCases: Array<{
+      trigger: keyof typeof META_VERIFIED_APPROVED_TEMPLATES;
+      to?: string;
+      params: string[];
+    }> = [
+      {
+        trigger: 'admin_new_listing',
+        params: ['Deccan Oven', 'Gachibowli, Hyderabad', 'Bakers & Cakes', 'pending_review'],
+      },
+      {
+        trigger: 'vendor_welcome',
+        to: '+919848071235',
+        params: ['Deccan Oven', 'https://www.findmybites.com/v/deccan-oven'],
+      },
+      {
+        trigger: 'vendor_new_order_or_lead',
+        to: '+919848071235',
+        params: ['FMB-ORD-501', '2kg Chocolate Truffle Cake', '2026-12-28'],
+      },
+      {
+        trigger: 'customer_confirmation',
+        to: '+919848071236',
+        params: ['Priya', 'Deccan Oven', 'FMB-ORD-501'],
+      },
+      {
+        trigger: 'review_invite',
+        to: '+919848071236',
+        params: ['Priya', 'Deccan Oven', 'https://www.findmybites.com/v/deccan-oven#reviews'],
+      },
+    ];
+
+    for (const tc of testCases) {
+      const expected = META_VERIFIED_APPROVED_TEMPLATES[tc.trigger]!;
+      assert.equal(
+        tc.params.length,
+        TRIGGER_EXPECTED_PARAM_COUNT[tc.trigger],
+        `Param count for ${tc.trigger} must match TRIGGER_EXPECTED_PARAM_COUNT`
+      );
+      assert.equal(tc.params.length, expected.paramCount);
+
+      const res = await notifyWhatsAppTrigger(null, tc.trigger, {
+        ...(tc.to ? { to: tc.to } : {}),
+        params: tc.params,
+        optedIn: true,
+        fetchImpl: mockFetch,
+      });
+      assert.equal(res.ok, true, `Expected ${tc.trigger} to send cleanly, got ${JSON.stringify(res)}`);
+    }
+
+    assert.equal(sentPayloads.length, 5);
+    assert.equal(sentPayloads[0].template, 'admin_new_listing_alert');
+    assert.equal(sentPayloads[0].to, '919848071234');
+    assert.equal(sentPayloads[0].params.length, 4);
+
+    assert.equal(sentPayloads[1].template, 'vendor_welcome_published');
+    assert.equal(sentPayloads[1].params.length, 2);
+
+    assert.equal(sentPayloads[2].template, 'vendor_new_order_alert');
+    assert.equal(sentPayloads[2].params.length, 3);
+
+    assert.equal(sentPayloads[3].template, 'customer_order_confirmation');
+    assert.equal(sentPayloads[3].params.length, 3);
+
+    assert.equal(sentPayloads[4].template, 'customer_review_invite');
+    assert.equal(sentPayloads[4].params.length, 3);
+  });
+
+  // =========================================================================
+  // 25. Admin Leads 1-tap Forward on WhatsApp produces privacy-safe summary
+  //     with zero customer phone, name, notes, or admin links
+  // =========================================================================
+  await test('25. buildForwardToVendorWhatsAppUrl omits customer phone, customer name, notes, and admin URLs', () => {
+    const url = buildForwardToVendorWhatsAppUrl({
+      reference: 'FMB-L-9921',
+      itemNeeded: '2kg Eggless Rasmalai Cake',
+      locality: 'Banjara Hills',
+      dateNeeded: '2026-12-30',
+      budgetInr: 2800,
+      // Even if extra fields exist on the object at runtime, they must never leak:
+      ...({
+        customerPhone: '+919999988888',
+        customerName: 'Secret Customer Name',
+        notes: 'Call me on 9999988888',
+      } as Record<string, unknown>),
+    });
+
+    assert.ok(url.startsWith('https://wa.me/?text='));
+    const decoded = decodeURIComponent(url.slice('https://wa.me/?text='.length));
+    assert.ok(decoded.includes('FMB-L-9921'));
+    assert.ok(decoded.includes('2kg Eggless Rasmalai Cake'));
+    assert.ok(decoded.includes('Banjara Hills'));
+    assert.ok(decoded.includes('2026-12-30'));
+    assert.ok(decoded.includes('2,800'));
+    assert.equal(decoded.includes('9999988888'), false, 'Customer phone must never appear in forward summary');
+    assert.equal(decoded.includes('Secret Customer Name'), false, 'Customer name must never appear in forward summary');
+    assert.equal(decoded.includes('admin'), false, 'Admin URLs must never appear in forward summary');
   });
 
   console.log(`\nAll ${passed} WhatsApp Cloud API, Flow & Public Allowlist tests passed!`);
