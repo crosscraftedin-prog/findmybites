@@ -858,7 +858,7 @@ export function useSeoMeta({
       upsertJsonLd('dynamic-vendor-jsonld', null);
       upsertJsonLd('dynamic-directory-jsonld', null);
       if (isHomePage) {
-        const homeFaqs = buildHomepageFaqs(siteSettings);
+        const homeFaqs = buildHomepageFaqs(siteSettings, allVendors);
         upsertJsonLd('dynamic-faq-jsonld', {
           '@context': 'https://schema.org',
           '@type': 'FAQPage',

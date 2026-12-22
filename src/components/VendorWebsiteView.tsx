@@ -87,6 +87,9 @@ import {
 import { VendorCustomBoxBuilder } from './VendorCustomBoxBuilder';
 import { humanizeSeoSegment, slugifySeoSegment } from '../utils/seoDirectory';
 import {
+  computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
+  getConfirmedAdvanceNoticeHours,
   getEffectiveVendorDescription,
   getEffectiveVendorTagline,
   getSpecificServiceAreas,
@@ -153,7 +156,7 @@ interface VendorWebsiteViewProps {
 }
 
 export function VendorWebsiteView({
-  vendor,
+  vendor: rawVendor,
   currency,
   isSaved,
   metrics,
@@ -180,6 +183,17 @@ export function VendorWebsiteView({
   onGetQuote,
   onClaimStore,
 }: VendorWebsiteViewProps) {
+  const vendor = useMemo<Vendor | null>(() => {
+    if (!rawVendor) return null;
+    const publicProducts = filterPublicVendorProducts(rawVendor.products);
+    const computedStartingPriceUsd = computeVendorStartingPriceUsd({ products: publicProducts });
+    return {
+      ...rawVendor,
+      products: publicProducts,
+      startingPriceUsd: computedStartingPriceUsd,
+    };
+  }, [rawVendor]);
+  const confirmedAdvanceNoticeHours = getConfirmedAdvanceNoticeHours(vendor?.orderingConfig);
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [activeLocationLabel, setActiveLocationLabel] = useState<string>('');
   const lastInternalStateRef = useRef<string | null>(null);
@@ -910,10 +924,10 @@ export function VendorWebsiteView({
           </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            {canEdit && onEditStorefront && (
+            {canEdit && onEditStorefront && rawVendor && (
               <button
                 type="button"
-                onClick={() => onEditStorefront(vendor)}
+                onClick={() => onEditStorefront(rawVendor)}
                 className="inline-flex cursor-pointer items-center gap-1 font-bold text-brand hover:underline whitespace-nowrap shrink-0"
               >
                 <Edit3 className="size-3.5" aria-hidden="true" />
@@ -976,7 +990,7 @@ export function VendorWebsiteView({
         </div>
       </div>
 
-      {canEdit && onEditStorefront && (
+      {canEdit && onEditStorefront && rawVendor && (
         <div className="border-b border-brand-border bg-brand-soft/80">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6 lg:px-8">
             <span className="font-semibold text-foreground">
@@ -984,7 +998,7 @@ export function VendorWebsiteView({
             </span>
             <button
               type="button"
-              onClick={() => onEditStorefront(vendor)}
+              onClick={() => onEditStorefront(rawVendor)}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
             >
               <Edit3 className="size-3.5" aria-hidden="true" />
@@ -1069,10 +1083,10 @@ export function VendorWebsiteView({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {vendor.orderingConfig?.minAdvanceHours ? (
+              {confirmedAdvanceNoticeHours !== null ? (
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground">
                   <Clock className="size-3.5 text-brand" aria-hidden="true" />
-                  {vendor.orderingConfig.minAdvanceHours}h advance notice
+                  {confirmedAdvanceNoticeHours}h advance notice
                 </span>
               ) : null}
               {vendor.claimStatus === 'pending' && onClaimStore && (
@@ -1518,8 +1532,8 @@ export function VendorWebsiteView({
             {(() => {
               const oc = vendor.orderingConfig;
               const pills: string[] = [];
-              if (typeof oc?.minAdvanceHours === 'number' && oc.minAdvanceHours > 0) {
-                pills.push(`Pre-order: ${oc.minAdvanceHours}h advance notice`);
+              if (confirmedAdvanceNoticeHours !== null) {
+                pills.push(`Pre-order: ${confirmedAdvanceNoticeHours}h advance notice`);
               }
               if (typeof oc?.deliveryFeeUsd === 'number') {
                 pills.push(
@@ -2051,10 +2065,10 @@ export function VendorWebsiteView({
                           : `Chat directly with ${vendor.name} on WhatsApp for their latest ${isPartyStore ? 'event packages, availability, and custom quotes' : 'menu, photos, and custom order pricing'}.`}
                     </p>
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                      {canEdit && onEditStorefront && (
+                      {canEdit && onEditStorefront && rawVendor && (
                         <button
                           type="button"
-                          onClick={() => onEditStorefront(vendor)}
+                          onClick={() => onEditStorefront(rawVendor)}
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-sm hover:bg-brand-hover"
                         >
                           <Edit3 className="size-3.5" aria-hidden="true" />
@@ -2105,10 +2119,10 @@ export function VendorWebsiteView({
                           : `${vendor.name} lets you customize your own ${builderModeConfig.unitSingular} dish-by-dish in the builder, or message directly on WhatsApp for fixed per-plate quotes.`}
                     </p>
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                      {canEdit && onEditStorefront ? (
+                      {canEdit && onEditStorefront && rawVendor ? (
                         <button
                           type="button"
-                          onClick={() => onEditStorefront(vendor)}
+                          onClick={() => onEditStorefront(rawVendor)}
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-sm hover:bg-brand-hover"
                         >
                           <Edit3 className="size-3.5" aria-hidden="true" />

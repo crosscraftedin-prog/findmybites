@@ -40,6 +40,10 @@ import {
 } from '../data/vendors';
 import { submitPlannerLead } from '../services/leadsService';
 import { trackEvent } from '../utils/analytics';
+import {
+  computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
+} from '../utils/vendorCatalogRules';
 
 interface EventBudgetAllocationItem {
   service: string;
@@ -502,14 +506,14 @@ export function JoshPlannerDrawer({
         serviceStates: v.serviceStates?.slice(0, 5),
         serviceAreas: v.serviceAreas?.slice(0, 6),
         planTier: v.planTier,
-        startingPriceUsd: v.startingPriceUsd,
+        startingPriceUsd: computeVendorStartingPriceUsd(v),
         rating: v.rating,
         reviewCount: v.reviewCount,
         tagline: v.tagline?.slice(0, 120),
         specialties: v.specialties?.slice(0, 5),
         christmasSpecial: v.christmasSpecial,
         christmasOffer: v.christmasOffer?.slice(0, 100),
-        products: (v.products || []).slice(0, 6).map((p) => ({
+        products: filterPublicVendorProducts(v.products).slice(0, 6).map((p) => ({
           name: p.name.slice(0, 80),
           priceUsd: p.priceUsd,
           unit: p.serves,
@@ -956,7 +960,12 @@ export function JoshPlannerDrawer({
             {v.city} · {v.category}
           </p>
           <p className="mt-0.5 truncate text-xs font-semibold tabular-nums text-foreground">
-            From {formatMoney(v.startingPriceUsd, currency)}
+            {(() => {
+              const computedStart = computeVendorStartingPriceUsd(v);
+              return computedStart > 0
+                ? `From ${formatMoney(computedStart, currency)}`
+                : 'Ask for Quote';
+            })()}
           </p>
         </div>
         <ExternalLink className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

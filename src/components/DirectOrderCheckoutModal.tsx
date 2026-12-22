@@ -49,6 +49,7 @@ import {
   verifyRazorpayOrder,
 } from '../services/razorpayService';
 import { compressImageFile } from '../utils/imageUpload';
+import { getConfirmedAdvanceNoticeHours } from '../utils/vendorCatalogRules';
 
 export interface DirectCheckoutItem {
   key: string;
@@ -208,10 +209,10 @@ export function DirectOrderCheckoutModal({
   );
 
   const requiredAdvanceHours = useMemo(() => {
-    const storeHours = cfg?.minAdvanceHours ?? 0;
+    const storeHours = getConfirmedAdvanceNoticeHours(cfg) ?? 0;
     const itemMax = items.reduce((max, i) => Math.max(max, i.product.advanceHours ?? 0), 0);
     return Math.max(storeHours, itemMax);
-  }, [cfg?.minAdvanceHours, items]);
+  }, [cfg, items]);
 
   const minDateIso = useMemo(
     () => getMinOrderDateIso(requiredAdvanceHours, timeSlots),

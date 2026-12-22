@@ -27,6 +27,7 @@ import {
 } from '../utils/locationNormalization';
 import {
   areAllVendorsInHyderabad,
+  computeVendorStartingPriceUsd,
   vendorMatchesSeoCategoryStrict,
 } from '../utils/vendorCatalogRules';
 
@@ -137,9 +138,9 @@ export function CityCategorySeoBanner({
       ? `${route.h1} in Hyderabad`
       : route.h1;
 
-  // Show starting price ONLY when a matched vendor has a real startingPriceUsd > 0
+  // Show starting price ONLY when a matched vendor has a real visible item price > 0
   const pricedValues = matchingVendors
-    .map((v) => v.startingPriceUsd)
+    .map((v) => computeVendorStartingPriceUsd(v))
     .filter((p) => Number.isFinite(p) && p > 0);
   const liveMinPriceUsd = pricedValues.length > 0 ? Math.min(...pricedValues) : null;
 

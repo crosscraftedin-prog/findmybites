@@ -48,6 +48,7 @@ import { captureUtmParamsFromUrl } from './utils/utmAttribution';
 import { selectRealHyderabadExampleBaker } from './data/forBakersContent';
 import {
   buildHomepageFaqs,
+  extractActiveCatalogFacts,
   normalizeOfficialSupportPhone,
   validateGoogleBusinessProfileUrl,
   validateGoogleReviewUrl,
@@ -81,9 +82,10 @@ import {
   normalizeLocationDisplay,
 } from './utils/locationNormalization';
 import {
+  computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
   isActualCakeOrBakeryVendor,
   isJunkOrTestVendor,
-  normalizeAndDedupeVendorProducts,
   vendorMatchesSeoCategoryStrict,
 } from './utils/vendorCatalogRules';
 
@@ -413,12 +415,23 @@ const POPULAR_LOCAL_SEARCHES: Array<{
   },
 ];
 
-function buildSeoFaqs(commissionPolicyText: string) {
+function buildSeoFaqs(commissionPolicyText: string, activeVendors?: Vendor[]) {
+  const facts = extractActiveCatalogFacts(activeVendors);
+  const areasList =
+    facts.areas.length > 0
+      ? facts.areas.join(', ')
+      : facts.cities.length > 0
+        ? facts.cities.join(', ')
+        : 'Hyderabad and Secunderabad';
+  const categoriesList =
+    facts.categories.length > 0
+      ? facts.categories.join(', ')
+      : 'bakers, cakes, catering, home food, and party decor';
+
   return [
     {
-      question: 'How do I find bakers, live counters, catering, or party decor near me?',
-      answer:
-        'Tap Find Vendors Near Me to select your state and city. All local FindMyBites food artisans and PimpMyParty event professionals appear immediately with their one-page product websites and instant quote request buttons.',
+      question: 'How do I find local bakers, caterers, or party vendors near me?',
+      answer: `Tap Find Vendors Near Me or browse the directory to explore active local listings across ${categoriesList}. Each vendor has a one-page storefront with their menu, pricing, and direct quote request button.`,
     },
     {
       question: 'How do customers request quotes from bakers and event vendors?',
@@ -427,17 +440,16 @@ function buildSeoFaqs(commissionPolicyText: string) {
     },
     {
       question: 'How much does it cost for bakers, cafes, and event vendors to list their business?',
-      answer: `Start free forever on our Free Plan (₹0) with your free one-page storefront, bio-link, free printable QR poster, and customer quote requests. Home bakers, caterers & event teams can upgrade to the Business Plan at ₹299/month (Founding price ₹199/month) or ₹2,990/year (2 months free). Cafes, restaurants, bakeries & walk-in shops can choose the Cafe & Shop Plan at ₹399/month (Founding price ₹249/month) or ₹3,990/year (2 months free), which includes everything in Business Plan plus Digital Stamp Cards & a Counter QR Standee. Both paid plans include a 30-day free trial, and the Founding offer applies to the first 50 paid stores shared across Business and Cafe & Shop plans for as long as the subscription stays active. ${commissionPolicyText}`,
+      answer: `Listing is live and ₹0 forever on our Free Plan — including a one-page storefront, bio-link, printable QR menu poster, and customer quote requests. Paid Business (₹299/month, Founding ₹199/month) and Cafe & Shop (₹399/month, Founding ₹249/month) plans are currently waitlist-only (no charge today), with planned features launching soon. ${commissionPolicyText}`,
     },
     {
-      question: 'Which cities does FindMyBites × PimpMyParty serve?',
-      answer:
-        'We are launching first in Hyderabad & Secunderabad (Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur & nearby areas), with more Indian cities coming soon.',
+      question: 'Which areas currently have active vendors on FindMyBites?',
+      answer: `Active listings today cover ${areasList}, with more neighborhoods and cities added as local vendors onboard.`,
     },
     {
       question: 'How does Plan your Event work?',
       answer:
-        'Click Plan your Event to share your occasion, city, guest count, and budget — you will receive a structured budget split, menu, live counter and decor ideas, an action checklist, and matched local vendors you can request quotes from.',
+        'Click Plan your Event to share your occasion, city, guest count, and budget — you will receive a structured budget split, menu and decor ideas, an action checklist, and matched active local vendors you can request quotes from.',
     },
   ];
 }
@@ -483,44 +495,44 @@ function playNewLeadChime(): void {
 }
 
 const TRUST_ITEMS = [
-  { icon: Navigation, label: 'Hyderabad First', desc: 'Kukatpally to Jubilee Hills' },
-  { icon: MessageCircle, label: 'Verified Quotes', desc: 'Matched with local bakers' },
+  { icon: Navigation, label: 'Hyderabad First', desc: 'Hyderabad & Secunderabad' },
+  { icon: MessageCircle, label: 'Direct Quotes', desc: 'Matched with local bakers' },
   { icon: Globe2, label: 'Free Storefronts', desc: 'Free menu page & QR poster' },
-  { icon: Crown, label: 'Paid On Top SaaS', desc: 'Monthly auto-pay priority' },
-  { icon: Sparkles, label: 'AI Event Planner', desc: 'Chatbot builds your plan' },
+  { icon: Crown, label: 'Paid Plans Waitlist', desc: 'Founding waitlist open' },
+  { icon: Sparkles, label: 'Event Planner', desc: 'Guided budget & menu plan' },
   { icon: BadgeCheck, label: 'Vendor Mini-Sites', desc: 'Full catalog on 1 page' },
 ];
 
 const VENDOR_BENEFITS = [
   {
     icon: Crown,
-    title: 'Paid listings appear first in search',
-    desc: 'Business Plan monthly auto-pay partners appear above Free Plan listings in every search & Near Me.',
+    title: 'Priority placement (Planned · Coming soon)',
+    desc: 'Founding Business Plan waitlist members will get priority placement in search & Near Me when paid plans open.',
   },
   {
     icon: Globe2,
     title: 'Free one-page storefront & QR poster',
-    desc: 'Shareable findmybites.com/v/your-brand page plus a free printable QR menu poster listing all cakes, counters & packages.',
+    desc: 'Shareable findmybites.com/v/your-brand page plus a free printable QR menu poster listing all cakes, catering & packages.',
   },
   {
     icon: MessageCircle,
-    title: 'Verified customer quote leads',
+    title: 'Customer quote leads',
     desc: 'Every product card lets customers send a structured quote request straight into your FindMyBites leads inbox.',
   },
   {
     icon: Sparkles,
-    title: 'Smart Event Planner matching',
-    desc: 'Plan your Event recommends paid verified partners directly inside custom event plans.',
+    title: 'Event Planner matching',
+    desc: 'Plan your Event matches active local storefronts directly inside custom event plans.',
   },
   {
     icon: TrendingUp,
     title: 'Hyper-local Hyderabad reach',
-    desc: 'Reach celebration shoppers across Kukatpally, KPHB, Madhapur, Gachibowli, Kondapur, Banjara Hills, Jubilee Hills, Miyapur & Secunderabad.',
+    desc: 'Reach celebration shoppers across active Hyderabad & Secunderabad neighborhoods as listings grow.',
   },
   {
     icon: BarChart3,
-    title: 'Simple monthly SaaS auto-pay',
-    desc: 'No monthly fee on the Free plan, or upgrade to a predictable Business subscription you can pause or cancel anytime.',
+    title: 'Free forever to start',
+    desc: '₹0 monthly fee on the Free plan today, with optional paid Business & Cafe plans opening soon via Founding Waitlist.',
   },
 ];
 
@@ -790,7 +802,6 @@ export default function App() {
   const [adminAllMetrics, setAdminAllMetrics] = useState<CloudVendorMetric[]>([]);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const commissionPolicyText = getCommissionPolicyText(siteSettings);
-  const seoFaqs = useMemo(() => buildSeoFaqs(commissionPolicyText), [commissionPolicyText]);
   const [cloudChristmasDishes, setCloudChristmasDishes] = useState<CustomMenuDish[]>([]);
   const [cloudBoxBiteCatalog, setCloudBoxBiteCatalog] = useState<BoxBiteCloudCatalog>({
     products: [],
@@ -1232,17 +1243,27 @@ export default function App() {
           const cleanArea = normalizeLocationDisplay(v.area || '') || normalizeLocationDisplay(v.city || '') || v.area;
           const cleanCity = normalizeLocationDisplay(v.city || '') || v.city;
           const cleanState = normalizeLocationDisplay(v.state || '') || v.state;
-          const dedupedProducts = normalizeAndDedupeVendorProducts(v.products);
+          const publicProducts = filterPublicVendorProducts(v.products);
           return {
             ...v,
             area: cleanArea,
             city: cleanCity,
             state: cleanState,
             christmasOffer: v.christmasSpecial === true ? v.christmasOffer : undefined,
-            products: dedupedProducts,
+            products: publicProducts,
+            startingPriceUsd: computeVendorStartingPriceUsd({ products: publicProducts }),
           };
         }),
     [allVendors]
+  );
+
+  const seoFaqs = useMemo(
+    () => buildSeoFaqs(commissionPolicyText, activeNonDemoVendors),
+    [commissionPolicyText, activeNonDemoVendors]
+  );
+  const homepageFaqs = useMemo(
+    () => buildHomepageFaqs(siteSettings, activeNonDemoVendors),
+    [siteSettings, activeNonDemoVendors]
   );
 
   const resolvedActiveVendor = useMemo(() => {
@@ -2537,7 +2558,11 @@ export default function App() {
       const effRatingA = a.reviewCount > 0 ? a.rating : 0;
       const effRatingB = b.reviewCount > 0 ? b.rating : 0;
       if (sortBy === 'rating') return effRatingB - effRatingA;
-      if (sortBy === 'price-asc') return a.startingPriceUsd - b.startingPriceUsd;
+      if (sortBy === 'price-asc') {
+        const priceA = computeVendorStartingPriceUsd(a);
+        const priceB = computeVendorStartingPriceUsd(b);
+        return (priceA > 0 ? priceA : Number.POSITIVE_INFINITY) - (priceB > 0 ? priceB : Number.POSITIVE_INFINITY);
+      }
       return effRatingB - effRatingA;
     });
   }, [
@@ -4991,14 +5016,34 @@ export default function App() {
                     )}
                     <p className="mt-3 text-sm text-muted-foreground">{plan.tagline}</p>
 
-                    <ul className="mt-5 flex-1 space-y-2.5 border-t border-border pt-5 text-sm">
-                      {plan.features.map((feat) => (
-                        <li key={feat} className="flex items-start gap-2 text-foreground">
-                          <Check className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
-                          <span>{feat}</span>
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="mt-5 flex-1 border-t border-border pt-5 text-sm">
+                      <ul className="space-y-2.5">
+                        {plan.features.map((feat) => (
+                          <li key={feat} className="flex items-start gap-2 text-foreground">
+                            <Check className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
+                            <span>{feat}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      {plan.plannedFeatures && plan.plannedFeatures.length > 0 && (
+                        <div className="mt-4 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/5 p-3">
+                          <p className="text-[11px] font-extrabold uppercase tracking-wide text-amber-800 dark:text-amber-200">
+                            Planned (Coming soon)
+                          </p>
+                          <ul className="mt-2 space-y-1.5 text-xs text-muted-foreground">
+                            {plan.plannedFeatures.map((feat) => (
+                              <li key={feat} className="flex items-start gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-500"
+                                />
+                                <span>{feat}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
 
                     {isPaid && !razorpayLive ? (
                       <a
@@ -5295,7 +5340,7 @@ export default function App() {
                 </h2>
               </div>
               <div className="divide-y divide-border">
-                {buildHomepageFaqs(siteSettings).map((item, idx) => (
+                {homepageFaqs.map((item, idx) => (
                   <details key={item.question} open={idx === 0} className="group py-3.5 first:pt-0 last:pb-0">
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-bold text-foreground hover:text-brand">
                       <span>{item.question}</span>

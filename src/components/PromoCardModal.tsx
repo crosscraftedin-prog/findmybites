@@ -16,6 +16,7 @@ import {
   isPaidPlanTier,
   isVendorLeadModeActive,
 } from '../data/vendors';
+import { computeVendorStartingPriceUsd } from '../utils/vendorCatalogRules';
 
 interface PromoCardModalProps {
   vendor: Vendor | null;
@@ -98,7 +99,9 @@ export function PromoCardModal({
   const isParty = vendor.marketplace === 'party';
   const primaryHex = isParty ? '#db2fb2' : '#ef6c22';
   const secondaryHex = isParty ? '#6d28d9' : '#be123c';
-  const startPrice = formatMoney(vendor.startingPriceUsd, currency);
+  const computedStartUsd = computeVendorStartingPriceUsd(vendor);
+  const startPrice =
+    computedStartUsd > 0 ? formatMoney(computedStartUsd, currency) : 'Ask for Quote';
   const festivalPreorderBanner =
     isPaidPlanTier(vendor.planTier) && vendor.orderingConfig?.festivalPreorderOpen
       ? `${vendor.orderingConfig.festivalName || 'Christmas'} Pre-Orders Open`

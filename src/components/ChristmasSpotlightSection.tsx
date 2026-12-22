@@ -37,7 +37,10 @@ import {
 import type { CustomMenuDish } from '../data/christmasMenu';
 import { ChristmasCustomMenuBuilder } from './ChristmasCustomMenuBuilder';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
-import { getEffectiveVendorTagline } from '../utils/vendorCatalogRules';
+import {
+  computeVendorStartingPriceUsd,
+  getEffectiveVendorTagline,
+} from '../utils/vendorCatalogRules';
 
 type FestiveTab = 'all' | 'dinner-lunch' | 'bakers' | 'hampers' | 'catering' | 'decor';
 
@@ -384,9 +387,14 @@ export function ChristmasSpotlightSection({
                           ? `Delivers to ${selectedCity}`
                           : `${cityDisplay}, ${vendor.country}`}
                       </span>
-                      <span className="rounded-full bg-black/70 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 backdrop-blur-sm">
-                        from {formatMoney(vendor.startingPriceUsd, currency)}
-                      </span>
+                      {(() => {
+                        const computedStart = computeVendorStartingPriceUsd(vendor);
+                        return computedStart > 0 ? (
+                          <span className="rounded-full bg-black/70 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 backdrop-blur-sm">
+                            from {formatMoney(computedStart, currency)}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                   </div>
 

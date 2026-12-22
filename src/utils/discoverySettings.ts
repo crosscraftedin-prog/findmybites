@@ -1,4 +1,10 @@
 import { APPROVED_OFFER_TEXT, normalizeOfferPolicyText } from '../data/forBakersContent';
+import { normalizeLocationDisplay, normalizeLocationSlug } from './locationNormalization';
+import {
+  filterPublicVendorProducts,
+  isJunkOrTestVendor,
+  vendorHasConfirmedEggless,
+} from './vendorCatalogRules';
 
 export interface DiscoverySettingsFields {
   businessName?: string;
@@ -378,16 +384,15 @@ export function buildLlmsMarkdownFromSettings(
     '',
     '## Vendor Plans',
     '',
-    '- **Free Plan (₹0 forever)**: Free one-page storefront (`/v/slug`), bio-link (`/@handle`), free printable QR menu poster, up to 10 products, and quote inbox.',
-    '- **Business Plan (₹299/month · Founding ₹199/month · ₹2,990/year, 30-day free trial)**: For home bakers, caterers, private chefs & event teams — unlimited products, custom menu builders, order board, promo codes, analytics, AI writer, and priority ranking.',
-    '- **Cafe & Shop Plan (₹399/month · Founding ₹249/month · ₹3,990/year, 30-day free trial)**: For cafes, restaurants, bakeries & walk-in shops — everything in Business Plan plus Digital Stamp Cards & printable Counter QR Standee.',
-    '- Founding pricing covers the first 50 paid stores shared across Business and Cafe & Shop plans for as long as the subscription stays active.',
+    '- **Free Plan (₹0 forever — Live Now)**: Free one-page storefront (`/v/slug`), bio-link (`/@handle`), free printable QR menu poster, up to 10 products, and quote inbox.',
+    '- **Business Plan (Founding Waitlist · ₹199/month founding, ₹299/month regular · ₹2,990/year)**: Unlimited products, custom menu builders, order board, and SEO storefront; Planned (Coming soon): priority ranking, analytics dashboard, AI product writer, promo codes, and direct online checkout.',
+    '- **Cafe & Shop Plan (Founding Waitlist · ₹249/month founding, ₹399/month regular · ₹3,990/year)**: Everything in Business Plan; Planned (Coming soon): Digital Stamp Cards & printable Counter QR Standee.',
+    '- Founding pricing covers the first 50 paid stores shared across Business and Cafe & Shop plans when paid billing opens.',
     '',
     '## Hyderabad Categories',
     '',
     '- [Custom Cakes in Hyderabad](https://www.findmybites.com/hyderabad/custom-cakes)',
     '- [Home Bakers in Hyderabad](https://www.findmybites.com/hyderabad/home-bakers)',
-    '- [Eggless Cakes in Hyderabad](https://www.findmybites.com/hyderabad/eggless-cakes)',
     '- [Christmas Cakes in Hyderabad](https://www.findmybites.com/hyderabad/christmas-cakes)',
     '- [Party Catering in Hyderabad](https://www.findmybites.com/hyderabad/catering-services)',
     '- [Home Food & Cloud Kitchens in Hyderabad](https://www.findmybites.com/hyderabad/home-food-and-cloud-kitchens)',
@@ -448,27 +453,182 @@ export interface HomepageFaqItem {
   answer: string;
 }
 
-export function buildHomepageFaqs(settings: DiscoverySettingsFields): HomepageFaqItem[] {
+export interface HomepageFaqVendorLike {
+  id?: string;
+  slug?: string;
+  name?: string;
+  category?: string;
+  extraCategories?: string[];
+  area?: string;
+  city?: string;
+  marketplace?: string;
+  isDemo?: boolean;
+  status?: string;
+  verified?: boolean;
+  planTier?: string;
+  christmasSpecial?: boolean;
+  specialties?: string[];
+  products?: Array<{
+    id?: string;
+    name?: string;
+    description?: string;
+    priceUsd?: number;
+    priceUnconfirmed?: boolean;
+    priceConfirmed?: boolean;
+    serves?: string;
+    inStock?: boolean;
+    foodType?: string;
+    dietaryTags?: string[];
+    variants?: Array<{ id?: string; label?: string; priceUsd?: number; serves?: string }>;
+  }>;
+}
+
+function formatNaturalList(items: string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}
+
+export function extractActiveCatalogFacts(
+  activeVendors?: ReadonlyArray<HomepageFaqVendorLike> | null
+): {
+  activeCount: number;
+  areas: string[];
+  cities: string[];
+  categories: string[];
+  hasEggless: boolean;
+  hasChristmas: boolean;
+} {
+  const valid = (activeVendors || []).filter(
+    (v) =>
+      v &&
+      !v.isDemo &&
+      v.status !== 'paused' &&
+      v.status !== 'pending_review' &&
+      !isJunkOrTestVendor({
+        id: v.id,
+        slug: v.slug,
+        name: v.name || '',
+        category: v.category || '',
+        verified: v.verified,
+        planTier: v.planTier,
+        products: v.products,
+      })
+  );
+
+  const areaMap = new Map<string, string>();
+  const cityMap = new Map<string, string>();
+  const categoryMap = new Map<string, string>();
+  let hasEggless = false;
+  let hasChristmas = false;
+
+  const GENERIC_AREA_SLUGS = new Set([
+    'hyderabad',
+    'telangana',
+    'india',
+    'city-center',
+    'andhra-pradesh',
+  ]);
+
+  for (const v of valid) {
+    const city = normalizeLocationDisplay(v.city || '');
+    const citySlug = normalizeLocationSlug(city);
+    if (city && citySlug && !cityMap.has(citySlug)) {
+      cityMap.set(citySlug, city);
+    }
+
+    const area = normalizeLocationDisplay(v.area || '');
+    const areaSlug = normalizeLocationSlug(area);
+    if (area && areaSlug && !GENERIC_AREA_SLUGS.has(areaSlug) && !areaMap.has(areaSlug)) {
+      areaMap.set(areaSlug, area);
+    }
+
+    const primaryCat = (v.category || '').trim();
+    if (primaryCat) {
+      const key = primaryCat.toLowerCase();
+      if (!categoryMap.has(key)) categoryMap.set(key, primaryCat);
+    }
+
+    const publicProducts = filterPublicVendorProducts(v.products);
+    if (
+      vendorHasConfirmedEggless({
+        name: v.name || '',
+        category: v.category || '',
+        extraCategories: v.extraCategories,
+        marketplace: v.marketplace,
+        specialties: v.specialties,
+        products: publicProducts,
+      })
+    ) {
+      hasEggless = true;
+    }
+    if (v.christmasSpecial === true) {
+      hasChristmas = true;
+    }
+  }
+
+  return {
+    activeCount: valid.length,
+    areas: Array.from(areaMap.values()).sort((a, b) => a.localeCompare(b)),
+    cities: Array.from(cityMap.values()).sort((a, b) => a.localeCompare(b)),
+    categories: Array.from(categoryMap.values()).sort((a, b) => a.localeCompare(b)),
+    hasEggless,
+    hasChristmas,
+  };
+}
+
+export function buildHomepageFaqs(
+  settings: DiscoverySettingsFields,
+  activeVendors?: ReadonlyArray<HomepageFaqVendorLike> | null
+): HomepageFaqItem[] {
   const brandName = (settings.businessName || '').trim() || DEFAULT_BUSINESS_NAME;
   const commissionPolicy =
     normalizeOfferPolicyText(settings.commissionPolicyText) || DEFAULT_COMMISSION_POLICY;
+  const facts = extractActiveCatalogFacts(activeVendors);
+
+  const areaPhrase =
+    facts.areas.length > 0
+      ? `active listings in ${formatNaturalList(facts.areas)}`
+      : facts.cities.length > 0
+        ? `active listings in ${formatNaturalList(facts.cities)}`
+        : 'active local listings across Hyderabad & Secunderabad';
+
+  const categoryPhrase =
+    facts.categories.length > 0
+      ? formatNaturalList(facts.categories)
+      : 'local home bakers, caterers, and event vendors';
+
+  const discoveryExtras: string[] = [];
+  if (facts.hasChristmas) {
+    discoveryExtras.push('seasonal Christmas cakes from tagged bakers');
+  }
+  if (facts.hasEggless) {
+    discoveryExtras.push('vendor-marked eggless options on individual bakery menus');
+  }
+  discoveryExtras.push('BOX & BITE corporate gifting boxes');
+
+  const q2Answer =
+    facts.categories.length > 0
+      ? `Active listings currently cover ${categoryPhrase}, along with ${formatNaturalList(discoveryExtras)}. Check each vendor storefront menu for live INR prices, availability, and vendor-marked dietary tags before sending a quote request.`
+      : `Browse active local storefronts on ${brandName} and check each vendor's storefront menu for live INR prices, availability, and vendor-marked dietary tags before sending a quote request.`;
 
   return [
     {
-      question: `How do I order custom cakes, catering, or party decor on ${brandName} Hyderabad?`,
-      answer: `Browse local home bakers, custom cake artists, caterers, snack box kitchens, and party decorators across Hyderabad & Secunderabad (including Kompally, Kukatpally, Kondapur, Madhapur, Gachibowli, Banjara Hills, and Jubilee Hills), compare transparent menus in INR, and send a quote request directly from any storefront on ${brandName}.`,
+      question: `How do I order from local bakers, caterers, or party vendors on ${brandName}?`,
+      answer: `Browse ${areaPhrase} covering ${categoryPhrase}. Compare visible INR menus directly on each vendor storefront and send a quote request through ${brandName}.`,
     },
     {
-      question: `Can I find eggless custom cakes, corporate snack boxes, and live counters in Hyderabad?`,
-      answer: `Yes. Use the category and dietary filters to discover eggless, pure veg, sugar-free, bento, and wedding cakes alongside bulk catering, live food counters, Mystery Gift Boxes, and BOX & BITE corporate hampers across Hyderabad.`,
+      question: `Which categories and areas have active listings on ${brandName} today?`,
+      answer: q2Answer,
     },
     {
       question: `How do fees and commissions work on ${brandName}?`,
       answer: commissionPolicy,
     },
     {
-      question: `Can Hyderabad home bakers, cafes, caterers, and decorators list their business for free?`,
-      answer: `Yes. Start free forever on the Free Plan (₹0) with a one-page storefront, shareable /@handle bio-link, free printable QR menu poster, up to 10 products, and a quote inbox. Paid upgrades include the Business Plan (₹299/month · Founding ₹199/month · ₹2,990/year) for home bakers, caterers, and event teams, and the Cafe & Shop Plan (₹399/month · Founding ₹249/month · ₹3,990/year) for walk-in cafes and shops with Digital Stamp Cards & a Counter QR Standee. Both paid plans include a 30-day free trial and share the 50-store Founding cap. ${commissionPolicy}`,
+      question: `Can home bakers, caterers, and event vendors list their business for free?`,
+      answer: `Yes. The Free Plan (₹0 forever) is live now with a one-page storefront, shareable /@handle bio-link, free printable QR menu poster, up to 10 products, and a quote inbox. Optional paid plans (Business Plan — Founding ₹199/month, regular ₹299/month; Cafe & Shop Plan — Founding ₹249/month, regular ₹399/month) are currently open via the Founding Waitlist with no charge today as planned features roll out. ${commissionPolicy}`,
     },
   ];
 }

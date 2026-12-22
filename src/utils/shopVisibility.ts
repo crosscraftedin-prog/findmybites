@@ -1,7 +1,9 @@
+import { isProductPriceUnconfirmed } from './vendorCatalogRules.js';
+
 export type ShopItemType = 'product' | 'menu_item' | 'package';
 export type VendorShopVisibility = 'selected_items' | 'hide_all';
 export type ProductPhotoStatus = 'real' | 'missing' | 'placeholder';
-export type ProductPriceStatus = 'real' | 'missing';
+export type ProductPriceStatus = 'real' | 'missing' | 'unconfirmed';
 
 export interface ShopVendorLike {
   id?: string;
@@ -25,6 +27,8 @@ export interface ShopProductLike {
   serves?: string;
   unitType?: string;
   priceUsd?: number;
+  priceUnconfirmed?: boolean;
+  priceConfirmed?: boolean;
   variants?: Array<{ priceUsd?: number; label?: string; serves?: string }>;
   image?: string;
   inStock?: boolean;
@@ -219,7 +223,12 @@ export function getProductShopEligibility(
   const effectiveShowInShop = resolveProductShowInShop(vendor, product);
   const photoStatus = getProductPhotoStatus(product?.image);
   const effectivePriceUsd = getEffectiveProductPriceUsd(product);
-  const priceStatus: ProductPriceStatus = effectivePriceUsd > 0 ? 'real' : 'missing';
+  const priceUnconfirmed = isProductPriceUnconfirmed(product);
+  const priceStatus: ProductPriceStatus = priceUnconfirmed
+    ? 'unconfirmed'
+    : effectivePriceUsd > 0
+      ? 'real'
+      : 'missing';
   const perGuestUnit = detectPerGuestUnit(product);
   const isPerGuest = Boolean(perGuestUnit) || isPerGuestPriced(product);
   const vendorShopVisibility = getVendorShopVisibility(vendor);
@@ -255,7 +264,9 @@ export function getProductShopEligibility(
   } else if (photoStatus === 'placeholder') {
     reasons.push('Placeholder or stock photo');
   }
-  if (priceStatus === 'missing') {
+  if (priceStatus === 'unconfirmed') {
+    reasons.push('Price unconfirmed (₹84 placeholder — pending vendor confirmation)');
+  } else if (priceStatus === 'missing') {
     reasons.push('Missing price');
   }
 

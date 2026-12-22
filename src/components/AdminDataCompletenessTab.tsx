@@ -33,6 +33,7 @@ import {
 import {
   VendorCompletenessItem,
   computeVendorCompleteness,
+  getConfirmedAdvanceNoticeHours,
   getSpecificServiceAreas,
   hasExactVendorCoordinates,
   isBoilerplateDescription,
@@ -144,8 +145,9 @@ function getCompletedSummary(vendor: Vendor, key: CompletenessKey): string | nul
       return `${Number(vendor.lat).toFixed(4)}, ${Number(vendor.lng).toFixed(4)}`;
     }
     case 'leadTime': {
-      if (typeof oc?.minAdvanceHours === 'number' && oc.minAdvanceHours > 0) {
-        return `${oc.minAdvanceHours}h advance notice`;
+      const confirmedHours = getConfirmedAdvanceNoticeHours(oc);
+      if (confirmedHours !== null) {
+        return `${confirmedHours}h advance notice`;
       }
       return null;
     }
@@ -215,11 +217,10 @@ function InlineQuickFixPanel({
   );
 
   // 3) Lead time state
-  const [leadHours, setLeadHours] = useState(
-    vendor.orderingConfig?.minAdvanceHours && vendor.orderingConfig.minAdvanceHours > 0
-      ? String(vendor.orderingConfig.minAdvanceHours)
-      : '24'
-  );
+  const [leadHours, setLeadHours] = useState(() => {
+    const confirmed = getConfirmedAdvanceNoticeHours(vendor.orderingConfig);
+    return confirmed !== null ? String(confirmed) : '';
+  });
 
   // 4) Delivery fee state
   const [deliveryFeeInr, setDeliveryFeeInr] = useState(() => {
@@ -272,11 +273,8 @@ function InlineQuickFixPanel({
     setMapsLink(vendor.googleMapsUrl || '');
     setLatInput(hasExactVendorCoordinates(vendor) ? String(vendor.lat) : '');
     setLngInput(hasExactVendorCoordinates(vendor) ? String(vendor.lng) : '');
-    setLeadHours(
-      vendor.orderingConfig?.minAdvanceHours && vendor.orderingConfig.minAdvanceHours > 0
-        ? String(vendor.orderingConfig.minAdvanceHours)
-        : '24'
-    );
+    const confirmedLeadHours = getConfirmedAdvanceNoticeHours(vendor.orderingConfig);
+    setLeadHours(confirmedLeadHours !== null ? String(confirmedLeadHours) : '');
     const feeRaw = vendor.orderingConfig?.deliveryFeeUsd;
     setDeliveryFeeInr(
       typeof feeRaw === 'number' && Number.isFinite(feeRaw) && feeRaw >= 0
@@ -482,6 +480,7 @@ function InlineQuickFixPanel({
           orderingConfig: {
             ...baseOrdering,
             minAdvanceHours: hrs,
+            minAdvanceHoursConfirmed: true,
           },
         });
         onSaved(`Saved ${hrs}h advance notice for ${vendor.name}.`, jumpToNext);

@@ -69,12 +69,14 @@ import {
 } from '../src/utils/locationNormalization.ts';
 import {
   areAllVendorsInHyderabad,
+  computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
+  getConfirmedAdvanceNoticeHours,
   getEffectiveVendorDescription,
   getEffectiveVendorTagline,
   getSpecificServiceAreas,
   isActualCakeOrBakeryVendor,
   isJunkOrTestVendor,
-  normalizeAndDedupeVendorProducts,
   vendorHasConfirmedEggless,
   vendorMatchesSeoCategoryStrict,
 } from '../src/utils/vendorCatalogRules.ts';
@@ -252,6 +254,7 @@ interface VendorRecord {
     deliveryFeeUsd?: number;
     freeDeliveryAboveUsd?: number;
     minAdvanceHours?: number;
+    minAdvanceHoursConfirmed?: boolean;
     minOrderUsd?: number;
     deliveryEnabled?: boolean;
     pickupEnabled?: boolean;
@@ -261,6 +264,8 @@ interface VendorRecord {
     name: string;
     description: string;
     priceUsd: number;
+    priceUnconfirmed?: boolean;
+    priceConfirmed?: boolean;
     serves?: string;
     unitType?: string;
     foodType?: string;
@@ -476,6 +481,7 @@ function extractOrderingConfig(customLinks: unknown): VendorRecord['orderingConf
           typeof cfg.minAdvanceHours === 'number' && Number.isFinite(cfg.minAdvanceHours)
             ? cfg.minAdvanceHours
             : undefined,
+        minAdvanceHoursConfirmed: cfg.minAdvanceHoursConfirmed === true ? true : undefined,
         minOrderUsd:
           typeof cfg.minOrderUsd === 'number' && Number.isFinite(cfg.minOrderUsd)
             ? cfg.minOrderUsd
@@ -520,6 +526,8 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       name: typeof p.name === 'string' ? p.name.trim() : '',
       description: typeof p.description === 'string' ? p.description.trim() : '',
       priceUsd: typeof p.priceUsd === 'number' && Number.isFinite(p.priceUsd) && p.priceUsd > 0 ? p.priceUsd : 0,
+      priceUnconfirmed: p.priceUnconfirmed === true ? true : undefined,
+      priceConfirmed: p.priceConfirmed === true ? true : undefined,
       serves: typeof p.serves === 'string' && p.serves.trim() ? p.serves.trim() : undefined,
       unitType: typeof p.unitType === 'string' && p.unitType.trim() ? p.unitType.trim() : undefined,
       foodType: typeof p.foodType === 'string' && p.foodType.trim() ? p.foodType.trim() : undefined,
@@ -546,7 +554,7 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
       adminFeaturedInShop: p.adminFeaturedInShop === true ? true : undefined,
     });
   }
-  const dedupedProducts = normalizeAndDedupeVendorProducts(products);
+  const dedupedProducts = filterPublicVendorProducts(products);
 
   const city =
     typeof row.city === 'string' && row.city.trim()
@@ -564,14 +572,8 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
     : [];
   const extraCategories = extractExtraCategories(row.custom_links);
 
-  // Real starting price only: use explicit starting_price_usd > 0 or lowest priced product > 0; otherwise 0 (omit)
-  const rawStarting =
-    typeof row.starting_price_usd === 'number' && Number.isFinite(row.starting_price_usd) && row.starting_price_usd > 0
-      ? row.starting_price_usd
-      : 0;
-  const pricedProducts = dedupedProducts.map((p) => p.priceUsd).filter((n) => n > 0);
-  const startingPriceUsd =
-    rawStarting > 0 ? rawStarting : pricedProducts.length > 0 ? Math.min(...pricedProducts) : 0;
+  // Starting price is ALWAYS computed from the lowest visible item price (never stored separately)
+  const startingPriceUsd = computeVendorStartingPriceUsd({ products: dedupedProducts });
 
   const claimStatus: 'none' | 'pending' | 'claimed' =
     row.claim_status === 'pending' || row.claim_status === 'claimed'
@@ -1281,10 +1283,9 @@ function renderVendorListItemHtml(
     v.startingPriceUsd > 0
       ? ` · From ${escapeHtml(curr.symbol)}${Math.round(v.startingPriceUsd * curr.rate).toLocaleString('en-IN')}`
       : '';
+  const confirmedLeadHours = getConfirmedAdvanceNoticeHours(v.orderingConfig);
   const leadTimeText =
-    typeof v.orderingConfig?.minAdvanceHours === 'number' && v.orderingConfig.minAdvanceHours > 0
-      ? ` · ${Math.round(v.orderingConfig.minAdvanceHours)}h advance notice`
-      : '';
+    confirmedLeadHours !== null ? ` · ${confirmedLeadHours}h advance notice` : '';
   const egglessText = vendorHasConfirmedEggless(v) ? ' · Eggless options' : '';
   const ratingText =
     v.reviewCount > 0 && v.rating > 0
@@ -1522,7 +1523,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       }
     }
 
-    const homepageFaqs = buildHomepageFaqs(contact);
+    const homepageFaqs = buildHomepageFaqs(contact, indexable);
     const verifiedHydCount = hydVendors.filter((v) => v.verified && v.claimStatus !== 'pending').length;
     const totalHydProducts = hydVendors.reduce((sum, v) => sum + v.products.length, 0);
     const countSummaryLine = hydVendors.length
@@ -1807,14 +1808,16 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       <section>
         <h2>Free Plan (₹0 forever) vs Optional Paid Plans</h2>
         <p>${escapeHtml(contact.commissionPolicyText)} Paid plans are completely optional and never required to list.</p>
-        <h3>${escapeHtml(freePlan.name)} — ₹0 / forever</h3>
+        <h3>${escapeHtml(freePlan.name)} — ₹0 / forever (Live Now)</h3>
         <ul>${freePlan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>
-        <h3>${escapeHtml(businessPlan.name)} (Optional) — ₹${bizMonthly}/month (Founding ₹${bizFounding}/month) or ₹${bizYearly}/year</h3>
-        <p>Optional upgrade for home bakers, caterers &amp; event teams (${trialDays}-day free trial · first ${foundingLimit} paid stores shared across both paid plans get Founding pricing).</p>
+        <h3>${escapeHtml(businessPlan.name)} (Waitlist · Coming Soon) — ₹${bizMonthly}/month (Founding ₹${bizFounding}/month) or ₹${bizYearly}/year</h3>
+        <p>Optional upgrade for home bakers, caterers &amp; event teams (${trialDays}-day free trial · first ${foundingLimit} paid stores shared across both paid plans get Founding pricing · no payment collected today).</p>
         <ul>${businessPlan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>
-        <h3>${escapeHtml(cafeShopPlan.name)} (Optional) — ₹${cafeMonthly}/month (Founding ₹${cafeFounding}/month) or ₹${cafeYearly}/year</h3>
-        <p>Optional upgrade for cafes, bakeries &amp; walk-in shops with Digital Stamp Cards (${trialDays}-day free trial).</p>
+        ${businessPlan.plannedFeatures?.length ? `<h4>Planned (Coming soon)</h4><ul>${businessPlan.plannedFeatures.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>` : ''}
+        <h3>${escapeHtml(cafeShopPlan.name)} (Waitlist · Coming Soon) — ₹${cafeMonthly}/month (Founding ₹${cafeFounding}/month) or ₹${cafeYearly}/year</h3>
+        <p>Optional upgrade for cafes, bakeries &amp; walk-in shops (${trialDays}-day free trial · no payment collected today).</p>
         <ul>${cafeShopPlan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>
+        ${cafeShopPlan.plannedFeatures?.length ? `<h4>Planned (Coming soon)</h4><ul>${cafeShopPlan.plannedFeatures.map((f) => `<li>${escapeHtml(f)}</li>`).join('')}</ul>` : ''}
         <p><a href="${escapeHtml(bizWaitlistHref)}" rel="noopener noreferrer">Join optional Founding Business Plan Waitlist</a> · <a href="${escapeHtml(cafeWaitlistHref)}" rel="noopener noreferrer">Join optional Founding Cafe &amp; Shop Waitlist</a></p>
       </section>
       <section>
@@ -2151,8 +2154,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
               .join(' · ')}</p>`
           : '';
       const prodFulfillmentLines: string[] = [];
-      if (vendor.orderingConfig?.minAdvanceHours && vendor.orderingConfig.minAdvanceHours > 0) {
-        prodFulfillmentLines.push(`Advance notice: ${vendor.orderingConfig.minAdvanceHours} hours`);
+      const confirmedProdAdvanceHours = getConfirmedAdvanceNoticeHours(vendor.orderingConfig);
+      if (confirmedProdAdvanceHours !== null) {
+        prodFulfillmentLines.push(`Advance notice: ${confirmedProdAdvanceHours} hours`);
       }
       if (typeof vendor.orderingConfig?.deliveryFeeUsd === 'number') {
         const feeLocal = Math.round(vendor.orderingConfig.deliveryFeeUsd * curr.rate);
@@ -2646,8 +2650,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
       const effectiveVendorDesc = getEffectiveVendorDescription(vendor);
       const fulfillmentParts: string[] = [];
-      if (vendor.orderingConfig?.minAdvanceHours && vendor.orderingConfig.minAdvanceHours > 0) {
-        fulfillmentParts.push(`Advance notice: ${vendor.orderingConfig.minAdvanceHours} hours`);
+      const confirmedStoreAdvanceHours = getConfirmedAdvanceNoticeHours(vendor.orderingConfig);
+      if (confirmedStoreAdvanceHours !== null) {
+        fulfillmentParts.push(`Advance notice: ${confirmedStoreAdvanceHours} hours`);
       }
       if (typeof vendor.orderingConfig?.deliveryFeeUsd === 'number') {
         const feeInr = Math.round(vendor.orderingConfig.deliveryFeeUsd * curr.rate);

@@ -131,6 +131,10 @@ import {
   normalizeWhatsAppNumber,
 } from '../utils/vendorValidation';
 import {
+  computeVendorStartingPriceUsd,
+  getConfirmedAdvanceNoticeHours,
+} from '../utils/vendorCatalogRules';
+import {
   findPhoneOrContactMatch,
   formatVendorContactBlockMessage,
   validateVendorLeadModeContactText,
@@ -782,7 +786,7 @@ export function VendorDashboardModal({
   const [editOrderDeliveryFeeLocal, setEditOrderDeliveryFeeLocal] = useState(0);
   const [editOrderFreeDeliveryLocal, setEditOrderFreeDeliveryLocal] = useState(0);
   const [editOrderMinOrderLocal, setEditOrderMinOrderLocal] = useState('');
-  const [editOrderMinAdvanceHours, setEditOrderMinAdvanceHours] = useState(2);
+  const [editOrderMinAdvanceHours, setEditOrderMinAdvanceHours] = useState('');
   const [editOrderMaxPerDay, setEditOrderMaxPerDay] = useState(0);
   const [editOrderBlockedDates, setEditOrderBlockedDates] = useState<string[]>([]);
   const [newBlockedDateInput, setNewBlockedDateInput] = useState('');
@@ -952,7 +956,10 @@ export function VendorDashboardModal({
       setEditOrderMinOrderLocal(
         oc?.minOrderUsd && oc.minOrderUsd > 0 ? String(usdToLocal(oc.minOrderUsd, currency)) : ''
       );
-      setEditOrderMinAdvanceHours(oc?.minAdvanceHours ?? 2);
+      const confirmedAdvanceHours = getConfirmedAdvanceNoticeHours(oc);
+      setEditOrderMinAdvanceHours(
+        confirmedAdvanceHours !== null ? String(confirmedAdvanceHours) : ''
+      );
       setEditOrderMaxPerDay(oc?.maxOrdersPerDay ?? 0);
       setEditOrderBlockedDates(Array.isArray(oc?.blockedDates) ? [...oc.blockedDates] : []);
       setNewBlockedDateInput('');
@@ -1245,11 +1252,7 @@ export function VendorDashboardModal({
         .filter(Boolean)
         .slice(0, 12);
 
-      const parsedStartLocal = Number(editStartingPriceLocal);
-      const hasValidStartPrice = Number.isFinite(parsedStartLocal) && parsedStartLocal > 0;
-      const nextStartingPriceUsd = hasValidStartPrice
-        ? Math.max(0.5, Number(localToUsd(parsedStartLocal, currency).toFixed(2)))
-        : vendor.startingPriceUsd;
+      const nextStartingPriceUsd = computeVendorStartingPriceUsd(vendor);
       const parsedSecLocal = Number(editSecondaryPriceLocal);
       const nextSecondaryUsd =
         editShowSecondaryPrice && Number.isFinite(parsedSecLocal) && parsedSecLocal > 0
@@ -1324,7 +1327,17 @@ export function VendorDashboardModal({
               ),
             }
           : {}),
-        minAdvanceHours: Math.max(0, Math.min(168, Math.round(editOrderMinAdvanceHours || 0))),
+        ...(editOrderMinAdvanceHours.trim() !== '' &&
+        Number.isFinite(Number(editOrderMinAdvanceHours)) &&
+        Number(editOrderMinAdvanceHours) > 0
+          ? {
+              minAdvanceHours: Math.max(
+                1,
+                Math.min(168, Math.round(Number(editOrderMinAdvanceHours)))
+              ),
+              minAdvanceHoursConfirmed: true,
+            }
+          : {}),
         ...(isBusinessEdit && editOrderMaxPerDay > 0
           ? { maxOrdersPerDay: Math.max(1, Math.min(500, Math.round(editOrderMaxPerDay))) }
           : {}),
@@ -1370,7 +1383,6 @@ export function VendorDashboardModal({
         ...(editStartingPriceLabel.trim()
           ? { startingPriceLabel: editStartingPriceLabel.trim().slice(0, 40) }
           : {}),
-        ...(hasValidStartPrice ? { customStartingPrice: true } : {}),
         ...(nextSecondaryUsd
           ? {
               secondaryStartingPriceUsd: nextSecondaryUsd,
@@ -2198,11 +2210,9 @@ export function VendorDashboardModal({
         );
       }
 
-      const nextStartingUsd = vendor.orderingConfig?.customStartingPrice
-        ? vendor.startingPriceUsd
-        : updatedProducts.length > 0
-          ? Math.min(...updatedProducts.map((p) => p.priceUsd))
-          : vendor.startingPriceUsd;
+      const nextStartingUsd = computeVendorStartingPriceUsd({
+        products: updatedProducts,
+      });
 
       await updateVendorInCloud(vendor.id, {
         products: updatedProducts,
@@ -2239,9 +2249,7 @@ export function VendorDashboardModal({
       const remaining = vendor.products.filter((p) => p.id !== productId);
       await updateVendorInCloud(vendor.id, {
         products: remaining,
-        ...(!vendor.orderingConfig?.customStartingPrice && remaining.length > 0
-          ? { startingPriceUsd: Math.min(...remaining.map((p) => p.priceUsd)) }
-          : {}),
+        startingPriceUsd: computeVendorStartingPriceUsd({ products: remaining }),
       });
       if (editingProductId === productId) {
         resetProductForm();
@@ -3817,14 +3825,11 @@ export function VendorDashboardModal({
                                     </label>
                                     <input
                                       type="number"
-                                      min={0}
+                                      min={1}
                                       max={168}
                                       value={editOrderMinAdvanceHours}
-                                      onChange={(e) =>
-                                        setEditOrderMinAdvanceHours(
-                                          Math.max(0, Math.min(168, Number(e.target.value) || 0))
-                                        )
-                                      }
+                                      onChange={(e) => setEditOrderMinAdvanceHours(e.target.value)}
+                                      placeholder="Optional (leave blank if flexible)"
                                       className="mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
                                     />
                                   </div>

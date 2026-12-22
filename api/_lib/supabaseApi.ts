@@ -70,8 +70,11 @@ import {
   normalizeServiceAreas,
 } from '../../src/utils/locationNormalization.ts';
 import {
+  annotateVendorProductsForAdmin,
+  computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
   isJunkOrTestVendor,
-  normalizeAndDedupeVendorProducts,
+  type VendorProductLike,
 } from '../../src/utils/vendorCatalogRules.ts';
 
 const FALLBACK_ADMIN_EMAIL = 'crosscraftedin@gmail.com';
@@ -113,7 +116,10 @@ function normalizeLocalAssetImageUrl(raw: unknown): string | undefined {
   return trimmed.replace(LOCAL_ASSET_JPG_RE, '$1.webp$2');
 }
 
-function normalizeVendorProducts(rawProducts: unknown): unknown[] {
+function normalizeVendorProducts(
+  rawProducts: unknown,
+  opts?: { includeUnconfirmed?: boolean }
+): unknown[] {
   if (!Array.isArray(rawProducts)) return [];
   const imageNormalized = rawProducts
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
@@ -136,16 +142,20 @@ function normalizeVendorProducts(rawProducts: unknown): unknown[] {
         ...(galleryChanged ? { gallery: nextGallery } : {}),
       };
     });
-  return normalizeAndDedupeVendorProducts(
-    imageNormalized as Array<{
-      id?: string;
-      name?: string;
-      description?: string;
-      priceUsd?: number;
-      serves?: string;
-      variants?: Array<{ id?: string; label?: string; priceUsd?: number; serves?: string }>;
-    }>
-  );
+  const typed = imageNormalized as Array<{
+    id?: string;
+    name?: string;
+    description?: string;
+    priceUsd?: number;
+    priceUnconfirmed?: boolean;
+    priceConfirmed?: boolean;
+    serves?: string;
+    inStock?: boolean;
+    variants?: Array<{ id?: string; label?: string; priceUsd?: number; serves?: string }>;
+  }>;
+  return opts?.includeUnconfirmed
+    ? annotateVendorProductsForAdmin(typed)
+    : filterPublicVendorProducts(typed);
 }
 
 const FIREBASE_CERTS_URL =
@@ -1042,6 +1052,12 @@ async function normalizeProductsForStorage(
       if (isValidShopItemType(p.itemType)) {
         out.itemType = p.itemType;
       }
+      if (p.priceUnconfirmed === true) {
+        out.priceUnconfirmed = true;
+      }
+      if (p.priceConfirmed === true) {
+        out.priceConfirmed = true;
+      }
 
       // Admin-only Shop moderation/feature overrides: non-admin callers cannot clear or forge these
       const prodId = String(out.id || '');
@@ -1168,6 +1184,7 @@ interface StoredOrderingConfig {
   deliveryFeeUsd?: number;
   freeDeliveryAboveUsd?: number;
   minAdvanceHours?: number;
+  minAdvanceHoursConfirmed?: boolean;
   maxOrdersPerDay?: number;
   blockedDates?: string[];
   advancePaymentEnabled?: boolean;
@@ -1329,6 +1346,7 @@ function sanitizeOrderingConfig(
     ...(typeof o.minAdvanceHours === 'number' && o.minAdvanceHours >= 0
       ? { minAdvanceHours: Math.min(336, Math.round(o.minAdvanceHours)) }
       : {}),
+    ...(o.minAdvanceHoursConfirmed === true ? { minAdvanceHoursConfirmed: true } : {}),
     ...(allowPaid && typeof o.maxOrdersPerDay === 'number' && o.maxOrdersPerDay >= 1
       ? { maxOrdersPerDay: Math.min(500, Math.round(o.maxOrdersPerDay)) }
       : {}),
@@ -1892,7 +1910,12 @@ export async function rotateExposedClaimedByTokens(
 
 export function rowToVendor(
   row: Record<string, unknown>,
-  opts: { includeLegalConsent?: boolean; includeAdminMeta?: boolean; includeOwnerId?: boolean } = {}
+  opts: {
+    includeLegalConsent?: boolean;
+    includeAdminMeta?: boolean;
+    includeOwnerId?: boolean;
+    includeUnconfirmedProducts?: boolean;
+  } = {}
 ) {
   const {
     customLinks,
@@ -1916,6 +1939,15 @@ export function rowToVendor(
   const utmAttribution = nativeUtm ?? linkUtmAttribution;
   const primaryCategory = typeof row.category === 'string' ? row.category : 'Bakers & Cakes';
   const cleanedExtraCategories = sanitizeExtraCategories(extraCategories, primaryCategory);
+  const keepUnconfirmed = Boolean(
+    opts.includeUnconfirmedProducts || opts.includeAdminMeta || opts.includeOwnerId
+  );
+  const normalizedProducts = normalizeVendorProducts(row.products, {
+    includeUnconfirmed: keepUnconfirmed,
+  });
+  const computedStartingPriceUsd = computeVendorStartingPriceUsd({
+    products: normalizedProducts as VendorProductLike[],
+  });
   return {
     id: String(row.id || ''),
     ...(opts.includeOwnerId || opts.includeAdminMeta
@@ -1960,8 +1992,7 @@ export function rowToVendor(
       row.plan_tier === 'pro' ? 'pro' : row.plan_tier === 'business' ? 'business' : 'free',
     monthlyAutoPay: Boolean(row.monthly_auto_pay),
     priceTier: typeof row.price_tier === 'string' ? row.price_tier : '$$',
-    startingPriceUsd:
-      typeof row.starting_price_usd === 'number' ? row.starting_price_usd : 50,
+    startingPriceUsd: computedStartingPriceUsd,
     rating:
       (typeof row.review_count === 'number' ? row.review_count : 0) > 0 &&
       typeof row.rating === 'number'
@@ -2018,7 +2049,7 @@ export function rowToVendor(
     gallery: Array.isArray(row.gallery)
       ? row.gallery.map((g) => (typeof g === 'string' ? normalizeLocalAssetImageUrl(g) || g : g))
       : undefined,
-    products: normalizeVendorProducts(row.products),
+    products: normalizedProducts,
     customBuilderEnabled:
       Boolean(row.custom_builder_enabled) &&
       (row.plan_tier === 'business' || row.plan_tier === 'pro'),
@@ -2911,14 +2942,16 @@ export function createSupabaseApiRouter(): MicroRouter {
       const vendors = (data || [])
         .map((raw) => {
           const r = raw as Record<string, unknown>;
-          const mapped = rowToVendor(r);
-          return { r, mapped };
+          const isOwner = Boolean(callerUid && String(r.owner_id || '') === callerUid);
+          const mapped = rowToVendor(r, {
+            includeUnconfirmedProducts: callerIsAdmin || isOwner,
+          });
+          return { r, mapped, isOwner };
         })
         .filter(({ mapped }) => callerIsAdmin || !isJunkOrTestVendor(mapped as never))
-        .map(({ r, mapped }) => {
+        .map(({ mapped, isOwner }) => {
           const storeLeadModeOn =
             leadModeMasterEnabled && mapped.orderingConfig?.leadModeEnabled !== false;
-          const isOwner = Boolean(callerUid && String(r.owner_id || '') === callerUid);
           return toPublicVendorResponse(mapped as unknown as Record<string, unknown>, {
             redactContactForLeadMode: storeLeadModeOn && !callerIsAdmin && !isOwner,
           });

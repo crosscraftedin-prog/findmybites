@@ -35,6 +35,7 @@ import { FoodTypeBadge } from './FoodTypeBadge';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
 import { isBlockedContactCustomLinkUrl } from '../utils/contactFilter';
+import { computeVendorStartingPriceUsd } from '../utils/vendorCatalogRules';
 
 interface VendorBioLinkViewProps {
   vendor: Vendor | null;
@@ -313,9 +314,14 @@ export function VendorBioLinkView({
                   New
                 </span>
               )}
-              <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 ${t.pillBg}`}>
-                From {formatMoney(vendor.startingPriceUsd, currency)}
-              </span>
+              {(() => {
+                const computedStart = computeVendorStartingPriceUsd(vendor);
+                return computedStart > 0 ? (
+                  <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 ${t.pillBg}`}>
+                    From {formatMoney(computedStart, currency)}
+                  </span>
+                ) : null;
+              })()}
             </div>
 
             {/* Active Promo Offer Pill */}

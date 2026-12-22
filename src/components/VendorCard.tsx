@@ -34,8 +34,10 @@ import {
 } from '../data/vendors';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import {
+  computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
+  getConfirmedAdvanceNoticeHours,
   getEffectiveVendorTagline,
-  normalizeAndDedupeVendorProducts,
   vendorHasConfirmedEggless,
 } from '../utils/vendorCatalogRules';
 
@@ -92,13 +94,10 @@ export function VendorCard({
       ? distanceKm
       : null;
   const cleanTagline = getEffectiveVendorTagline(vendor);
-  const cleanProductCount = normalizeAndDedupeVendorProducts(vendor.products).length;
-  const confirmedLeadTimeHours =
-    typeof vendor.orderingConfig?.minAdvanceHours === 'number' &&
-    Number.isFinite(vendor.orderingConfig.minAdvanceHours) &&
-    vendor.orderingConfig.minAdvanceHours > 0
-      ? Math.round(vendor.orderingConfig.minAdvanceHours)
-      : null;
+  const visibleProducts = filterPublicVendorProducts(vendor.products);
+  const cleanProductCount = visibleProducts.length;
+  const computedStartingPriceUsd = computeVendorStartingPriceUsd({ products: visibleProducts });
+  const confirmedLeadTimeHours = getConfirmedAdvanceNoticeHours(vendor.orderingConfig);
   const confirmedEggless = vendorHasConfirmedEggless(vendor);
   const hasCustomBuilder = isCustomBuilderActive(vendor);
   const builderModeConfig = hasCustomBuilder
@@ -254,9 +253,9 @@ export function VendorCard({
         ) : null}
 
         <div className="absolute bottom-3 right-3 rounded-full bg-black/65 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-white backdrop-blur-md">
-          {vendor.startingPriceUsd > 0 ? (
+          {computedStartingPriceUsd > 0 ? (
             <>
-              from {formatMoney(vendor.startingPriceUsd, currency)}
+              from {formatMoney(computedStartingPriceUsd, currency)}
               {(() => {
                 const unit = getVendorStartingPriceUnit(vendor);
                 return unit && unit !== 'onwards' ? (

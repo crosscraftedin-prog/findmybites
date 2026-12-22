@@ -557,7 +557,11 @@ export function AdminShopTab({
                             : item.eligibility.photoStatus === 'placeholder'
                               ? 'Stock photo'
                               : '',
-                          item.eligibility.priceStatus === 'missing' ? 'Price ₹0' : '',
+                          item.eligibility.priceStatus === 'missing'
+                            ? 'Price ₹0'
+                            : item.eligibility.priceStatus === 'unconfirmed'
+                              ? 'Price unconfirmed'
+                              : '',
                         ]
                           .filter(Boolean)
                           .join(' · ')}
@@ -717,6 +721,11 @@ export function AdminShopTab({
                                 Featured
                               </span>
                             )}
+                            {eligibility.priceStatus === 'unconfirmed' && (
+                              <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                                Price unconfirmed
+                              </span>
+                            )}
                             {eligibility.adminHidden && (
                               <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
                                 Admin Hidden
@@ -739,7 +748,9 @@ export function AdminShopTab({
                               className={`font-mono font-semibold ${
                                 eligibility.priceStatus === 'missing'
                                   ? 'text-rose-600 dark:text-rose-400'
-                                  : 'text-foreground'
+                                  : eligibility.priceStatus === 'unconfirmed'
+                                    ? 'text-amber-700 dark:text-amber-300'
+                                    : 'text-foreground'
                               }`}
                             >
                               {formattedPrice}

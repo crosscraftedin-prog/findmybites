@@ -561,6 +561,8 @@ export interface VendorProduct {
   builderPresets?: BuilderPresetId[];
   variants?: VendorProductVariant[];
   priceUsd: number;
+  priceUnconfirmed?: boolean;
+  priceConfirmed?: boolean;
   description: string;
   image: string;
   tag?: string;
@@ -781,6 +783,7 @@ export interface VendorOrderingConfig {
   freeDeliveryAboveUsd?: number; // Stored in internal USD base; always rendered in ₹/INR
   minOrderUsd?: number; // Stored in internal USD base matching startingPriceUsd/deliveryFeeUsd for backward compatibility; always displayed in ₹/INR
   minAdvanceHours?: number;
+  minAdvanceHoursConfirmed?: boolean;
   maxOrdersPerDay?: number;
   blockedDates?: string[];
   advancePaymentEnabled?: boolean;
@@ -1489,6 +1492,7 @@ export interface SaasPlan {
   billingNote: string;
   yearlyBillingNote: string;
   features: string[];
+  plannedFeatures?: string[];
   highlighted?: boolean;
 }
 
@@ -1510,14 +1514,14 @@ export const SAAS_PLANS: SaasPlan[] = [
       'Dedicated storefront page (/v/your-store) & Bio-Link',
       'List per-plate packages, catering offerings & up to 10 products',
       'Quote requests inbox, QR poster & social product sharing',
-      'Verified customer reviews & Google Maps link',
+      'Customer reviews & Google Maps link',
     ],
   },
   {
     id: 'business',
     name: 'Business Plan',
     audience: 'Home Bakers, Freelancers, Caterers & Events',
-    badge: '30-Day Free Trial · Priority Ranking',
+    badge: 'Waitlist · Founding ₹199/mo',
     priceUsdMonthly: 4,
     pricesByCurrency: { INR: 299, AED: 25, LKR: 1690, PKR: 1599, BDT: 699, NPR: 799, USD: 4 },
     yearlyPricesByCurrency: {
@@ -1533,26 +1537,29 @@ export const SAAS_PLANS: SaasPlan[] = [
     foundingVendorLimit: 50,
     freeTrialDays: 30,
     tagline:
-      'Built for home bakers, caterers, private chefs & event teams who want more bookings, custom menus, and priority local search — without paying for shop loyalty tools.',
+      'Built for home bakers, caterers, private chefs & event teams who want unlimited menu items, custom menu builders, and upcoming growth tools.',
     billingNote: 'Founding Vendor ₹199/mo (first 50) · Regular ₹299/mo · 30-day free trial',
     yearlyBillingNote: 'Pay for 10 months — 2 months FREE · 30-day free trial',
     highlighted: true,
     features: [
-      'Menu builder: custom plates, snack boxes, meal boxes, cakes',
-      'Direct online ordering and payments (launching with online checkout)',
-      'Order board, sold-out toggle, promo codes, daily order limits, lead time and holiday dates',
-      'Live dashboard: store views and enquiry analytics',
-      'Priority ranking with a "Featured" badge + verified badge',
-      'AI product descriptions and Instagram captions',
-      'SEO page for your store, recommended by our AI Planner',
-      'Unlimited products & clean QR menu',
+      'Unlimited products & clean printable QR menu',
+      'Menu builder: custom plates, snack boxes, meal boxes & cakes',
+      'Order board, sold-out toggle, lead time & holiday dates',
+      'Dedicated SEO storefront page for your store',
+    ],
+    plannedFeatures: [
+      'Priority ranking & "Featured" placement (Coming soon)',
+      'Store views & enquiry analytics dashboard (Coming soon)',
+      'AI product descriptions & Instagram caption writer (Coming soon)',
+      'Direct online ordering & Razorpay checkout (Coming soon)',
+      'Promo codes & daily order limits (Coming soon)',
     ],
   },
   {
     id: 'pro',
     name: 'Cafe & Shop Plan',
     audience: 'Cafes, Restaurants, Bakeries & Walk-In Shops',
-    badge: 'Includes Digital Stamp Cards',
+    badge: 'Waitlist · Planned Loyalty Tools',
     priceUsdMonthly: 5,
     pricesByCurrency: { INR: 399, AED: 35, LKR: 2290, PKR: 2199, BDT: 949, NPR: 1099, USD: 5 },
     yearlyPricesByCurrency: {
@@ -1568,17 +1575,19 @@ export const SAAS_PLANS: SaasPlan[] = [
     foundingVendorLimit: 50,
     freeTrialDays: 30,
     tagline:
-      'Everything in Business Plan plus built-in Digital Stamp Cards & Counter QR Standee to turn daily walk-ins into repeat regulars.',
+      'Everything in Business Plan plus planned Digital Stamp Cards & Counter QR Standee tools for walk-in cafes and shops.',
     billingNote: 'Founding Shop ₹249/mo (first 50) · Regular ₹399/mo · 30-day free trial',
     yearlyBillingNote: 'Pay for 10 months — 2 months FREE · Only ₹1,000/yr more than Business',
     highlighted: false,
     features: [
-      'Everything in Business Plan (priority ranking, menu builder, order board & analytics)',
-      'Digital Stamp Cards & printable Counter QR Standee (/s/your-shop)',
-      '10-second mobile cashier screen with daily & cooldown anti-abuse rules',
-      'No-app browser stamp card links that stay readable for customers',
-      'Member search, 1-tap reward redemption, link resend & customer data delete',
-      '7-day billing grace period so counter stamping never stops abruptly',
+      'Everything included in the Business Plan',
+    ],
+    plannedFeatures: [
+      'Digital Stamp Cards & printable Counter QR Standee (Coming soon)',
+      '10-second mobile cashier screen with anti-abuse rules (Coming soon)',
+      'No-app browser stamp card links for walk-in customers (Coming soon)',
+      'Member search, 1-tap reward redemption & data controls (Coming soon)',
+      '7-day billing grace period for counter stamping (Coming soon)',
     ],
   },
 ];

@@ -5,6 +5,8 @@ export interface VendorProductLike {
   name?: string;
   description?: string;
   priceUsd?: number;
+  priceUnconfirmed?: boolean;
+  priceConfirmed?: boolean;
   serves?: string;
   unitType?: string;
   foodType?: 'veg' | 'non-veg' | string;
@@ -12,12 +14,14 @@ export interface VendorProductLike {
   minOrderQty?: number;
   inStock?: boolean;
   image?: string;
+  variants?: Array<{ id?: string; label?: string; priceUsd?: number; serves?: string }>;
 }
 
 export interface VendorOrderingConfigLike {
   deliveryFeeUsd?: number;
   freeDeliveryAboveUsd?: number;
   minAdvanceHours?: number;
+  minAdvanceHoursConfirmed?: boolean;
   minOrderUsd?: number;
   deliveryEnabled?: boolean;
   pickupEnabled?: boolean;
@@ -420,7 +424,7 @@ export function buildFactualVendorSummary(v: VendorCatalogLike): string {
     areaDisplay && normalizeLocationSlug(areaDisplay) !== normalizeLocationSlug(cityDisplay)
       ? `${areaDisplay}, ${cityDisplay}`
       : cityDisplay;
-  const itemCount = (v.products || []).filter((p) => Boolean((p.name || '').trim())).length;
+  const itemCount = filterPublicVendorProducts(v.products).length;
   const noun = v.marketplace === 'party' ? (itemCount === 1 ? 'package' : 'packages') : itemCount === 1 ? 'item' : 'items';
   const itemPhrase = itemCount > 0 ? ` with ${itemCount} listed ${noun}` : '';
   const kindWord = v.marketplace === 'party' ? 'service' : 'store';
@@ -590,6 +594,158 @@ export function normalizeAndDedupeVendorProducts<
   return out;
 }
 
+const INR_PER_USD_PLACEHOLDER_RATE = 84;
+const GENERIC_DEFAULT_ADVANCE_HOURS = new Set([2, 6, 12, 24]);
+
+/**
+ * Detects legacy ₹84 ($1 USD) placeholder prices auto-populated when a product was saved
+ * without an actual vendor-confirmed INR price.
+ */
+export function isUnconfirmedPlaceholderPriceUsd(priceUsd?: number | null): boolean {
+  const n = Number(priceUsd);
+  if (!Number.isFinite(n) || n <= 0) return false;
+  return Math.round(n * INR_PER_USD_PLACEHOLDER_RATE) === INR_PER_USD_PLACEHOLDER_RATE;
+}
+
+/**
+ * True when an item has an unconfirmed placeholder price (₹84 / $1 default) or is explicitly
+ * flagged `priceUnconfirmed: true`, pending vendor confirmation.
+ */
+export function isProductPriceUnconfirmed(
+  product: Pick<VendorProductLike, 'priceUsd' | 'priceUnconfirmed' | 'priceConfirmed' | 'variants'> | null | undefined
+): boolean {
+  if (!product) return false;
+  if (product.priceUnconfirmed === true) return true;
+  if (product.priceConfirmed === true) return false;
+  if (Array.isArray(product.variants) && product.variants.length > 0) {
+    const positiveVariants = product.variants
+      .map((v) => Number(v?.priceUsd))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    if (positiveVariants.length > 0) {
+      return positiveVariants.every((p) => isUnconfirmedPlaceholderPriceUsd(p));
+    }
+  }
+  return isUnconfirmedPlaceholderPriceUsd(product.priceUsd);
+}
+
+/**
+ * Public-facing product list: deduplicates, cleans typos/boilerplate, and hides items
+ * whose price is an unconfirmed ₹84 placeholder pending vendor confirmation.
+ */
+export function filterPublicVendorProducts<
+  T extends {
+    id?: string;
+    name?: string;
+    description?: string;
+    priceUsd?: number;
+    priceUnconfirmed?: boolean;
+    priceConfirmed?: boolean;
+    serves?: string;
+    inStock?: boolean;
+    variants?: Array<{ id?: string; label?: string; priceUsd?: number; serves?: string }>;
+  },
+>(rawProducts: ReadonlyArray<T> | null | undefined): T[] {
+  const deduped = normalizeAndDedupeVendorProducts(rawProducts);
+  const visible: T[] = [];
+  for (const item of deduped) {
+    if (isProductPriceUnconfirmed(item)) continue;
+    if (Array.isArray(item.variants) && item.variants.length > 0 && item.priceConfirmed !== true) {
+      const cleanVariants = item.variants.filter((v) => !isUnconfirmedPlaceholderPriceUsd(v?.priceUsd));
+      if (cleanVariants.length !== item.variants.length) {
+        const minVarPrice = cleanVariants.reduce((min, v) => {
+          const p = Number(v?.priceUsd) || 0;
+          return p > 0 && (min === 0 || p < min) ? p : min;
+        }, 0);
+        visible.push({
+          ...item,
+          variants: cleanVariants,
+          ...(minVarPrice > 0 ? { priceUsd: minVarPrice } : {}),
+        });
+        continue;
+      }
+    }
+    visible.push(item);
+  }
+  return visible;
+}
+
+/**
+ * Admin/Owner product list: preserves EVERY saved item (never deletes data) and marks
+ * unconfirmed ₹84 placeholder items with `priceUnconfirmed: true`.
+ */
+export function annotateVendorProductsForAdmin<
+  T extends {
+    id?: string;
+    name?: string;
+    description?: string;
+    priceUsd?: number;
+    priceUnconfirmed?: boolean;
+    priceConfirmed?: boolean;
+    serves?: string;
+    variants?: Array<{ id?: string; label?: string; priceUsd?: number; serves?: string }>;
+  },
+>(rawProducts: ReadonlyArray<T> | null | undefined): T[] {
+  const deduped = normalizeAndDedupeVendorProducts(rawProducts);
+  return deduped.map((item) =>
+    isProductPriceUnconfirmed(item) ? { ...item, priceUnconfirmed: true } : item
+  );
+}
+
+/**
+ * Computes a vendor's `From` price strictly from the lowest visible public item price.
+ * Never trusts a separately stored `startingPriceUsd` field. Returns 0 when no visible
+ * priced items exist (so UI renders "Ask for Quote" instead of a stale stored number).
+ */
+export function computeVendorStartingPriceUsd(
+  vendor: { products?: ReadonlyArray<VendorProductLike> | null } | null | undefined
+): number {
+  if (!vendor) return 0;
+  const visible = filterPublicVendorProducts(vendor.products);
+  if (visible.length === 0) return 0;
+  const inStockVisible = visible.filter((p) => p.inStock !== false);
+  const pool = inStockVisible.length > 0 ? inStockVisible : visible;
+  let lowest = 0;
+  for (const prod of pool) {
+    let prodMin = 0;
+    if (Array.isArray(prod.variants) && prod.variants.length > 0) {
+      for (const v of prod.variants) {
+        const p = Number(v?.priceUsd);
+        if (Number.isFinite(p) && p > 0 && (prodMin === 0 || p < prodMin)) {
+          prodMin = p;
+        }
+      }
+    }
+    if (prodMin === 0) {
+      const p = Number(prod.priceUsd);
+      if (Number.isFinite(p) && p > 0) prodMin = p;
+    }
+    if (prodMin > 0 && (lowest === 0 || prodMin < lowest)) {
+      lowest = prodMin;
+    }
+  }
+  return lowest;
+}
+
+/**
+ * Returns advance-notice hours ONLY when explicitly set/confirmed by the vendor or admin.
+ * Suppresses generic legacy form defaults (2h, 6h, 12h, 24h) unless `minAdvanceHoursConfirmed === true`.
+ */
+export function getConfirmedAdvanceNoticeHours(
+  orderingConfig?: VendorOrderingConfigLike | null
+): number | null {
+  if (!orderingConfig) return null;
+  const raw = orderingConfig.minAdvanceHours;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return null;
+  const rounded = Math.round(raw);
+  if (orderingConfig.minAdvanceHoursConfirmed === true) {
+    return rounded;
+  }
+  if (GENERIC_DEFAULT_ADVANCE_HOURS.has(rounded)) {
+    return null;
+  }
+  return rounded;
+}
+
 export interface VendorCompletenessItem {
   key:
     | 'serviceAreas'
@@ -660,8 +816,7 @@ export function computeVendorCompleteness(v: VendorCatalogLike): VendorCompleten
   const hasExactPin = hasExactVendorCoordinates(v);
 
   const oc = v.orderingConfig;
-  const hasLeadTime =
-    typeof oc?.minAdvanceHours === 'number' && Number.isFinite(oc.minAdvanceHours) && oc.minAdvanceHours > 0;
+  const hasLeadTime = getConfirmedAdvanceNoticeHours(oc) !== null;
   const hasDeliveryFee =
     typeof oc?.deliveryFeeUsd === 'number' && Number.isFinite(oc.deliveryFeeUsd) && oc.deliveryFeeUsd >= 0;
   const hasMinOrder =

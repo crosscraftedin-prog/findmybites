@@ -10,9 +10,9 @@ import {
 import { isLoyaltyModuleEnabled } from './_lib/loyaltyApi.ts';
 import { normalizeLocationSlug } from '../src/utils/locationNormalization.ts';
 import {
+  filterPublicVendorProducts,
   isActualCakeOrBakeryVendor,
   isJunkOrTestVendor,
-  normalizeAndDedupeVendorProducts,
   vendorHasConfirmedEggless,
   type VendorCatalogLike,
 } from '../src/utils/vendorCatalogRules.ts';
@@ -233,10 +233,18 @@ async function fetchIndexableCloudVendors(): Promise<ActiveCloudVendor[]> {
       ) {
         continue;
       }
-      const products = normalizeAndDedupeVendorProducts(
+      const products = filterPublicVendorProducts(
         rawProducts.filter((rawProd): rawProd is Record<string, unknown> =>
           Boolean(rawProd && typeof rawProd === 'object')
-        ) as Array<{ id?: string; name?: string; description?: string; priceUsd?: number; serves?: string }>
+        ) as Array<{
+          id?: string;
+          name?: string;
+          description?: string;
+          priceUsd?: number;
+          priceUnconfirmed?: boolean;
+          priceConfirmed?: boolean;
+          serves?: string;
+        }>
       ) as unknown as Array<Record<string, unknown>>;
 
       const isStorefrontIndexable = hasCustomPhoto(row.image);

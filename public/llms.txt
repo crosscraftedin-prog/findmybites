@@ -12,30 +12,31 @@
 
 ## Vendor Plans
 
-- **Free Plan (₹0 forever)**: One-page online storefront (`/v/your-store`), Instagram bio-link (`/@handle`), free printable QR menu poster, up to 10 products, and quote inbox.
-- **Business Plan (₹299/month · Founding ₹199/month · ₹2,990/year, 30-day free trial)**: For home bakers, caterers, private chefs & event teams — unlimited products, custom menu builders, order board, promo codes, store analytics, AI product writer, and priority local search ranking.
-- **Cafe & Shop Plan (₹399/month · Founding ₹249/month · ₹3,990/year, 30-day free trial)**: For cafes, restaurants, bakeries & walk-in shops — everything in Business Plan plus Digital Stamp Cards & printable Counter QR Standee.
-- Founding offer applies to the first 50 paid stores shared across Business and Cafe & Shop plans for as long as the subscription stays active.
+- **Free Plan (₹0 forever — Live Now)**: One-page online storefront (`/v/your-store`), Instagram bio-link (`/@handle`), free printable QR menu poster, up to 10 products, and quote inbox.
+- **Business Plan (Founding Waitlist · ₹199/month founding, ₹299/month regular · ₹2,990/year)**: Unlimited products, custom menu builders, order board, and SEO storefront; Planned (Coming soon): priority local search ranking, store analytics, AI product writer, promo codes, and direct online checkout.
+- **Cafe & Shop Plan (Founding Waitlist · ₹249/month founding, ₹399/month regular · ₹3,990/year)**: Everything in Business Plan; Planned (Coming soon): Digital Stamp Cards & printable Counter QR Standee.
+- Founding offer applies to the first 50 paid stores shared across Business and Cafe & Shop plans when paid billing opens.
 
 ## Hyderabad Cakes & Home Bakers
 
-- [Custom Cakes in Hyderabad](https://www.findmybites.com/hyderabad/custom-cakes): Theme birthday cakes, anniversary cakes, bento cakes, and photo cakes from local bakers.
-- [Eggless Cakes in Hyderabad](https://www.findmybites.com/hyderabad/eggless-cakes): Eggless custom cakes and bakes from bakers offering eggless options in Hyderabad.
-- [Christmas Cakes & Plum Cakes in Hyderabad](https://www.findmybites.com/hyderabad/christmas-cakes): Festive plum cakes and Christmas dessert boxes in Hyderabad.
+- [Custom Cakes in Hyderabad](https://www.findmybites.com/hyderabad/custom-cakes): Birthday cakes and custom bakes from local bakers.
+- [Christmas Cakes & Plum Cakes in Hyderabad](https://www.findmybites.com/hyderabad/christmas-cakes): Festive plum cakes and Christmas dessert boxes from tagged bakers in Hyderabad.
 - [Home Bakers in Hyderabad](https://www.findmybites.com/hyderabad/home-bakers): Independent home kitchens and artisan bakers in Hyderabad.
 
 ## Hyderabad Catering & Cloud Kitchens
 
-- [Party Catering in Hyderabad](https://www.findmybites.com/hyderabad/catering-services): House party catering, live food counters, snack boxes, and corporate lunch catering.
-- [Home Food & Cloud Kitchens in Hyderabad](https://www.findmybites.com/hyderabad/home-food-and-cloud-kitchens): Fresh home-cooked meals, biryanis, and cloud kitchens in Hyderabad.
+- [Party Catering in Hyderabad](https://www.findmybites.com/hyderabad/catering-services): House party catering, snack boxes, and catering menus.
+- [Home Food & Cloud Kitchens in Hyderabad](https://www.findmybites.com/hyderabad/home-food-and-cloud-kitchens): Fresh home-cooked meals and cloud kitchens in Hyderabad.
 
 ## Active Hyderabad Locality Hubs
 
-- [Kukatpally Custom Cakes](https://www.findmybites.com/hyderabad/kukatpally/custom-cakes)
 - [Secunderabad Custom Cakes](https://www.findmybites.com/hyderabad/secunderabad/custom-cakes)
 - [Hafeezpet Custom Cakes](https://www.findmybites.com/hyderabad/hafeezpet/custom-cakes)
-- [Sainikpuri Custom Cakes](https://www.findmybites.com/hyderabad/sainikpuri/custom-cakes)
-- [Alwal Custom Cakes](https://www.findmybites.com/hyderabad/alwal/custom-cakes)
+- [Begumpet Custom Cakes](https://www.findmybites.com/hyderabad/begumpet/custom-cakes)
+- [Miyapur Custom Cakes](https://www.findmybites.com/hyderabad/miyapur/custom-cakes)
+- [Kompally Catering Services](https://www.findmybites.com/hyderabad/kompally/catering-services)
+- [Gachibowli Home Food](https://www.findmybites.com/hyderabad/gachibowli/home-food-and-cloud-kitchens)
+- [Kukatpally Balloon & Theme Birthday Decor](https://www.findmybites.com/hyderabad/kukatpally/balloon-and-theme-birthday-decor)
 
 ## Company, Contact & Legal
 

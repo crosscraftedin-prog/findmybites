@@ -45,6 +45,10 @@ import {
   normalizeOfferPolicyText,
 } from '../data/forBakersContent';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
+import {
+  computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
+} from '../utils/vendorCatalogRules';
 import { captureUtmParamsFromUrl } from '../utils/utmAttribution';
 import { trackEvent } from '../utils/analytics';
 
@@ -115,15 +119,14 @@ export function ForBakersPage({
     onNavigateSeoPath(href);
   };
 
-  const exampleProducts = exampleVendor ? exampleVendor.products.slice(0, 3) : [];
-  const exampleStartingInr = exampleVendor
-    ? exampleVendor.startingPriceUsd > 0
-      ? usdToLocal(exampleVendor.startingPriceUsd, 'INR')
-      : exampleVendor.products.reduce((min, p) => {
-          const val = usdToLocal(p.priceUsd, 'INR');
-          return val > 0 && (min === 0 || val < min) ? val : min;
-        }, 0)
+  const visibleExampleProducts = exampleVendor
+    ? filterPublicVendorProducts(exampleVendor.products)
+    : [];
+  const exampleProducts = visibleExampleProducts.slice(0, 3);
+  const exampleStartingUsd = exampleVendor
+    ? computeVendorStartingPriceUsd({ products: visibleExampleProducts })
     : 0;
+  const exampleStartingInr = exampleStartingUsd > 0 ? usdToLocal(exampleStartingUsd, 'INR') : 0;
   const exampleArea = exampleVendor
     ? normalizeLocationDisplay(exampleVendor.area || '') ||
       normalizeLocationDisplay(exampleVendor.city || 'Hyderabad')
@@ -317,7 +320,7 @@ export function ForBakersPage({
                     {exampleProducts.length > 0 && (
                       <div className="mt-4 border-t border-border pt-3.5">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                          Sample items from this live menu ({exampleVendor.products.length} listed)
+                          Sample items from this live menu ({visibleExampleProducts.length} listed)
                         </p>
                         <ul className="mt-2 space-y-1.5 text-sm">
                           {exampleProducts.map((prod) => (
@@ -478,7 +481,7 @@ export function ForBakersPage({
               <div className="flex items-baseline justify-between gap-2">
                 <h3 className="text-lg font-extrabold text-foreground">{freePlan.name}</h3>
                 <span className="font-mono text-xs font-bold uppercase text-brand">
-                  Included Free
+                  Live Now · Free
                 </span>
               </div>
               <p className="mt-3 font-mono text-3xl font-extrabold text-foreground">
@@ -536,17 +539,37 @@ export function ForBakersPage({
                   </p>
                   <p className="mt-2 text-xs text-muted-foreground">{plan.tagline}</p>
 
-                  <ul className="mt-5 flex-1 space-y-2.5 border-t border-border pt-4 text-sm text-foreground">
-                    {plan.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2">
-                        <Check
-                          className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-                          aria-hidden="true"
-                        />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="mt-5 flex-1 border-t border-border pt-4">
+                    <ul className="space-y-2.5 text-sm text-foreground">
+                      {plan.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2">
+                          <Check
+                            className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                            aria-hidden="true"
+                          />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {plan.plannedFeatures && plan.plannedFeatures.length > 0 && (
+                      <div className="mt-4 border-t border-dashed border-border pt-3.5">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                          Planned (Coming soon)
+                        </p>
+                        <ul className="mt-2 space-y-2 text-xs text-muted-foreground">
+                          {plan.plannedFeatures.map((feat) => (
+                            <li key={feat} className="flex items-start gap-2">
+                              <CalendarClock
+                                className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                                aria-hidden="true"
+                              />
+                              <span>{feat}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
 
                   {razorpayLive ? (
                     <button

@@ -9,6 +9,7 @@ import {
   formatMoney,
   isVendorLeadModeActive,
 } from '../data/vendors';
+import { computeVendorStartingPriceUsd } from '../utils/vendorCatalogRules';
 
 interface SavedBookingsDrawerProps {
   activeTab: 'saved' | 'bookings' | null;
@@ -183,8 +184,13 @@ export function SavedBookingsDrawer({
                             {vendor.name}
                           </h4>
                           <p className="mt-1 font-mono text-xs tabular-nums text-muted-foreground">
-                            From {formatMoney(vendor.startingPriceUsd, currency)} ·{' '}
-                            {vendor.reviewCount > 0 ? `${vendor.rating.toFixed(2)}★` : 'New'}
+                            {(() => {
+                              const computedStart = computeVendorStartingPriceUsd(vendor);
+                              return computedStart > 0
+                                ? `From ${formatMoney(computedStart, currency)}`
+                                : 'Ask for Quote';
+                            })()}{' '}
+                            · {vendor.reviewCount > 0 ? `${vendor.rating.toFixed(2)}★` : 'New'}
                           </p>
                           <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
                             {isVendorLeadModeActive(vendor, siteSettings) ||

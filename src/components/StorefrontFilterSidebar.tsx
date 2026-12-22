@@ -1,5 +1,6 @@
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import type { Vendor } from '../data/vendors';
+import { getConfirmedAdvanceNoticeHours } from '../utils/vendorCatalogRules';
 import { FoodTypeIcon } from './FoodTypeBadge';
 import {
   type StorefrontCategoryOption,
@@ -400,9 +401,10 @@ function FilterPanelBody({
           )}
           <p className="leading-relaxed">
             {[vendor.area, vendor.city].filter(Boolean).join(', ')}
-            {vendor.orderingConfig?.minAdvanceHours
-              ? ` · ${vendor.orderingConfig.minAdvanceHours}h advance notice`
-              : ''}
+            {(() => {
+              const hrs = getConfirmedAdvanceNoticeHours(vendor.orderingConfig);
+              return hrs !== null ? ` · ${hrs}h advance notice` : '';
+            })()}
           </p>
         </div>
       )}

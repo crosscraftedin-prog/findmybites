@@ -1207,12 +1207,13 @@ export function ListBusinessModal({
         billingCycle,
         ...(minAdvanceHoursInput.trim() !== '' &&
         Number.isFinite(Number(minAdvanceHoursInput)) &&
-        Number(minAdvanceHoursInput) >= 0
+        Number(minAdvanceHoursInput) > 0
           ? {
               minAdvanceHours: Math.max(
-                0,
+                1,
                 Math.min(168, Math.round(Number(minAdvanceHoursInput)))
               ),
+              minAdvanceHoursConfirmed: true,
             }
           : {}),
         ...(deliveryFeeInput.trim() !== '' &&

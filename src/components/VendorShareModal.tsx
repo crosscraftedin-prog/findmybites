@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { CurrencyCode, Vendor, formatMoney } from '../data/vendors';
+import { computeVendorStartingPriceUsd } from '../utils/vendorCatalogRules';
 
 interface VendorShareModalProps {
   vendor: Vendor | null;
@@ -96,7 +97,9 @@ export function VendorShareModal({
   if (!vendor) return null;
 
   const profileUrl = getVendorProfileShareUrl(vendor);
-  const priceLabel = formatMoney(vendor.startingPriceUsd, currency);
+  const computedStartUsd = computeVendorStartingPriceUsd(vendor);
+  const priceLabel =
+    computedStartUsd > 0 ? formatMoney(computedStartUsd, currency) : 'Ask for Quote';
   const shareTitle = `${vendor.name} — ${vendor.category} in ${vendor.city}`;
   const shareText = `Check out ${vendor.name} (${vendor.category} in ${vendor.city}, ${vendor.country}) — starting from ${priceLabel}. ${vendor.tagline}`;
   const socialCaption = `${vendor.name} · ${vendor.category} in ${vendor.city}\n${vendor.tagline}\nStarting from ${priceLabel} · Order directly on WhatsApp:\n${profileUrl}\n#FindMyBites #${vendor.city.replace(/\s+/g, '')}Food #LocalVendors`;

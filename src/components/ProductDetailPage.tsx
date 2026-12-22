@@ -29,7 +29,10 @@ import {
   getProductShopEligibility,
 } from '../utils/shopVisibility';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
-import { getSpecificServiceAreas } from '../utils/vendorCatalogRules';
+import {
+  getConfirmedAdvanceNoticeHours,
+  getSpecificServiceAreas,
+} from '../utils/vendorCatalogRules';
 import { slugifySeoSegment } from '../utils/seoDirectory';
 import { FoodTypeBadge } from './FoodTypeBadge';
 
@@ -346,20 +349,27 @@ export function ProductDetailPage({
             )}
 
             {/* Fulfillment & Ordering Details (only shown when real vendor data exists) */}
-            {(Boolean(oc?.minAdvanceHours && oc.minAdvanceHours > 0) ||
-              typeof oc?.deliveryFeeUsd === 'number' ||
-              Boolean(oc?.minOrderUsd && oc.minOrderUsd > 0) ||
-              specificAreas.length > 0) && (
+            {(() => {
+              const confirmedAdvanceHours = getConfirmedAdvanceNoticeHours(oc);
+              if (
+                confirmedAdvanceHours === null &&
+                typeof oc?.deliveryFeeUsd !== 'number' &&
+                !(oc?.minOrderUsd && oc.minOrderUsd > 0) &&
+                specificAreas.length === 0
+              ) {
+                return null;
+              }
+              return (
               <div className="mt-5 space-y-2 rounded-2xl border border-border bg-card p-4 text-xs">
                 <p className="font-extrabold uppercase tracking-wider text-muted-foreground">
                   Ordering &amp; Delivery Details
                 </p>
-                {oc?.minAdvanceHours && oc.minAdvanceHours > 0 && (
+                {confirmedAdvanceHours !== null && (
                   <p className="flex items-center gap-2 text-foreground">
                     <Clock className="size-3.5 shrink-0 text-brand" aria-hidden="true" />
                     <span>
-                      <strong>Advance notice:</strong> {oc.minAdvanceHours}{' '}
-                      {oc.minAdvanceHours === 1 ? 'hour' : 'hours'}
+                      <strong>Advance notice:</strong> {confirmedAdvanceHours}{' '}
+                      {confirmedAdvanceHours === 1 ? 'hour' : 'hours'}
                     </span>
                   </p>
                 )}
@@ -391,7 +401,8 @@ export function ProductDetailPage({
                   </p>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             {/* Primary Order / Quote CTAs */}
             <div className="mt-6 flex flex-wrap gap-3">
