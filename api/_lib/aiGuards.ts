@@ -7,6 +7,7 @@ import {
   getSupabaseOrNull,
   isRootAdmin,
   userOwnsActiveBusinessVendor,
+  userOwnsAnyVendor,
   verifyFirebaseIdToken,
 } from './supabaseApi.ts';
 import type { JoshPlannerRequest } from './joshPlanner.ts';
@@ -185,20 +186,24 @@ export async function guardProductCopyRequest(
   }
 
   const admin = isRootAdmin(decoded);
+  let ownsBusiness = false;
   if (!admin) {
-    const ownsBusiness = await userOwnsActiveBusinessVendor(decoded.uid);
+    ownsBusiness = await userOwnsActiveBusinessVendor(decoded.uid);
     if (!ownsBusiness) {
-      return {
-        ok: false,
-        status: 403,
-        error: 'The AI Product Copy & Instagram Writer is available on the Business Plan.',
-      };
+      const ownsStore = await userOwnsAnyVendor(decoded.uid);
+      if (!ownsStore) {
+        return {
+          ok: false,
+          status: 403,
+          error: 'Create or claim a storefront first to use the AI Description Writer.',
+        };
+      }
     }
   }
 
-  // Per-user daily quota (30 generations per 24 hours; admins get higher cap of 200)
+  // Per-user daily quota (20/day free stores, 40/day paid stores, 200/day admins)
   const supabase = getSupabaseOrNull();
-  const dailyLimit = admin ? 200 : 30;
+  const dailyLimit = admin ? 200 : ownsBusiness ? 40 : 20;
   const rl = await checkServerlessRateLimit(
     supabase,
     hashRateLimitKey('ai-product-copy-daily', decoded.uid),
@@ -219,5 +224,33 @@ export async function guardProductCopyRequest(
     return { ok: false, status: 400, error: 'Product name is required.' };
   }
 
-  return { ok: true, data: body };
+  const sanitizedFoodType =
+    body.foodType === 'veg' || body.foodType === 'non-veg' ? body.foodType : undefined;
+  const sanitizedDietaryTags = Array.isArray(body.dietaryTags)
+    ? body.dietaryTags
+        .map((t) => String(t || '').trim().slice(0, 40))
+        .filter(Boolean)
+        .slice(0, 10)
+    : undefined;
+  const sanitizedVariants = Array.isArray(body.variants)
+    ? body.variants
+        .map((vr) => String(vr || '').trim().slice(0, 60))
+        .filter(Boolean)
+        .slice(0, 10)
+    : undefined;
+  const sanitizedNotes =
+    typeof body.existingNotes === 'string' && body.existingNotes.trim()
+      ? body.existingNotes.trim().slice(0, 300)
+      : undefined;
+
+  return {
+    ok: true,
+    data: {
+      ...body,
+      existingNotes: sanitizedNotes,
+      foodType: sanitizedFoodType,
+      dietaryTags: sanitizedDietaryTags,
+      variants: sanitizedVariants,
+    },
+  };
 }

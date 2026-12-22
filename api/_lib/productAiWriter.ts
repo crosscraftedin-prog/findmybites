@@ -6,6 +6,10 @@ export interface ProductCopyRequest {
   vendorName?: string;
   city?: string;
   priceLabel?: string;
+  existingNotes?: string;
+  foodType?: string;
+  dietaryTags?: string[];
+  variants?: string[];
   imageDataUrl?: string;
 }
 
@@ -174,6 +178,15 @@ export async function generateProductCopy(
   const vendorName = String(input.vendorName || '').trim().slice(0, 100);
   const city = String(input.city || 'Hyderabad').trim().slice(0, 60);
   const priceLabel = String(input.priceLabel || '').trim().slice(0, 40);
+  const existingNotes = String(input.existingNotes || '').trim().slice(0, 300);
+  const foodType =
+    input.foodType === 'veg' ? 'Vegetarian' : input.foodType === 'non-veg' ? 'Non-Veg' : '';
+  const dietaryTags = Array.isArray(input.dietaryTags)
+    ? input.dietaryTags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 10)
+    : [];
+  const variants = Array.isArray(input.variants)
+    ? input.variants.map((vr) => String(vr || '').trim()).filter(Boolean).slice(0, 10)
+    : [];
   const cityTag = city.replace(/[^a-zA-Z0-9]/g, '') || 'Hyderabad';
   const parsedImage = parseOptionalImage(input.imageDataUrl);
 
@@ -187,19 +200,23 @@ export async function generateProductCopy(
   });
 
   const systemInstruction =
-    'You are a concise, authentic menu copywriter for local home bakers, cake artists, caterers, and event vendors on FindMyBites. Never fabricate dietary claims (like eggless, vegan, or gluten-free) unless stated in the product name or details. Always return valid JSON matching the requested schema.';
+    'You are a concise, authentic menu copywriter for local home bakers, cake artists, caterers, and event vendors on FindMyBites. Preserve every factual detail from the vendor notes, dietary tags, and sizes, and never fabricate dietary claims (like eggless, sugar-free, vegan, or gluten-free) unless stated in the input. Always return valid JSON matching the requested schema.';
 
   const buildPromptText = (withImage: boolean) =>
     [
-      `Write appetizing sales copy for this local celebration product:`,
+      `Write appetizing, accurate sales copy for this local celebration product:`,
       `Product Name: ${productName}`,
       vendorName ? `Store Name: ${vendorName}` : '',
       `Category: ${category}`,
       `City: ${city}`,
       priceLabel ? `Price: ${priceLabel}` : '',
+      foodType ? `Food Type: ${foodType}` : '',
+      dietaryTags.length > 0 ? `Dietary / Sweetener Tags: ${dietaryTags.join(', ')}` : '',
+      variants.length > 0 ? `Sizes / Variants: ${variants.join(' | ')}` : '',
+      existingNotes ? `Vendor Draft / Notes to polish: ${existingNotes}` : '',
       ``,
       `Return JSON with exactly two fields:`,
-      `1. "description": 1–2 short, mouth-watering sentences (max 200 characters) describing the taste, texture, or inclusions for a menu card. No hype spam or fake claims.`,
+      `1. "description": 1–2 short, mouth-watering sentences (max 200 characters) polishing the product details (ingredients, dietary traits, weight/size, taste, or inclusions) for a menu card. Keep it natural and factual — no hype spam or unmentioned claims.`,
       `2. "instagramCaption": A warm, engaging Instagram caption (2–3 short lines + 5–7 relevant local hashtags including #${cityTag}) inviting customers to order directly via link in bio or WhatsApp.`,
       withImage
         ? `Use the attached product photo to accurately describe visible details (frosting, toppings, colours, packaging, or presentation).`

@@ -610,6 +610,10 @@ export async function generateProductCopyWithAi(payload: {
   vendorName?: string;
   city?: string;
   priceLabel?: string;
+  existingNotes?: string;
+  foodType?: string;
+  dietaryTags?: string[];
+  variants?: string[];
   imageDataUrl?: string;
 }): Promise<{ description: string; instagramCaption: string }> {
   const authHdr = await getAuthHeader();

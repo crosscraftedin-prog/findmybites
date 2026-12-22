@@ -1807,29 +1807,40 @@ export function VendorDashboardModal({
   };
 
   const handleWriteProductWithAi = async (vendor: Vendor) => {
-    if (!isPaidPlanTier(vendor.planTier)) return;
     if (!prodName.trim()) {
-      setProdAiError('Enter a product name first so AI can write your description and caption.');
+      setProdAiError('Enter a product name first so AI can write your description.');
       return;
     }
     setProdAiError(null);
     setProdAiWriting(true);
     try {
-      const priceLabel =
-        prodPriceLocal > 0 ? `${CURRENCIES[currency].symbol}${prodPriceLocal}` : undefined;
+      const symbol = CURRENCIES[currency].symbol;
+      const priceLabel = prodPriceLocal > 0 ? `${symbol}${prodPriceLocal}` : undefined;
+      const variantSummaries = prodVariants
+        .map((vr) => {
+          const lbl = vr.label.trim();
+          const p = Number(vr.priceLocal);
+          if (!lbl) return '';
+          return Number.isFinite(p) && p > 0 ? `${lbl} (${symbol}${p})` : lbl;
+        })
+        .filter(Boolean);
       const result = await generateProductCopyWithAi({
         productName: prodName.trim(),
         category: vendor.category,
         vendorName: vendor.name,
         city: vendor.city,
         priceLabel,
+        existingNotes: prodDesc.trim() || undefined,
+        foodType: prodFoodType || undefined,
+        dietaryTags: prodDietaryTags.length > 0 ? prodDietaryTags : undefined,
+        variants: variantSummaries.length > 0 ? variantSummaries : undefined,
         imageDataUrl: prodImage.startsWith('data:image/') ? prodImage : undefined,
       });
       if (result.description) {
         setProdDesc(result.description);
       }
       setProdAiInstagramCaption(result.instagramCaption || '');
-      onNotify('AI drafted your product description and Instagram caption — review & edit before saving.');
+      onNotify('AI drafted your product description — review & edit before saving.');
     } catch (err) {
       setProdAiError(
         err instanceof Error ? err.message : 'AI Writer could not draft copy right now.'
@@ -6055,26 +6066,25 @@ export function VendorDashboardModal({
                                         className="hidden"
                                       />
                                     </label>
-                                    {isPaidPlanTier(v.planTier) && (
-                                      <button
-                                        type="button"
-                                        disabled={prodAiWriting}
-                                        onClick={() => void handleWriteProductWithAi(v)}
-                                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand/10 px-3 py-1.5 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground disabled:opacity-50"
-                                      >
-                                        {prodAiWriting ? (
-                                          <>
-                                            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                                            Writing…
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Sparkles className="size-3.5" aria-hidden="true" />
-                                            Write with AI
-                                          </>
-                                        )}
-                                      </button>
-                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={prodAiWriting}
+                                      onClick={() => void handleWriteProductWithAi(v)}
+                                      title="Use AI to write or polish the description from your product name, notes, tags & photo"
+                                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-brand bg-brand/10 px-3 py-1.5 text-xs font-bold text-brand transition-colors hover:bg-brand hover:text-brand-foreground disabled:opacity-50"
+                                    >
+                                      {prodAiWriting ? (
+                                        <>
+                                          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                          Writing…
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Sparkles className="size-3.5" aria-hidden="true" />
+                                          Write with AI
+                                        </>
+                                      )}
+                                    </button>
                                     <input
                                       type="text"
                                       value={prodDesc}
@@ -6097,7 +6107,7 @@ export function VendorDashboardModal({
                                     </p>
                                   )}
 
-                                  {isPaidPlanTier(v.planTier) && prodAiInstagramCaption && (
+                                  {prodAiInstagramCaption && (
                                     <div className="rounded-lg border border-brand-border/70 bg-background p-2.5 space-y-1.5">
                                       <div className="flex items-center justify-between gap-2">
                                         <span className="flex items-center gap-1 text-[11px] font-bold text-foreground">

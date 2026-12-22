@@ -343,6 +343,19 @@ export async function userOwnsActiveBusinessVendor(uid: string): Promise<boolean
   return Array.isArray(data) && data.length > 0;
 }
 
+export async function userOwnsAnyVendor(uid: string): Promise<boolean> {
+  const supabase = getSupabaseOrNull();
+  if (!supabase) return false;
+  const { data, error } = await supabase
+    .from('vendors')
+    .select('id, status')
+    .eq('owner_id', uid)
+    .neq('status', 'paused')
+    .limit(1);
+  if (error) return false;
+  return Array.isArray(data) && data.length > 0;
+}
+
 export interface ApiRequest {
   method?: string;
   url?: string;
