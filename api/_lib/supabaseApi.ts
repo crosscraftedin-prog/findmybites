@@ -999,6 +999,10 @@ async function normalizeProductsForStorage(
       }
       if (p.foodType === 'veg' || p.foodType === 'non-veg') {
         out.foodType = p.foodType;
+      } else if (
+        dietaryTags.some((t) => /^(eggless|pure\s*veg|vegan|jain)$/i.test(t.trim()))
+      ) {
+        out.foodType = 'veg';
       }
       if (dietaryTags.length > 0) {
         out.dietaryTags = dietaryTags;
@@ -1401,7 +1405,8 @@ function sanitizeOrderingConfig(
     ...(typeof o.startingPriceUnit === 'string' && o.startingPriceUnit.trim()
       ? { startingPriceUnit: stripHtmlAndControl(o.startingPriceUnit).slice(0, 32) }
       : {}),
-    ...(typeof o.startingPriceLabel === 'string' && o.startingPriceLabel.trim()
+    ...(typeof o.startingPriceLabel === 'string' &&
+    /[a-zA-Z]/.test(stripHtmlAndControl(o.startingPriceLabel).trim())
       ? { startingPriceLabel: stripHtmlAndControl(o.startingPriceLabel).slice(0, 40) }
       : {}),
     ...(o.customStartingPrice === true ? { customStartingPrice: true } : {}),
@@ -1411,7 +1416,8 @@ function sanitizeOrderingConfig(
     ...(typeof o.secondaryStartingPriceUnit === 'string' && o.secondaryStartingPriceUnit.trim()
       ? { secondaryStartingPriceUnit: stripHtmlAndControl(o.secondaryStartingPriceUnit).slice(0, 32) }
       : {}),
-    ...(typeof o.secondaryStartingPriceLabel === 'string' && o.secondaryStartingPriceLabel.trim()
+    ...(typeof o.secondaryStartingPriceLabel === 'string' &&
+    /[a-zA-Z]/.test(stripHtmlAndControl(o.secondaryStartingPriceLabel).trim())
       ? { secondaryStartingPriceLabel: stripHtmlAndControl(o.secondaryStartingPriceLabel).slice(0, 40) }
       : {}),
     leadModeEnabled: o.leadModeEnabled !== false,
@@ -3563,13 +3569,8 @@ export function createSupabaseApiRouter(): MicroRouter {
         ),
         verified: false,
         status: 'pending_review',
-        tagline: clampStr(vendor.tagline, 1, 200, `${resolvedCategory} in ${resolvedArea}`),
-        description: clampStr(
-          vendor.description || vendor.tagline,
-          1,
-          1500,
-          `${resolvedCategory} in ${resolvedArea}, ${resolvedCity} — explore menus & request quotes on FindMyBites.`
-        ),
+        tagline: clampStr(vendor.tagline, 0, 200, ''),
+        description: clampStr(vendor.description || vendor.tagline, 0, 1500, ''),
         promo_banner: null,
         christmas_special: Boolean(vendor.christmasSpecial),
         christmas_offer:

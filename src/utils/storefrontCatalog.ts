@@ -4,6 +4,7 @@ import {
   VendorProduct,
   usdToLocal,
 } from '../data/vendors';
+import { isCookieItem } from './cookieBox';
 
 export type StorefrontSortKey = 'featured' | 'price-asc' | 'price-desc' | 'name-asc';
 
@@ -82,6 +83,10 @@ export function resolveStorefrontProductCategory(
   if (product.isPackage || product.itemType === 'package') {
     const label = isPartyStore ? 'Event Packages' : 'Packages & Combos';
     return { id: toCategoryId(label), label };
+  }
+
+  if (!isPartyStore && isCookieItem(product)) {
+    return { id: 'cookies', label: 'Cookies' };
   }
 
   if (product.itemType === 'menu_item') {

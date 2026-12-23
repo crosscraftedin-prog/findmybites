@@ -81,6 +81,7 @@ import {
   getBalloonColorSwatchHex,
   getCustomBuilderModeConfig,
   isBuilderSuggestedCategory,
+  isValidStartingPriceLabel,
   localToUsd,
   suggestBuilderModeForCategory,
   suggestStartingPriceUnitForCategory,
@@ -843,16 +844,21 @@ export function ListBusinessModal({
 
   const toggleDraftDietaryTag = (id: string, tag: string) => {
     setProducts((prev) =>
-      prev.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              dietaryTags: p.dietaryTags.includes(tag)
-                ? p.dietaryTags.filter((t) => t !== tag)
-                : [...p.dietaryTags, tag],
-            }
-          : p
-      )
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        const adding = !p.dietaryTags.includes(tag);
+        const nextFoodType =
+          adding && !p.foodType && /^(eggless|pure\s*veg|vegan|jain)$/i.test(tag.trim())
+            ? ('veg' as const)
+            : p.foodType;
+        return {
+          ...p,
+          foodType: nextFoodType,
+          dietaryTags: adding
+            ? [...p.dietaryTags, tag]
+            : p.dietaryTags.filter((t) => t !== tag),
+        };
+      })
     );
   };
 
@@ -1139,15 +1145,21 @@ export function ListBusinessModal({
     const nonEmptyDrafts = products.filter((p) => p.name.trim().length > 0 && p.priceLocal > 0);
     const boundedDrafts = nonEmptyDrafts.slice(0, maxDraftProducts);
     const finalProducts: VendorProduct[] = boundedDrafts.map((p, idx) => {
-      const priceUsd = Math.max(1, localToUsd(p.priceLocal, formCurrency));
+      const priceUsd = Math.max(0.1, localToUsd(p.priceLocal, formCurrency));
       const formattedServes = formatProductServesLabel(p.unitQuantity, p.unitType, p.serves);
+      const resolvedFoodType =
+        p.foodType ||
+        (marketplace === 'food' &&
+        p.dietaryTags.some((t) => /^(eggless|pure\s*veg|vegan|jain)$/i.test(t.trim()))
+          ? 'veg'
+          : '');
       return {
         id: `prod-${Date.now()}-${idx + 1}`,
         name: sanitizePlainText(p.name, 100) || `${category} Package ${idx + 1}`,
         serves: formattedServes,
         ...(p.unitType !== 'custom' ? { unitQuantity: p.unitQuantity.trim() || '1' } : {}),
         unitType: p.unitType,
-        ...(marketplace === 'food' && p.foodType ? { foodType: p.foodType } : {}),
+        ...(marketplace === 'food' && resolvedFoodType ? { foodType: resolvedFoodType } : {}),
         ...(marketplace === 'food' && p.dietaryTags.length > 0 ? { dietaryTags: p.dietaryTags } : {}),
         ...(marketplace === 'party' && p.colorOptions.length > 0
           ? { colorOptions: p.colorOptions }
@@ -1159,6 +1171,7 @@ export function ListBusinessModal({
           ? { builderPresets: p.builderPresets }
           : {}),
         priceUsd,
+        priceConfirmed: true,
         description:
           sanitizePlainText(p.description, 400) ||
           `Custom quote & order booking with ${cleanName} in ${cleanCity}, ${stateName}.`,
@@ -1239,7 +1252,7 @@ export function ListBusinessModal({
           : {}),
         startingPriceUnit:
           startingPriceUnit.trim() || suggestStartingPriceUnitForCategory(category, marketplace),
-        ...(startingPriceLabel.trim()
+        ...(isValidStartingPriceLabel(startingPriceLabel)
           ? { startingPriceLabel: sanitizePlainText(startingPriceLabel, 40) }
           : {}),
         ...(hasCustomStartingPrice ? { customStartingPrice: true } : {}),
@@ -1250,7 +1263,7 @@ export function ListBusinessModal({
                 secondaryPriceUnit.trim() ||
                 startingPriceUnit.trim() ||
                 suggestStartingPriceUnitForCategory(category, marketplace),
-              ...(secondaryPriceLabel.trim()
+              ...(isValidStartingPriceLabel(secondaryPriceLabel)
                 ? { secondaryStartingPriceLabel: sanitizePlainText(secondaryPriceLabel, 40) }
                 : {}),
             }
@@ -2354,6 +2367,7 @@ export function ListBusinessModal({
                             i === 0
                               ? {
                                   ...item,
+                                  foodType: checked && !item.foodType ? 'veg' : item.foodType,
                                   dietaryTags: checked
                                     ? Array.from(new Set([...item.dietaryTags, 'Eggless']))
                                     : item.dietaryTags.filter((t) => t !== 'Eggless'),

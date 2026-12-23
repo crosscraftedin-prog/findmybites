@@ -54,7 +54,7 @@ export const COUNTRY_DEFAULT_CURRENCY: Record<Exclude<LaunchCountry, 'All'>, Cur
 
 export function localToUsd(localAmount: number, currency: CurrencyCode): number {
   const rate = CURRENCIES[currency].rate || 1;
-  return Number((Math.max(0, localAmount) / rate).toFixed(2));
+  return Number((Math.max(0, localAmount) / rate).toFixed(4));
 }
 
 export function usdToLocal(usdAmount: number, currency: CurrencyCode): number {
@@ -872,11 +872,19 @@ export function getVendorStartingPriceUnit(
   return suggestStartingPriceUnitForCategory(vendor.category, vendor.marketplace);
 }
 
+export function isValidStartingPriceLabel(raw?: string | null): boolean {
+  const clean = String(raw || '').trim();
+  if (!clean) return false;
+  // Ignore accidental numeric/symbol-only inputs (e.g. "00", "350") typed into the label field
+  if (!/[a-zA-Z]/.test(clean)) return false;
+  return true;
+}
+
 export function getVendorStartingPriceLabel(
   vendor: Pick<Vendor, 'category' | 'marketplace' | 'orderingConfig'>
 ): string {
   const custom = vendor.orderingConfig?.startingPriceLabel?.trim();
-  if (custom) return custom;
+  if (isValidStartingPriceLabel(custom)) return custom!;
   if (vendor.marketplace === 'party') return 'Starting Package';
   const lower = (vendor.category || '').toLowerCase();
   if (lower.includes('catering') || lower.includes('live counter')) return 'Starting Price';

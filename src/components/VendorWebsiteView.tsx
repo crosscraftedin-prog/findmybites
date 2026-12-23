@@ -7,6 +7,7 @@ import {
   Check,
   ChevronRight,
   Clock,
+  Cookie,
   Copy,
   Crown,
   Edit3,
@@ -85,6 +86,15 @@ import {
   StorefrontMobileFilterControls,
 } from './StorefrontFilterSidebar';
 import { VendorCustomBoxBuilder } from './VendorCustomBoxBuilder';
+import {
+  ComposedCookieBoxPayload,
+  CookieBoxBuilder,
+} from './CookieBoxBuilder';
+import {
+  getVendorCookieFlavors,
+  isCookieFocusedStore,
+  vendorHasCookieBoxBuilder,
+} from '../utils/cookieBox';
 import { humanizeSeoSegment, slugifySeoSegment } from '../utils/seoDirectory';
 import {
   computeVendorStartingPriceUsd,
@@ -199,7 +209,16 @@ export function VendorWebsiteView({
   const lastInternalStateRef = useRef<string | null>(null);
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
   const [selectedColorsByProduct, setSelectedColorsByProduct] = useState<Record<string, string[]>>({});
-  const [catalogView, setCatalogView] = useState<'builder' | 'catalog'>('catalog');
+  const [catalogView, setCatalogView] = useState<'builder' | 'cookie-box' | 'catalog'>('catalog');
+  const [customCookieBoxes, setCustomCookieBoxes] = useState<
+    Array<{
+      key: string;
+      product: VendorProduct;
+      displayName: string;
+      unitPriceUsd: number;
+      qty: number;
+    }>
+  >([]);
   const [showIndividualInPackages, setShowIndividualInPackages] = useState(false);
   const [catalogFilters, setCatalogFilters] = useState<StorefrontFilterState>(
     DEFAULT_STOREFRONT_FILTER_STATE
@@ -269,13 +288,18 @@ export function VendorWebsiteView({
           : browsingLocation?.split(',')[0]?.trim() || vendor.city || vendor.state);
       setActiveLocationLabel(resolvedInitialLoc);
 
+      const viewParam = params?.get('view')?.trim().toLowerCase() || '';
       setSelectedProductId(deepLinkedProduct?.id ?? vendor.products[0]?.id ?? '');
       setCatalogView(
-        deepLinkedProduct || menuModeParam
-          ? 'catalog'
-          : isCustomBuilderActive(vendor) && vendor.products.some((p) => !p.isPackage)
-            ? 'builder'
-            : 'catalog'
+        viewParam === 'cookie-box' && vendorHasCookieBoxBuilder(vendor)
+          ? 'cookie-box'
+          : deepLinkedProduct || menuModeParam
+            ? 'catalog'
+            : isCustomBuilderActive(vendor) && vendor.products.some((p) => !p.isPackage)
+              ? 'builder'
+              : isCookieFocusedStore(vendor)
+                ? 'cookie-box'
+                : 'catalog'
       );
       setCatalogFilters(DEFAULT_STOREFRONT_FILTER_STATE);
       setMobileFilterOpen(false);
@@ -285,6 +309,7 @@ export function VendorWebsiteView({
       setSelectedVariants({});
       setSelectedColorsByProduct({});
       setBasket({});
+      setCustomCookieBoxes([]);
       setQtyDrafts({});
       setBasketExpanded(false);
       setQrOpen(false);
@@ -426,8 +451,19 @@ export function VendorWebsiteView({
         minQty,
       });
     }
+    for (const box of customCookieBoxes) {
+      if (box.qty <= 0) continue;
+      items.push({
+        key: box.key,
+        product: box.product,
+        unitPriceUsd: box.unitPriceUsd,
+        displayName: box.displayName,
+        qty: box.qty,
+        minQty: 1,
+      });
+    }
     return items;
-  }, [vendor, basket, activeLocationLabel, selectedColorsByProduct]);
+  }, [vendor, basket, customCookieBoxes, activeLocationLabel, selectedColorsByProduct]);
 
   const basketTotalCount = useMemo(
     () => basketItems.reduce((sum, item) => sum + item.qty, 0),
@@ -489,6 +525,18 @@ export function VendorWebsiteView({
   };
 
   const updateBasketQty = (basketKey: string, delta: number) => {
+    if (basketKey.startsWith('cookie-box::')) {
+      setCustomCookieBoxes((prev) =>
+        prev
+          .map((box) =>
+            box.key === basketKey
+              ? { ...box, qty: Math.min(200, Math.max(0, box.qty + delta)) }
+              : box
+          )
+          .filter((box) => box.qty > 0)
+      );
+      return;
+    }
     const minQty = getMinQtyForBasketKey(basketKey);
     setBasket((prev) => {
       const currentQty = prev[basketKey] ?? 0;
@@ -520,6 +568,13 @@ export function VendorWebsiteView({
   };
 
   const setBasketQtyExact = (basketKey: string, rawValue: number) => {
+    if (basketKey.startsWith('cookie-box::')) {
+      const clamped = Math.max(1, Math.min(200, Math.round(rawValue || 1)));
+      setCustomCookieBoxes((prev) =>
+        prev.map((box) => (box.key === basketKey ? { ...box, qty: clamped } : box))
+      );
+      return;
+    }
     const minQty = getMinQtyForBasketKey(basketKey);
     const clamped = Math.max(minQty, Math.min(5000, Math.round(rawValue || minQty)));
     setBasket((prev) => ({ ...prev, [basketKey]: clamped }));
@@ -532,6 +587,10 @@ export function VendorWebsiteView({
   };
 
   const removeBasketItem = (basketKey: string) => {
+    if (basketKey.startsWith('cookie-box::')) {
+      setCustomCookieBoxes((prev) => prev.filter((box) => box.key !== basketKey));
+      return;
+    }
     setBasket((prev) => {
       const next = { ...prev };
       delete next[basketKey];
@@ -543,6 +602,27 @@ export function VendorWebsiteView({
       delete next[basketKey];
       return next;
     });
+  };
+
+  const handleAddComposedCookieBox = (payload: ComposedCookieBoxPayload) => {
+    const key = `cookie-box::${payload.boxSize}::${payload.displayName}`;
+    setCustomCookieBoxes((prev) => {
+      const existing = prev.find((b) => b.key === key);
+      if (existing) {
+        return prev.map((b) => (b.key === key ? { ...b, qty: Math.min(200, b.qty + 1) } : b));
+      }
+      return [
+        ...prev,
+        {
+          key,
+          product: payload.referenceProduct,
+          displayName: payload.displayName,
+          unitPriceUsd: payload.totalUsd,
+          qty: 1,
+        },
+      ];
+    });
+    setBasketExpanded(true);
   };
 
   const buildBasketWhatsAppMessage = () => {
@@ -1805,10 +1885,13 @@ export function VendorWebsiteView({
             const hasCustomBuilder = Boolean(
               isCustomBuilderActive(vendor) && individualItems.length > 0
             );
+            const hasCookieBox = vendorHasCookieBoxBuilder(vendor);
+            const cookieFlavorCount = hasCookieBox ? getVendorCookieFlavors(vendor).length : 0;
             const builderMode =
               vendor.customBuilderMode ?? suggestBuilderModeForCategory(vendor.category);
             const builderModeConfig = getCustomBuilderModeConfig(builderMode);
             const showBuilder = hasCustomBuilder && catalogView === 'builder';
+            const showCookieBox = hasCookieBox && catalogView === 'cookie-box';
 
             // When Custom Builder is active, the "Ready Packages" tab shows ONLY Ready-Made Deals
             // (so it doesn't duplicate all 200 individual builder dishes!) unless user explicitly expands individual items.
@@ -1867,50 +1950,82 @@ export function VendorWebsiteView({
                   </div>
                 )}
 
-                {hasCustomBuilder && (
-                  <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-border bg-brand-soft/35 p-3">
-                    <div className="inline-flex flex-wrap rounded-xl bg-background/80 p-1 ring-1 ring-border">
-                      <button
-                        type="button"
-                        onClick={() => setCatalogView('builder')}
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition-colors ${
-                          showBuilder
-                            ? 'bg-brand text-brand-foreground shadow-xs'
-                            : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {builderMode === 'catering' ? (
-                          <UtensilsCrossed className="size-3.5" aria-hidden="true" />
-                        ) : (
-                          <Package className="size-3.5" aria-hidden="true" />
-                        )}
-                        Build Your Own {builderModeConfig.label} ({individualItems.length})
-                      </button>
+                {(hasCustomBuilder || hasCookieBox) && (
+                  <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3">
+                    <div className="inline-flex flex-wrap rounded-xl bg-muted/60 p-1">
+                      {hasCookieBox && (
+                        <button
+                          type="button"
+                          onClick={() => setCatalogView('cookie-box')}
+                          className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
+                            showCookieBox
+                              ? 'bg-[#4A2C23] text-[#FFF8F2] shadow-xs dark:bg-[#EFE0D2] dark:text-[#231510]'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          <Cookie className="size-3.5" aria-hidden="true" />
+                          Compose Cookie Box ({cookieFlavorCount})
+                        </button>
+                      )}
+                      {hasCustomBuilder && (
+                        <button
+                          type="button"
+                          onClick={() => setCatalogView('builder')}
+                          className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                            showBuilder
+                              ? 'bg-brand text-brand-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {builderMode === 'catering' ? (
+                            <UtensilsCrossed className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <Package className="size-3.5" aria-hidden="true" />
+                          )}
+                          Build Your Own {builderModeConfig.label} ({individualItems.length})
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
                           setCatalogView('catalog');
                           setShowIndividualInPackages(false);
                         }}
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
-                          !showBuilder
+                        className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
+                          !showBuilder && !showCookieBox
                             ? 'bg-foreground text-background shadow-xs'
                             : 'text-muted-foreground hover:text-foreground'
                         }`}
                       >
                         <ShoppingBag className="size-3.5" aria-hidden="true" />
-                        Ready-Made Packages ({readyPackages.length})
+                        {hasCustomBuilder
+                          ? `Ready-Made Packages (${readyPackages.length})`
+                          : `Full Menu (${catalogSourceProducts.length})`}
                       </button>
                     </div>
                     <p className="text-xs font-medium text-muted-foreground">
-                      Min {Math.max(1, vendor.customBuilderMinQty ?? builderModeConfig.defaultMinQty)}{' '}
-                      {builderModeConfig.unitPlural} ·{' '}
-                      {hideDirectWhatsApp ? 'Custom quote request' : 'Direct WhatsApp order'}
+                      {showCookieBox
+                        ? 'Pick 4, 6, or 12 cookies and watch your box fill live'
+                        : hasCustomBuilder
+                          ? `Min ${Math.max(1, vendor.customBuilderMinQty ?? builderModeConfig.defaultMinQty)} ${builderModeConfig.unitPlural} · ${hideDirectWhatsApp ? 'Custom quote request' : 'Direct WhatsApp order'}`
+                          : 'Mix & match flavors into a custom cookie gift box'}
                     </p>
                   </div>
                 )}
 
-                {showBuilder ? (
+                {showCookieBox ? (
+                  <CookieBoxBuilder
+                    key={vendor.id}
+                    vendor={vendor}
+                    currency={currency}
+                    shareUrl={shareUrl}
+                    leadModeActive={hideDirectWhatsApp}
+                    allowDirectOrder={allowDirectOrder}
+                    onAddCustomBoxToBasket={handleAddComposedCookieBox}
+                    onGetQuote={onGetQuote}
+                    onTrackWhatsAppClick={(vendorId) => onTrackWhatsAppClick?.(vendorId)}
+                  />
+                ) : showBuilder ? (
                   <VendorCustomBoxBuilder
                     key={vendor.id}
                     vendor={vendor}
@@ -1923,6 +2038,23 @@ export function VendorWebsiteView({
                   />
                 ) : (
                   <>
+                {hasCookieBox && catalogFilters.categoryId === 'cookies' && (
+                  <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7DCD0] bg-[#FAF6F1] px-4 py-3 text-[#2C1D16] dark:border-[#2E2520] dark:bg-[#1A1512] dark:text-[#F6EFE9]">
+                    <div className="flex items-center gap-2.5 text-xs">
+                      <Cookie className="size-4 shrink-0 text-[#6F4334] dark:text-[#E3BEA6]" aria-hidden="true" />
+                      <span>
+                        <strong>Build a custom cookie box:</strong> pick 4, 6, or 12 flavors and preview your gift box live.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCatalogView('cookie-box')}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#4A2C23] px-3.5 py-1.5 text-xs font-semibold text-[#FFF8F2] whitespace-nowrap hover:bg-[#3A211A] dark:bg-[#EFE0D2] dark:text-[#231510]"
+                    >
+                      Compose Your Box
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-end">
                   <div>
                     <p className="text-xs font-medium text-muted-foreground">
@@ -3644,6 +3776,7 @@ export function VendorWebsiteView({
         onOrderPlaced={(order) => {
           onCreateBooking(order);
           setBasket({});
+          setCustomCookieBoxes([]);
         }}
         onTrackWhatsAppClick={onTrackWhatsAppClick}
       />

@@ -98,6 +98,7 @@ import {
   getVendorStartingPriceUnit,
   isBalloonDecorProduct,
   isPaidPlanTier,
+  isValidStartingPriceLabel,
   planTierRank,
   localToUsd,
   parseProductUnitFromServes,
@@ -935,7 +936,9 @@ export function VendorDashboardModal({
         v.startingPriceUsd > 0 ? String(usdToLocal(v.startingPriceUsd, currency)) : ''
       );
       setEditStartingPriceUnit(resolvedUnit);
-      setEditStartingPriceLabel(oc?.startingPriceLabel || '');
+      setEditStartingPriceLabel(
+        isValidStartingPriceLabel(oc?.startingPriceLabel) ? oc!.startingPriceLabel!.trim() : ''
+      );
       const hasSec = Boolean(oc?.secondaryStartingPriceUsd && oc.secondaryStartingPriceUsd > 0);
       setEditShowSecondaryPrice(hasSec);
       setEditSecondaryPriceLocal(
@@ -944,7 +947,11 @@ export function VendorDashboardModal({
           : ''
       );
       setEditSecondaryPriceUnit(oc?.secondaryStartingPriceUnit || resolvedUnit);
-      setEditSecondaryPriceLabel(oc?.secondaryStartingPriceLabel || '');
+      setEditSecondaryPriceLabel(
+        isValidStartingPriceLabel(oc?.secondaryStartingPriceLabel)
+          ? oc!.secondaryStartingPriceLabel!.trim()
+          : ''
+      );
       setEditOrderAccepting(oc?.acceptingOrders !== false);
       setEditLeadModeEnabled(oc?.leadModeEnabled !== false);
       setEditOrderDelivery(oc?.deliveryEnabled !== false);
@@ -1385,7 +1392,7 @@ export function VendorDashboardModal({
         promoCodes: editOrderPromoCodes,
         billingCycle: editBillingCycle,
         startingPriceUnit: editStartingPriceUnit.trim() || getVendorStartingPriceUnit(vendor),
-        ...(editStartingPriceLabel.trim()
+        ...(isValidStartingPriceLabel(editStartingPriceLabel)
           ? { startingPriceLabel: editStartingPriceLabel.trim().slice(0, 40) }
           : {}),
         ...(nextSecondaryUsd
@@ -1395,7 +1402,7 @@ export function VendorDashboardModal({
                 editSecondaryPriceUnit.trim() ||
                 editStartingPriceUnit.trim() ||
                 getVendorStartingPriceUnit(vendor),
-              ...(editSecondaryPriceLabel.trim()
+              ...(isValidStartingPriceLabel(editSecondaryPriceLabel)
                 ? { secondaryStartingPriceLabel: editSecondaryPriceLabel.trim().slice(0, 40) }
                 : {}),
             }
@@ -2008,12 +2015,45 @@ export function VendorDashboardModal({
     scrollToProductForm(vendorId);
   };
 
+  const getPresetWeightGrams = (presetId: string): number | null => {
+    switch (presetId) {
+      case 'w-250g':
+        return 250;
+      case 'w-500g':
+        return 500;
+      case 'w-1kg':
+        return 1000;
+      case 'w-1-5kg':
+        return 1500;
+      case 'w-2kg':
+        return 2000;
+      case 'w-3kg':
+        return 3000;
+      case 'w-4kg':
+        return 4000;
+      case 'w-5kg':
+        return 5000;
+      default:
+        return null;
+    }
+  };
+
+  const getCurrentProductWeightGrams = (): number | null => {
+    const qtyNum = Number(prodUnitQty);
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) return null;
+    if (prodUnitType === 'g') return Math.round(qtyNum);
+    if (prodUnitType === 'kg') return Math.round(qtyNum * 1000);
+    return null;
+  };
+
   const getBaseOneKgLocalPrice = () => {
     const qtyNum = Number(prodUnitQty);
     if (prodUnitType === 'kg' && Number.isFinite(qtyNum) && qtyNum > 0) {
       return prodPriceLocal / qtyNum;
     }
     if (prodUnitType === 'g' && Number.isFinite(qtyNum) && qtyNum > 0) {
+      if (Math.round(qtyNum) === 500) return prodPriceLocal / 0.55;
+      if (Math.round(qtyNum) === 250) return prodPriceLocal / 0.3;
       return (prodPriceLocal * 1000) / qtyNum;
     }
     return prodPriceLocal;
@@ -2034,8 +2074,18 @@ export function VendorDashboardModal({
           (v) => v.id !== preset.id && v.label.toLowerCase() !== preset.label.toLowerCase()
         );
       }
+      const presetGrams = getPresetWeightGrams(preset.id);
+      const currentGrams = getCurrentProductWeightGrams();
+      // Preserve the exact base price the vendor typed when the preset matches the
+      // product's current weight OR when adding the first weight chip on a non-weight unit
+      // (prevents a ₹350 500g cake from being silently multiplied by 0.55 into ₹193).
+      const shouldKeepExactBasePrice =
+        (presetGrams !== null && currentGrams !== null && presetGrams === currentGrams) ||
+        (prev.length === 0 && currentGrams === null);
       const base1Kg = getBaseOneKgLocalPrice();
-      const suggested = roundNicePrice(base1Kg * preset.kgRatio);
+      const suggested = shouldKeepExactBasePrice
+        ? Math.max(1, Math.round(prodPriceLocal))
+        : roundNicePrice(base1Kg * preset.kgRatio);
       const next = [
         ...prev,
         {
@@ -2045,7 +2095,7 @@ export function VendorDashboardModal({
           serves: preset.serves,
         },
       ];
-      // Keep standard cake presets ordered naturally (500g -> 5 kg)
+      // Keep standard cake presets ordered naturally (250g -> 5 kg)
       const orderMap = new Map(CAKE_WEIGHT_PRESETS.map((p, i) => [p.id, i]));
       return next.sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99));
     });
@@ -2053,13 +2103,20 @@ export function VendorDashboardModal({
 
   const autoFillCakeWeights = () => {
     const base1Kg = getBaseOneKgLocalPrice();
+    const currentGrams = getCurrentProductWeightGrams();
     const standardIds = new Set(['w-250g', 'w-500g', 'w-1kg', 'w-2kg', 'w-3kg', 'w-5kg']);
-    const generated = CAKE_WEIGHT_PRESETS.filter((p) => standardIds.has(p.id)).map((preset) => ({
-      id: preset.id,
-      label: preset.label,
-      priceLocal: String(roundNicePrice(base1Kg * preset.kgRatio)),
-      serves: preset.serves,
-    }));
+    const generated = CAKE_WEIGHT_PRESETS.filter((p) => standardIds.has(p.id)).map((preset) => {
+      const presetGrams = getPresetWeightGrams(preset.id);
+      const exactMatch = presetGrams !== null && currentGrams !== null && presetGrams === currentGrams;
+      return {
+        id: preset.id,
+        label: preset.label,
+        priceLocal: String(
+          exactMatch ? Math.max(1, Math.round(prodPriceLocal)) : roundNicePrice(base1Kg * preset.kgRatio)
+        ),
+        serves: preset.serves,
+      };
+    });
     setProdVariants(generated);
   };
 
@@ -2077,9 +2134,13 @@ export function VendorDashboardModal({
   };
 
   const toggleProdDietaryTag = (tag: string) => {
-    setProdDietaryTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
-    );
+    setProdDietaryTags((prev) => {
+      const adding = !prev.includes(tag);
+      if (adding && !prodFoodType && /^(eggless|pure\s*veg|vegan|jain)$/i.test(tag.trim())) {
+        setProdFoodType('veg');
+      }
+      return adding ? [...prev, tag] : prev.filter((t) => t !== tag);
+    });
   };
 
   const toggleProdColorOption = (colorName: string) => {
@@ -2143,7 +2204,7 @@ export function VendorDashboardModal({
           return {
             id: v.id || `var-${idx + 1}`,
             label,
-            priceUsd: Math.max(0.5, localToUsd(localVal, currency)),
+            priceUsd: Math.max(0.1, localToUsd(localVal, currency)),
             ...(v.serves.trim() ? { serves: v.serves.trim().slice(0, 40) } : {}),
           };
         })
@@ -2160,7 +2221,7 @@ export function VendorDashboardModal({
       const resolvedPriceUsd =
         cleanedVariants.length > 0
           ? Math.min(...cleanedVariants.map((v) => v.priceUsd))
-          : Math.max(1, localToUsd(prodPriceLocal, currency));
+          : Math.max(0.1, localToUsd(prodPriceLocal, currency));
 
       let resolvedImage = prodImage.trim();
       if (resolvedImage.startsWith('data:image/') && resolvedImage.length > 24000) {
@@ -2194,13 +2255,19 @@ export function VendorDashboardModal({
         : undefined;
 
       const isPartyStore = vendor.marketplace === 'party';
+      const resolvedFoodType =
+        prodFoodType ||
+        (!isPartyStore &&
+        prodDietaryTags.some((t) => /^(eggless|pure\s*veg|vegan|jain)$/i.test(t.trim()))
+          ? 'veg'
+          : '');
       const nextProd: VendorProduct = {
         id: editingProductId || `prod-${Date.now()}`,
         name: prodName.trim().slice(0, 100),
         serves: formattedServes.slice(0, 60),
         ...(!isPartyStore && prodUnitType !== 'custom' ? { unitQuantity: prodUnitQty.trim() || '1' } : {}),
         unitType: isPartyStore ? 'custom' : prodUnitType,
-        ...(!isPartyStore && prodFoodType ? { foodType: prodFoodType } : {}),
+        ...(!isPartyStore && resolvedFoodType ? { foodType: resolvedFoodType } : {}),
         ...(!isPartyStore && prodDietaryTags.length > 0 ? { dietaryTags: prodDietaryTags } : {}),
         ...(isPartyStore && prodColorOptions.length > 0 ? { colorOptions: prodColorOptions } : {}),
         ...(isPartyStore &&
@@ -2237,6 +2304,7 @@ export function VendorDashboardModal({
           : {}),
         ...(existingProduct?.adminFeaturedInShop ? { adminFeaturedInShop: true } : {}),
         priceUsd: resolvedPriceUsd,
+        priceConfirmed: true,
         description:
           prodDesc.trim().slice(0, 400) ||
           (!isPartyStore && prodIsPackage && parsedIncludedItems.length > 0
@@ -5796,7 +5864,11 @@ export function VendorDashboardModal({
 
                                   {/* Editable Price Rows for Enabled Weights */}
                                   {prodVariants.length > 0 && (
-                                    <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-2">
+                                    <div className="space-y-1.5 pt-1">
+                                      <p className="text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                        Verify each weight&apos;s price below — the lowest size price is shown on your storefront card.
+                                      </p>
+                                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                                       {prodVariants.map((variant) => (
                                         <div
                                           key={variant.id}
@@ -5855,6 +5927,7 @@ export function VendorDashboardModal({
                                           </button>
                                         </div>
                                       ))}
+                                      </div>
                                     </div>
                                   )}
                                 </div>

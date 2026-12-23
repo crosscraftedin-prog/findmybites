@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  Cookie,
   ExternalLink,
   MapPin,
   MessageCircle,
@@ -38,6 +39,7 @@ import {
 } from '../utils/shopVisibility';
 import { slugifySeoSegment } from '../utils/seoDirectory';
 import { computeReliableDistanceKm } from '../utils/locationNormalization';
+import { vendorHasCookieBoxBuilder } from '../utils/cookieBox';
 import { FoodCounterConveyor } from './FoodCounterConveyor';
 
 interface ShopMarketplaceViewProps {
@@ -55,6 +57,7 @@ interface ShopMarketplaceViewProps {
   onGetQuote: (vendor: Vendor, itemName: string, productId: string) => void;
   onOpenListBusiness: () => void;
   onOpenCateringDirectory?: () => void;
+  onOpenCookiesPage?: () => void;
   onSelectCategorySlug?: (categorySlug: string | null) => void;
   onProductPreviewChange?: (target: { vendor: Vendor; product: VendorProduct } | null) => void;
 }
@@ -163,9 +166,17 @@ export function ShopMarketplaceView({
   onGetQuote,
   onOpenListBusiness,
   onOpenCateringDirectory,
+  onOpenCookiesPage,
   onSelectCategorySlug,
   onProductPreviewChange,
 }: ShopMarketplaceViewProps) {
+  const hasCookieBoxVendors = useMemo(
+    () =>
+      vendors.some(
+        (v) => v.status === 'active' && isLiveNonDemoVendor(v) && vendorHasCookieBoxBuilder(v)
+      ),
+    [vendors]
+  );
   const [query, setQuery] = useState(initialQuery);
   const [marketplaceFilter, setMarketplaceFilter] = useState<MarketplaceFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -694,6 +705,16 @@ export function ShopMarketplaceView({
             )}
 
             <div className="ml-auto flex items-center gap-2">
+              {hasCookieBoxVendors && onOpenCookiesPage && marketplaceFilter !== 'party' && (
+                <button
+                  type="button"
+                  onClick={onOpenCookiesPage}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#4A2C23] px-3 text-xs font-semibold text-[#FFF8F2] whitespace-nowrap transition-colors hover:bg-[#3A211A] sm:min-h-[36px] dark:bg-[#EFE0D2] dark:text-[#231510]"
+                >
+                  <Cookie className="size-3.5 shrink-0" aria-hidden="true" />
+                  Compose Cookie Box
+                </button>
+              )}
               {hasActiveFilters && (
                 <button
                   type="button"

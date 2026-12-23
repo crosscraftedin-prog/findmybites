@@ -355,6 +355,8 @@ const BOILERPLATE_TAGLINE_PATTERNS: RegExp[] = [
   /·\s*Request a Quote on FindMyBites\.?$/i,
   /·\s*Direct WhatsApp Orders\.?$/i,
   /—\s*explore menus,\s*free QR menu\s*&\s*ordering on FindMyBites\.?$/i,
+  /—\s*explore menus\s*(?:&|and)\s*request quotes on FindMyBites\.?$/i,
+  /^(?:Bakers & Cakes|Home Bakers & Cloud Kitchens|Home Food & Cloud Kitchens|Catering Services|Live Counters & Food Stalls|Private Chefs & Home Dining|Bar, Mocktails & Beverage Carts|Snack Boxes & Party Platters|Dessert Tables & Sweet Stations|Gifting, Hampers & Return Favors|Mithai, Chocolatiers & Dates|Food Trucks & Pop-Up Carts|Healthy, Vegan & Diet Catering|Wedding & Party Decor|Balloon & Theme Birthday Decor|Event & Wedding Planners|DJs, Sound & Live Bands|Photographers & Videographers|Venues, Farmhouses & Villas|Photo Booths & 360 Spinners|Kids Entertainment & Mascots|Anchors, Emcees & Performers|Makeup, Hair & Mehendi Artists|Event Rentals, Furniture & Tents|Lighting, AV & Cold Fireworks)\s+in\s+[^.,]{2,60}$/i,
   /^Published(?:\s+directly)?\s+on\s+FindMyBites\b/i,
   /^Listed on FindMyBites\b/i,
 ];
@@ -368,6 +370,7 @@ const BOILERPLATE_DESC_PATTERNS: RegExp[] = [
   /·\s*Request a Quote on FindMyBites\.?$/i,
   /·\s*Direct WhatsApp Orders\.?$/i,
   /—\s*explore menus,\s*free QR menu\s*&\s*ordering on FindMyBites\.?$/i,
+  /—\s*explore menus\s*(?:&|and)\s*request quotes on FindMyBites\.?$/i,
 ];
 
 const BOILERPLATE_PRODUCT_DESC_RE =
