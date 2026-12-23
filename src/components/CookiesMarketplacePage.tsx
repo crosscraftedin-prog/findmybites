@@ -5,6 +5,7 @@ import {
   ExternalLink,
   MapPin,
   Store,
+  X,
 } from 'lucide-react';
 import {
   BookingEnquiry,
@@ -21,7 +22,10 @@ import {
   isCookieItem,
   vendorHasCookieBoxBuilder,
 } from '../utils/cookieBox';
-import { filterPublicVendorProducts } from '../utils/vendorCatalogRules';
+import {
+  filterPublicVendorProducts,
+  isProductPriceUnconfirmed,
+} from '../utils/vendorCatalogRules';
 import {
   ComposedCookieBoxPayload,
   CookieBoxBuilder,
@@ -92,6 +96,8 @@ export function CookiesMarketplacePage({
   const [selectedVendorId, setSelectedVendorId] = useState<string>(
     cookieBoxVendors[0]?.id ?? ''
   );
+  const [activeBoxSlotCount, setActiveBoxSlotCount] = useState<number>(0);
+  const [pendingVendorSwitch, setPendingVendorSwitch] = useState<Vendor | null>(null);
   const [checkoutTarget, setCheckoutTarget] = useState<{
     vendor: Vendor;
     items: DirectCheckoutItem[];
@@ -103,11 +109,38 @@ export function CookiesMarketplacePage({
       !cookieBoxVendors.some((v) => v.id === selectedVendorId)
     ) {
       setSelectedVendorId(cookieBoxVendors[0].id);
+      setActiveBoxSlotCount(0);
     }
   }, [cookieBoxVendors, selectedVendorId]);
 
+  useEffect(() => {
+    if (!pendingVendorSwitch) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingVendorSwitch(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pendingVendorSwitch]);
+
   const activeCookieVendor =
     cookieBoxVendors.find((v) => v.id === selectedVendorId) ?? cookieBoxVendors[0] ?? null;
+
+  const handleRequestVendorSwitch = (nextVendor: Vendor) => {
+    if (!activeCookieVendor || nextVendor.id === activeCookieVendor.id) return;
+    if (activeBoxSlotCount > 0) {
+      setPendingVendorSwitch(nextVendor);
+      return;
+    }
+    setSelectedVendorId(nextVendor.id);
+    setActiveBoxSlotCount(0);
+  };
+
+  const confirmVendorSwitch = () => {
+    if (!pendingVendorSwitch) return;
+    setSelectedVendorId(pendingVendorSwitch.id);
+    setActiveBoxSlotCount(0);
+    setPendingVendorSwitch(null);
+  };
 
   const activeLeadMode = activeCookieVendor
     ? isVendorLeadModeActive(activeCookieVendor, siteSettings)
@@ -193,43 +226,48 @@ export function CookiesMarketplacePage({
           {activeCookieVendor ? (
             <div className="space-y-4">
               {/* Vendor Selector Strip (clean interactive tabs, zero pill clutter) */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-                <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Select a cookie baker">
-                  {cookieBoxVendors.map((v) => {
-                    const selected = v.id === activeCookieVendor.id;
-                    const flavorCount = getVendorCookieFlavors(v).length;
-                    const areaLabel = normalizeLocationDisplay(v.area || v.city || 'Hyderabad');
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        onClick={() => setSelectedVendorId(v.id)}
-                        className={`min-h-[40px] cursor-pointer rounded-lg border px-3.5 py-2 text-left text-xs transition-colors ${
-                          selected
-                            ? 'border-[#4A2C23] bg-[#4A2C23] font-semibold text-[#FFF8F2] dark:border-[#EFE0D2] dark:bg-[#EFE0D2] dark:text-[#231510]'
-                            : 'border-border bg-card font-medium text-foreground hover:border-foreground/40'
-                        }`}
-                      >
-                        <span>{v.name}</span>
-                        <span className={`ml-1.5 ${selected ? 'opacity-80' : 'text-muted-foreground'}`}>
-                          · {areaLabel} ({flavorCount})
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="space-y-2 border-b border-border pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Select a cookie baker">
+                    {cookieBoxVendors.map((v) => {
+                      const selected = v.id === activeCookieVendor.id;
+                      const flavorCount = getVendorCookieFlavors(v).length;
+                      const areaLabel = normalizeLocationDisplay(v.area || v.city || 'Hyderabad');
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          onClick={() => handleRequestVendorSwitch(v)}
+                          className={`min-h-[40px] cursor-pointer rounded-lg border px-3.5 py-2 text-left text-xs transition-colors ${
+                            selected
+                              ? 'border-[#4A2C23] bg-[#4A2C23] font-semibold text-[#FFF8F2] dark:border-[#EFE0D2] dark:bg-[#EFE0D2] dark:text-[#231510]'
+                              : 'border-border bg-card font-medium text-foreground hover:border-foreground/40'
+                          }`}
+                        >
+                          <span>{v.name}</span>
+                          <span className={`ml-1.5 ${selected ? 'opacity-80' : 'text-muted-foreground'}`}>
+                            · {areaLabel} ({flavorCount})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => onSelectVendor(activeCookieVendor)}
-                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 text-xs font-semibold text-foreground underline-offset-4 hover:text-brand hover:underline"
-                >
-                  <Store className="size-3.5" aria-hidden="true" />
-                  Open {activeCookieVendor.name} Storefront
-                  <ExternalLink className="size-3" aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectVendor(activeCookieVendor)}
+                    className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 text-xs font-semibold text-foreground underline-offset-4 hover:text-brand hover:underline"
+                  >
+                    <Store className="size-3.5" aria-hidden="true" />
+                    Open {activeCookieVendor.name} Storefront
+                    <ExternalLink className="size-3" aria-hidden="true" />
+                  </button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  One store per box · Every cookie in a box comes fresh from a single baker ({activeCookieVendor.name}).
+                </p>
               </div>
 
               <CookieBoxBuilder
@@ -242,6 +280,7 @@ export function CookiesMarketplacePage({
                 onAddCustomBoxToBasket={handleAddComposedBox}
                 onGetQuote={onGetQuote}
                 onTrackWhatsAppClick={onTrackWhatsAppClick}
+                onSlotCountChange={setActiveBoxSlotCount}
               />
             </div>
           ) : (
@@ -345,7 +384,9 @@ export function CookiesMarketplacePage({
                       <div className="mt-auto flex items-center justify-between gap-3 pt-4">
                         <div>
                           <p className="text-sm font-bold text-foreground tabular-nums">
-                            {formatMoney(product.priceUsd, currency)}
+                            {isProductPriceUnconfirmed(product) || !(Number(product.priceUsd) > 0)
+                              ? 'Ask for price'
+                              : formatMoney(product.priceUsd, currency)}
                           </p>
                           {product.serves && (
                             <p className="text-[11px] text-muted-foreground">{product.serves}</p>
@@ -386,6 +427,76 @@ export function CookiesMarketplacePage({
         }}
         onTrackWhatsAppClick={onTrackWhatsAppClick}
       />
+
+      {/* Single-Store Box Confirmation Modal */}
+      {pendingVendorSwitch && activeCookieVendor && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cookie-single-store-title"
+          onClick={() => setPendingVendorSwitch(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-[#8D5A47] dark:text-[#D5A38C]">
+                  One store per cookie box
+                </p>
+                <h3
+                  id="cookie-single-store-title"
+                  className="mt-1 text-lg font-extrabold tracking-tight text-foreground"
+                >
+                  Switch from {activeCookieVendor.name} to {pendingVendorSwitch.name}?
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                onClick={() => setPendingVendorSwitch(null)}
+                className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              Your box currently has{' '}
+              <span className="font-semibold text-foreground">
+                {activeBoxSlotCount} {activeBoxSlotCount === 1 ? 'cookie' : 'cookies'}
+              </span>{' '}
+              from <span className="font-semibold text-foreground">{activeCookieVendor.name}</span>.
+              Each box can only include cookies from one store — you can&apos;t mix cookies from
+              different bakers in the same box.
+            </p>
+
+            <p className="mt-2.5 text-sm text-foreground">
+              Start a fresh box from{' '}
+              <span className="font-semibold">{pendingVendorSwitch.name}</span> instead?
+            </p>
+
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setPendingVendorSwitch(null)}
+                className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-xl border border-border bg-background px-4 text-xs font-bold text-foreground transition-colors hover:bg-accent"
+              >
+                Keep {activeCookieVendor.name} box
+              </button>
+              <button
+                type="button"
+                onClick={confirmVendorSwitch}
+                className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-xl bg-[#4A2C23] px-4 text-xs font-bold text-[#FFF8F2] transition-colors hover:bg-[#3A211A] dark:bg-[#EFE0D2] dark:text-[#231510]"
+              >
+                Switch to {pendingVendorSwitch.name}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

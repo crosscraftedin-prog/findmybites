@@ -27,7 +27,10 @@ import {
   resolveCookieBoxPricing,
   summarizeCookieBoxMix,
 } from '../utils/cookieBox';
-import { getEffectiveVendorTagline } from '../utils/vendorCatalogRules';
+import {
+  getEffectiveVendorTagline,
+  isProductPriceUnconfirmed,
+} from '../utils/vendorCatalogRules';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import { FoodTypeIcon } from './FoodTypeBadge';
 
@@ -48,6 +51,7 @@ interface CookieBoxBuilderProps {
   onAddCustomBoxToBasket?: (payload: ComposedCookieBoxPayload) => void;
   onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
   onTrackWhatsAppClick?: (vendorId: string) => void;
+  onSlotCountChange?: (count: number) => void;
 }
 
 function CookieMedallionImage({
@@ -93,20 +97,26 @@ export function CookieBoxBuilder({
   onAddCustomBoxToBasket,
   onGetQuote,
   onTrackWhatsAppClick,
+  onSlotCountChange,
 }: CookieBoxBuilderProps) {
   const allFlavors = useMemo(() => getVendorCookieFlavors(vendor), [vendor]);
+  const allowedFlavorIds = useMemo(() => new Set(allFlavors.map((p) => p.id)), [allFlavors]);
   const [boxSize, setBoxSize] = useState<CookieBoxSize>(6);
   const [slots, setSlots] = useState<CookieBoxSlotItem[]>([]);
   const [dietFilter, setDietFilter] = useState<'all' | 'veg' | 'eggless'>('all');
   const [justAdded, setJustAdded] = useState(false);
   const slotSeqRef = useRef(0);
 
-  // Reset slots cleanly if vendor changes
+  // Reset slots cleanly if vendor changes (guarantees one store per box)
   useEffect(() => {
     setSlots([]);
     setDietFilter('all');
     setJustAdded(false);
   }, [vendor.id]);
+
+  useEffect(() => {
+    onSlotCountChange?.(slots.length);
+  }, [slots.length, onSlotCountChange]);
 
   // Trim extra slots gracefully when shrinking box size (e.g. 12 -> 6 -> 4)
   const handleSelectBoxSize = (nextSize: CookieBoxSize) => {
@@ -164,6 +174,7 @@ export function CookieBoxBuilder({
   const mixSummary = useMemo(() => summarizeCookieBoxMix(slots), [slots]);
 
   const addCookieFlavor = (product: VendorProduct) => {
+    if (!allowedFlavorIds.has(product.id)) return;
     setSlots((prev) => {
       if (prev.length >= boxSize) return prev;
       slotSeqRef.current += 1;
@@ -467,7 +478,7 @@ export function CookieBoxBuilder({
                 Compose your box.
               </h2>
               <p className="mt-1 text-xs text-[#745C51] sm:text-sm dark:text-[#AE9B90]">
-                Choose your flavors and fill your custom {vendor.name} gift box.
+                One store per box · Choose flavors from {vendor.name} to fill your custom gift box.
               </p>
             </div>
 
@@ -605,13 +616,21 @@ export function CookieBoxBuilder({
                     )}
 
                     <p className="mt-1.5 text-xs font-semibold text-[#4A2C23] tabular-nums dark:text-[#E8CBB6]">
-                      {formatMoney(cookie.priceUsd, currency)}
-                      {!isPerPiece && cookie.serves ? (
-                        <span className="font-normal text-[#8D7367] dark:text-[#9D8A80]">
-                          {' '}
-                          / {cookie.serves}
+                      {isProductPriceUnconfirmed(cookie) ? (
+                        <span className="font-medium text-[#8D7367] dark:text-[#9D8A80]">
+                          Ask for price
                         </span>
-                      ) : null}
+                      ) : (
+                        <>
+                          {formatMoney(cookie.priceUsd, currency)}
+                          {!isPerPiece && cookie.serves ? (
+                            <span className="font-normal text-[#8D7367] dark:text-[#9D8A80]">
+                              {' '}
+                              / {cookie.serves}
+                            </span>
+                          ) : null}
+                        </>
+                      )}
                     </p>
                   </div>
 

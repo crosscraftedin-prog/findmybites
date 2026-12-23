@@ -77,6 +77,7 @@ import {
   getSpecificServiceAreas,
   isActualCakeOrBakeryVendor,
   isJunkOrTestVendor,
+  isProductPriceUnconfirmed,
   vendorHasConfirmedEggless,
   vendorMatchesSeoCategoryStrict,
 } from '../src/utils/vendorCatalogRules.ts';
@@ -1313,7 +1314,8 @@ function renderVendorListItemHtml(
     .filter((p) => p.name && p.name.trim())
     .slice(0, 3)
     .map((p) => {
-      const localPrice = p.priceUsd > 0 ? Math.round(p.priceUsd * curr.rate) : 0;
+      const localPrice =
+        !isProductPriceUnconfirmed(p) && p.priceUsd > 0 ? Math.round(p.priceUsd * curr.rate) : 0;
       return localPrice > 0
         ? `${escapeHtml(p.name)} (${escapeHtml(curr.symbol)}${localPrice.toLocaleString('en-IN')})`
         : escapeHtml(p.name);
@@ -2676,7 +2678,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         ? `<section><h2>${catalogHeading}</h2><div style="display:grid;gap:14px;">${vendor.products
             .slice(0, 20)
             .map((p) => {
-              const localPrice = p.priceUsd > 0 ? Math.round(p.priceUsd * curr.rate) : 0;
+              const localPrice =
+                !isProductPriceUnconfirmed(p) && p.priceUsd > 0
+                  ? Math.round(p.priceUsd * curr.rate)
+                  : 0;
               const priceSuffix =
                 localPrice > 0 ? ` — ${escapeHtml(curr.symbol)}${localPrice.toLocaleString('en-IN')}` : '';
               const altText = `${p.name} by ${vendor.name} - ${vendor.category} in ${placeLabel}`;
@@ -2760,7 +2765,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       // Single clean Offer per priced item (NO price: 0, NO nested duplicate Offer, NO ?item= URL)
       const offerCatalogEntries = vendor.products
         .slice(0, 12)
-        .filter((p) => p.priceUsd > 0)
+        .filter((p) => p.priceUsd > 0 && !isProductPriceUnconfirmed(p))
         .map((p) => {
           const localPrice = Math.round(p.priceUsd * curr.rate);
           return {

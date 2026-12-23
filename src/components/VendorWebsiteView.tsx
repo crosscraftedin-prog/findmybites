@@ -91,10 +91,19 @@ import {
   CookieBoxBuilder,
 } from './CookieBoxBuilder';
 import {
+  ComposedSnackBoxPayload,
+  SnackBoxBuilder,
+} from './SnackBoxBuilder';
+import {
   getVendorCookieFlavors,
   isCookieFocusedStore,
   vendorHasCookieBoxBuilder,
 } from '../utils/cookieBox';
+import {
+  getVendorSnackBoxItems,
+  isSnackBoxFocusedStore,
+  vendorHasSnackBoxBuilder,
+} from '../utils/snackBox';
 import { humanizeSeoSegment, slugifySeoSegment } from '../utils/seoDirectory';
 import {
   computeVendorStartingPriceUsd,
@@ -103,6 +112,7 @@ import {
   getEffectiveVendorDescription,
   getEffectiveVendorTagline,
   getSpecificServiceAreas,
+  isProductPriceUnconfirmed,
 } from '../utils/vendorCatalogRules';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import {
@@ -209,7 +219,9 @@ export function VendorWebsiteView({
   const lastInternalStateRef = useRef<string | null>(null);
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
   const [selectedColorsByProduct, setSelectedColorsByProduct] = useState<Record<string, string[]>>({});
-  const [catalogView, setCatalogView] = useState<'builder' | 'cookie-box' | 'catalog'>('catalog');
+  const [catalogView, setCatalogView] = useState<
+    'builder' | 'cookie-box' | 'snack-box' | 'catalog'
+  >('catalog');
   const [customCookieBoxes, setCustomCookieBoxes] = useState<
     Array<{
       key: string;
@@ -217,6 +229,7 @@ export function VendorWebsiteView({
       displayName: string;
       unitPriceUsd: number;
       qty: number;
+      minQty?: number;
     }>
   >([]);
   const [showIndividualInPackages, setShowIndividualInPackages] = useState(false);
@@ -289,17 +302,22 @@ export function VendorWebsiteView({
       setActiveLocationLabel(resolvedInitialLoc);
 
       const viewParam = params?.get('view')?.trim().toLowerCase() || '';
+      const usesVisualSnackBox = isSnackBoxFocusedStore(vendor);
       setSelectedProductId(deepLinkedProduct?.id ?? vendor.products[0]?.id ?? '');
       setCatalogView(
         viewParam === 'cookie-box' && vendorHasCookieBoxBuilder(vendor)
           ? 'cookie-box'
-          : deepLinkedProduct || menuModeParam
-            ? 'catalog'
-            : isCustomBuilderActive(vendor) && vendor.products.some((p) => !p.isPackage)
-              ? 'builder'
-              : isCookieFocusedStore(vendor)
-                ? 'cookie-box'
-                : 'catalog'
+          : viewParam === 'snack-box' && vendorHasSnackBoxBuilder(vendor)
+            ? 'snack-box'
+            : deepLinkedProduct || menuModeParam
+              ? 'catalog'
+              : usesVisualSnackBox
+                ? 'snack-box'
+                : isCustomBuilderActive(vendor) && vendor.products.some((p) => !p.isPackage)
+                  ? 'builder'
+                  : isCookieFocusedStore(vendor)
+                    ? 'cookie-box'
+                    : 'catalog'
       );
       setCatalogFilters(DEFAULT_STOREFRONT_FILTER_STATE);
       setMobileFilterOpen(false);
@@ -459,7 +477,7 @@ export function VendorWebsiteView({
         unitPriceUsd: box.unitPriceUsd,
         displayName: box.displayName,
         qty: box.qty,
-        minQty: 1,
+        minQty: box.minQty ?? 1,
       });
     }
     return items;
@@ -525,14 +543,15 @@ export function VendorWebsiteView({
   };
 
   const updateBasketQty = (basketKey: string, delta: number) => {
-    if (basketKey.startsWith('cookie-box::')) {
+    if (basketKey.startsWith('cookie-box::') || basketKey.startsWith('snack-box::')) {
       setCustomCookieBoxes((prev) =>
         prev
-          .map((box) =>
-            box.key === basketKey
-              ? { ...box, qty: Math.min(200, Math.max(0, box.qty + delta)) }
-              : box
-          )
+          .map((box) => {
+            if (box.key !== basketKey) return box;
+            const minQ = box.minQty ?? 1;
+            const nextQty = delta < 0 && minQ > 1 ? Math.max(minQ, box.qty + delta) : box.qty + delta;
+            return { ...box, qty: Math.min(5000, Math.max(0, nextQty)) };
+          })
           .filter((box) => box.qty > 0)
       );
       return;
@@ -568,10 +587,14 @@ export function VendorWebsiteView({
   };
 
   const setBasketQtyExact = (basketKey: string, rawValue: number) => {
-    if (basketKey.startsWith('cookie-box::')) {
-      const clamped = Math.max(1, Math.min(200, Math.round(rawValue || 1)));
+    if (basketKey.startsWith('cookie-box::') || basketKey.startsWith('snack-box::')) {
       setCustomCookieBoxes((prev) =>
-        prev.map((box) => (box.key === basketKey ? { ...box, qty: clamped } : box))
+        prev.map((box) => {
+          if (box.key !== basketKey) return box;
+          const minQ = box.minQty ?? 1;
+          const clamped = Math.max(minQ, Math.min(5000, Math.round(rawValue || minQ)));
+          return { ...box, qty: clamped };
+        })
       );
       return;
     }
@@ -587,7 +610,7 @@ export function VendorWebsiteView({
   };
 
   const removeBasketItem = (basketKey: string) => {
-    if (basketKey.startsWith('cookie-box::')) {
+    if (basketKey.startsWith('cookie-box::') || basketKey.startsWith('snack-box::')) {
       setCustomCookieBoxes((prev) => prev.filter((box) => box.key !== basketKey));
       return;
     }
@@ -619,6 +642,31 @@ export function VendorWebsiteView({
           displayName: payload.displayName,
           unitPriceUsd: payload.totalUsd,
           qty: 1,
+          minQty: 1,
+        },
+      ];
+    });
+    setBasketExpanded(true);
+  };
+
+  const handleAddComposedSnackBox = (payload: ComposedSnackBoxPayload) => {
+    const key = `snack-box::${payload.boxSize}::${payload.displayName}`;
+    setCustomCookieBoxes((prev) => {
+      const existing = prev.find((b) => b.key === key);
+      if (existing) {
+        return prev.map((b) =>
+          b.key === key ? { ...b, qty: Math.min(5000, b.qty + payload.boxCount) } : b
+        );
+      }
+      return [
+        ...prev,
+        {
+          key,
+          product: payload.referenceProduct,
+          displayName: payload.displayName,
+          unitPriceUsd: payload.perBoxUsd,
+          qty: payload.boxCount,
+          minQty: payload.boxCount,
         },
       ];
     });
@@ -1882,16 +1930,22 @@ export function VendorWebsiteView({
           {(() => {
             const readyPackages = vendor.products.filter((p) => p.isPackage);
             const individualItems = vendor.products.filter((p) => !p.isPackage);
-            const hasCustomBuilder = Boolean(
-              isCustomBuilderActive(vendor) && individualItems.length > 0
-            );
-            const hasCookieBox = vendorHasCookieBoxBuilder(vendor);
-            const cookieFlavorCount = hasCookieBox ? getVendorCookieFlavors(vendor).length : 0;
             const builderMode =
               vendor.customBuilderMode ?? suggestBuilderModeForCategory(vendor.category);
             const builderModeConfig = getCustomBuilderModeConfig(builderMode);
+            const hasCookieBox = vendorHasCookieBoxBuilder(vendor);
+            const cookieFlavorCount = hasCookieBox ? getVendorCookieFlavors(vendor).length : 0;
+            const hasSnackBox = vendorHasSnackBoxBuilder(vendor);
+            const snackItemCount = hasSnackBox ? getVendorSnackBoxItems(vendor).length : 0;
+            // For Snack Box stores (like Bite Bloom), the 3D SnackBoxBuilder replaces the legacy checklist builder
+            const hasCustomBuilder = Boolean(
+              isCustomBuilderActive(vendor) &&
+                individualItems.length > 0 &&
+                !(hasSnackBox && builderMode === 'snackbox')
+            );
             const showBuilder = hasCustomBuilder && catalogView === 'builder';
             const showCookieBox = hasCookieBox && catalogView === 'cookie-box';
+            const showSnackBox = hasSnackBox && catalogView === 'snack-box';
 
             // When Custom Builder is active, the "Ready Packages" tab shows ONLY Ready-Made Deals
             // (so it doesn't duplicate all 200 individual builder dishes!) unless user explicitly expands individual items.
@@ -1950,9 +2004,23 @@ export function VendorWebsiteView({
                   </div>
                 )}
 
-                {(hasCustomBuilder || hasCookieBox) && (
+                {(hasCustomBuilder || hasCookieBox || hasSnackBox) && (
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3">
-                    <div className="inline-flex flex-wrap rounded-xl bg-muted/60 p-1">
+                    <div className="inline-flex flex-wrap gap-1 rounded-xl bg-muted/60 p-1">
+                      {hasSnackBox && (
+                        <button
+                          type="button"
+                          onClick={() => setCatalogView('snack-box')}
+                          className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
+                            showSnackBox
+                              ? 'bg-[#583D2B] text-[#FFF8EF] shadow-xs dark:bg-[#EFE0CC] dark:text-[#23170F]'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          <Package className="size-3.5" aria-hidden="true" />
+                          Compose Snack Box ({snackItemCount})
+                        </button>
+                      )}
                       {hasCookieBox && (
                         <button
                           type="button"
@@ -1992,7 +2060,7 @@ export function VendorWebsiteView({
                           setShowIndividualInPackages(false);
                         }}
                         className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
-                          !showBuilder && !showCookieBox
+                          !showBuilder && !showCookieBox && !showSnackBox
                             ? 'bg-foreground text-background shadow-xs'
                             : 'text-muted-foreground hover:text-foreground'
                         }`}
@@ -2004,16 +2072,30 @@ export function VendorWebsiteView({
                       </button>
                     </div>
                     <p className="text-xs font-medium text-muted-foreground">
-                      {showCookieBox
-                        ? 'Pick 4, 6, or 12 cookies and watch your box fill live'
-                        : hasCustomBuilder
-                          ? `Min ${Math.max(1, vendor.customBuilderMinQty ?? builderModeConfig.defaultMinQty)} ${builderModeConfig.unitPlural} · ${hideDirectWhatsApp ? 'Custom quote request' : 'Direct WhatsApp order'}`
-                          : 'Mix & match flavors into a custom cookie gift box'}
+                      {showSnackBox
+                        ? 'Pick 4, 6, or 8 snacks and watch your box fill compartment by compartment'
+                        : showCookieBox
+                          ? 'Pick 4, 6, or 12 cookies and watch your box fill live'
+                          : hasCustomBuilder
+                            ? `Min ${Math.max(1, vendor.customBuilderMinQty ?? builderModeConfig.defaultMinQty)} ${builderModeConfig.unitPlural} · ${hideDirectWhatsApp ? 'Custom quote request' : 'Direct WhatsApp order'}`
+                            : 'Mix & match items into a custom gift box'}
                     </p>
                   </div>
                 )}
 
-                {showCookieBox ? (
+                {showSnackBox ? (
+                  <SnackBoxBuilder
+                    key={vendor.id}
+                    vendor={vendor}
+                    currency={currency}
+                    shareUrl={shareUrl}
+                    leadModeActive={hideDirectWhatsApp}
+                    allowDirectOrder={allowDirectOrder}
+                    onAddCustomSnackBoxToBasket={handleAddComposedSnackBox}
+                    onGetQuote={onGetQuote}
+                    onTrackWhatsAppClick={(vendorId) => onTrackWhatsAppClick?.(vendorId)}
+                  />
+                ) : showCookieBox ? (
                   <CookieBoxBuilder
                     key={vendor.id}
                     vendor={vendor}
@@ -2429,6 +2511,8 @@ export function VendorWebsiteView({
                     const activePriceUsd = selectedVariant
                       ? selectedVariant.priceUsd
                       : product.priceUsd;
+                    const isUnconfirmedPrice =
+                      isProductPriceUnconfirmed(product) || !(Number(activePriceUsd) > 0);
                     const activeServesText = selectedVariant
                       ? selectedVariant.serves
                         ? `${selectedVariant.label} · ${selectedVariant.serves}`
@@ -2466,7 +2550,10 @@ export function VendorWebsiteView({
                       product.isPackage && product.minOrderQty && product.minOrderQty > 1
                         ? ` (Min ${product.minOrderQty})`
                         : '';
-                    const productWaText = `Hi ${vendor.name}, I saw "${waItemName}" (${formatMoney(activePriceUsd, currency)} · ${activeServesText}${minQtySuffix}${foodTypeText}${dietarySuffix}${balloonColorsSuffix}${includedListSuffix}${deliveryRegionSuffix}) on your FindMyBites page (${shareUrl}). Is it available for my upcoming event?`;
+                    const priceTextForWa = isUnconfirmedPrice
+                      ? 'Price on request'
+                      : formatMoney(activePriceUsd, currency);
+                    const productWaText = `Hi ${vendor.name}, I saw "${waItemName}" (${priceTextForWa} · ${activeServesText}${minQtySuffix}${foodTypeText}${dietarySuffix}${balloonColorsSuffix}${includedListSuffix}${deliveryRegionSuffix}) on your FindMyBites page (${shareUrl}). Is it available for my upcoming event?`;
 
                     const isSoldOut = product.inStock === false;
                     return (
@@ -2525,7 +2612,7 @@ export function VendorWebsiteView({
                             Share
                           </button>
                           <span className="absolute bottom-3 right-3 rounded-full bg-black/75 px-3 py-1 font-mono text-xs font-bold tabular-nums text-white backdrop-blur-md">
-                            {formatMoney(activePriceUsd, currency)}
+                            {isUnconfirmedPrice ? 'Ask for price' : formatMoney(activePriceUsd, currency)}
                           </span>
                         </div>
 
@@ -2816,7 +2903,29 @@ export function VendorWebsiteView({
                             )}
                           </div>
                         );
-                      })() : (
+                      })() : isUnconfirmedPrice ? (
+                        hideDirectWhatsApp ? (
+                          <button
+                            type="button"
+                            onClick={() => onGetQuote?.(vendor, waItemName, product.id)}
+                            className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:border-brand hover:text-brand whitespace-nowrap"
+                          >
+                            <MessageCircle className="size-3.5" aria-hidden="true" />
+                            Ask for Price
+                          </button>
+                        ) : (
+                          <a
+                            href={buildWhatsAppUrl(vendor, productWaText)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => onTrackWhatsAppClick?.(vendor.id)}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:border-[#25D366] hover:text-[#15803d] whitespace-nowrap"
+                          >
+                            <MessageCircle className="size-3.5" aria-hidden="true" />
+                            Ask for Price
+                          </a>
+                        )
+                      ) : (
                         <button
                           type="button"
                           onClick={() => {
@@ -2913,7 +3022,11 @@ export function VendorWebsiteView({
                       <p className="mt-0.5 text-sm font-bold text-foreground">
                         {activeProductLabel}{' '}
                         <span className="font-mono font-semibold text-brand">
-                          ({formatMoney(activeProductPriceUsd, currency)})
+                          (
+                          {isProductPriceUnconfirmed(activeProduct) || !(activeProductPriceUsd > 0)
+                            ? 'Ask for price'
+                            : formatMoney(activeProductPriceUsd, currency)}
+                          )
                         </span>
                       </p>
                     </div>
@@ -2955,7 +3068,12 @@ export function VendorWebsiteView({
                   Selected product:{' '}
                   <strong className="text-foreground">
                     {activeProductLabel} (
-                    {activeProduct ? formatMoney(activeProductPriceUsd, currency) : ''})
+                    {activeProduct
+                      ? isProductPriceUnconfirmed(activeProduct) || !(activeProductPriceUsd > 0)
+                        ? 'Ask for price'
+                        : formatMoney(activeProductPriceUsd, currency)
+                      : ''}
+                    )
                   </strong>
                 </>
               )}
@@ -3685,7 +3803,9 @@ export function VendorWebsiteView({
                   <>
                     {activeProductLabel} ·{' '}
                     <span className="font-mono font-semibold text-foreground">
-                      {formatMoney(activeProductPriceUsd, currency)}
+                      {isProductPriceUnconfirmed(activeProduct) || !(activeProductPriceUsd > 0)
+                        ? 'Ask for price'
+                        : formatMoney(activeProductPriceUsd, currency)}
                     </span>
                   </>
                 ) : vendor.startingPriceUsd > 0 ? (

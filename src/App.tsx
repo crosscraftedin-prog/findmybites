@@ -170,6 +170,11 @@ const CookiesMarketplacePage = lazyWithRetry(() =>
     default: m.CookiesMarketplacePage,
   }))
 );
+const SnackBoxesMarketplacePage = lazyWithRetry(() =>
+  import('./components/SnackBoxesMarketplacePage').then((m) => ({
+    default: m.SnackBoxesMarketplacePage,
+  }))
+);
 const FoodDiscoverPage = lazyWithRetry(() =>
   import('./components/loyalty/FoodDiscoverPage').then((m) => ({ default: m.FoodDiscoverPage }))
 );
@@ -752,6 +757,7 @@ export default function App() {
   const [forBakersOpen, setForBakersOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [cookiesPageOpen, setCookiesPageOpen] = useState(false);
+  const [snackBoxesPageOpen, setSnackBoxesPageOpen] = useState(false);
   const [shopCategorySlug, setShopCategorySlug] = useState<string | null>(null);
   const [shopProductTarget, setShopProductTarget] = useState<{
     vendorSlug: string;
@@ -1431,25 +1437,36 @@ export default function App() {
     if (clean === '/shop') {
       setForBakersOpen(false);
       setCookiesPageOpen(false);
+      setSnackBoxesPageOpen(false);
       openShop();
       return;
     }
     if (clean === '/cookies' || clean === '/cookie-box') {
       setForBakersOpen(false);
       setShopOpen(false);
+      setSnackBoxesPageOpen(false);
       openCookiesPage();
+      return;
+    }
+    if (clean === '/snack-boxes' || clean === '/snack-box') {
+      setForBakersOpen(false);
+      setShopOpen(false);
+      setCookiesPageOpen(false);
+      openSnackBoxesPage();
       return;
     }
     if (clean === '/box-and-bite') {
       setForBakersOpen(false);
       setShopOpen(false);
       setCookiesPageOpen(false);
+      setSnackBoxesPageOpen(false);
       openBoxAndBite('top');
       return;
     }
     if (clean === '/for-bakers') {
       setShopOpen(false);
       setCookiesPageOpen(false);
+      setSnackBoxesPageOpen(false);
       openForBakers();
       return;
     }
@@ -1748,6 +1765,7 @@ export default function App() {
         setBoxAndBiteOpen(false);
         setForBakersOpen(false);
         setCookiesPageOpen(false);
+        setSnackBoxesPageOpen(false);
         setShopOpen(true);
       } else if (
         cleanPath === '/cookies' ||
@@ -1762,7 +1780,23 @@ export default function App() {
         setBoxAndBiteOpen(false);
         setForBakersOpen(false);
         setShopOpen(false);
+        setSnackBoxesPageOpen(false);
         setCookiesPageOpen(true);
+      } else if (
+        cleanPath === '/snack-boxes' ||
+        cleanPath === '/snack-box'
+      ) {
+        setNotFoundPath(null);
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+        setPricingKitOpen(false);
+        setGrowthHubOpen(false);
+        setBoxAndBiteOpen(false);
+        setForBakersOpen(false);
+        setShopOpen(false);
+        setCookiesPageOpen(false);
+        setSnackBoxesPageOpen(true);
       } else if (pathname === '/for-bakers' || pathname === '/for-bakers/') {
         setNotFoundPath(null);
         setActiveVendor(null);
@@ -1773,6 +1807,7 @@ export default function App() {
         setBoxAndBiteOpen(false);
         setShopOpen(false);
         setCookiesPageOpen(false);
+        setSnackBoxesPageOpen(false);
         setForBakersOpen(true);
       } else if (
         pathname === '/box-and-bite' ||
@@ -1886,6 +1921,7 @@ export default function App() {
             setForBakersOpen(false);
             setShopOpen(false);
             setCookiesPageOpen(false);
+            setSnackBoxesPageOpen(false);
             setBoxAndBiteOpen(false);
             setDiscoverOpen(false);
             setOutletSlug(null);
@@ -1904,6 +1940,7 @@ export default function App() {
           setForBakersOpen(false);
           setShopOpen(false);
           setCookiesPageOpen(false);
+          setSnackBoxesPageOpen(false);
           setBoxAndBiteOpen(false);
           setDiscoverOpen(false);
           setOutletSlug(null);
@@ -2012,6 +2049,7 @@ export default function App() {
     setBoxAndBiteOpen(false);
     setForBakersOpen(false);
     setShopOpen(false);
+    setSnackBoxesPageOpen(false);
     setCookiesPageOpen(true);
     try {
       window.history.pushState({ cookies: true }, '', '/cookies');
@@ -2025,6 +2063,34 @@ export default function App() {
     try {
       const p = window.location.pathname.replace(/\/+$/, '');
       if (p === '/cookies' || p === '/cookie-box') {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const openSnackBoxesPage = () => {
+    setActiveVendor(null);
+    setBioVendor(null);
+    setSeoDirectoryRoute(null);
+    setBoxAndBiteOpen(false);
+    setForBakersOpen(false);
+    setShopOpen(false);
+    setCookiesPageOpen(false);
+    setSnackBoxesPageOpen(true);
+    try {
+      window.history.pushState({ snackBoxes: true }, '', '/snack-boxes');
+    } catch {
+      // ignore sandbox history restrictions
+    }
+  };
+
+  const closeSnackBoxesPage = () => {
+    setSnackBoxesPageOpen(false);
+    try {
+      const p = window.location.pathname.replace(/\/+$/, '');
+      if (p === '/snack-boxes' || p === '/snack-box') {
         window.history.pushState({}, '', '/');
       }
     } catch {
@@ -3401,6 +3467,7 @@ export default function App() {
               resolvedBioVendor ||
               forBakersOpen ||
               cookiesPageOpen ||
+              snackBoxesPageOpen ||
               boxAndBiteOpen ? (
                 <h2 className="mt-4 text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
                   {hero.headlineLead}{' '}
@@ -6052,6 +6119,7 @@ export default function App() {
         !notFoundPath &&
         !shopOpen &&
         !cookiesPageOpen &&
+        !snackBoxesPageOpen &&
         !resolvedActiveVendor &&
         !resolvedBioVendor &&
         !forBakersOpen &&
@@ -6662,6 +6730,10 @@ export default function App() {
                   closeShop();
                   openCookiesPage();
                 }}
+                onOpenSnackBoxesPage={() => {
+                  closeShop();
+                  openSnackBoxesPage();
+                }}
                 onSelectCategorySlug={(catSlug) => {
                   setShopCategorySlug(catSlug);
                   setShopProductTarget(null);
@@ -6729,6 +6801,37 @@ export default function App() {
               onTrackWhatsAppClick={trackWhatsAppClick}
               onOpenListBusiness={() => {
                 setCookiesPageOpen(false);
+                handleOpenListModal('free');
+              }}
+            />
+          </div>
+        )}
+
+        {snackBoxesPageOpen && (
+          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+            <SnackBoxesMarketplacePage
+              vendors={allVendors}
+              currency={currency}
+              siteSettings={siteSettings}
+              userDisplayName={authUser?.displayName || ''}
+              userEmail={authUser?.email || ''}
+              razorpayLive={razorpayLive}
+              onClose={closeSnackBoxesPage}
+              onSelectVendor={(vendor) => {
+                setSnackBoxesPageOpen(false);
+                setActiveVendor(vendor);
+              }}
+              onGetQuote={(vendor, itemName, productId) => {
+                setLeadQuoteTarget({
+                  vendor,
+                  initialItem: itemName,
+                  initialProductId: productId,
+                });
+              }}
+              onCreateBooking={handleCreateBooking}
+              onTrackWhatsAppClick={trackWhatsAppClick}
+              onOpenListBusiness={() => {
+                setSnackBoxesPageOpen(false);
                 handleOpenListModal('free');
               }}
             />
@@ -6969,6 +7072,7 @@ export default function App() {
             growthHubOpen ||
             shopOpen ||
             cookiesPageOpen ||
+            snackBoxesPageOpen ||
             forBakersOpen ||
             boxAndBiteOpen ||
             discoverOpen ||

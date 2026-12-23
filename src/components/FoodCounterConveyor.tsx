@@ -269,6 +269,7 @@ export function FoodCounterConveyor({
   const [isDragOverBasket, setIsDragOverBasket] = useState(false);
   const [justDroppedLabel, setJustDroppedLabel] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [pendingVendorSwitch, setPendingVendorSwitch] = useState<ConveyorFoodEntry | null>(null);
 
   const [basketLines, setBasketLines] = useState<BasketLine[]>(() => {
     if (typeof window === 'undefined') return [];
@@ -278,7 +279,11 @@ export function FoodCounterConveyor({
         window.sessionStorage.getItem(LEGACY_BASKET_STORAGE_KEY);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      if (!Array.isArray(parsed) || parsed.length === 0) return [];
+      // Strictly enforce one store per basket even if an older session had mixed vendors
+      const firstVendorId = parsed[0]?.vendorId;
+      if (!firstVendorId) return [];
+      return parsed.filter((line: BasketLine) => line && line.vendorId === firstVendorId);
     } catch {
       return [];
     }
@@ -299,15 +304,21 @@ export function FoodCounterConveyor({
     }
   }, [mode]);
 
-  // Close drawer on Escape
+  // Close drawer or confirmation dialog on Escape
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (!drawerOpen && !pendingVendorSwitch) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawerOpen(false);
+      if (e.key === 'Escape') {
+        if (pendingVendorSwitch) {
+          setPendingVendorSwitch(null);
+        } else {
+          setDrawerOpen(false);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawerOpen]);
+  }, [drawerOpen, pendingVendorSwitch]);
 
   // Resolve basket against full catalog so picks stay intact when toggling Food <-> Party tabs
   const lookupSource = catalogEntries && catalogEntries.length > 0 ? catalogEntries : entries;
@@ -373,16 +384,49 @@ export function FoodCounterConveyor({
     el.scrollBy({ left: step, behavior: 'smooth' });
   };
 
-  const addToBasket = (entry: ConveyorFoodEntry) => {
+  const resolvedBasket = useMemo(() => {
+    const items: Array<{ entry: ConveyorFoodEntry; quantity: number; lineUsd: number }> = [];
+    let lockedVendorId: string | null = null;
+    for (const line of basketLines) {
+      const entry = entryByKey.get(line.entryKey);
+      if (!entry) continue;
+      if (!lockedVendorId) {
+        lockedVendorId = entry.vendor.id;
+      } else if (entry.vendor.id !== lockedVendorId) {
+        continue;
+      }
+      items.push({
+        entry,
+        quantity: line.quantity,
+        lineUsd: entry.effectivePriceUsd * line.quantity,
+      });
+    }
+    return items;
+  }, [basketLines, entryByKey]);
+
+  const activeBasketVendor = resolvedBasket[0]?.entry.vendor ?? null;
+
+  const commitAddEntry = (entry: ConveyorFoodEntry, replaceExisting = false) => {
     setBasketLines((prev) => {
-      const existing = prev.find((l) => l.entryKey === entry.key);
+      if (replaceExisting) {
+        return [
+          {
+            entryKey: entry.key,
+            vendorId: entry.vendor.id,
+            productId: entry.product.id,
+            quantity: 1,
+          },
+        ];
+      }
+      const sameVendorLines = prev.filter((l) => l.vendorId === entry.vendor.id);
+      const existing = sameVendorLines.find((l) => l.entryKey === entry.key);
       if (existing) {
-        return prev.map((l) =>
+        return sameVendorLines.map((l) =>
           l.entryKey === entry.key ? { ...l, quantity: Math.min(99, l.quantity + 1) } : l
         );
       }
       return [
-        ...prev,
+        ...sameVendorLines,
         {
           entryKey: entry.key,
           vendorId: entry.vendor.id,
@@ -395,6 +439,21 @@ export function FoodCounterConveyor({
     window.setTimeout(() => {
       setJustDroppedLabel((curr) => (curr === entry.product.name ? null : curr));
     }, 1800);
+  };
+
+  const addToBasket = (entry: ConveyorFoodEntry) => {
+    // Strictly enforce one store per basket — never mix items from two different vendors
+    if (activeBasketVendor && activeBasketVendor.id !== entry.vendor.id) {
+      setPendingVendorSwitch(entry);
+      return;
+    }
+    commitAddEntry(entry, false);
+  };
+
+  const confirmSwitchStoreAndAdd = () => {
+    if (!pendingVendorSwitch) return;
+    commitAddEntry(pendingVendorSwitch, true);
+    setPendingVendorSwitch(null);
   };
 
   const updateLineQuantity = (entryKey: string, delta: number) => {
@@ -412,20 +471,6 @@ export function FoodCounterConveyor({
   const clearBasket = () => {
     setBasketLines([]);
   };
-
-  const resolvedBasket = useMemo(() => {
-    const items: Array<{ entry: ConveyorFoodEntry; quantity: number; lineUsd: number }> = [];
-    for (const line of basketLines) {
-      const entry = entryByKey.get(line.entryKey);
-      if (!entry) continue;
-      items.push({
-        entry,
-        quantity: line.quantity,
-        lineUsd: entry.effectivePriceUsd * line.quantity,
-      });
-    }
-    return items;
-  }, [basketLines, entryByKey]);
 
   const quantityByEntryKey = useMemo(() => {
     const map = new Map<string, number>();
@@ -445,34 +490,20 @@ export function FoodCounterConveyor({
     [resolvedBasket]
   );
 
-  // Group basket items by store so customers can request a quote or order cleanly per vendor
+  // Single-vendor basket summary (always at most 1 store)
   const basketByVendor = useMemo(() => {
-    const map = new Map<
-      string,
+    if (resolvedBasket.length === 0) return [];
+    const vendor = resolvedBasket[0].entry.vendor;
+    const subtotalUsd = resolvedBasket.reduce((sum, i) => sum + i.lineUsd, 0);
+    const totalQty = resolvedBasket.reduce((sum, i) => sum + i.quantity, 0);
+    return [
       {
-        vendor: Vendor;
-        items: Array<{ entry: ConveyorFoodEntry; quantity: number; lineUsd: number }>;
-        subtotalUsd: number;
-        totalQty: number;
-      }
-    >();
-    for (const item of resolvedBasket) {
-      const vid = item.entry.vendor.id;
-      const group = map.get(vid);
-      if (group) {
-        group.items.push(item);
-        group.subtotalUsd += item.lineUsd;
-        group.totalQty += item.quantity;
-      } else {
-        map.set(vid, {
-          vendor: item.entry.vendor,
-          items: [item],
-          subtotalUsd: item.lineUsd,
-          totalQty: item.quantity,
-        });
-      }
-    }
-    return Array.from(map.values());
+        vendor,
+        items: resolvedBasket,
+        subtotalUsd,
+        totalQty,
+      },
+    ];
   }, [resolvedBasket]);
 
   const handleTrayDragStart = (e: DragEvent<HTMLElement>, entry: ConveyorFoodEntry) => {
@@ -557,9 +588,9 @@ export function FoodCounterConveyor({
           counterKicker: 'The Counter',
           counterTitle: 'Build your celebration basket.',
           counterSubtitle:
-            'Mix cakes, treats, decor, and party packages in one basket — click for details or drag to add.',
+            'Order from one store at a time — click any item for details or drag it straight into your basket.',
           registerTitle: 'Your Celebration Basket',
-          registerScope: 'Food & Party',
+          registerScope: 'One store per order',
           drawerTitle: 'Your Celebration Basket',
         };
 
@@ -748,15 +779,17 @@ export function FoodCounterConveyor({
                       <button
                         type="button"
                         onClick={() => addToBasket(entry)}
-                        aria-label={`Add ${entry.product.name} to basket`}
+                        aria-label={`Add ${entry.product.name} from ${entry.vendor.name} to basket`}
                         className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
                           qty > 0
                             ? isPartyMode || isPartyItem
                               ? 'bg-[#db2fb2] text-white hover:bg-[#c1229b]'
                               : 'bg-brand text-brand-foreground hover:bg-brand-hover'
-                            : isPartyMode || isPartyItem
-                              ? 'bg-stone-900 text-white hover:bg-[#db2fb2] dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-[#db2fb2] dark:hover:text-white'
-                              : 'bg-stone-900 text-white hover:bg-brand dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-brand dark:hover:text-white'
+                            : activeBasketVendor && activeBasketVendor.id !== entry.vendor.id
+                              ? 'border border-stone-300 bg-stone-100 text-stone-700 hover:border-stone-900 hover:text-stone-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-stone-200'
+                              : isPartyMode || isPartyItem
+                                ? 'bg-stone-900 text-white hover:bg-[#db2fb2] dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-[#db2fb2] dark:hover:text-white'
+                                : 'bg-stone-900 text-white hover:bg-brand dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-brand dark:hover:text-white'
                         }`}
                       >
                         <Plus className="size-3" aria-hidden="true" />
@@ -877,11 +910,9 @@ export function FoodCounterConveyor({
           <div className="mx-auto max-w-xs rounded-2xl border border-neutral-700/70 bg-neutral-900 p-3.5 text-white shadow-md lg:ml-auto lg:mr-0">
             <div className="rounded-xl bg-neutral-950 px-4 py-3">
               <div className="flex items-center justify-between gap-2 text-[10px] font-medium tracking-[0.14em] text-neutral-400 uppercase">
-                <span>{copy.registerTitle}</span>
-                <span>
-                  {basketByVendor.length > 0
-                    ? `${basketByVendor.length} ${basketByVendor.length === 1 ? 'vendor' : 'vendors'}`
-                    : copy.registerScope}
+                <span className="shrink-0">{copy.registerTitle}</span>
+                <span className="truncate">
+                  {activeBasketVendor ? activeBasketVendor.name : copy.registerScope}
                 </span>
               </div>
               <p className="mt-1.5 text-right font-mono text-2xl font-bold tracking-tight tabular-nums text-white sm:text-3xl">
@@ -935,8 +966,8 @@ export function FoodCounterConveyor({
                 </h3>
                 <p className="text-xs text-muted-foreground">
                   {totalItemCount === 0
-                    ? 'Drag items from the counter belt or tap + Add'
-                    : `${totalItemCount} ${totalItemCount === 1 ? 'item' : 'items'} across ${basketByVendor.length} ${basketByVendor.length === 1 ? 'store' : 'stores'}`}
+                    ? 'Drag items from the counter belt or tap + Add (one store per basket)'
+                    : `${totalItemCount} ${totalItemCount === 1 ? 'item' : 'items'} from ${activeBasketVendor?.name ?? '1 store'} · One store per order`}
                 </p>
               </div>
               <button
@@ -1165,6 +1196,74 @@ export function FoodCounterConveyor({
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* Single-Store Basket Confirmation Modal */}
+      {pendingVendorSwitch && activeBasketVendor && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="counter-single-store-title"
+          onClick={() => setPendingVendorSwitch(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-brand">One store per basket</p>
+                <h3
+                  id="counter-single-store-title"
+                  className="mt-1 text-lg font-extrabold tracking-tight text-foreground"
+                >
+                  Replace your {activeBasketVendor.name} basket?
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                onClick={() => setPendingVendorSwitch(null)}
+                className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              Your basket currently has{' '}
+              <span className="font-semibold text-foreground">
+                {totalItemCount} {totalItemCount === 1 ? 'item' : 'items'}
+              </span>{' '}
+              from <span className="font-semibold text-foreground">{activeBasketVendor.name}</span>.
+              You can only order products from one store at a time — items from different stores
+              cannot be mixed in the same basket.
+            </p>
+
+            <p className="mt-2.5 text-sm text-foreground">
+              Start a fresh basket with{' '}
+              <span className="font-semibold">{pendingVendorSwitch.product.name}</span> from{' '}
+              <span className="font-semibold">{pendingVendorSwitch.vendor.name}</span>?
+            </p>
+
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setPendingVendorSwitch(null)}
+                className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-xl border border-border bg-background px-4 text-xs font-bold text-foreground transition-colors hover:bg-accent"
+              >
+                Keep {activeBasketVendor.name}
+              </button>
+              <button
+                type="button"
+                onClick={confirmSwitchStoreAndAdd}
+                className="inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-xl bg-brand px-4 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover"
+              >
+                Replace &amp; Add from {pendingVendorSwitch.vendor.name}
+              </button>
+            </div>
           </div>
         </div>
       )}

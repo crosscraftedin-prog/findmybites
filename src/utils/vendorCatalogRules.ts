@@ -632,8 +632,10 @@ export function isProductPriceUnconfirmed(
 }
 
 /**
- * Public-facing product list: deduplicates, cleans typos/boilerplate, and hides items
- * whose price is an unconfirmed ₹84 placeholder pending vendor confirmation.
+ * Public-facing product list: deduplicates and cleans typos/boilerplate while keeping
+ * every vendor-uploaded product visible (marking any legacy unconfirmed ₹84 placeholder
+ * item with `priceUnconfirmed: true` so UI displays "Ask for price" instead of hiding
+ * the product or showing a misleading ₹84 price).
  */
 export function filterPublicVendorProducts<
   T extends {
@@ -651,10 +653,13 @@ export function filterPublicVendorProducts<
   const deduped = normalizeAndDedupeVendorProducts(rawProducts);
   const visible: T[] = [];
   for (const item of deduped) {
-    if (isProductPriceUnconfirmed(item)) continue;
+    if (isProductPriceUnconfirmed(item)) {
+      visible.push({ ...item, priceUnconfirmed: true });
+      continue;
+    }
     if (Array.isArray(item.variants) && item.variants.length > 0 && item.priceConfirmed !== true) {
       const cleanVariants = item.variants.filter((v) => !isUnconfirmedPlaceholderPriceUsd(v?.priceUsd));
-      if (cleanVariants.length !== item.variants.length) {
+      if (cleanVariants.length > 0 && cleanVariants.length !== item.variants.length) {
         const minVarPrice = cleanVariants.reduce((min, v) => {
           const p = Number(v?.priceUsd) || 0;
           return p > 0 && (min === 0 || p < min) ? p : min;
@@ -703,7 +708,9 @@ export function computeVendorStartingPriceUsd(
   vendor: { products?: ReadonlyArray<VendorProductLike> | null } | null | undefined
 ): number {
   if (!vendor) return 0;
-  const visible = filterPublicVendorProducts(vendor.products);
+  const visible = filterPublicVendorProducts(vendor.products).filter(
+    (p) => !isProductPriceUnconfirmed(p)
+  );
   if (visible.length === 0) return 0;
   const inStockVisible = visible.filter((p) => p.inStock !== false);
   const pool = inStockVisible.length > 0 ? inStockVisible : visible;

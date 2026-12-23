@@ -40,6 +40,7 @@ import {
 import { slugifySeoSegment } from '../utils/seoDirectory';
 import { computeReliableDistanceKm } from '../utils/locationNormalization';
 import { vendorHasCookieBoxBuilder } from '../utils/cookieBox';
+import { vendorHasSnackBoxBuilder } from '../utils/snackBox';
 import { FoodCounterConveyor } from './FoodCounterConveyor';
 
 interface ShopMarketplaceViewProps {
@@ -58,6 +59,7 @@ interface ShopMarketplaceViewProps {
   onOpenListBusiness: () => void;
   onOpenCateringDirectory?: () => void;
   onOpenCookiesPage?: () => void;
+  onOpenSnackBoxesPage?: () => void;
   onSelectCategorySlug?: (categorySlug: string | null) => void;
   onProductPreviewChange?: (target: { vendor: Vendor; product: VendorProduct } | null) => void;
 }
@@ -167,6 +169,7 @@ export function ShopMarketplaceView({
   onOpenListBusiness,
   onOpenCateringDirectory,
   onOpenCookiesPage,
+  onOpenSnackBoxesPage,
   onSelectCategorySlug,
   onProductPreviewChange,
 }: ShopMarketplaceViewProps) {
@@ -174,6 +177,13 @@ export function ShopMarketplaceView({
     () =>
       vendors.some(
         (v) => v.status === 'active' && isLiveNonDemoVendor(v) && vendorHasCookieBoxBuilder(v)
+      ),
+    [vendors]
+  );
+  const hasSnackBoxVendors = useMemo(
+    () =>
+      vendors.some(
+        (v) => v.status === 'active' && isLiveNonDemoVendor(v) && vendorHasSnackBoxBuilder(v)
       ),
     [vendors]
   );
@@ -704,7 +714,17 @@ export function ShopMarketplaceView({
               </div>
             )}
 
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {hasSnackBoxVendors && onOpenSnackBoxesPage && marketplaceFilter !== 'party' && (
+                <button
+                  type="button"
+                  onClick={onOpenSnackBoxesPage}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#583D2B] px-3 text-xs font-semibold text-[#FFF8EF] whitespace-nowrap transition-colors hover:bg-[#442E20] sm:min-h-[36px] dark:bg-[#EFE0CC] dark:text-[#23170F]"
+                >
+                  <Package className="size-3.5 shrink-0" aria-hidden="true" />
+                  Compose Snack Box
+                </button>
+              )}
               {hasCookieBoxVendors && onOpenCookiesPage && marketplaceFilter !== 'party' && (
                 <button
                   type="button"

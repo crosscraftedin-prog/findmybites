@@ -4,7 +4,10 @@ import {
   VendorProduct,
   formatMoney,
 } from '../data/vendors';
-import { filterPublicVendorProducts } from './vendorCatalogRules';
+import {
+  filterPublicVendorProducts,
+  isProductPriceUnconfirmed,
+} from './vendorCatalogRules';
 
 export type CookieBoxSize = 4 | 6 | 12;
 
@@ -61,6 +64,9 @@ export function isSelectableCookieFlavor(product: VendorProduct): boolean {
  * Returns true if the cookie flavor is priced per individual cookie piece (rather than a 250g/500g pack).
  */
 export function isPerPieceCookieProduct(product: VendorProduct): boolean {
+  if (isProductPriceUnconfirmed(product) || !(Number(product.priceUsd) > 0)) {
+    return false;
+  }
   const qty = Number(product.unitQuantity);
   if (product.unitType === 'pcs' && (!Number.isFinite(qty) || qty <= 1)) {
     return true;
@@ -101,6 +107,7 @@ export function findVendorAssortedCookieBoxSku(vendor: Pick<Vendor, 'products'>)
       isCookieItem(p) &&
       ASSORTED_BOX_RE.test(p.name || '') &&
       !MULTI_ITEM_HAMPER_RE.test(p.name || '') &&
+      !isProductPriceUnconfirmed(p) &&
       Number.isFinite(p.priceUsd) &&
       p.priceUsd > 0
   );
