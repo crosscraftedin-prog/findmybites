@@ -50,6 +50,7 @@ import {
 } from '../services/razorpayService';
 import { compressImageFile } from '../utils/imageUpload';
 import { getConfirmedAdvanceNoticeHours } from '../utils/vendorCatalogRules';
+import { OrderConfirmationTicket } from './TactileStorefrontElements';
 
 export interface DirectCheckoutItem {
   key: string;
@@ -1053,20 +1054,17 @@ export function DirectOrderCheckoutModal({
         {/* Body */}
         {confirmedOrder ? (
           <div className="space-y-5 overflow-y-auto p-5 sm:p-6">
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4">
-              <div className="flex items-center gap-2.5 text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="size-5 shrink-0" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-extrabold">
-                    Order #{confirmedOrder.order.reference} placed with {vendor.name}!
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Your order is live on the baker&apos;s Order Board. Send it on WhatsApp below for
-                    instant confirmation.
-                  </p>
-                </div>
-              </div>
-            </div>
+            <OrderConfirmationTicket
+              customerName={customerName}
+              vendorName={vendor.name}
+              reference={confirmedOrder.order.reference}
+              orderDateLabel={orderDate}
+              timeSlot={timeSlot}
+              fulfillmentLabel={
+                fulfillment === 'pickup' ? 'Self-pickup' : 'Doorstep delivery'
+              }
+              totalFormatted={confirmedOrder.totalFormatted}
+            />
 
             {/* Razorpay Online Payment Status Card */}
             {confirmedOrder.razorpay && (

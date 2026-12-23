@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Gift,
   MessageCircle,
   Minus,
   Package,
@@ -33,6 +34,10 @@ import {
 } from '../utils/vendorCatalogRules';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import { FoodTypeIcon } from './FoodTypeBadge';
+import {
+  EditorialBoxReceipt,
+  GiftRibbonOverlay,
+} from './TactileStorefrontElements';
 
 export interface ComposedSnackBoxPayload {
   boxSize: SnackBoxSize;
@@ -109,6 +114,8 @@ export function SnackBoxBuilder({
   const [slots, setSlots] = useState<SnackBoxSlotItem[]>([]);
   const [activeSection, setActiveSection] = useState<string>('all');
   const [dietFilter, setDietFilter] = useState<'all' | 'veg' | 'non-veg'>('all');
+  const [makeItGift, setMakeItGift] = useState(false);
+  const [giftNote, setGiftNote] = useState('');
   const [justAdded, setJustAdded] = useState(false);
   const slotSeqRef = useRef(0);
 
@@ -118,6 +125,8 @@ export function SnackBoxBuilder({
     setBoxCount(minBoxes);
     setActiveSection('all');
     setDietFilter('all');
+    setMakeItGift(false);
+    setGiftNote('');
     setJustAdded(false);
   }, [vendor.id, minBoxes]);
 
@@ -246,6 +255,11 @@ export function SnackBoxBuilder({
           : `• ${item.qty}× ${item.product.name} (${formatMoney(item.product.priceUsd * item.qty, currency)})`;
       })
       .join('\n');
+    const giftLine = makeItGift
+      ? giftNote.trim()
+        ? `Gift Ribbon: Yes · Note: "${giftNote.trim()}"`
+        : 'Gift Ribbon: Yes (satin gift ribbon & tag)'
+      : '';
     return [
       `Hi ${vendor.name}! I composed a Custom Snack Box (${boxSize} items per box) on FindMyBites:`,
       '',
@@ -256,6 +270,7 @@ export function SnackBoxBuilder({
       pricing.hasExactTotal && pricing.packagingUsd > 0
         ? `• Box Packaging: ${formatMoney(pricing.packagingUsd, currency)} / box`
         : '',
+      giftLine,
       '',
       pricing.hasExactTotal
         ? `Per Box: ${formatMoney(pricing.perBoxTotalUsd, currency)}`
@@ -271,7 +286,13 @@ export function SnackBoxBuilder({
 
   const handlePrimaryAction = () => {
     if (!isBoxFull || slots.length === 0) return;
-    const displayName = formatSnackBoxDisplayName(boxSize, slots);
+    const baseDisplayName = formatSnackBoxDisplayName(boxSize, slots);
+    const giftSuffix = makeItGift
+      ? giftNote.trim()
+        ? ` [Gift Ribbon · Note: "${giftNote.trim()}"]`
+        : ' [Gift Ribbon]'
+      : '';
+    const displayName = `${baseDisplayName}${giftSuffix}`;
     const refProd = slots[0].product;
 
     if (pricing.hasExactTotal && allowDirectOrder && onAddCustomSnackBoxToBasket) {
@@ -392,6 +413,11 @@ export function SnackBoxBuilder({
                   transform: 'rotateX(-5deg)',
                 }}
               >
+                <GiftRibbonOverlay
+                  visible={makeItGift}
+                  tone="berry"
+                  giftNote={giftNote}
+                />
                 {/* Molded Bento Compartments */}
                 <div className={`mx-auto grid ${slotGridCols}`}>
                   {Array.from({ length: boxSize }).map((_, idx) => {
@@ -461,49 +487,113 @@ export function SnackBoxBuilder({
               />
             </div>
 
-            {/* Clean Unboxed Live Box Summary Below Box */}
-            <div className="mt-2 min-h-[48px] border-t border-[#E6DAC9] pt-3 text-center dark:border-[#30271F]">
-              {mixSummary.length === 0 ? (
-                <p className="text-xs text-[#79614E] dark:text-[#A99889]">
-                  Tap any snack item to drop it into your box · click a compartment to remove it
-                </p>
-              ) : (
-                <div className="space-y-1">
-                  <p className="text-xs font-medium text-[#473324] dark:text-[#E5D8C9]">
-                    {mixSummary.map((item, idx) => (
-                      <span key={item.product.id}>
-                        {idx > 0 && (
-                          <span className="mx-1.5 text-[#A58D78]" aria-hidden="true">
-                            ·
-                          </span>
-                        )}
-                        <span className="tabular-nums font-semibold">{item.qty}×</span>{' '}
-                        {item.product.name}
-                      </span>
-                    ))}
-                  </p>
-                  <p className="text-xs font-semibold text-[#583D2B] tabular-nums dark:text-[#E8CCA9]">
-                    {pricing.hasExactTotal ? (
-                      <>
-                        {formatMoney(pricing.perBoxTotalUsd, currency)} / box
-                        {pricing.boxCount > 1 && (
-                          <>
-                            <span className="mx-1.5 font-normal opacity-60" aria-hidden="true">
-                              ·
-                            </span>
-                            {pricing.boxCount} boxes = {formatMoney(pricing.grandTotalUsd, currency)}
-                          </>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        {pricing.boxCount} {pricing.boxCount === 1 ? 'box' : 'boxes'} · Custom quote
-                      </>
-                    )}
-                  </p>
+            {/* Tactile "Make it a gift" Ribbon Switch */}
+            <div className="mt-2 rounded-xl border border-[#E6DAC9] bg-white/80 px-4 py-3 dark:border-[#30271F] dark:bg-[#1E1915]">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Gift
+                    className={`size-4 shrink-0 transition-colors ${
+                      makeItGift
+                        ? 'text-[#9C2D49] dark:text-[#E88DA2]'
+                        : 'text-[#89715E] dark:text-[#A59384]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="text-xs font-semibold text-[#2B1F16] dark:text-[#FBF7F2]">
+                      Make it a gift
+                    </p>
+                    <p className="text-[11px] text-[#79614E] dark:text-[#A99889]">
+                      Wrap with a festive satin ribbon &amp; optional tag
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={makeItGift}
+                  aria-label="Make it a gift with festive ribbon wrap"
+                  onClick={() => {
+                    setMakeItGift((prev) => !prev);
+                    setJustAdded(false);
+                  }}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                    makeItGift
+                      ? 'border-[#8D2842] bg-[#B13B57]'
+                      : 'border-[#D5C3AE] bg-[#E8DCCB] dark:border-[#3F342A] dark:bg-[#2B241E]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block size-4 rounded-full bg-white shadow-xs transition-transform duration-150 ${
+                      makeItGift ? 'translate-x-5.5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {makeItGift && (
+                <div className="mt-2.5 border-t border-[#EFE4D5] pt-2.5 dark:border-[#30271F]">
+                  <input
+                    type="text"
+                    value={giftNote}
+                    onChange={(e) => {
+                      setGiftNote(e.target.value.slice(0, 80));
+                      setJustAdded(false);
+                    }}
+                    placeholder="Optional event or gift tag (e.g., Team Celebration!)"
+                    className="w-full rounded-lg border border-[#DECBB3] bg-[#FBF7F0] px-3 py-2 text-xs text-[#2B1F16] placeholder:text-[#967E69] focus:border-[#583D2B] focus:outline-none dark:border-[#3D3127] dark:bg-[#171310] dark:text-[#F6EFE7] dark:placeholder:text-[#867668]"
+                  />
                 </div>
               )}
             </div>
+
+            {/* Clean Live Paper Receipt Below Box */}
+            <EditorialBoxReceipt
+              vendorName={vendor.name}
+              boxTitle={`${boxSize}-Compartment Snack Box · ${pricing.boxCount} ${
+                pricing.boxCount === 1 ? 'box' : 'boxes'
+              }`}
+              lines={mixSummary.map((item) => {
+                const unconfirmed =
+                  isProductPriceUnconfirmed(item.product) ||
+                  !(Number(item.product.priceUsd) > 0);
+                return {
+                  id: item.product.id,
+                  label: item.product.name,
+                  qty: item.qty,
+                  priceText: unconfirmed
+                    ? 'Ask'
+                    : formatMoney(item.product.priceUsd * item.qty, currency),
+                };
+              })}
+              giftWrapped={makeItGift}
+              giftNote={giftNote}
+              totalLabel={
+                pricing.hasExactTotal
+                  ? `${pricing.boxCount} ${pricing.boxCount === 1 ? 'box' : 'boxes'} total`
+                  : `${pricing.boxCount} ${pricing.boxCount === 1 ? 'box' : 'boxes'} · quote`
+              }
+              totalValue={
+                slots.length === 0
+                  ? '—'
+                  : pricing.hasExactTotal
+                    ? formatMoney(pricing.grandTotalUsd, currency)
+                    : 'Custom quote'
+              }
+              subNote={
+                slots.length === 0
+                  ? 'Tap any snack item to fill your compartments'
+                  : pricing.hasExactTotal
+                    ? `${formatMoney(pricing.perBoxTotalUsd, currency)} / box · ${
+                        isBoxFull
+                          ? 'ready to order'
+                          : `${remainingSlots} more ${remainingSlots === 1 ? 'item' : 'items'} left`
+                      }`
+                    : isBoxFull
+                      ? 'Exact total confirmed on quote'
+                      : `${remainingSlots} more ${remainingSlots === 1 ? 'item' : 'items'} to fill box`
+              }
+            />
           </div>
         </div>
 

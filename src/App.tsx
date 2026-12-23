@@ -10,6 +10,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Cookie,
   Crown,
   Gift,
   Globe2,
@@ -23,6 +24,7 @@ import {
   MessageSquare,
   MessageSquareHeart,
   Navigation,
+  Package,
   PartyPopper,
   Phone,
   Plus,
@@ -63,6 +65,7 @@ import {
   PWAUpdatePrompt,
 } from './components/PWAInstallBanner';
 import { SnowfallOverlay } from './components/SnowfallOverlay';
+import { LetterTileStrip } from './components/TactileStorefrontElements';
 import { VendorCard } from './components/VendorCard';
 import type { VendorMetrics } from './components/VendorWebsiteView';
 import { BOXBITE_IMAGES } from './data/boxAndBiteCatalog';
@@ -3427,7 +3430,7 @@ export default function App() {
         {/* 1. EXACT PREMIUM HERO FROM WWW.FINDMYBITES.COM — hidden on focused category/locality pages */}
         {!seoDirectoryRoute && (
         <>
-        <section className="relative overflow-hidden border-b border-border">
+        <section className="relative overflow-hidden border-b border-border bg-[#1B110B]">
           <div className="absolute inset-0">
             {!heroImgFailed ? (
               <img
@@ -3440,27 +3443,35 @@ export default function App() {
                 decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setHeroImgFailed(true)}
-                className="h-full w-full object-cover"
+                className="h-full w-full object-cover opacity-60"
               />
             ) : (
               <div
                 className={`h-full w-full bg-gradient-to-br ${
                   ecosystem === 'FINDMYBITES'
-                    ? 'from-amber-700 via-orange-700 to-rose-800'
-                    : 'from-fuchsia-700 via-purple-700 to-pink-800'
+                    ? 'from-[#3A2116] via-[#26150E] to-[#170C07]'
+                    : 'from-[#361630] via-[#241023] to-[#150914]'
                 }`}
               />
             )}
-            <div className={`absolute inset-0 bg-gradient-to-r ${hero.overlay}`} />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/25" />
+            <div
+              className={`absolute inset-0 ${
+                ecosystem === 'FINDMYBITES'
+                  ? 'bg-gradient-to-b from-[#1A0F0A]/75 via-[#22140D]/68 to-[#170D08]/95'
+                  : 'bg-gradient-to-b from-[#200C1C]/75 via-[#261023]/68 to-[#160814]/95'
+              }`}
+            />
           </div>
 
-          <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
+          <div className="relative mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8 lg:py-24">
             <div className="mx-auto max-w-4xl text-center">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-xs font-semibold text-white backdrop-blur-md">
-                <Sparkles className="size-3.5" aria-hidden="true" />
+              <p
+                className={`text-xs font-semibold tracking-[0.16em] uppercase ${
+                  ecosystem === 'FINDMYBITES' ? 'text-[#D3E39A]' : 'text-[#F6C2E8]'
+                }`}
+              >
                 {hero.eyebrow}
-              </span>
+              </p>
 
               {seoDirectoryRoute ||
               resolvedActiveVendor ||
@@ -3469,26 +3480,28 @@ export default function App() {
               cookiesPageOpen ||
               snackBoxesPageOpen ||
               boxAndBiteOpen ? (
-                <h2 className="mt-4 text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
+                <h2
+                  className="mx-auto mt-4 max-w-4xl text-4xl font-bold leading-[1.06] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[4.1rem]"
+                  style={{ fontFamily: 'var(--font-editorial)' }}
+                >
                   {hero.headlineLead}{' '}
                   <span
-                    className={`bg-gradient-to-r bg-clip-text text-transparent ${
-                      ecosystem === 'FINDMYBITES'
-                        ? 'from-amber-300 via-orange-300 to-rose-300'
-                        : 'from-fuchsia-300 via-pink-300 to-amber-200'
+                    className={`italic font-medium ${
+                      ecosystem === 'FINDMYBITES' ? 'text-[#EBD4AF]' : 'text-[#F7C5EA]'
                     }`}
                   >
                     {hero.headlineAccent}
                   </span>
                 </h2>
               ) : (
-                <h1 className="mt-4 text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
+                <h1
+                  className="mx-auto mt-4 max-w-4xl text-4xl font-bold leading-[1.06] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[4.1rem]"
+                  style={{ fontFamily: 'var(--font-editorial)' }}
+                >
                   {hero.headlineLead}{' '}
                   <span
-                    className={`bg-gradient-to-r bg-clip-text text-transparent ${
-                      ecosystem === 'FINDMYBITES'
-                        ? 'from-amber-300 via-orange-300 to-rose-300'
-                        : 'from-fuchsia-300 via-pink-300 to-amber-200'
+                    className={`italic font-medium ${
+                      ecosystem === 'FINDMYBITES' ? 'text-[#EBD4AF]' : 'text-[#F7C5EA]'
                     }`}
                   >
                     {hero.headlineAccent}
@@ -3496,46 +3509,16 @@ export default function App() {
                 </h1>
               )}
 
-              <p className="mx-auto mt-4 max-w-2xl text-base text-white/85 sm:text-lg">
+              <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-[#F2E6DA]/85 sm:text-lg">
                 {hero.subtitle}
               </p>
 
-              {/* Primary Discovery & Campaign CTAs */}
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                {loyaltyModuleEnabled && (
-                  <button
-                    type="button"
-                    onClick={openDiscover}
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-extrabold text-neutral-950 shadow-xl transition-transform hover:scale-[1.02] hover:bg-amber-300"
-                  >
-                    <Gift className="size-4" aria-hidden="true" />
-                    Discover Cafes &amp; Rewards
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCountry('India');
-                    setSelectedState('Telangana');
-                    setCurrency('INR');
-                    setOpenDinnerSignal((s) => s + 1);
-                    document
-                      .getElementById('christmas-special')
-                      ?.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/35 bg-white/15 px-6 py-3 text-sm font-extrabold text-white shadow-xl backdrop-blur-md transition-colors hover:bg-white/25"
-                >
-                  <UtensilsCrossed className="size-4" aria-hidden="true" />
-                  Plan Christmas catering
-                </button>
-              </div>
-
-              {/* 4-segment frosted white search box — crisp on mobile, iPad & desktop */}
-              <form onSubmit={handleHeroSearch} className="mx-auto mt-7 max-w-3xl">
-                <div className="grid grid-cols-1 gap-2 rounded-2xl border border-white/20 bg-white/95 p-2 shadow-2xl backdrop-blur-xl sm:grid-cols-2 lg:flex lg:flex-row lg:items-center dark:bg-neutral-900/95">
+              {/* Refined Warm-Ivory Search Bar */}
+              <form onSubmit={handleHeroSearch} className="mx-auto mt-8 max-w-3xl">
+                <div className="grid grid-cols-1 gap-2 rounded-2xl border border-[#F0E3D5]/25 bg-[#FFFDF9]/96 p-2 shadow-[0_24px_48px_-16px_rgba(10,5,2,0.55)] backdrop-blur-xl sm:grid-cols-2 lg:flex lg:flex-row lg:items-center dark:border-white/15 dark:bg-[#1C1613]/96">
                   <div className="relative sm:col-span-2 lg:flex-1">
                     <Search
-                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                      className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[#7B6457] dark:text-[#A9968A]"
                       aria-hidden="true"
                     />
                     <input
@@ -3583,74 +3566,108 @@ export default function App() {
 
                   <button
                     type="submit"
-                    className="inline-flex h-12 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-6 text-sm font-semibold text-brand-foreground shadow-lg transition-transform hover:scale-[1.02] hover:bg-brand-hover sm:col-span-2 lg:px-7 whitespace-nowrap"
+                    className="inline-flex h-12 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-6 text-sm font-bold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:col-span-2 lg:px-7 whitespace-nowrap"
                   >
                     <Search className="size-4" aria-hidden="true" />
                     <span>Search</span>
                   </button>
                 </div>
 
-                {/* Compact Secondary Action Row below Search Bar */}
-                <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                {/* Clean Editorial Quick-Action Bar (no competing pill spam) */}
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-semibold text-[#F5EBE1]">
                   <button
                     type="button"
                     onClick={handleNearMe}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all ${
+                    className={`inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors whitespace-nowrap ${
                       userCoords
-                        ? 'bg-[#25D366]/90 text-white hover:bg-[#1ebe5d]'
-                        : 'border border-white/25 bg-white/10 text-white backdrop-blur-md hover:bg-white/20'
+                        ? 'text-[#C8DB82] underline underline-offset-4'
+                        : 'hover:text-[#D5E69C]'
                     }`}
                   >
                     <Navigation className="size-3.5" aria-hidden="true" />
                     {userCoords ? `Near Me · ${userCoords.label}` : 'Near Me'}
                   </button>
-
+                  <span className="text-white/25" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={openCookiesPage}
+                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
+                  >
+                    <Cookie className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
+                    Build Cookie Box
+                  </button>
+                  <span className="text-white/25" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={openSnackBoxesPage}
+                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
+                  >
+                    <Package className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
+                    Build Snack Box
+                  </button>
+                  <span className="text-white/25" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCountry('India');
+                      setSelectedState('Telangana');
+                      setCurrency('INR');
+                      setOpenDinnerSignal((s) => s + 1);
+                      document
+                        .getElementById('christmas-special')
+                        ?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
+                  >
+                    Christmas Catering
+                  </button>
+                  <span className="text-white/25" aria-hidden="true">·</span>
                   <button
                     type="button"
                     onClick={() => setAiPlannerOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20"
+                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
                   >
-                    <Sparkles className="size-3.5 text-amber-300" aria-hidden="true" />
-                    Plan My Event with AI
+                    AI Event Planner
                   </button>
-
+                  <span className="text-white/25" aria-hidden="true">·</span>
                   <button
                     type="button"
                     onClick={() => setEventRequestModalOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20"
+                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
                   >
-                    <Megaphone className="size-3.5" aria-hidden="true" />
-                    Post Event Request
+                    Post Request
                     {myEventRequests.length > 0 && (
-                      <span className="rounded-full bg-[#25D366] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                        {myEventRequests.length}
+                      <span className="font-mono text-[11px] font-bold text-[#C8DB82]">
+                        ({myEventRequests.length})
                       </span>
                     )}
                   </button>
-
+                  {loyaltyModuleEnabled && (
+                    <>
+                      <span className="text-white/25" aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={openDiscover}
+                        className="inline-flex cursor-pointer items-center gap-1.5 py-1 text-[#D3E39A] transition-colors hover:text-white whitespace-nowrap"
+                      >
+                        Cafes &amp; Rewards
+                      </button>
+                    </>
+                  )}
+                  <span className="text-white/25" aria-hidden="true">·</span>
                   <button
                     type="button"
                     onClick={() => handleOpenListModal('free')}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20"
+                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 text-[#EBD4AF] underline underline-offset-4 transition-colors hover:text-white whitespace-nowrap"
                   >
-                    <Crown className="size-3.5 text-amber-300" aria-hidden="true" />
-                    List Your Business
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openBoxAndBite('top')}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#C58B55]/60 bg-[#38231E]/85 px-3 py-1.5 text-xs font-semibold text-[#FFF8EF] backdrop-blur-md transition-colors hover:bg-[#38231E]"
-                  >
-                    <Briefcase className="size-3.5 text-[#C58B55]" aria-hidden="true" />
-                    BOX &amp; BITE Corporate Gifting
+                    List Your Business Free
                   </button>
                 </div>
               </form>
 
-              {/* Hyderabad Popular Areas Quick Switcher + Other Cities */}
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                <span className="text-xs font-semibold text-white/75">Hyderabad Areas:</span>
+              {/* Clean Inline Hyderabad Neighborhood Jump Bar */}
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-[#DDD0C4]/80">
+                <span className="font-medium text-[#C5B2A3]">Hyderabad:</span>
                 {(POPULAR_LOCALITIES_BY_CITY.hyderabad || []).map((areaName) => {
                   const isActiveArea =
                     locationQuery.trim().toLowerCase() === areaName.toLowerCase();
@@ -3671,10 +3688,10 @@ export default function App() {
                         });
                         document.getElementById('explore')?.scrollIntoView({ behavior: 'smooth' });
                       }}
-                      className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold backdrop-blur-md transition-colors ${
+                      className={`cursor-pointer py-0.5 transition-colors whitespace-nowrap ${
                         isActiveArea
-                          ? 'border-white bg-white text-neutral-950'
-                          : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+                          ? 'font-bold text-[#C8DB82] underline underline-offset-4'
+                          : 'hover:text-white hover:underline hover:underline-offset-4'
                       }`}
                     >
                       {areaName}
@@ -3684,51 +3701,37 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setLocationPickerOpen(true)}
-                  className="cursor-pointer rounded-full border border-white/30 bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
+                  className="cursor-pointer font-semibold text-[#EBD4AF] transition-colors hover:text-white whitespace-nowrap"
                 >
-                  Other Cities
+                  + Other Cities
                 </button>
               </div>
 
-              {/* Translucent stats cards inside hero */}
+              {/* Clean Hairline-Divided Editorial Metrics Strip */}
               {cloudVendorsLoaded ? (
-                <div
-                  className={`mt-8 grid grid-cols-2 gap-3 ${
-                    heroStats.length <= 2
-                      ? 'sm:grid-cols-2 max-w-md mx-auto'
-                      : heroStats.length === 3
-                        ? 'sm:grid-cols-3'
-                        : 'sm:grid-cols-4'
-                  } sm:gap-4`}
-                >
-                  {heroStats.map((s) => {
-                    const Icon = s.icon;
-                    return (
-                      <div
-                        key={s.label}
-                        className="flex items-center justify-center gap-2.5 rounded-xl border border-white/15 bg-white/10 px-3 py-2.5 backdrop-blur-md"
+                <div className="mx-auto mt-10 flex max-w-3xl flex-wrap items-center justify-center gap-x-8 gap-y-4 border-t border-white/15 pt-6">
+                  {heroStats.map((s) => (
+                    <div key={s.label} className="text-center">
+                      <p
+                        className="text-2xl font-bold leading-none tabular-nums text-[#FFFBF5] sm:text-[1.7rem]"
+                        style={{ fontFamily: 'var(--font-editorial)' }}
                       >
-                        <Icon className="size-4 shrink-0 text-white/80" aria-hidden="true" />
-                        <div className="text-left">
-                          <p className="font-mono text-lg font-extrabold leading-none tabular-nums text-white sm:text-xl">
-                            {s.value.toLocaleString()}
-                            {s.suffix}
-                          </p>
-                          <p className="mt-0.5 text-[10px] text-white/75">{s.label}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                        {s.value.toLocaleString()}
+                        {s.suffix}
+                      </p>
+                      <p className="mt-1 text-[11px] font-medium text-[#D8C7B8]/80">{s.label}</p>
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <div
-                  className="mt-8 mx-auto grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4"
+                  className="mx-auto mt-10 flex max-w-2xl items-center justify-center gap-8 border-t border-white/15 pt-6"
                   aria-busy="true"
                 >
                   {Array.from({ length: 3 }).map((_, idx) => (
                     <div
                       key={idx}
-                      className="h-14 rounded-xl border border-white/15 bg-white/10 animate-pulse backdrop-blur-md"
+                      className="h-10 w-24 rounded-lg bg-white/10 animate-pulse"
                     />
                   ))}
                 </div>
@@ -3785,27 +3788,74 @@ export default function App() {
           />
         </Suspense>
 
-        {/* 2. TRUST STRIP */}
-        <section className="border-b border-border bg-background" aria-label="Platform highlights">
-          <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              {TRUST_ITEMS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <div
-                    key={item.label}
-                    className="flex items-center gap-2.5 rounded-xl border border-border bg-card p-3 transition-colors hover:border-brand/40"
+        {/* 2. EDITORIAL TRUST PROMISE BAND & INTERACTIVE BOX BUILDERS */}
+        <section
+          className="border-b border-[#E8DED3] bg-[#FAF6F1] dark:border-border dark:bg-[#14110F]"
+          aria-label="Platform highlights and interactive box builders"
+        >
+          <div className="mx-auto max-w-7xl px-4 py-7 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 lg:grid-cols-6">
+              {TRUST_ITEMS.map((item) => (
+                <div key={item.label} className="min-w-0">
+                  <p className="truncate text-xs font-bold text-[#2C1D16] dark:text-[#F6EFE8]">
+                    {item.label}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-[#7A6254] dark:text-[#A39287]">
+                    {item.desc}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Tactile Interactive Box Builders Entry Band */}
+            <div className="mt-7 grid grid-cols-1 gap-4 border-t border-[#E6DACB] pt-7 md:grid-cols-2 dark:border-border">
+              <button
+                type="button"
+                onClick={openCookiesPage}
+                className="group flex cursor-pointer flex-col justify-between rounded-2xl border border-[#4D3226] bg-[#2C1A13] p-6 text-left text-[#FAF4EA] shadow-[0_14px_30px_-14px_rgba(24,12,6,0.55)] transition-transform duration-150 hover:-translate-y-0.5"
+              >
+                <div>
+                  <LetterTileStrip text="COOKIE BOX" size="sm" tone="cream" />
+                  <h3
+                    className="mt-3 text-2xl font-bold leading-snug text-[#FFF8F0]"
+                    style={{ fontFamily: 'var(--font-editorial)' }}
                   >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
-                      <Icon className="size-4" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-foreground">{item.label}</p>
-                      <p className="truncate text-[10px] text-muted-foreground">{item.desc}</p>
-                    </div>
-                  </div>
-                );
-              })}
+                    Compose your own warm cookie box
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#CEB9AA]">
+                    Pick 4, 6, or 12 flavors from a local baker, drop them into your 3D box, add a
+                    satin gift ribbon, and order directly.
+                  </p>
+                </div>
+                <span className="mt-5 inline-flex items-center gap-1.5 text-xs font-bold text-[#C8DB82] transition-transform group-hover:translate-x-0.5">
+                  Build a Cookie Box
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openSnackBoxesPage}
+                className="group flex cursor-pointer flex-col justify-between rounded-2xl border border-[#E2D3C0] bg-[#FFFBF5] p-6 text-left text-[#2B1F16] shadow-[0_10px_24px_-14px_rgba(44,24,16,0.18)] transition-transform duration-150 hover:-translate-y-0.5 dark:border-[#342A23] dark:bg-[#1E1915] dark:text-[#F6EFE7]"
+              >
+                <div>
+                  <LetterTileStrip text="SNACK BOX" size="sm" tone="matcha" />
+                  <h3
+                    className="mt-3 text-2xl font-bold leading-snug text-[#2B1F16] dark:text-[#FFF8F0]"
+                    style={{ fontFamily: 'var(--font-editorial)' }}
+                  >
+                    Pack a custom party &amp; office snack box
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#725B4A] dark:text-[#B5A394]">
+                    Fill 4, 6, or 8 compartments with muffins, brownies, jars, and drinks for
+                    meetings, birthdays, and gifting.
+                  </p>
+                </div>
+                <span className="mt-5 inline-flex items-center gap-1.5 text-xs font-bold text-[#5A3927] transition-transform group-hover:translate-x-0.5 dark:text-[#E8CCA9]">
+                  Build a Snack Box
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </span>
+              </button>
             </div>
           </div>
         </section>
@@ -3905,10 +3955,13 @@ export default function App() {
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
               <div>
-                <p className="text-sm font-semibold uppercase tracking-wide text-brand">
+                <p className="text-xs font-semibold tracking-wide text-brand">
                   Browse by category
                 </p>
-                <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+                <h2
+                  className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl"
+                  style={{ fontFamily: 'var(--font-editorial)' }}
+                >
                   {categoryTab === 'all'
                     ? 'All 24 FindMyBites & PimpMyParty categories'
                     : ecosystem === 'FINDMYBITES'
@@ -4049,11 +4102,13 @@ export default function App() {
             <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
                 <div>
-                  <p className="inline-flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-brand">
-                    <Crown className="size-4" aria-hidden="true" />
+                  <p className="text-xs font-semibold tracking-wide text-brand">
                     Top Listed Paid Partners
                   </p>
-                  <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+                  <h2
+                    className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl"
+                    style={{ fontFamily: 'var(--font-editorial)' }}
+                  >
                     {ecosystem === 'FINDMYBITES'
                       ? 'Spotlight food & catering vendors'
                       : 'Spotlight decor & event partners'}
@@ -4119,10 +4174,13 @@ export default function App() {
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div>
-                <p className="text-sm font-semibold uppercase tracking-wide text-brand">
+                <p className="text-xs font-semibold tracking-wide text-brand">
                   {userCoords ? `Near Me · ${userCoords.label}` : 'The marketplace'}
                 </p>
-                <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+                <h2
+                  className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl"
+                  style={{ fontFamily: 'var(--font-editorial)' }}
+                >
                   {userCoords
                     ? `All food & event vendors near ${userCoords.label}`
                     : 'Explore vendors across 6 launch countries'}
@@ -4946,10 +5004,13 @@ export default function App() {
         <>
         <section className="border-b border-border bg-muted/30">
           <div className="mx-auto max-w-4xl px-4 py-14 text-center sm:px-6 lg:px-8 lg:py-20">
-            <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-brand">
-              <MapPin className="size-4" aria-hidden="true" /> Hyderabad &amp; Secunderabad
+            <p className="text-xs font-semibold tracking-wide text-brand">
+              Hyderabad &amp; Secunderabad
             </p>
-            <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+            <h2
+              className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl"
+              style={{ fontFamily: 'var(--font-editorial)' }}
+            >
               Launching in Hyderabad
             </h2>
             <p className="mx-auto mt-3 max-w-2xl text-base text-muted-foreground">
@@ -4999,10 +5060,13 @@ export default function App() {
         <section id="pricing" className="border-b border-border bg-background">
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
             <div className="mx-auto max-w-2xl text-center">
-              <p className="inline-flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-brand">
-                <RefreshCw className="size-4" aria-hidden="true" /> Simple Pricing · Free Storefronts &amp; QR Posters
+              <p className="text-xs font-semibold tracking-wide text-brand">
+                Simple Pricing · Free Storefronts &amp; QR Posters
               </p>
-              <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+              <h2
+                className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl"
+                style={{ fontFamily: 'var(--font-editorial)' }}
+              >
                 {currency === 'INR'
                   ? 'Start Free forever. Business from ₹199/mo · Cafe & Shop with Stamp Cards from ₹249/mo'
                   : `Start Free forever. Business from ${formatPlanPrice(getBusinessPlan(), currency, 'monthly')}/mo · Cafe & Shop with Stamp Cards from ${formatPlanPrice(SAAS_PLANS.find((p) => p.id === 'pro') ?? getBusinessPlan(), currency, 'monthly')}/mo`}
@@ -5304,11 +5368,13 @@ export default function App() {
           <section id="reviews" className="border-b border-border bg-muted/30">
             <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
               <div>
-                <p className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand">
-                  <Star className="size-4 fill-brand" aria-hidden="true" />
+                <p className="text-xs font-semibold tracking-wide text-brand">
                   Verified Customer Reviews
                 </p>
-                <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+                <h2
+                  className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl"
+                  style={{ fontFamily: 'var(--font-editorial)' }}
+                >
                   What customers say about local vendors
                 </h2>
               </div>
@@ -5355,8 +5421,11 @@ export default function App() {
         <section id="how-it-works" className="border-b border-border bg-background">
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
             <div className="mx-auto max-w-2xl text-center">
-              <p className="text-sm font-semibold uppercase tracking-wide text-brand">How it works</p>
-              <h2 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+              <p className="text-xs font-semibold tracking-wide text-brand">How it works</p>
+              <h2
+                className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl"
+                style={{ fontFamily: 'var(--font-editorial)' }}
+              >
                 From craving to celebration in 3 simple steps
               </h2>
             </div>
@@ -5388,10 +5457,13 @@ export default function App() {
         <section id="faq" className="border-b border-border bg-muted/20">
           <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
             <div>
-              <p className="text-sm font-semibold uppercase tracking-wide text-brand">
+              <p className="text-xs font-semibold tracking-wide text-brand">
                 Popular local searches
               </p>
-              <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+              <h2
+                className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
+                style={{ fontFamily: 'var(--font-editorial)' }}
+              >
                 Explore bakers, caterers &amp; event vendors by city
               </h2>
               <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
@@ -5422,10 +5494,13 @@ export default function App() {
 
             <div className="mt-12 border-t border-border pt-12">
               <div className="max-w-2xl">
-                <p className="text-sm font-semibold uppercase tracking-wide text-brand">
+                <p className="text-xs font-semibold tracking-wide text-brand">
                   Frequently asked questions
                 </p>
-                <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+                <h2
+                  className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
+                  style={{ fontFamily: 'var(--font-editorial)' }}
+                >
                   Everything about FindMyBites × PimpMyParty
                 </h2>
               </div>

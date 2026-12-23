@@ -87,7 +87,7 @@ export function Header({
     .filter(Boolean)
     .join(' · ');
   return (
-    <header className="sticky top-0 z-50 w-full overflow-x-clip border-b border-border bg-background/90 backdrop-blur-xl supports-[backdrop-filter]:bg-background/80">
+    <header className="sticky top-0 z-50 w-full overflow-x-clip border-b border-[#E7DDD1] bg-[#FAF7F2]/92 backdrop-blur-xl supports-[backdrop-filter]:bg-[#FAF7F2]/82 dark:border-border dark:bg-[#13100E]/92">
       <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-1.5 px-2.5 sm:h-16 sm:gap-4 sm:px-5 lg:px-8">
         {/* Exact FindMyBites × PimpMyParty dual-badge brand mark */}
         <a
@@ -98,11 +98,14 @@ export function Header({
             <span className="grid size-7 place-items-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-sm sm:size-8">
               <UtensilsCrossed className="size-3.5 sm:size-4" aria-hidden="true" />
             </span>
-            <span className="grid size-7 -ml-2 place-items-center rounded-lg bg-gradient-to-br from-fuchsia-500 to-purple-600 text-white shadow-sm ring-2 ring-background sm:size-8">
+            <span className="grid size-7 -ml-2 place-items-center rounded-lg bg-gradient-to-br from-fuchsia-500 to-purple-600 text-white shadow-sm ring-2 ring-[#FAF7F2] dark:ring-[#13100E] sm:size-8">
               <PartyPopper className="size-3.5 sm:size-4" aria-hidden="true" />
             </span>
           </span>
-          <span className="hidden text-sm leading-none sm:block">
+          <span
+            className="hidden text-[15px] leading-none tracking-tight sm:block"
+            style={{ fontFamily: 'var(--font-editorial)' }}
+          >
             <span className="text-foreground">FindMyBites</span>
             <span className="hidden xl:inline">
               <span className="mx-1 text-muted-foreground">×</span>

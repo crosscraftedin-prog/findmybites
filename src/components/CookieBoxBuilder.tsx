@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Cookie,
+  Gift,
   MessageCircle,
   Minus,
   Plus,
@@ -33,6 +34,10 @@ import {
 } from '../utils/vendorCatalogRules';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import { FoodTypeIcon } from './FoodTypeBadge';
+import {
+  EditorialBoxReceipt,
+  GiftRibbonOverlay,
+} from './TactileStorefrontElements';
 
 export interface ComposedCookieBoxPayload {
   boxSize: CookieBoxSize;
@@ -104,6 +109,8 @@ export function CookieBoxBuilder({
   const [boxSize, setBoxSize] = useState<CookieBoxSize>(6);
   const [slots, setSlots] = useState<CookieBoxSlotItem[]>([]);
   const [dietFilter, setDietFilter] = useState<'all' | 'veg' | 'eggless'>('all');
+  const [makeItGift, setMakeItGift] = useState(false);
+  const [giftNote, setGiftNote] = useState('');
   const [justAdded, setJustAdded] = useState(false);
   const slotSeqRef = useRef(0);
 
@@ -111,6 +118,8 @@ export function CookieBoxBuilder({
   useEffect(() => {
     setSlots([]);
     setDietFilter('all');
+    setMakeItGift(false);
+    setGiftNote('');
     setJustAdded(false);
   }, [vendor.id]);
 
@@ -230,10 +239,16 @@ export function CookieBoxBuilder({
       pricing.totalUsd !== null
         ? `\nListed Total: ${formatMoney(pricing.totalUsd, currency)}`
         : '\nPlease confirm the exact total for this custom cookie box.';
+    const giftLine = makeItGift
+      ? giftNote.trim()
+        ? `\nGift Ribbon: Yes · Note: "${giftNote.trim()}"`
+        : '\nGift Ribbon: Yes (please include satin gift ribbon)'
+      : '';
     return [
       `Hi ${vendor.name}! I just composed a Custom Cookie Box (${boxSize} cookies) on FindMyBites:`,
       '',
       breakdownLines,
+      giftLine,
       priceLine,
       shareUrl ? `\nStorefront: https://${shareUrl}` : '',
     ]
@@ -243,7 +258,13 @@ export function CookieBoxBuilder({
 
   const handlePrimaryAction = () => {
     if (!isBoxFull || slots.length === 0) return;
-    const displayName = formatCookieBoxDisplayName(boxSize, slots);
+    const baseDisplayName = formatCookieBoxDisplayName(boxSize, slots);
+    const giftSuffix = makeItGift
+      ? giftNote.trim()
+        ? ` [Gift Ribbon · Note: "${giftNote.trim()}"]`
+        : ' [Gift Ribbon]'
+      : '';
+    const displayName = `${baseDisplayName}${giftSuffix}`;
     const refProd = pricing.referenceProduct || slots[0].product;
 
     // 1. Direct basket checkout when exact confirmed price exists & basket callback is available
@@ -355,109 +376,179 @@ export function CookieBoxBuilder({
                 />
               </div>
 
-              {/* Molded 3D Chocolate-Cocoa Box Base */}
-              <div
-                className="relative -mt-1.5 rounded-2xl border-[5px] border-[#4A2C23] bg-gradient-to-b from-[#6B463A] via-[#59392F] to-[#452A21] p-4 shadow-[0_22px_38px_-14px_rgba(32,16,10,0.48),inset_0_2px_0_rgba(255,228,205,0.16)] sm:p-6 dark:border-[#3A211A] dark:shadow-[0_24px_42px_-12px_rgba(0,0,0,0.75)]"
-                style={{
-                  transform: 'rotateX(-5deg)',
-                }}
-              >
-                {/* Recessed Molded Insert Wells */}
-                <div className={`mx-auto grid ${slotGridCols}`}>
-                  {Array.from({ length: boxSize }).map((_, idx) => {
-                    const filled = slots[idx];
-                    return (
-                      <div key={idx} className="relative aspect-square">
-                        {filled ? (
-                          <button
-                            type="button"
-                            onClick={() => removeSlotByIndex(idx)}
-                            title={`${filled.product.name} — click to remove`}
-                            aria-label={`Remove ${filled.product.name} from slot ${idx + 1}`}
-                            className="group relative block h-full w-full cursor-pointer rounded-full p-[5%] transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
-                            style={{
-                              background:
-                                'radial-gradient(circle at 60% 65%, #7B5245 0%, #52342B 58%, #341E17 100%)',
-                              boxShadow:
-                                'inset 0 8px 16px rgba(18, 7, 3, 0.72), inset 0 -2px 5px rgba(255, 224, 200, 0.14)',
-                            }}
-                          >
-                            <div
-                              key={filled.slotId}
-                              className="animate-cookie-drop relative h-full w-full overflow-hidden rounded-full shadow-[0_8px_14px_rgba(18,8,4,0.62)] ring-1 ring-black/25 transition-transform duration-150 group-hover:scale-95"
+                {/* Molded 3D Chocolate-Cocoa Box Base */}
+                <div
+                  className="relative -mt-1.5 rounded-2xl border-[5px] border-[#4A2C23] bg-gradient-to-b from-[#6B463A] via-[#59392F] to-[#452A21] p-4 shadow-[0_22px_38px_-14px_rgba(32,16,10,0.48),inset_0_2px_0_rgba(255,228,205,0.16)] sm:p-6 dark:border-[#3A211A] dark:shadow-[0_24px_42px_-12px_rgba(0,0,0,0.75)]"
+                  style={{
+                    transform: 'rotateX(-5deg)',
+                  }}
+                >
+                  <GiftRibbonOverlay
+                    visible={makeItGift}
+                    tone="matcha"
+                    giftNote={giftNote}
+                  />
+                  {/* Recessed Molded Insert Wells */}
+                  <div className={`mx-auto grid ${slotGridCols}`}>
+                    {Array.from({ length: boxSize }).map((_, idx) => {
+                      const filled = slots[idx];
+                      return (
+                        <div key={idx} className="relative aspect-square">
+                          {filled ? (
+                            <button
+                              type="button"
+                              onClick={() => removeSlotByIndex(idx)}
+                              title={`${filled.product.name} — click to remove`}
+                              aria-label={`Remove ${filled.product.name} from slot ${idx + 1}`}
+                              className="group relative block h-full w-full cursor-pointer rounded-full p-[5%] transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                              style={{
+                                background:
+                                  'radial-gradient(circle at 60% 65%, #7B5245 0%, #52342B 58%, #341E17 100%)',
+                                boxShadow:
+                                  'inset 0 8px 16px rgba(18, 7, 3, 0.72), inset 0 -2px 5px rgba(255, 224, 200, 0.14)',
+                              }}
                             >
-                              <CookieMedallionImage
-                                src={filled.product.image}
-                                alt={filled.product.name}
-                                className="h-full w-full object-cover"
-                              />
-                              {/* Subtle remove affordance on hover */}
-                              <span className="pointer-events-none absolute inset-0 grid place-items-center bg-[#24130D]/55 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                                <span className="grid size-7 place-items-center rounded-full bg-white/95 text-[#2C1D16] shadow-sm">
-                                  <X className="size-3.5" aria-hidden="true" />
+                              <div
+                                key={filled.slotId}
+                                className="animate-cookie-drop relative h-full w-full overflow-hidden rounded-full shadow-[0_8px_14px_rgba(18,8,4,0.62)] ring-1 ring-black/25 transition-transform duration-150 group-hover:scale-95"
+                              >
+                                <CookieMedallionImage
+                                  src={filled.product.image}
+                                  alt={filled.product.name}
+                                  className="h-full w-full object-cover"
+                                />
+                                {/* Subtle remove affordance on hover */}
+                                <span className="pointer-events-none absolute inset-0 grid place-items-center bg-[#24130D]/55 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                                  <span className="grid size-7 place-items-center rounded-full bg-white/95 text-[#2C1D16] shadow-sm">
+                                    <X className="size-3.5" aria-hidden="true" />
+                                  </span>
                                 </span>
+                              </div>
+                            </button>
+                          ) : (
+                            <div
+                              aria-label={`Empty cookie slot ${idx + 1}`}
+                              className="grid h-full w-full place-items-center rounded-full"
+                              style={{
+                                background:
+                                  'radial-gradient(circle at 62% 66%, #83594C 0%, #5C3C32 54%, #361F18 100%)',
+                                boxShadow:
+                                  'inset 0 10px 18px rgba(18, 7, 3, 0.74), inset 0 -2px 6px rgba(255, 224, 200, 0.14), 0 1px 0 rgba(255, 232, 212, 0.12)',
+                              }}
+                            >
+                              <span className="text-[11px] font-medium text-[#EBD6C6]/25 select-none tabular-nums">
+                                {idx + 1}
                               </span>
                             </div>
-                          </button>
-                        ) : (
-                          <div
-                            aria-label={`Empty cookie slot ${idx + 1}`}
-                            className="grid h-full w-full place-items-center rounded-full"
-                            style={{
-                              background:
-                                'radial-gradient(circle at 62% 66%, #83594C 0%, #5C3C32 54%, #361F18 100%)',
-                              boxShadow:
-                                'inset 0 10px 18px rgba(18, 7, 3, 0.74), inset 0 -2px 6px rgba(255, 224, 200, 0.14), 0 1px 0 rgba(255, 232, 212, 0.12)',
-                            }}
-                          >
-                            <span className="text-[11px] font-medium text-[#EBD6C6]/25 select-none tabular-nums">
-                              {idx + 1}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
+
+                {/* 3D Front Box Thickness Lip */}
+                <div
+                  className="mx-auto -mt-2 h-4 w-[97%] rounded-b-xl bg-gradient-to-b from-[#3E241C] to-[#2B1711] shadow-[0_14px_24px_rgba(32,16,10,0.34)]"
+                  aria-hidden="true"
+                />
               </div>
 
-              {/* 3D Front Box Thickness Lip */}
-              <div
-                className="mx-auto -mt-2 h-4 w-[97%] rounded-b-xl bg-gradient-to-b from-[#3E241C] to-[#2B1711] shadow-[0_14px_24px_rgba(32,16,10,0.34)]"
-                aria-hidden="true"
+              {/* Tactile "Make it a gift" Ribbon Switch */}
+              <div className="mt-2 rounded-xl border border-[#E7DCD0] bg-white/80 px-4 py-3 dark:border-[#2E2520] dark:bg-[#1E1916]">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Gift
+                      className={`size-4 shrink-0 transition-colors ${
+                        makeItGift
+                          ? 'text-[#6D8B32] dark:text-[#C5DF82]'
+                          : 'text-[#8D7367] dark:text-[#A49186]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <p className="text-xs font-semibold text-[#2C1D16] dark:text-[#FBF7F4]">
+                        Make it a gift
+                      </p>
+                      <p className="text-[11px] text-[#7B6256] dark:text-[#A9968B]">
+                        Wrap with a satin ribbon &amp; optional message card
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={makeItGift}
+                    aria-label="Make it a gift with ribbon wrap"
+                    onClick={() => {
+                      setMakeItGift((prev) => !prev);
+                      setJustAdded(false);
+                    }}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                      makeItGift
+                        ? 'border-[#739236] bg-[#95B652]'
+                        : 'border-[#D4C3B4] bg-[#E8DDD1] dark:border-[#3F332C] dark:bg-[#2B231E]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block size-4 rounded-full bg-white shadow-xs transition-transform duration-150 ${
+                        makeItGift ? 'translate-x-5.5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {makeItGift && (
+                  <div className="mt-2.5 border-t border-[#EFE5DA] pt-2.5 dark:border-[#2E2520]">
+                    <input
+                      type="text"
+                      value={giftNote}
+                      onChange={(e) => {
+                        setGiftNote(e.target.value.slice(0, 80));
+                        setJustAdded(false);
+                      }}
+                      placeholder="Optional gift card note (e.g., Happy Birthday Maya!)"
+                      className="w-full rounded-lg border border-[#DECBB8] bg-[#FAF6F1] px-3 py-2 text-xs text-[#2C1D16] placeholder:text-[#967E71] focus:border-[#5E372B] focus:outline-none dark:border-[#3A2F29] dark:bg-[#161210] dark:text-[#F6EFE9] dark:placeholder:text-[#847369]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Clean Live Paper Receipt Below Box */}
+              <EditorialBoxReceipt
+                vendorName={vendor.name}
+                boxTitle={`Box of ${boxSize} Cookies`}
+                lines={mixSummary.map((item) => ({
+                  id: item.product.id,
+                  label: item.product.name,
+                  qty: item.qty,
+                  priceText:
+                    isPerPieceCookieProduct(item.product) &&
+                    !isProductPriceUnconfirmed(item.product)
+                      ? formatMoney(item.product.priceUsd * item.qty, currency)
+                      : undefined,
+                }))}
+                giftWrapped={makeItGift}
+                giftNote={giftNote}
+                totalLabel={
+                  isBoxFull
+                    ? 'Box total'
+                    : `Progress (${slots.length}/${boxSize})`
+                }
+                totalValue={
+                  pricing.totalUsd !== null
+                    ? formatMoney(pricing.totalUsd, currency)
+                    : slots.length === 0
+                      ? '—'
+                      : 'Custom quote'
+                }
+                subNote={
+                  isBoxFull
+                    ? 'Box complete — ready to order'
+                    : `${remainingSlots} more ${remainingSlots === 1 ? 'cookie' : 'cookies'} to fill your box`
+                }
               />
             </div>
-
-            {/* Clean Unboxed Live Mix Summary Below Box */}
-            <div className="mt-2 min-h-[44px] border-t border-[#E7DCD0] pt-3 text-center dark:border-[#2E2520]">
-              {mixSummary.length === 0 ? (
-                <p className="text-xs text-[#7B6256] dark:text-[#A9968B]">
-                  Tap any cookie flavor to drop it into your box · click a cookie in the box to remove it
-                </p>
-              ) : (
-                <div className="space-y-1">
-                  <p className="text-xs font-medium text-[#4A3329] dark:text-[#E5D7CE]">
-                    {mixSummary.map((item, idx) => (
-                      <span key={item.product.id}>
-                        {idx > 0 && (
-                          <span className="mx-1.5 text-[#A48C80]" aria-hidden="true">
-                            ·
-                          </span>
-                        )}
-                        <span className="tabular-nums font-semibold">{item.qty}×</span>{' '}
-                        {item.product.name}
-                      </span>
-                    ))}
-                  </p>
-                  {isBoxFull && (
-                    <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                      Box of {boxSize} complete — ready to order
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
         </div>
 
         {/* LEFT COLUMN ON DESKTOP: Editorial Title, Size Selector, Cookie Flavor Grid & Action Bar */}

@@ -19,7 +19,9 @@ import {
   Image as ImageIcon,
   Instagram,
   KeyRound,
+  LayoutGrid,
   Link2,
+  List,
   LogIn,
   MapPin,
   MessageCircle,
@@ -94,6 +96,7 @@ import {
   ComposedSnackBoxPayload,
   SnackBoxBuilder,
 } from './SnackBoxBuilder';
+import { LetterTileMenuBoard } from './TactileStorefrontElements';
 import {
   getVendorCookieFlavors,
   isCookieFocusedStore,
@@ -237,6 +240,7 @@ export function VendorWebsiteView({
     DEFAULT_STOREFRONT_FILTER_STATE
   );
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [menuDisplayStyle, setMenuDisplayStyle] = useState<'grid' | 'board'>('grid');
   const [qrMenuMode, setQrMenuMode] = useState<boolean>(false);
   const [checkoutOpen, setCheckoutOpen] = useState<boolean>(false);
   const [basket, setBasket] = useState<Record<string, number>>({});
@@ -321,6 +325,7 @@ export function VendorWebsiteView({
       );
       setCatalogFilters(DEFAULT_STOREFRONT_FILTER_STATE);
       setMobileFilterOpen(false);
+      setMenuDisplayStyle('grid');
       setShowIndividualInPackages(Boolean(deepLinkedProduct && !deepLinkedProduct.isPackage));
       setQrMenuMode(menuModeParam);
       setCheckoutOpen(false);
@@ -1247,11 +1252,11 @@ export function VendorWebsiteView({
           fetchPriority="high"
           decoding="async"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 h-full w-full object-cover opacity-50"
+          className="absolute inset-0 h-full w-full object-cover opacity-55"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/60 to-black/35" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#1A100B]/94 via-[#23150E]/66 to-[#190F0A]/32" />
 
-        <div className="relative mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+        <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
           {/* Semantic Breadcrumb Navigation (mirrors BreadcrumbList JSON-LD) */}
           {(() => {
             const cityDisplay = humanizeSeoSegment(vendor.city || 'Hyderabad');
@@ -1398,27 +1403,30 @@ export function VendorWebsiteView({
                   width={64}
                   height={64}
                   decoding="async"
-                  className="size-14 shrink-0 rounded-2xl border-2 border-white/30 bg-white object-cover shadow-lg sm:size-16"
+                  className="size-14 shrink-0 rounded-2xl border-2 border-[#F5E6D6]/40 bg-white object-cover shadow-lg sm:size-16"
                 />
               )}
-              <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:text-5xl">
+              <h1
+                className="text-3xl font-bold tracking-tight text-[#FFFBF6] sm:text-5xl lg:text-[3.25rem] lg:leading-[1.08]"
+                style={{ fontFamily: 'var(--font-editorial)' }}
+              >
                 {vendor.name}
               </h1>
               {vendor.claimStatus !== 'pending' &&
                 (vendor.verified || isVendorFssaiVerified(vendor)) && (
                 <span
-                  className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-100 backdrop-blur-md"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D6E89C]"
                   title={
                     isVendorFssaiVerified(vendor)
                       ? `Identity, menu & FSSAI Lic. ${vendor.orderingConfig?.fssaiNumber} confirmed by FindMyBites`
                       : 'Identity & menu confirmed by FindMyBites'
                   }
                 >
-                  <BadgeCheck className="size-4 shrink-0 text-[#25D366]" aria-hidden="true" />
+                  <BadgeCheck className="size-4 shrink-0 text-[#C8DB82]" aria-hidden="true" />
                   <span>
                     {isVendorFssaiVerified(vendor)
-                      ? `Verified · FSSAI ${vendor.orderingConfig?.fssaiNumber} · Identity & menu confirmed`
-                      : 'Verified · Identity & menu confirmed by FindMyBites'}
+                      ? `Verified · FSSAI ${vendor.orderingConfig?.fssaiNumber}`
+                      : 'Verified Store'}
                   </span>
                 </span>
               )}
@@ -2152,7 +2160,10 @@ export function VendorWebsiteView({
                               : 'Store Catalog & Instant Quotes'
                             : 'Store Catalog & Direct Ordering'}
                     </p>
-                    <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+                    <h2
+                      className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
+                      style={{ fontFamily: 'var(--font-editorial)' }}
+                    >
                       {activeCategoryLabel}
                     </h2>
                   </div>
@@ -2224,6 +2235,40 @@ export function VendorWebsiteView({
                             Non-Veg ({nonVegCount})
                           </button>
                         )}
+                      </div>
+                    )}
+
+                    {/* Cards vs. Tactile Letter-Tile Café Menu Board Toggle */}
+                    {catalogSourceProducts.length > 0 && (
+                      <div
+                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/60 p-1"
+                        role="group"
+                        aria-label="Menu display style"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setMenuDisplayStyle('grid')}
+                          className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                            menuDisplayStyle === 'grid'
+                              ? 'bg-background text-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          <LayoutGrid className="size-3.5" aria-hidden="true" />
+                          Cards
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMenuDisplayStyle('board')}
+                          className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
+                            menuDisplayStyle === 'board'
+                              ? 'bg-[#2D1B14] text-[#FAF4EA] shadow-xs dark:bg-[#C8DB82] dark:text-[#231510]'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          <List className="size-3.5" aria-hidden="true" />
+                          Menu Board
+                        </button>
                       </div>
                     )}
 
@@ -2492,6 +2537,48 @@ export function VendorWebsiteView({
                               Reset all filters
                             </button>
                           </div>
+                        ) : menuDisplayStyle === 'board' ? (
+                          <LetterTileMenuBoard
+                            vendorName={vendor.name}
+                            products={displayedProducts}
+                            currency={currency}
+                            basket={basket}
+                            allowDirectOrder={allowDirectOrder}
+                            hideDirectWhatsApp={hideDirectWhatsApp}
+                            onAddProduct={(prod) => {
+                              const defaultVar =
+                                prod.variants && prod.variants.length > 0
+                                  ? prod.variants[0]
+                                  : undefined;
+                              const key = defaultVar
+                                ? `${prod.id}::${defaultVar.id}`
+                                : prod.id;
+                              updateBasketQty(key, 1);
+                            }}
+                            onDecrementProduct={(prod) => {
+                              const defaultVar =
+                                prod.variants && prod.variants.length > 0
+                                  ? prod.variants[0]
+                                  : undefined;
+                              const key = defaultVar
+                                ? `${prod.id}::${defaultVar.id}`
+                                : prod.id;
+                              updateBasketQty(key, -1);
+                            }}
+                            onAskPrice={(prod) => {
+                              if (hideDirectWhatsApp || !vendor.whatsappNumber?.trim()) {
+                                onGetQuote?.(vendor, prod.name, prod.id);
+                                return;
+                              }
+                              onTrackWhatsAppClick?.(vendor.id);
+                              const msg = `Hi ${vendor.name}, I saw "${prod.name}" on your FindMyBites Menu Board (${shareUrl}). Could you share the latest price and availability?`;
+                              const a = document.createElement('a');
+                              a.href = buildWhatsAppUrl(vendor, msg);
+                              a.target = '_blank';
+                              a.rel = 'noopener noreferrer';
+                              a.click();
+                            }}
+                          />
                         ) : (
                     <div
                       className={`grid grid-cols-1 gap-6 sm:grid-cols-2 ${
@@ -2560,7 +2647,7 @@ export function VendorWebsiteView({
                       <div
                         key={product.id}
                         id={`vendor-product-${product.id}`}
-                        className={`flex scroll-mt-24 flex-col overflow-hidden rounded-2xl border bg-card transition-all ${
+                        className={`flex scroll-mt-24 flex-col overflow-hidden rounded-2xl border bg-card transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md ${
                           isSoldOut
                             ? 'border-border opacity-75'
                             : qty > 0
