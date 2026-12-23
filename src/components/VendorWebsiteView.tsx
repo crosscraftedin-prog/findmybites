@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   BadgeCheck,
   BookOpen,
+  Cake,
   Check,
   ChevronRight,
   Clock,
@@ -96,6 +97,11 @@ import {
   ComposedSnackBoxPayload,
   SnackBoxBuilder,
 } from './SnackBoxBuilder';
+import { CustomCakeBuilder } from './CustomCakeBuilder';
+import {
+  ComposedCustomCakePayload,
+  vendorHasCustomCakeDesigner,
+} from '../utils/cakeDesigner';
 import { LetterTileMenuBoard } from './TactileStorefrontElements';
 import {
   getVendorCookieFlavors,
@@ -223,7 +229,7 @@ export function VendorWebsiteView({
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
   const [selectedColorsByProduct, setSelectedColorsByProduct] = useState<Record<string, string[]>>({});
   const [catalogView, setCatalogView] = useState<
-    'builder' | 'cookie-box' | 'snack-box' | 'catalog'
+    'builder' | 'cookie-box' | 'snack-box' | 'cake-designer' | 'catalog'
   >('catalog');
   const [customCookieBoxes, setCustomCookieBoxes] = useState<
     Array<{
@@ -309,19 +315,21 @@ export function VendorWebsiteView({
       const usesVisualSnackBox = isSnackBoxFocusedStore(vendor);
       setSelectedProductId(deepLinkedProduct?.id ?? vendor.products[0]?.id ?? '');
       setCatalogView(
-        viewParam === 'cookie-box' && vendorHasCookieBoxBuilder(vendor)
-          ? 'cookie-box'
-          : viewParam === 'snack-box' && vendorHasSnackBoxBuilder(vendor)
-            ? 'snack-box'
-            : deepLinkedProduct || menuModeParam
-              ? 'catalog'
-              : usesVisualSnackBox
-                ? 'snack-box'
-                : isCustomBuilderActive(vendor) && vendor.products.some((p) => !p.isPackage)
-                  ? 'builder'
-                  : isCookieFocusedStore(vendor)
-                    ? 'cookie-box'
-                    : 'catalog'
+        viewParam === 'cake-designer' && vendorHasCustomCakeDesigner(vendor)
+          ? 'cake-designer'
+          : viewParam === 'cookie-box' && vendorHasCookieBoxBuilder(vendor)
+            ? 'cookie-box'
+            : viewParam === 'snack-box' && vendorHasSnackBoxBuilder(vendor)
+              ? 'snack-box'
+              : deepLinkedProduct || menuModeParam
+                ? 'catalog'
+                : usesVisualSnackBox
+                  ? 'snack-box'
+                  : isCustomBuilderActive(vendor) && vendor.products.some((p) => !p.isPackage)
+                    ? 'builder'
+                    : isCookieFocusedStore(vendor)
+                      ? 'cookie-box'
+                      : 'catalog'
       );
       setCatalogFilters(DEFAULT_STOREFRONT_FILTER_STATE);
       setMobileFilterOpen(false);
@@ -672,6 +680,33 @@ export function VendorWebsiteView({
           unitPriceUsd: payload.perBoxUsd,
           qty: payload.boxCount,
           minQty: payload.boxCount,
+        },
+      ];
+    });
+    setBasketExpanded(true);
+  };
+
+  const handleAddComposedCustomCake = (payload: ComposedCustomCakePayload) => {
+    if (payload.estimatedUsd === null || payload.estimatedUsd <= 0) return;
+    const key = `custom-cake::${payload.flavour.id}::${payload.weight.id}::${payload.shape.id}::${payload.design.id}::${payload.eggless ? 'eggless' : 'egg'}::${payload.cakeText || 'none'}`;
+    setCustomCookieBoxes((prev) => {
+      const existing = prev.find((b) => b.key === key);
+      if (existing) {
+        return prev.map((b) => (b.key === key ? { ...b, qty: Math.min(20, b.qty + 1) } : b));
+      }
+      return [
+        ...prev,
+        {
+          key,
+          product: {
+            ...payload.referenceProduct,
+            name: payload.displayName,
+            description: payload.summaryNotes,
+          },
+          displayName: payload.displayName,
+          unitPriceUsd: payload.estimatedUsd!,
+          qty: 1,
+          minQty: 1,
         },
       ];
     });
@@ -1945,6 +1980,7 @@ export function VendorWebsiteView({
             const cookieFlavorCount = hasCookieBox ? getVendorCookieFlavors(vendor).length : 0;
             const hasSnackBox = vendorHasSnackBoxBuilder(vendor);
             const snackItemCount = hasSnackBox ? getVendorSnackBoxItems(vendor).length : 0;
+            const hasCakeDesigner = vendorHasCustomCakeDesigner(vendor);
             // For Snack Box stores (like Bite Bloom), the 3D SnackBoxBuilder replaces the legacy checklist builder
             const hasCustomBuilder = Boolean(
               isCustomBuilderActive(vendor) &&
@@ -1954,6 +1990,7 @@ export function VendorWebsiteView({
             const showBuilder = hasCustomBuilder && catalogView === 'builder';
             const showCookieBox = hasCookieBox && catalogView === 'cookie-box';
             const showSnackBox = hasSnackBox && catalogView === 'snack-box';
+            const showCakeDesigner = hasCakeDesigner && catalogView === 'cake-designer';
 
             // When Custom Builder is active, the "Ready Packages" tab shows ONLY Ready-Made Deals
             // (so it doesn't duplicate all 200 individual builder dishes!) unless user explicitly expands individual items.
@@ -2012,9 +2049,23 @@ export function VendorWebsiteView({
                   </div>
                 )}
 
-                {(hasCustomBuilder || hasCookieBox || hasSnackBox) && (
+                {(hasCustomBuilder || hasCookieBox || hasSnackBox || hasCakeDesigner) && (
                   <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3">
                     <div className="inline-flex flex-wrap gap-1 rounded-xl bg-muted/60 p-1">
+                      {hasCakeDesigner && (
+                        <button
+                          type="button"
+                          onClick={() => setCatalogView('cake-designer')}
+                          className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
+                            showCakeDesigner
+                              ? 'bg-[#2C1A13] text-[#FAF6F1] shadow-xs dark:bg-[#EFE0D2] dark:text-[#231510]'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          <Cake className="size-3.5" aria-hidden="true" />
+                          Design Your Cake
+                        </button>
+                      )}
                       {hasSnackBox && (
                         <button
                           type="button"
@@ -2068,7 +2119,7 @@ export function VendorWebsiteView({
                           setShowIndividualInPackages(false);
                         }}
                         className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors ${
-                          !showBuilder && !showCookieBox && !showSnackBox
+                          !showBuilder && !showCookieBox && !showSnackBox && !showCakeDesigner
                             ? 'bg-foreground text-background shadow-xs'
                             : 'text-muted-foreground hover:text-foreground'
                         }`}
@@ -2080,18 +2131,34 @@ export function VendorWebsiteView({
                       </button>
                     </div>
                     <p className="text-xs font-medium text-muted-foreground">
-                      {showSnackBox
-                        ? 'Pick 4, 6, or 8 snacks and watch your box fill compartment by compartment'
-                        : showCookieBox
-                          ? 'Pick 4, 6, or 12 cookies and watch your box fill live'
-                          : hasCustomBuilder
-                            ? `Min ${Math.max(1, vendor.customBuilderMinQty ?? builderModeConfig.defaultMinQty)} ${builderModeConfig.unitPlural} · ${hideDirectWhatsApp ? 'Custom quote request' : 'Direct WhatsApp order'}`
-                            : 'Mix & match items into a custom gift box'}
+                      {showCakeDesigner
+                        ? 'Preview flavour, tiers, shape, cake writing & message card live'
+                        : showSnackBox
+                          ? 'Pick 4, 6, or 8 snacks and watch your box fill compartment by compartment'
+                          : showCookieBox
+                            ? 'Pick 4, 6, or 12 cookies and watch your box fill live'
+                            : hasCustomBuilder
+                              ? `Min ${Math.max(1, vendor.customBuilderMinQty ?? builderModeConfig.defaultMinQty)} ${builderModeConfig.unitPlural} · ${hideDirectWhatsApp ? 'Custom quote request' : 'Direct WhatsApp order'}`
+                              : hasCakeDesigner
+                                ? 'Customize a live celebration cake or browse ready menu items'
+                                : 'Mix & match items into a custom gift box'}
                     </p>
                   </div>
                 )}
 
-                {showSnackBox ? (
+                {showCakeDesigner ? (
+                  <CustomCakeBuilder
+                    key={`cake-designer-${vendor.id}`}
+                    vendor={vendor}
+                    currency={currency}
+                    shareUrl={shareUrl}
+                    leadModeActive={hideDirectWhatsApp}
+                    allowDirectOrder={allowDirectOrder}
+                    onAddCustomCakeToBasket={handleAddComposedCustomCake}
+                    onGetQuote={onGetQuote}
+                    onTrackWhatsAppClick={(vendorId) => onTrackWhatsAppClick?.(vendorId)}
+                  />
+                ) : showSnackBox ? (
                   <SnackBoxBuilder
                     key={vendor.id}
                     vendor={vendor}
@@ -2128,6 +2195,23 @@ export function VendorWebsiteView({
                   />
                 ) : (
                   <>
+                {hasCakeDesigner && !showCakeDesigner && (
+                  <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7DCD0] bg-[#FAF6F1] px-4 py-3 text-[#2C1D16] dark:border-[#2E2520] dark:bg-[#1A1512] dark:text-[#F6EFE9]">
+                    <div className="flex items-center gap-2.5 text-xs">
+                      <Cake className="size-4 shrink-0 text-[#6F4334] dark:text-[#E3BEA6]" aria-hidden="true" />
+                      <span>
+                        <strong>Custom Cake Studio:</strong> choose flavour, weight, shape, live name on the cake &amp; message card.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCatalogView('cake-designer')}
+                      className="cursor-pointer rounded-lg bg-[#2C1A13] px-3 py-1.5 text-xs font-bold text-[#FAF6F1] transition-colors hover:bg-[#42281E] dark:bg-[#EFE0D2] dark:text-[#231510] dark:hover:bg-[#E2CCB7]"
+                    >
+                      Design Your Cake
+                    </button>
+                  </div>
+                )}
                 {hasCookieBox && catalogFilters.categoryId === 'cookies' && (
                   <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7DCD0] bg-[#FAF6F1] px-4 py-3 text-[#2C1D16] dark:border-[#2E2520] dark:bg-[#1A1512] dark:text-[#F6EFE9]">
                     <div className="flex items-center gap-2.5 text-xs">

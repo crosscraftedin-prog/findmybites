@@ -60,6 +60,9 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<void> {
   }
 }
 
+let loggedMissingEmailOnce = false;
+let loggedMissingChannelsOnce = false;
+
 export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> {
   const telegramToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
   const telegramChatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
@@ -72,15 +75,21 @@ export async function sendAdminAlert(payload: AdminAlertPayload): Promise<void> 
 
   if (payload.emailOnly) {
     if (!(resendKey && alertToEmail)) {
-      console.warn(
-        `[AdminAlert] Email alert skipped for "${payload.kind}" (${safeTrim(payload.title, 120)}): RESEND_API_KEY / ALERT_TO_EMAIL not configured.`
-      );
+      if (!loggedMissingEmailOnce) {
+        loggedMissingEmailOnce = true;
+        console.info(
+          '[AdminAlert] Optional Resend email alerts inactive (RESEND_API_KEY not set). Lead alerts remain recorded in Admin -> Leads.'
+        );
+      }
       return;
     }
   } else if (!webhookUrl && !(telegramToken && telegramChatId) && !(resendKey && alertToEmail)) {
-    console.warn(
-      `[AdminAlert] No external alert channel configured for "${payload.kind}" (${safeTrim(payload.title, 120)}). Set RESEND_API_KEY (+ ALERT_TO_EMAIL), TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or ALERT_WEBHOOK_URL to receive instant notifications. New listings remain visible in the Admin dashboard badge.`
-    );
+    if (!loggedMissingChannelsOnce) {
+      loggedMissingChannelsOnce = true;
+      console.info(
+        '[AdminAlert] Optional external alert channels inactive (set RESEND_API_KEY, TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or ALERT_WEBHOOK_URL to enable). Alerts remain visible in the Admin dashboard.'
+      );
+    }
     return;
   }
 

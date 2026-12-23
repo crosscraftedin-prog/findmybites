@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calendar, Check, Heart, MessageCircle, Send, Trash2, X } from 'lucide-react';
+import { Calendar, Check, Heart, MessageCircle, Send, Trash2, Truck, X } from 'lucide-react';
 import {
   BookingEnquiry,
   CurrencyCode,
@@ -10,6 +10,7 @@ import {
   isVendorLeadModeActive,
 } from '../data/vendors';
 import { computeVendorStartingPriceUsd } from '../utils/vendorCatalogRules';
+import { LiveOrderTrackerCard } from './LiveOrderTracker';
 
 interface SavedBookingsDrawerProps {
   activeTab: 'saved' | 'bookings' | null;
@@ -24,6 +25,7 @@ interface SavedBookingsDrawerProps {
   onToggleSave: (vendorId: string) => void;
   onCancelBooking: (bookingId: string) => void;
   onTrackWhatsAppClick?: (vendorId: string) => void;
+  onOpenOrderTracker?: (reference?: string) => void;
 }
 
 export function SavedBookingsDrawer({
@@ -39,11 +41,13 @@ export function SavedBookingsDrawer({
   onToggleSave,
   onCancelBooking,
   onTrackWhatsAppClick,
+  onOpenOrderTracker,
 }: SavedBookingsDrawerProps) {
   const [occasion, setOccasion] = useState('Birthday / Celebration');
   const [eventDate, setEventDate] = useState('2026-12-20');
   const [guests, setGuests] = useState(80);
   const [sentIds, setSentIds] = useState<string[]>([]);
+  const [expandedTrackId, setExpandedTrackId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!activeTab) return;
@@ -270,43 +274,106 @@ export function SavedBookingsDrawer({
               <p className="mt-1 max-w-xs text-sm text-muted-foreground">
                 Open any vendor mini-website to request a quote or place a booking request.
               </p>
+              {onOpenOrderTracker && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenOrderTracker('');
+                  }}
+                  className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#2C1A13] px-4 py-2 text-xs font-bold text-[#FAF6F1] hover:bg-[#3F261C] dark:bg-[#EFE0D2] dark:text-[#231510]"
+                >
+                  <Truck className="size-3.5" aria-hidden="true" />
+                  Track an Order by Reference
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
-              {bookings.map((b) => (
-                <div key={b.id} className="rounded-xl border border-border bg-background p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        {b.reference} · {b.status}
-                      </p>
-                      <h4 className="mt-0.5 text-sm font-semibold text-foreground">{b.vendorName}</h4>
-                      <p className="text-xs text-muted-foreground">
-                        {b.vendorCategory} · {b.vendorCity}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={`Cancel enquiry ${b.reference}`}
-                      onClick={() => onCancelBooking(b.id)}
-                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <div className="mt-3 space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
-                    <p>
-                      <span className="font-semibold text-foreground">Package:</span> {b.packageName}
-                    </p>
-                    <p className="font-mono tabular-nums">
-                      <span className="font-sans font-semibold text-foreground">Event:</span>{' '}
-                      {b.eventDate} · {b.guests} guests · {formatMoney(b.estimatedUsd, currency)}
-                    </p>
-                    {b.notes && <p className="text-muted-foreground">“{b.notes}”</p>}
-                  </div>
+              {onOpenOrderTracker && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E7DCD0] bg-[#FAF6F1] px-3.5 py-2.5 text-xs dark:border-[#2F241E] dark:bg-[#1A1411]">
+                  <span className="font-medium text-[#5A4236] dark:text-[#C9B7AC]">
+                    Have an order code from WhatsApp?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenOrderTracker('');
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 font-bold text-[#2C1A13] hover:underline dark:text-[#EFE0D2]"
+                  >
+                    <Truck className="size-3.5" aria-hidden="true" />
+                    Track by Code
+                  </button>
                 </div>
-              ))}
+              )}
+
+              {bookings.map((b) => {
+                const isExpanded = expandedTrackId === b.id;
+                return (
+                  <div key={b.id} className="rounded-xl border border-border bg-background p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-mono text-xs text-muted-foreground">
+                          {b.reference} · {b.status}
+                        </p>
+                        <h4 className="mt-0.5 text-sm font-semibold text-foreground">{b.vendorName}</h4>
+                        <p className="text-xs text-muted-foreground">
+                          {b.vendorCategory} · {b.vendorCity}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedTrackId(isExpanded ? null : b.id)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-[11px] font-bold text-foreground hover:bg-accent"
+                        >
+                          <Truck className="size-3" aria-hidden="true" />
+                          {isExpanded ? 'Hide Tracker' : 'Track Live'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Cancel enquiry ${b.reference}`}
+                          onClick={() => onCancelBooking(b.id)}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
+                      <p>
+                        <span className="font-semibold text-foreground">Package:</span> {b.packageName}
+                      </p>
+                      <p className="font-mono tabular-nums">
+                        <span className="font-sans font-semibold text-foreground">Event:</span>{' '}
+                        {b.eventDate} · {b.guests} guests · {formatMoney(b.estimatedUsd, currency)}
+                      </p>
+                      {b.notes && <p className="text-muted-foreground">“{b.notes}”</p>}
+                    </div>
+
+                    {isExpanded && (
+                      <div className="mt-3">
+                        <LiveOrderTrackerCard
+                          order={{
+                            reference: b.reference,
+                            vendorId: b.vendorId,
+                            vendorName: b.vendorName,
+                            vendorCity: b.vendorCity,
+                            packageName: b.packageName,
+                            eventDate: b.eventDate,
+                            status: b.status,
+                          }}
+                          compact
+                          autoFetchOnMount
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

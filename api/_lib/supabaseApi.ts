@@ -4621,6 +4621,81 @@ export function createSupabaseApiRouter(): MicroRouter {
   });
 
   // --- BOOKINGS ---
+  // Safe public order status tracker (returns ONLY non-PII tracking fields; never email/phone/address)
+  router.get('/order-status', async (req, res) => {
+    try {
+      const rawRef = String(req.query.ref || '')
+        .trim()
+        .replace(/^#/, '')
+        .toUpperCase();
+      if (!rawRef || !/^[A-Z0-9-]{4,40}$/.test(rawRef)) {
+        return res.status(400).json({
+          found: false,
+          error: 'Please enter a valid order reference (for example, FMB-1234).',
+        });
+      }
+
+      const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('order-status-ip', clientIp),
+        5 * 60,
+        60
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({
+          found: false,
+          error: 'Too many tracking requests. Please wait a moment and try again.',
+        });
+      }
+
+      const { data, error } = await supabase
+        .from('bookings')
+        .select(
+          'id, reference, vendor_id, vendor_name, vendor_city, vendor_category, package_name, event_date, status, notes, created_at'
+        )
+        .ilike('reference', rawRef)
+        .limit(1)
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!data || isPlatformLeadRow(data as Record<string, unknown>)) {
+        return res.json({ found: false });
+      }
+
+      const notesText = String(data.notes || '');
+      const slotMatch = notesText.match(/(?:Time\s*Slot|Slot|Delivery\s*Slot)\s*:\s*([^|\n]{2,48})/i);
+      const fulfillmentMatch = notesText.match(/(?:Fulfillment|Type)\s*:\s*(Pickup|Self-pickup|Delivery|Doorstep delivery)/i);
+      const inferredFulfillment = fulfillmentMatch
+        ? /pickup/i.test(fulfillmentMatch[1])
+          ? 'Self-pickup'
+          : 'Doorstep delivery'
+        : /\b(self[- ]?pickup|pickup)\b/i.test(notesText)
+          ? 'Self-pickup'
+          : 'Doorstep delivery';
+
+      return res.json({
+        found: true,
+        order: {
+          reference: String(data.reference || rawRef),
+          vendorId: String(data.vendor_id || ''),
+          vendorName: String(data.vendor_name || ''),
+          vendorCity: String(data.vendor_city || ''),
+          vendorCategory: String(data.vendor_category || ''),
+          packageName: String(data.package_name || ''),
+          eventDate: String(data.event_date || ''),
+          status: String(data.status || 'New Order'),
+          fulfillment: inferredFulfillment,
+          timeSlot: slotMatch ? slotMatch[1].trim() : '',
+          createdAt: formatDateLabel(data.created_at),
+        },
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not look up order status right now.');
+    }
+  });
+
   router.get('/bookings/mine', requireAuth, async (req: AuthedRequest, res) => {
     try {
       const supabase = getSupabase();

@@ -51,6 +51,7 @@ import {
 import { compressImageFile } from '../utils/imageUpload';
 import { getConfirmedAdvanceNoticeHours } from '../utils/vendorCatalogRules';
 import { OrderConfirmationTicket } from './TactileStorefrontElements';
+import { LiveOrderTrackerCard } from './LiveOrderTracker';
 
 export interface DirectCheckoutItem {
   key: string;
@@ -1064,6 +1065,21 @@ export function DirectOrderCheckoutModal({
                 fulfillment === 'pickup' ? 'Self-pickup' : 'Doorstep delivery'
               }
               totalFormatted={confirmedOrder.totalFormatted}
+            />
+
+            <LiveOrderTrackerCard
+              order={{
+                reference: confirmedOrder.order.reference,
+                vendorId: vendor.id,
+                vendorName: vendor.name,
+                vendorCity: vendor.city,
+                packageName: confirmedOrder.order.packageName,
+                eventDate: orderDate,
+                status: confirmedOrder.order.status || 'New Order',
+                fulfillment: fulfillment === 'pickup' ? 'Self-pickup' : 'Doorstep delivery',
+                timeSlot,
+              }}
+              showCopyLink
             />
 
             {/* Razorpay Online Payment Status Card */}

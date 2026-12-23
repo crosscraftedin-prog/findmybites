@@ -138,6 +138,9 @@ const PromoCardModal = lazyWithRetry(() =>
 const SavedBookingsDrawer = lazyWithRetry(() =>
   import('./components/SavedBookingsDrawer').then((m) => ({ default: m.SavedBookingsDrawer }))
 );
+const OrderTrackerModal = lazyWithRetry(() =>
+  import('./components/LiveOrderTracker').then((m) => ({ default: m.OrderTrackerModal }))
+);
 const VendorBioLinkView = lazyWithRetry(() =>
   import('./components/VendorBioLinkView').then((m) => ({ default: m.VendorBioLinkView }))
 );
@@ -783,6 +786,17 @@ export default function App() {
   const [discoverOpen, setDiscoverOpen] = useState(false);
   const [outletSlug, setOutletSlug] = useState<string | null>(null);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+  const [orderTrackerOpen, setOrderTrackerOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = window.location.pathname.replace(/\/+$/, '');
+    const params = new URLSearchParams(window.location.search);
+    return p === '/track' || Boolean(params.get('track')?.trim());
+  });
+  const [orderTrackerInitialRef, setOrderTrackerInitialRef] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('track') || params.get('ref') || '').trim().toUpperCase();
+  });
   const [walletOpen, setWalletOpen] = useState(false);
   const [walletOutletSlug, setWalletOutletSlug] = useState<string | null>(null);
   const [loyaltyOutlets, setLoyaltyOutlets] = useState<Record<string, OutletLoyaltyConfig>>({});
@@ -1540,7 +1554,19 @@ export default function App() {
         }
       }
       const cleanPath = pathname.replace(/\/+$/, '') || '/';
-      if (cleanPath === '/discover') {
+      const trackParam = new URLSearchParams(window.location.search).get('track')?.trim() || '';
+      if (cleanPath === '/track' || trackParam) {
+        const refParam =
+          trackParam || new URLSearchParams(window.location.search).get('ref')?.trim() || '';
+        setNotFoundPath(null);
+        setOrderTrackerInitialRef(refParam.toUpperCase());
+        setOrderTrackerOpen(true);
+      }
+      if (cleanPath === '/track') {
+        setActiveVendor(null);
+        setBioVendor(null);
+        setSeoDirectoryRoute(null);
+      } else if (cleanPath === '/discover') {
         setNotFoundPath(null);
         setActiveVendor(null);
         setBioVendor(null);
@@ -5579,6 +5605,16 @@ export default function App() {
             <div className="flex flex-wrap justify-center gap-3">
               <button
                 type="button"
+                onClick={() => {
+                  setOrderTrackerInitialRef('');
+                  setOrderTrackerOpen(true);
+                }}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card px-5 py-3 text-sm font-semibold text-foreground hover:bg-accent whitespace-nowrap"
+              >
+                Track Order
+              </button>
+              <button
+                type="button"
                 onClick={() => setAiPlannerOpen(true)}
                 className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-card px-5 py-3 text-sm font-semibold text-foreground hover:bg-accent whitespace-nowrap"
               >
@@ -6401,6 +6437,28 @@ export default function App() {
                 initialItem: prefillItem || v.category,
               })
             }
+            onOpenOrderTracker={(ref) => {
+              setOrderTrackerInitialRef(ref || '');
+              setOrderTrackerOpen(true);
+            }}
+          />
+        )}
+
+        {orderTrackerOpen && (
+          <OrderTrackerModal
+            open={orderTrackerOpen}
+            initialReference={orderTrackerInitialRef}
+            onClose={() => {
+              setOrderTrackerOpen(false);
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                if (url.pathname === '/track' || url.searchParams.has('track')) {
+                  url.searchParams.delete('track');
+                  const nextPath = url.pathname === '/track' ? '/' : url.pathname;
+                  window.history.replaceState({}, '', `${nextPath}${url.search}${url.hash}`);
+                }
+              }
+            }}
           />
         )}
 
