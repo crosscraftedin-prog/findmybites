@@ -29,15 +29,16 @@ import {
   getVendorStartingPriceUnit,
   hasActiveBusinessPlan,
   isCustomBuilderActive,
-  isVendorFssaiVerified,
   suggestBuilderModeForCategory,
+  vendorSavedDeliveryCoversArea,
 } from '../data/vendors';
-import { normalizeLocationDisplay } from '../utils/locationNormalization';
+import { normalizeLocationDisplay, normalizeLocationSlug } from '../utils/locationNormalization';
 import {
   computeVendorStartingPriceUsd,
   filterPublicVendorProducts,
   getConfirmedAdvanceNoticeHours,
   getEffectiveVendorTagline,
+  isVendorVerified,
   vendorHasConfirmedEggless,
 } from '../utils/vendorCatalogRules';
 
@@ -77,18 +78,34 @@ export function VendorCard({
   onTrackWhatsAppClick,
 }: VendorCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [containCoverImage, setContainCoverImage] = useState<boolean>(() =>
+    Boolean(vendor.logo && vendor.image && vendor.logo === vendor.image)
+  );
   const isUnclaimed = vendor.claimStatus === 'pending';
   const isPaid = hasActiveBusinessPlan(vendor);
   const showFeaturedBadge = isPaid && !isUnclaimed;
-  const showVerifiedBadge = !isUnclaimed && (vendor.verified || isVendorFssaiVerified(vendor));
+  const showVerifiedBadge = isVendorVerified(vendor);
   const areaDisplay = normalizeLocationDisplay(vendor.area || '');
   const cityDisplay = normalizeLocationDisplay(vendor.city || '');
   const stateDisplay = normalizeLocationDisplay(vendor.state || '');
+  const ownAreaLabel =
+    areaDisplay && cityDisplay && areaDisplay.toLowerCase() !== cityDisplay.toLowerCase()
+      ? `${areaDisplay}, ${cityDisplay}`
+      : areaDisplay || cityDisplay || stateDisplay;
+  const cleanBrowsingArea = browsingCity?.trim() || '';
+  const browsingAreaSlug = cleanBrowsingArea ? normalizeLocationSlug(cleanBrowsingArea) : '';
+  const isSameAsOwnLocation = Boolean(
+    browsingAreaSlug &&
+      (browsingAreaSlug === normalizeLocationSlug(areaDisplay) ||
+        browsingAreaSlug === normalizeLocationSlug(cityDisplay))
+  );
+  const deliversToBrowsingArea = Boolean(
+    cleanBrowsingArea &&
+      !isSameAsOwnLocation &&
+      vendorSavedDeliveryCoversArea(vendor, cleanBrowsingArea, browsingState)
+  );
   const coverageLabel = getVendorCoverageLabel(vendor, browsingState, browsingCity);
   const isMultiState = Boolean(coverageLabel);
-  const isDifferentCity = Boolean(
-    browsingCity && cityDisplay.trim().toLowerCase() !== browsingCity.trim().toLowerCase()
-  );
   const reliableDistanceKm =
     typeof distanceKm === 'number' && Number.isFinite(distanceKm) && distanceKm >= 0.2
       ? distanceKm
@@ -120,17 +137,43 @@ export function VendorCard({
     >
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-muted">
         {!imgFailed ? (
-          <img
-            src={vendor.image}
-            alt={`${vendor.name} - ${vendor.category} in ${areaDisplay || cityDisplay}${areaDisplay && cityDisplay && areaDisplay.toLowerCase() !== cityDisplay.toLowerCase() ? `, ${cityDisplay}` : ''}`}
-            width={640}
-            height={400}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-          />
+          <>
+            {containCoverImage && (
+              <img
+                src={vendor.image}
+                alt=""
+                aria-hidden="true"
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-30 blur-xl"
+              />
+            )}
+            <img
+              src={vendor.image}
+              alt={`${vendor.name} - ${vendor.category} in ${areaDisplay || cityDisplay}${areaDisplay && cityDisplay && areaDisplay.toLowerCase() !== cityDisplay.toLowerCase() ? `, ${cityDisplay}` : ''}`}
+              width={640}
+              height={400}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                  const ratio = img.naturalWidth / img.naturalHeight;
+                  if (ratio >= 2.2) {
+                    setContainCoverImage(true);
+                  }
+                }
+              }}
+              onError={() => setImgFailed(true)}
+              className={
+                containCoverImage
+                  ? 'relative h-full w-full object-contain p-3 transition-transform duration-500 group-hover:scale-[1.03]'
+                  : 'h-full w-full object-cover transition-transform duration-500 group-hover:scale-105'
+              }
+            />
+          </>
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-muted px-6 text-center text-muted-foreground">
             {vendor.marketplace === 'food' ? (
@@ -218,39 +261,25 @@ export function VendorCard({
           </button>
         </div>
 
-        {/* Bottom Image Overlay: Distance / Coverage (left) + Tabular Starting Price (right) */}
-        {reliableDistanceKm != null ? (
+        {/* Bottom Image Overlay: Verified Delivery Coverage or Own Area (left) + Starting Price (right) */}
+        {deliversToBrowsingArea ? (
           <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 text-xs font-semibold text-white drop-shadow-sm">
-            {isMultiState && (reliableDistanceKm > 60 || isDifferentCity) ? (
-              <>
-                <Globe2 className="size-3.5 text-[#C8DB82]" aria-hidden="true" />
-                <span>
-                  {browsingCity && isDifferentCity
-                    ? `Delivers to ${browsingCity}`
-                    : vendor.allStatesCoverage
-                      ? vendor.country === 'India'
-                        ? 'Pan-India'
-                        : `All ${vendor.country}`
-                      : 'Delivers here'}
-                </span>
-              </>
-            ) : (
-              <>
-                <MapPin className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
-                <span className="tabular-nums">
-                  {reliableDistanceKm < 1
-                    ? `${Math.round(reliableDistanceKm * 1000)} m away`
-                    : `${reliableDistanceKm < 50 ? reliableDistanceKm.toFixed(1) : Math.round(reliableDistanceKm).toLocaleString()} km away`}
-                </span>
-              </>
-            )}
-          </div>
-        ) : coverageLabel ? (
-          <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 text-[11px] font-semibold text-white drop-shadow-sm">
             <Globe2 className="size-3.5 text-[#C8DB82]" aria-hidden="true" />
-            <span>
-              {browsingCity && isDifferentCity ? `Delivers to ${browsingCity}` : coverageLabel}
+            <span>Delivers to {cleanBrowsingArea}</span>
+          </div>
+        ) : reliableDistanceKm != null && !(isMultiState && reliableDistanceKm > 60) ? (
+          <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 text-xs font-semibold text-white drop-shadow-sm">
+            <MapPin className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
+            <span className="tabular-nums">
+              {reliableDistanceKm < 1
+                ? `${Math.round(reliableDistanceKm * 1000)} m away`
+                : `${reliableDistanceKm < 50 ? reliableDistanceKm.toFixed(1) : Math.round(reliableDistanceKm).toLocaleString()} km away`}
             </span>
+          </div>
+        ) : ownAreaLabel ? (
+          <div className="absolute bottom-3 left-3 inline-flex items-center gap-1 text-xs font-semibold text-white drop-shadow-sm">
+            <MapPin className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
+            <span>{ownAreaLabel}</span>
           </div>
         ) : null}
 
@@ -320,11 +349,11 @@ export function VendorCard({
               <img
                 src={vendor.logo}
                 alt={`${vendor.name} logo - ${vendor.category} in ${vendor.area}, ${vendor.city}`}
-                width={28}
-                height={28}
+                width={32}
+                height={32}
                 loading="lazy"
                 decoding="async"
-                className="size-7 shrink-0 rounded-lg border border-border object-cover"
+                className="size-8 shrink-0 rounded-lg border border-border bg-white p-0.5 object-contain"
               />
             )}
             <h3

@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   ChevronDown,
   ChevronRight,
   Globe2,
@@ -28,6 +29,7 @@ import {
 import {
   areAllVendorsInHyderabad,
   computeVendorStartingPriceUsd,
+  isVendorVerified,
   vendorMatchesSeoCategoryStrict,
 } from '../utils/vendorCatalogRules';
 
@@ -146,6 +148,7 @@ export function CityCategorySeoBanner({
 
   const formattedStartingPrice =
     liveMinPriceUsd !== null ? formatMoney(liveMinPriceUsd, currency) : null;
+  const verifiedMatchingCount = matchingVendors.filter(isVendorVerified).length;
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
     e.preventDefault();
@@ -230,6 +233,12 @@ export function CityCategorySeoBanner({
                   ? 'Loading listings…'
                   : `${matchingCount} ${matchingCount === 1 ? 'listing' : 'listings'}`}
               </span>
+              {!isLoading && verifiedMatchingCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <BadgeCheck className="size-3.5" aria-hidden="true" />
+                  {verifiedMatchingCount} verified
+                </span>
+              )}
               {formattedStartingPrice && (
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                   Starting from {formattedStartingPrice}

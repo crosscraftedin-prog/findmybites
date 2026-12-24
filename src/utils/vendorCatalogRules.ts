@@ -917,3 +917,20 @@ export function areAllVendorsInHyderabad(vendors: Array<{ city?: string }>): boo
     return slug === 'hyderabad' || slug === 'secunderabad';
   });
 }
+
+/**
+ * Single canonical rule for Verified badges and Verified vendor counts across
+ * the homepage, category/city listing pages, storefronts, and server-rendered SEO pages.
+ */
+export function isVendorVerified(vendor: {
+  status?: string;
+  isDemo?: boolean;
+  claimStatus?: string;
+  verified?: boolean;
+}): boolean {
+  if (vendor.isDemo === true) return false;
+  if (vendor.status === 'paused' || vendor.status === 'pending_review') return false;
+  if (vendor.claimStatus === 'pending') return false;
+  return vendor.verified === true;
+}
+

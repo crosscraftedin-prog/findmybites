@@ -3354,14 +3354,14 @@ export function ListBusinessModal({
                 <p className="text-xs font-semibold text-foreground">Business Logo</p>
                 <p className="text-[11px] text-muted-foreground">Square PNG / JPG</p>
                 <div className="mt-2.5 flex items-center gap-3">
-                  <div className="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-border bg-muted">
+                  <div className="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-dashed border-border bg-white p-1">
                     {logoDataUrl ? (
                       <img
                         src={logoDataUrl}
                         alt="Business logo preview"
-                        className="h-full w-full object-cover"
-                        width={640}
-                        height={400}
+                        className="h-full w-full object-contain"
+                        width={64}
+                        height={64}
                         loading="lazy"
                         decoding="async"
                       />

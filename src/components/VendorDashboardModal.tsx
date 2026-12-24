@@ -2857,7 +2857,11 @@ export function VendorDashboardModal({
                                   height={48}
                                   loading="lazy"
                                   decoding="async"
-                                  className="size-12 shrink-0 rounded-xl border border-border object-cover"
+                                  className={
+                                    v.logo
+                                      ? 'size-12 shrink-0 rounded-xl border border-border bg-white p-1 object-contain'
+                                      : 'size-12 shrink-0 rounded-xl border border-border object-cover'
+                                  }
                                 />
                               )}
                               <div className="min-w-0">

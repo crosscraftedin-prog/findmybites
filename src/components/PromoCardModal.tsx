@@ -201,7 +201,13 @@ export function PromoCardModal({
           ctx.fillStyle = '#ffffff';
           ctx.fill();
           ctx.clip();
-          ctx.drawImage(logoImg, 455, 700, 170, 170);
+          const maxLogoBox = 146;
+          const lw = logoImg.naturalWidth || 170;
+          const lh = logoImg.naturalHeight || 170;
+          const scale = Math.min(maxLogoBox / lw, maxLogoBox / lh);
+          const drawW = lw * scale;
+          const drawH = lh * scale;
+          ctx.drawImage(logoImg, 455 + (170 - drawW) / 2, 700 + (170 - drawH) / 2, drawW, drawH);
           ctx.restore();
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 6;
@@ -393,7 +399,7 @@ export function PromoCardModal({
                   <img
                     src={vendor.logo}
                     alt={`${vendor.name} logo`}
-                    className="mx-auto mb-2 size-12 rounded-xl border-2 border-white bg-white object-cover shadow-md"
+                    className="mx-auto mb-2 size-12 rounded-xl border-2 border-white bg-white p-1 object-contain shadow-md"
                     width={48}
                     height={48}
                     loading="lazy"

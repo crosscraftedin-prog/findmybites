@@ -33,13 +33,15 @@ import {
   planRankWeight,
   suggestBuilderModeForCategory,
   vendorCoversState,
+  vendorSavedDeliveryCoversArea,
 } from '../data/vendors';
 import type { CustomMenuDish } from '../data/christmasMenu';
 import { ChristmasCustomMenuBuilder } from './ChristmasCustomMenuBuilder';
-import { normalizeLocationDisplay } from '../utils/locationNormalization';
+import { normalizeLocationDisplay, normalizeLocationSlug } from '../utils/locationNormalization';
 import {
   computeVendorStartingPriceUsd,
   getEffectiveVendorTagline,
+  isVendorVerified,
 } from '../utils/vendorCatalogRules';
 
 type FestiveTab = 'all' | 'dinner-lunch' | 'bakers' | 'hampers' | 'catering' | 'decor';
@@ -309,7 +311,25 @@ export function ChristmasSpotlightSection({
                 vendor.promoBanner?.trim() ||
                 '';
               const cleanTagline = getEffectiveVendorTagline(vendor);
+              const areaDisplay = normalizeLocationDisplay(vendor.area || '');
               const cityDisplay = normalizeLocationDisplay(vendor.city || '') || vendor.city;
+              const ownAreaLabel =
+                areaDisplay && cityDisplay && areaDisplay.toLowerCase() !== cityDisplay.toLowerCase()
+                  ? `${areaDisplay}, ${cityDisplay}`
+                  : areaDisplay || cityDisplay || vendor.country;
+              const cleanTargetCity = (selectedCity || '').trim();
+              const targetSlug = cleanTargetCity ? normalizeLocationSlug(cleanTargetCity) : '';
+              const isTargetOwnLocation = Boolean(
+                targetSlug &&
+                  (targetSlug === normalizeLocationSlug(areaDisplay) ||
+                    targetSlug === normalizeLocationSlug(cityDisplay))
+              );
+              const deliversToSelectedCity = Boolean(
+                cleanTargetCity &&
+                  !isTargetOwnLocation &&
+                  vendorSavedDeliveryCoversArea(vendor, cleanTargetCity, selectedState)
+              );
+              const isCoverLogo = Boolean(vendor.logo && vendor.image && vendor.logo === vendor.image);
 
               return (
                 <article
@@ -325,7 +345,18 @@ export function ChristmasSpotlightSection({
                       loading="lazy"
                       decoding="async"
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0 && img.naturalWidth / img.naturalHeight >= 2.2) {
+                          img.classList.remove('object-cover');
+                          img.classList.add('object-contain', 'p-3', 'bg-black/40');
+                        }
+                      }}
+                      className={
+                        isCoverLogo
+                          ? 'h-full w-full bg-white p-3 object-contain transition-transform duration-500 group-hover:scale-[1.03]'
+                          : 'h-full w-full object-cover transition-transform duration-500 group-hover:scale-105'
+                      }
                     />
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-black/30" />
 
@@ -382,10 +413,7 @@ export function ChristmasSpotlightSection({
                     <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
                         <MapPin className="size-3 text-amber-300" aria-hidden="true" />
-                        {selectedCity &&
-                        cityDisplay.trim().toLowerCase() !== selectedCity.trim().toLowerCase()
-                          ? `Delivers to ${selectedCity}`
-                          : `${cityDisplay}, ${vendor.country}`}
+                        {deliversToSelectedCity ? `Delivers to ${cleanTargetCity}` : ownAreaLabel}
                       </span>
                       {(() => {
                         const computedStart = computeVendorStartingPriceUsd(vendor);
@@ -425,21 +453,21 @@ export function ChristmasSpotlightSection({
                             <img
                               src={vendor.logo}
                               alt={`${vendor.name} logo`}
-                              width={28}
-                              height={28}
+                              width={32}
+                              height={32}
                               loading="lazy"
                               decoding="async"
-                              className="size-7 shrink-0 rounded-lg border border-white/30 object-cover"
+                              className="size-8 shrink-0 rounded-lg border border-white/30 bg-white p-0.5 object-contain"
                             />
                           )}
                           <h3 className="line-clamp-1 text-base font-extrabold text-white transition-colors group-hover:text-amber-200">
                             {vendor.name}
                           </h3>
                         </div>
-                        {vendor.verified && (
+                        {isVendorVerified(vendor) && (
                           <BadgeCheck
                             className="size-4 shrink-0 text-amber-300"
-                            aria-label="Verified vendor"
+                            aria-label="Verified by FindMyBites"
                           />
                         )}
                       </div>

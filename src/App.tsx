@@ -70,6 +70,7 @@ import { VendorCard } from './components/VendorCard';
 import type { VendorMetrics } from './components/VendorWebsiteView';
 import { BOXBITE_IMAGES } from './data/boxAndBiteCatalog';
 import { BOX_AND_BITE_CONFIG } from './data/boxAndBiteConfig';
+import floatingCakeImg from './assets/images/floating-cake.webp';
 import {
   buildShopProductSlug,
   findShopProductBySlug,
@@ -89,6 +90,7 @@ import {
   filterPublicVendorProducts,
   isActualCakeOrBakeryVendor,
   isJunkOrTestVendor,
+  isVendorVerified,
   vendorMatchesSeoCategoryStrict,
 } from './utils/vendorCatalogRules';
 
@@ -579,7 +581,7 @@ const HOW_IT_WORKS_STEPS = [
 const HERO_META = {
   FINDMYBITES: {
     eyebrow: 'Christmas & New Year 2026 · Hyderabad · Local Bakers, Catering & Party Food',
-    headlineLead: 'Custom cakes, local cafes, rewards',
+    headlineLead: 'Custom cakes, local bakers',
     headlineAccent: '& party catering in Hyderabad',
     subtitle:
       'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad on FindMyBites.',
@@ -3129,9 +3131,7 @@ export default function App() {
   // Compute hero counts strictly from live active non-demo DB vendors matching the visible directory
   // (never inflate counts, never count junk/unclaimed listings as Verified).
   const visibleListedVendorCount = filteredVendors.length;
-  const visibleVerifiedVendorCount = filteredVendors.filter(
-    (v) => v.status === 'active' && !v.isDemo && v.claimStatus !== 'pending' && v.verified === true
-  ).length;
+  const visibleVerifiedVendorCount = filteredVendors.filter(isVendorVerified).length;
   const heroStats = [
     {
       label: 'Active Vendors',
@@ -3489,280 +3489,185 @@ export default function App() {
             />
           </div>
 
-          <div className="relative mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8 lg:py-24">
-            <div className="mx-auto max-w-4xl text-center">
-              <p
-                className={`text-xs font-semibold tracking-[0.16em] uppercase ${
-                  ecosystem === 'FINDMYBITES' ? 'text-[#D3E39A]' : 'text-[#F6C2E8]'
-                }`}
+          <div className="relative mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8 lg:py-24 xl:max-w-7xl">
+            <div className="mx-auto max-w-4xl text-center xl:grid xl:max-w-none xl:grid-cols-[minmax(0,1fr)_300px] xl:items-start xl:gap-10 xl:text-left">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none mx-auto mb-5 flex w-[140px] flex-col items-center select-none xl:order-2 xl:mx-0 xl:mb-0 xl:mt-1 xl:w-[300px]"
               >
-                {hero.eyebrow}
-              </p>
-
-              {seoDirectoryRoute ||
-              resolvedActiveVendor ||
-              resolvedBioVendor ||
-              forBakersOpen ||
-              cookiesPageOpen ||
-              snackBoxesPageOpen ||
-              boxAndBiteOpen ? (
-                <h2
-                  className="mx-auto mt-4 max-w-4xl text-4xl font-bold leading-[1.06] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[4.1rem]"
-                  style={{ fontFamily: 'var(--font-editorial)' }}
-                >
-                  {hero.headlineLead}{' '}
-                  <span
-                    className={`italic font-medium ${
-                      ecosystem === 'FINDMYBITES' ? 'text-[#EBD4AF]' : 'text-[#F7C5EA]'
-                    }`}
-                  >
-                    {hero.headlineAccent}
-                  </span>
-                </h2>
-              ) : (
-                <h1
-                  className="mx-auto mt-4 max-w-4xl text-4xl font-bold leading-[1.06] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[4.1rem]"
-                  style={{ fontFamily: 'var(--font-editorial)' }}
-                >
-                  {hero.headlineLead}{' '}
-                  <span
-                    className={`italic font-medium ${
-                      ecosystem === 'FINDMYBITES' ? 'text-[#EBD4AF]' : 'text-[#F7C5EA]'
-                    }`}
-                  >
-                    {hero.headlineAccent}
-                  </span>
-                </h1>
-              )}
-
-              <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-[#F2E6DA]/85 sm:text-lg">
-                {hero.subtitle}
-              </p>
-
-              {/* Refined Warm-Ivory Search Bar */}
-              <form onSubmit={handleHeroSearch} className="mx-auto mt-8 max-w-3xl">
-                <div className="grid grid-cols-1 gap-2 rounded-2xl border border-[#F0E3D5]/25 bg-[#FFFDF9]/96 p-2 shadow-[0_24px_48px_-16px_rgba(10,5,2,0.55)] backdrop-blur-xl sm:grid-cols-2 lg:flex lg:flex-row lg:items-center dark:border-white/15 dark:bg-[#1C1613]/96">
-                  <div className="relative sm:col-span-2 lg:flex-1">
-                    <Search
-                      className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[#7B6457] dark:text-[#A9968A]"
-                      aria-hidden="true"
-                    />
-                    <input
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder={hero.searchPlaceholder}
-                      aria-label="Search vendors"
-                      className="h-12 w-full rounded-xl bg-transparent pl-10 pr-3 text-sm font-medium text-foreground placeholder:text-muted-foreground focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="relative border-t border-border/60 lg:border-l lg:border-t-0">
-                    <select
-                      value={selectedCategory}
-                      onChange={(e) => setSelectedCategory(e.target.value)}
-                      aria-label="Select category"
-                      className="h-12 w-full appearance-none rounded-xl bg-transparent px-3 pr-8 text-sm font-medium text-foreground focus:outline-none lg:w-44"
-                    >
-                      <option value="All">All categories</option>
-                      {ecoCategories.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  </div>
-
-                  <div className="relative border-t border-border/60 sm:border-l lg:border-t-0">
-                    <MapPin
-                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <input
-                      value={locationQuery}
-                      onChange={(e) => setLocationQuery(e.target.value)}
-                      placeholder="Area / City"
-                      aria-label="Area or City"
-                      className="h-12 w-full rounded-xl bg-transparent pl-9 pr-3 text-sm font-medium text-foreground placeholder:text-muted-foreground focus:outline-none lg:w-36"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="inline-flex h-12 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-6 text-sm font-bold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:col-span-2 lg:px-7 whitespace-nowrap"
-                  >
-                    <Search className="size-4" aria-hidden="true" />
-                    <span>Search</span>
-                  </button>
-                </div>
-
-                {/* Clean Editorial Quick-Action Bar (no competing pill spam) */}
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-semibold text-[#F5EBE1]">
-                  <button
-                    type="button"
-                    onClick={handleNearMe}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors whitespace-nowrap ${
-                      userCoords
-                        ? 'text-[#C8DB82] underline underline-offset-4'
-                        : 'hover:text-[#D5E69C]'
-                    }`}
-                  >
-                    <Navigation className="size-3.5" aria-hidden="true" />
-                    {userCoords ? `Near Me · ${userCoords.label}` : 'Near Me'}
-                  </button>
-                  <span className="text-white/25" aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={openCookiesPage}
-                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
-                  >
-                    <Cookie className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
-                    Build Cookie Box
-                  </button>
-                  <span className="text-white/25" aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={openSnackBoxesPage}
-                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
-                  >
-                    <Package className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
-                    Build Snack Box
-                  </button>
-                  <span className="text-white/25" aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedCountry('India');
-                      setSelectedState('Telangana');
-                      setCurrency('INR');
-                      setOpenDinnerSignal((s) => s + 1);
-                      document
-                        .getElementById('christmas-special')
-                        ?.scrollIntoView({ behavior: 'smooth' });
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
-                  >
-                    Christmas Catering
-                  </button>
-                  <span className="text-white/25" aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={() => setAiPlannerOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
-                  >
-                    AI Event Planner
-                  </button>
-                  <span className="text-white/25" aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={() => setEventRequestModalOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-[#D5E69C] whitespace-nowrap"
-                  >
-                    Post Request
-                    {myEventRequests.length > 0 && (
-                      <span className="font-mono text-[11px] font-bold text-[#C8DB82]">
-                        ({myEventRequests.length})
-                      </span>
-                    )}
-                  </button>
-                  {loyaltyModuleEnabled && (
-                    <>
-                      <span className="text-white/25" aria-hidden="true">·</span>
-                      <button
-                        type="button"
-                        onClick={openDiscover}
-                        className="inline-flex cursor-pointer items-center gap-1.5 py-1 text-[#D3E39A] transition-colors hover:text-white whitespace-nowrap"
-                      >
-                        Cafes &amp; Rewards
-                      </button>
-                    </>
-                  )}
-                  <span className="text-white/25" aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenListModal('free')}
-                    className="inline-flex cursor-pointer items-center gap-1.5 py-1 text-[#EBD4AF] underline underline-offset-4 transition-colors hover:text-white whitespace-nowrap"
-                  >
-                    List Your Business Free
-                  </button>
-                </div>
-              </form>
-
-              {/* Clean Inline Hyderabad Neighborhood Jump Bar */}
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-[#DDD0C4]/80">
-                <span className="font-medium text-[#C5B2A3]">Hyderabad:</span>
-                {(POPULAR_LOCALITIES_BY_CITY.hyderabad || []).map((areaName) => {
-                  const isActiveArea =
-                    locationQuery.trim().toLowerCase() === areaName.toLowerCase();
-                  return (
-                    <button
-                      key={areaName}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCountry('India');
-                        setSelectedState('Telangana');
-                        setCurrency('INR');
-                        setLocationQuery(isActiveArea ? '' : areaName);
-                        setUserCoords({
-                          lat: DEFAULT_LAUNCH_LOCATION.lat,
-                          lng: DEFAULT_LAUNCH_LOCATION.lng,
-                          label: `${areaName}, Hyderabad`,
-                          country: 'India',
-                        });
-                        document.getElementById('explore')?.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                      className={`cursor-pointer py-0.5 transition-colors whitespace-nowrap ${
-                        isActiveArea
-                          ? 'font-bold text-[#C8DB82] underline underline-offset-4'
-                          : 'hover:text-white hover:underline hover:underline-offset-4'
-                      }`}
-                    >
-                      {areaName}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setLocationPickerOpen(true)}
-                  className="cursor-pointer font-semibold text-[#EBD4AF] transition-colors hover:text-white whitespace-nowrap"
-                >
-                  + Other Cities
-                </button>
+                <img
+                  src={floatingCakeImg}
+                  alt=""
+                  width={620}
+                  height={700}
+                  loading="eager"
+                  decoding="async"
+                  className="animate-hero-cake-float block w-full h-auto"
+                />
+                <span className="animate-hero-cake-shadow -mt-1.5 block h-4 w-[70%] rounded-full bg-black/45 blur-md xl:-mt-2 xl:h-6 xl:blur-lg" />
               </div>
 
-              {/* Clean Hairline-Divided Editorial Metrics Strip */}
-              {cloudVendorsLoaded ? (
-                <div className="mx-auto mt-10 flex max-w-3xl flex-wrap items-center justify-center gap-x-8 gap-y-4 border-t border-white/15 pt-6">
-                  {heroStats.map((s) => (
-                    <div key={s.label} className="text-center">
-                      <p
-                        className="text-2xl font-bold leading-none tabular-nums text-[#FFFBF5] sm:text-[1.7rem]"
-                        style={{ fontFamily: 'var(--font-editorial)' }}
-                      >
-                        {s.value.toLocaleString()}
-                        {s.suffix}
-                      </p>
-                      <p className="mt-1 text-[11px] font-medium text-[#D8C7B8]/80">{s.label}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div
-                  className="mx-auto mt-10 flex max-w-2xl items-center justify-center gap-8 border-t border-white/15 pt-6"
-                  aria-busy="true"
+              <div className="xl:order-1">
+                <p
+                  className={`text-xs font-semibold tracking-[0.16em] uppercase ${
+                    ecosystem === 'FINDMYBITES' ? 'text-[#D3E39A]' : 'text-[#F6C2E8]'
+                  }`}
                 >
-                  {Array.from({ length: 3 }).map((_, idx) => (
-                    <div
-                      key={idx}
-                      className="h-10 w-24 rounded-lg bg-white/10 animate-pulse"
-                    />
-                  ))}
-                </div>
-              )}
+                  {hero.eyebrow}
+                </p>
+
+                {seoDirectoryRoute ||
+                resolvedActiveVendor ||
+                resolvedBioVendor ||
+                forBakersOpen ||
+                cookiesPageOpen ||
+                snackBoxesPageOpen ||
+                boxAndBiteOpen ? (
+                  <h2
+                    className="mx-auto mt-4 max-w-4xl text-4xl font-bold leading-[1.06] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[4.1rem] xl:mx-0"
+                    style={{ fontFamily: 'var(--font-editorial)' }}
+                  >
+                    {hero.headlineLead}{' '}
+                    <span
+                      className={`italic font-medium ${
+                        ecosystem === 'FINDMYBITES' ? 'text-[#EBD4AF]' : 'text-[#F7C5EA]'
+                      }`}
+                    >
+                      {hero.headlineAccent}
+                    </span>
+                  </h2>
+                ) : (
+                  <h1
+                    className="mx-auto mt-4 max-w-4xl text-4xl font-bold leading-[1.06] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[4.1rem] xl:mx-0"
+                    style={{ fontFamily: 'var(--font-editorial)' }}
+                  >
+                    {hero.headlineLead}{' '}
+                    <span
+                      className={`italic font-medium ${
+                        ecosystem === 'FINDMYBITES' ? 'text-[#EBD4AF]' : 'text-[#F7C5EA]'
+                      }`}
+                    >
+                      {hero.headlineAccent}
+                    </span>
+                  </h1>
+                )}
+
+                <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-[#F2E6DA]/85 sm:text-lg xl:mx-0">
+                  {hero.subtitle}
+                </p>
+
+                {/* Refined Warm-Ivory Search Bar */}
+                <form onSubmit={handleHeroSearch} className="mx-auto mt-8 max-w-3xl xl:mx-0">
+                  <div className="grid grid-cols-1 gap-2 rounded-2xl border border-[#F0E3D5]/25 bg-[#FFFDF9]/96 p-2 shadow-[0_24px_48px_-16px_rgba(10,5,2,0.55)] backdrop-blur-xl sm:grid-cols-2 lg:flex lg:flex-row lg:items-center dark:border-white/15 dark:bg-[#1C1613]/96">
+                    <div className="relative sm:col-span-2 lg:flex-1">
+                      <Search
+                        className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[#7B6457] dark:text-[#A9968A]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={hero.searchPlaceholder}
+                        aria-label="Search vendors"
+                        className="h-12 w-full rounded-xl bg-transparent pl-10 pr-3 text-sm font-medium text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="relative border-t border-border/60 lg:border-l lg:border-t-0">
+                      <select
+                        value={selectedCategory}
+                        onChange={(e) => setSelectedCategory(e.target.value)}
+                        aria-label="Select category"
+                        className="h-12 w-full appearance-none rounded-xl bg-transparent px-3 pr-8 text-sm font-medium text-foreground focus:outline-none lg:w-44"
+                      >
+                        <option value="All">All categories</option>
+                        {ecoCategories.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    <div className="relative border-t border-border/60 sm:border-l lg:border-t-0">
+                      <MapPin
+                        className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <input
+                        value={locationQuery}
+                        onChange={(e) => setLocationQuery(e.target.value)}
+                        placeholder="Area / City"
+                        aria-label="Area or City"
+                        className="h-12 w-full rounded-xl bg-transparent pl-9 pr-3 text-sm font-medium text-foreground placeholder:text-muted-foreground focus:outline-none lg:w-36"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="inline-flex h-12 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-6 text-sm font-bold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:col-span-2 lg:px-7 whitespace-nowrap"
+                    >
+                      <Search className="size-4" aria-hidden="true" />
+                      <span>Search</span>
+                    </button>
+                  </div>
+
+                  {/* Simplified Hero Box Builder Actions */}
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-xs font-semibold text-[#F5EBE1] xl:justify-start">
+                    <button
+                      type="button"
+                      onClick={openCookiesPage}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-[#FFFBF5] backdrop-blur-sm transition-colors hover:border-[#EBD4AF]/50 hover:bg-white/15 whitespace-nowrap"
+                    >
+                      <Cookie className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
+                      Build Cookie Box
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openSnackBoxesPage}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-[#FFFBF5] backdrop-blur-sm transition-colors hover:border-[#EBD4AF]/50 hover:bg-white/15 whitespace-nowrap"
+                    >
+                      <Package className="size-3.5 text-[#EBD4AF]" aria-hidden="true" />
+                      Build Snack Box
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
+
+            {/* Clean Hairline-Divided Editorial Metrics Strip */}
+            {cloudVendorsLoaded ? (
+              <div className="mx-auto mt-10 flex max-w-3xl flex-wrap items-center justify-center gap-x-8 gap-y-4 border-t border-white/15 pt-6">
+                {heroStats.map((s) => (
+                  <div key={s.label} className="text-center">
+                    <p
+                      className="text-2xl font-bold leading-none tabular-nums text-[#FFFBF5] sm:text-[1.7rem]"
+                      style={{ fontFamily: 'var(--font-editorial)' }}
+                    >
+                      {s.value.toLocaleString()}
+                      {s.suffix}
+                    </p>
+                    <p className="mt-1 text-[11px] font-medium text-[#D8C7B8]/80">{s.label}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div
+                className="mx-auto mt-10 flex max-w-2xl items-center justify-center gap-8 border-t border-white/15 pt-6"
+                aria-busy="true"
+              >
+                {Array.from({ length: 3 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="h-10 w-24 rounded-lg bg-white/10 animate-pulse"
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </section>
 
@@ -3882,6 +3787,122 @@ export default function App() {
                   <ArrowRight className="size-3.5" aria-hidden="true" />
                 </span>
               </button>
+            </div>
+
+            {/* Quick Planning Shortcuts & Hyderabad Neighborhoods (moved below hero) */}
+            <div className="mt-7 flex flex-col gap-3 border-t border-[#E6DACB] pt-6 dark:border-border">
+              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-semibold text-[#5A3927] dark:text-[#E6D7C8]">
+                <button
+                  type="button"
+                  onClick={handleNearMe}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors whitespace-nowrap ${
+                    userCoords
+                      ? 'text-brand underline underline-offset-4'
+                      : 'hover:text-brand'
+                  }`}
+                >
+                  <Navigation className="size-3.5" aria-hidden="true" />
+                  {userCoords ? `Near Me · ${userCoords.label}` : 'Near Me'}
+                </button>
+                <span className="text-[#C8B9AA] dark:text-white/20" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCountry('India');
+                    setSelectedState('Telangana');
+                    setCurrency('INR');
+                    setOpenDinnerSignal((s) => s + 1);
+                    document
+                      .getElementById('christmas-special')
+                      ?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-brand whitespace-nowrap"
+                >
+                  Christmas Catering
+                </button>
+                <span className="text-[#C8B9AA] dark:text-white/20" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => setAiPlannerOpen(true)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-brand whitespace-nowrap"
+                >
+                  AI Event Planner
+                </button>
+                <span className="text-[#C8B9AA] dark:text-white/20" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => setEventRequestModalOpen(true)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-brand whitespace-nowrap"
+                >
+                  Post Request
+                  {myEventRequests.length > 0 && (
+                    <span className="font-mono text-[11px] font-bold text-brand">
+                      ({myEventRequests.length})
+                    </span>
+                  )}
+                </button>
+                {loyaltyModuleEnabled && (
+                  <>
+                    <span className="text-[#C8B9AA] dark:text-white/20" aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={openDiscover}
+                      className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-brand whitespace-nowrap"
+                    >
+                      Cafes &amp; Rewards
+                    </button>
+                  </>
+                )}
+                <span className="text-[#C8B9AA] dark:text-white/20" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => handleOpenListModal('free')}
+                  className="inline-flex cursor-pointer items-center gap-1.5 py-1 font-bold text-brand underline underline-offset-4 transition-colors hover:text-brand-hover whitespace-nowrap"
+                >
+                  List Your Business Free
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-[#7A6254] dark:text-[#B5A394]">
+                <span className="font-semibold text-[#5A3927] dark:text-[#E6D7C8]">Hyderabad:</span>
+                {(POPULAR_LOCALITIES_BY_CITY.hyderabad || []).map((areaName) => {
+                  const isActiveArea =
+                    locationQuery.trim().toLowerCase() === areaName.toLowerCase();
+                  return (
+                    <button
+                      key={areaName}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCountry('India');
+                        setSelectedState('Telangana');
+                        setCurrency('INR');
+                        setLocationQuery(isActiveArea ? '' : areaName);
+                        setUserCoords({
+                          lat: DEFAULT_LAUNCH_LOCATION.lat,
+                          lng: DEFAULT_LAUNCH_LOCATION.lng,
+                          label: `${areaName}, Hyderabad`,
+                          country: 'India',
+                        });
+                        document.getElementById('explore')?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className={`cursor-pointer py-0.5 transition-colors whitespace-nowrap ${
+                        isActiveArea
+                          ? 'font-bold text-brand underline underline-offset-4'
+                          : 'hover:text-[#2C1D16] hover:underline hover:underline-offset-4 dark:hover:text-white'
+                      }`}
+                    >
+                      {areaName}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setLocationPickerOpen(true)}
+                  className="cursor-pointer font-semibold text-brand transition-colors hover:text-brand-hover whitespace-nowrap"
+                >
+                  + Other Cities
+                </button>
+              </div>
             </div>
           </div>
         </section>

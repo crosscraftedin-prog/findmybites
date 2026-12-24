@@ -426,7 +426,7 @@ export function OutletPublicPage({
                   src={vendor.logo}
                   alt={`${vendor.name} logo`}
                   referrerPolicy="no-referrer"
-                  className="size-16 rounded-2xl border-2 border-white/80 bg-white object-cover shadow-md sm:size-20"
+                  className="size-16 rounded-2xl border-2 border-white/80 bg-white p-1.5 object-contain shadow-md sm:size-20"
                 />
               ) : (
                 <div className="grid size-16 place-items-center rounded-2xl border-2 border-white/80 bg-brand text-brand-foreground shadow-md sm:size-20">

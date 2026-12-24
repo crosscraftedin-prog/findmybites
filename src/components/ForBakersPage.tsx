@@ -48,6 +48,7 @@ import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import {
   computeVendorStartingPriceUsd,
   filterPublicVendorProducts,
+  isVendorVerified,
 } from '../utils/vendorCatalogRules';
 import { captureUtmParamsFromUrl } from '../utils/utmAttribution';
 import { trackEvent } from '../utils/analytics';
@@ -289,7 +290,7 @@ export function ForBakersPage({
                       <h3 className="text-xl font-extrabold text-foreground">
                         {exampleVendor.name}
                       </h3>
-                      {exampleVendor.verified && (
+                      {isVendorVerified(exampleVendor) && (
                         <BadgeCheck
                           className="size-5 shrink-0 text-sky-500"
                           aria-label="Verified storefront"

@@ -122,6 +122,7 @@ import {
   getEffectiveVendorTagline,
   getSpecificServiceAreas,
   isProductPriceUnconfirmed,
+  isVendorVerified,
 } from '../utils/vendorCatalogRules';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import {
@@ -1188,7 +1189,7 @@ export function VendorWebsiteView({
                   width={48}
                   height={48}
                   decoding="async"
-                  className="size-12 shrink-0 rounded-xl border border-border object-cover"
+                  className="size-12 shrink-0 rounded-xl border border-border bg-white p-1 object-contain"
                 />
               ) : (
                 <img
@@ -1205,8 +1206,7 @@ export function VendorWebsiteView({
                   <h1 className="text-lg font-extrabold text-foreground sm:text-xl">
                     {vendor.name}
                   </h1>
-                  {vendor.claimStatus !== 'pending' &&
-                    (vendor.verified || isVendorFssaiVerified(vendor)) && (
+                  {isVendorVerified(vendor) && (
                     <span
                       className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
                       title={
@@ -1438,7 +1438,7 @@ export function VendorWebsiteView({
                   width={64}
                   height={64}
                   decoding="async"
-                  className="size-14 shrink-0 rounded-2xl border-2 border-[#F5E6D6]/40 bg-white object-cover shadow-lg sm:size-16"
+                  className="size-14 shrink-0 rounded-2xl border-2 border-[#F5E6D6]/40 bg-white p-1.5 object-contain shadow-lg sm:size-16"
                 />
               )}
               <h1
@@ -1447,8 +1447,7 @@ export function VendorWebsiteView({
               >
                 {vendor.name}
               </h1>
-              {vendor.claimStatus !== 'pending' &&
-                (vendor.verified || isVendorFssaiVerified(vendor)) && (
+              {isVendorVerified(vendor) && (
                 <span
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D6E89C]"
                   title={

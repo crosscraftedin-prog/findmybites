@@ -35,7 +35,7 @@ import { FoodTypeBadge } from './FoodTypeBadge';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
 import { isBlockedContactCustomLinkUrl } from '../utils/contactFilter';
-import { computeVendorStartingPriceUsd } from '../utils/vendorCatalogRules';
+import { computeVendorStartingPriceUsd, isVendorVerified } from '../utils/vendorCatalogRules';
 
 interface VendorBioLinkViewProps {
   vendor: Vendor | null;
@@ -240,7 +240,11 @@ export function VendorBioLinkView({
                 src={vendor.logo || vendor.image}
                 alt={vendor.name}
                 referrerPolicy="no-referrer"
-                className="size-24 rounded-full border-4 border-white/80 object-cover shadow-xl"
+                className={
+                  vendor.logo
+                    ? 'size-24 rounded-2xl border-4 border-white/80 bg-white p-1.5 object-contain shadow-xl'
+                    : 'size-24 rounded-full border-4 border-white/80 object-cover shadow-xl'
+                }
                 width={96}
                 height={96}
                 loading="lazy"
@@ -262,8 +266,8 @@ export function VendorBioLinkView({
               <h1 className={`text-2xl font-extrabold tracking-tight ${t.titleText}`}>
                 {vendor.name}
               </h1>
-              {vendor.verified && (
-                <BadgeCheck className="size-5 shrink-0 text-sky-400" aria-label="Verified vendor" />
+              {isVendorVerified(vendor) && (
+                <BadgeCheck className="size-5 shrink-0 text-sky-400" aria-label="Verified by FindMyBites" />
               )}
             </div>
 

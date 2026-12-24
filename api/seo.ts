@@ -78,6 +78,7 @@ import {
   isActualCakeOrBakeryVendor,
   isJunkOrTestVendor,
   isProductPriceUnconfirmed,
+  isVendorVerified,
   vendorHasConfirmedEggless,
   vendorMatchesSeoCategoryStrict,
 } from '../src/utils/vendorCatalogRules.ts';
@@ -1295,7 +1296,7 @@ function renderVendorListItemHtml(
   const statusBadge =
     v.claimStatus === 'pending'
       ? ' · Unclaimed listing'
-      : v.verified
+      : isVendorVerified(v)
         ? ' · Verified (identity & menu confirmed by FindMyBites)'
         : '';
   const deliveryNote = options?.deliveryFromLabel
@@ -1526,7 +1527,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     }
 
     const homepageFaqs = buildHomepageFaqs(contact, indexable);
-    const verifiedHydCount = hydVendors.filter((v) => v.verified && v.claimStatus !== 'pending').length;
+    const verifiedHydCount = hydVendors.filter(isVendorVerified).length;
     const totalHydProducts = hydVendors.reduce((sum, v) => sum + v.products.length, 0);
     const countSummaryLine = hydVendors.length
       ? `<p style="font-size:14px;color:#444;">Showing <strong>${hydVendors.length}</strong> active ${
@@ -2208,7 +2209,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           ${matchedProduct.serves ? `<p><strong>Weight / Serves:</strong> ${escapeHtml(matchedProduct.serves)}</p>` : ''}
           ${prodVariantsHtml}
           ${prodFulfillmentLines.length ? `<p><strong>Fulfillment:</strong> ${escapeHtml(prodFulfillmentLines.join(' · '))}</p>` : ''}
-          <p><strong>Sold by:</strong> <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.category)} · ${escapeHtml(placeLabel)})${vendor.verified ? ' · Verified vendor' : vendor.claimStatus === 'pending' ? ' · Unclaimed listing' : ''}</p>
+          <p><strong>Sold by:</strong> <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.category)} · ${escapeHtml(placeLabel)})${isVendorVerified(vendor) ? ' · Verified vendor' : vendor.claimStatus === 'pending' ? ' · Unclaimed listing' : ''}</p>
           <p><a href="${vendorUrl}">View full menu from ${escapeHtml(vendor.name)}</a> · <a href="${catUrl}">Browse ${escapeHtml(vendor.category)} in Shop</a></p>
         </section>${relatedItemsHtml}`,
         footerHtml: buildActiveFooterHtml(indexableAll, contact, vendor.marketplace === 'party'),
@@ -2861,7 +2862,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       const trustStatusHtml =
         vendor.claimStatus === 'pending'
           ? `<p style="font-size:13px;color:#555;background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:8px;"><strong>Unclaimed listing:</strong> This page was created from public details and has not yet been claimed or verified by the business owner. If you own ${escapeHtml(vendor.name)}, <a href="${SITE_ORIGIN}/claim">claim this listing</a>.</p>`
-          : vendor.verified
+          : isVendorVerified(vendor)
             ? `<p style="font-size:13px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;padding:10px 12px;border-radius:8px;"><strong>Verified vendor:</strong> Identity &amp; menu confirmed by FindMyBites.</p>`
             : '';
 
@@ -3141,8 +3142,11 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         }
       </section>${elsewhereInCityHtml}`;
   } else if (localitySlug && localityName) {
+    const verifiedLocalityCount = strictMatching.filter(isVendorVerified).length;
+    const verifiedLocalityNote =
+      verifiedLocalityCount > 0 ? ` (${verifiedLocalityCount} verified)` : '';
     const primarySectionHtml = primaryLocalityMatching.length
-      ? `<section><h2>${escapeHtml(catLabel)} located in ${escapeHtml(localityName)} (${primaryLocalityMatching.length})</h2><p style="font-size:13px;color:#555;">Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p><ul style="padding-left:18px;">${primaryLocalityMatching
+      ? `<section><h2>${escapeHtml(catLabel)} located in ${escapeHtml(localityName)} (${primaryLocalityMatching.length})</h2><p style="font-size:13px;color:#555;">Showing ${strictMatching.length} active ${strictMatching.length === 1 ? 'listing' : 'listings'}${verifiedLocalityNote}. Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p><ul style="padding-left:18px;">${primaryLocalityMatching
           .slice(0, 30)
           .map((v) => renderVendorListItemHtml(v))
           .join('')}</ul></section>`
@@ -3184,7 +3188,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       canonicalCatSlug && cityGroups.has('Hyderabad')
         ? `<p style="font-size:13px;"><a href="${SITE_ORIGIN}/hyderabad/${encodeURIComponent(canonicalCatSlug)}" style="font-weight:700;color:#d95b16;">Browse Hyderabad-only ${escapeHtml(catLabel)} →</a></p>`
         : '';
-    listHtml = `${hydQuickLink}<p style="font-size:13px;color:#555;">Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p>${sortedCities
+    const verifiedGlobalCount = strictMatching.filter(isVendorVerified).length;
+    listHtml = `${hydQuickLink}<p style="font-size:13px;color:#555;">Showing ${strictMatching.length} active ${strictMatching.length === 1 ? 'listing' : 'listings'}${verifiedGlobalCount > 0 ? ` (${verifiedGlobalCount} verified)` : ''}. Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p>${sortedCities
       .map(
         ([grpCity, grpVendors]) =>
           `<section style="margin-top:18px;"><h2>${escapeHtml(catLabel)} in ${escapeHtml(grpCity)} (${grpVendors.length})</h2><ul style="padding-left:18px;">${grpVendors
@@ -3194,7 +3199,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       )
       .join('')}`;
   } else {
-    listHtml = `<section><h2>${escapeHtml(catLabel)} in ${escapeHtml(effectivePlaceHeading)} (${strictMatching.length})</h2><p style="font-size:13px;color:#555;">Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p><ul style="padding-left:18px;">${strictMatching
+    const verifiedCityCount = strictMatching.filter(isVendorVerified).length;
+    listHtml = `<section><h2>${escapeHtml(catLabel)} in ${escapeHtml(effectivePlaceHeading)} (${strictMatching.length})</h2><p style="font-size:13px;color:#555;">Showing ${strictMatching.length} active ${strictMatching.length === 1 ? 'listing' : 'listings'}${verifiedCityCount > 0 ? ` (${verifiedCityCount} verified)` : ''}. Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p><ul style="padding-left:18px;">${strictMatching
       .slice(0, 30)
       .map((v) => renderVendorListItemHtml(v))
       .join('')}</ul></section>`;

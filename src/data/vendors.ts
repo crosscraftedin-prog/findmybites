@@ -8,6 +8,8 @@ import {
   type LeadUnlockMode,
 } from './leads';
 import { APPROVED_OFFER_TEXT, normalizeOfferPolicyText } from './forBakersContent';
+import { HYDERABAD_LOCALITY_COORDS, normalizeLocationSlug } from '../utils/locationNormalization';
+import { isVendorVerified } from '../utils/vendorCatalogRules';
 
 export type MarketplaceMode = 'all' | 'food' | 'party';
 
@@ -819,9 +821,9 @@ export interface VendorOrderingConfig {
 }
 
 export function isVendorFssaiVerified(
-  vendor: Pick<Vendor, 'planTier' | 'verified' | 'orderingConfig'>
+  vendor: Pick<Vendor, 'planTier' | 'verified' | 'orderingConfig' | 'status' | 'isDemo' | 'claimStatus'>
 ): boolean {
-  if (!vendor.verified) return false;
+  if (!isVendorVerified(vendor)) return false;
   const fssai = (vendor.orderingConfig?.fssaiNumber || '').replace(/[\s-]+/g, '');
   return /^\d{14}$/.test(fssai);
 }
@@ -962,22 +964,103 @@ export function vendorCoversLocationQuery(vendor: Vendor, rawQuery: string): boo
   return false;
 }
 
+/**
+ * Checks whether a vendor's explicitly saved delivery coverage (`serviceAreas`,
+ * `serviceStates`, or `allStatesCoverage`) includes the given `targetArea`.
+ * Never assumes delivery to a neighbourhood or city just because the vendor is in the same state.
+ */
+export function vendorSavedDeliveryCoversArea(
+  vendor: Vendor,
+  targetArea?: string | null,
+  targetState?: string | null
+): boolean {
+  const rawTarget = (targetArea || '').trim();
+  if (!rawTarget || rawTarget.toLowerCase() === 'all') return false;
+  const targetSlug = normalizeLocationSlug(rawTarget);
+  if (!targetSlug || targetSlug === 'city-center') return false;
+
+  // 1. Explicit saved delivery areas (`serviceAreas`)
+  const savedAreas = Array.isArray(vendor.serviceAreas) ? vendor.serviceAreas : [];
+  for (const entry of savedAreas) {
+    const rawEntry = String(entry || '').trim();
+    if (!rawEntry) continue;
+    const candidates = [rawEntry, ...rawEntry.split(/[,/|]+/)];
+    for (const candidate of candidates) {
+      const tokenSlug = normalizeLocationSlug(candidate);
+      if (!tokenSlug || tokenSlug === 'city-center') continue;
+      if (
+        tokenSlug === targetSlug ||
+        (targetSlug.length >= 4 && tokenSlug.startsWith(`${targetSlug}-`)) ||
+        (tokenSlug.length >= 4 && targetSlug.startsWith(`${tokenSlug}-`))
+      ) {
+        return true;
+      }
+    }
+  }
+
+  const countryRegions = STATES_BY_COUNTRY[vendor.country] || [];
+
+  // 2. Explicit pan-country coverage (`allStatesCoverage`)
+  if (vendor.allStatesCoverage) {
+    if (vendor.country === 'India' && Boolean(HYDERABAD_LOCALITY_COORDS[targetSlug])) {
+      return true;
+    }
+    const matchesRegionOrCity = countryRegions.some(
+      (r) =>
+        normalizeLocationSlug(r.name) === targetSlug ||
+        r.cities.some((c) => normalizeLocationSlug(c) === targetSlug)
+    );
+    if (matchesRegionOrCity) return true;
+    if (targetState && targetState !== 'All') {
+      const targetStateSlug = normalizeLocationSlug(targetState);
+      if (countryRegions.some((r) => normalizeLocationSlug(r.name) === targetStateSlug)) {
+        return true;
+      }
+    }
+  }
+
+  // 3. Explicit multi-state coverage (`serviceStates`)
+  const savedStates = Array.isArray(vendor.serviceStates)
+    ? vendor.serviceStates.filter((s) => Boolean(s && s.trim()))
+    : [];
+  if (savedStates.length > 0) {
+    const savedStateSlugs = new Set(savedStates.map((s) => normalizeLocationSlug(s)));
+    if (savedStateSlugs.has(targetSlug)) return true;
+    const matchesSavedStateCity = countryRegions.some(
+      (r) =>
+        savedStateSlugs.has(normalizeLocationSlug(r.name)) &&
+        r.cities.some((c) => normalizeLocationSlug(c) === targetSlug)
+    );
+    if (matchesSavedStateCity) return true;
+  }
+
+  return false;
+}
+
 export function getVendorCoverageLabel(
   vendor: Vendor,
   browsingState?: string,
   browsingCity?: string
 ): string | null {
   const cleanCity = browsingCity?.trim();
-  const isDifferentCity = Boolean(
-    cleanCity && vendor.city.trim().toLowerCase() !== cleanCity.toLowerCase()
+  const cleanCitySlug = cleanCity ? normalizeLocationSlug(cleanCity) : '';
+  const vendorCitySlug = normalizeLocationSlug(vendor.city || '');
+  const vendorAreaSlug = normalizeLocationSlug(vendor.area || '');
+  const isDifferentLocation = Boolean(
+    cleanCitySlug && cleanCitySlug !== vendorCitySlug && cleanCitySlug !== vendorAreaSlug
   );
 
   if (vendor.allStatesCoverage) {
-    if (isDifferentCity && cleanCity) {
+    if (isDifferentLocation && cleanCity && vendorSavedDeliveryCoversArea(vendor, cleanCity, browsingState)) {
       return `Delivers to ${cleanCity}`;
     }
     const panLabel = vendor.country === 'India' ? 'Pan-India Delivery' : `All ${vendor.country}`;
-    if (browsingState && browsingState !== 'All' && browsingState !== vendor.state) {
+    if (
+      browsingState &&
+      browsingState !== 'All' &&
+      browsingState !== vendor.state &&
+      vendorSavedDeliveryCoversArea(vendor, browsingState, browsingState)
+    ) {
       return `Delivers to ${browsingState}`;
     }
     return panLabel;
@@ -988,8 +1071,16 @@ export function getVendorCoverageLabel(
   if (extraStates.length === 0) return null;
 
   const totalStates = extraStates.length + 1;
-  if (browsingState && browsingState !== 'All' && browsingState !== vendor.state && extraStates.includes(browsingState)) {
-    return cleanCity && isDifferentCity ? `Delivers to ${cleanCity}` : `Delivers to ${browsingState}`;
+  if (
+    browsingState &&
+    browsingState !== 'All' &&
+    browsingState !== vendor.state &&
+    extraStates.includes(browsingState)
+  ) {
+    if (isDifferentLocation && cleanCity && vendorSavedDeliveryCoversArea(vendor, cleanCity, browsingState)) {
+      return `Delivers to ${cleanCity}`;
+    }
+    return `Delivers to ${browsingState}`;
   }
   return `Serves ${totalStates} States`;
 }

@@ -26,8 +26,8 @@ import {
   formatMoney,
   isVendorLeadModeActive,
 } from '../data/vendors';
-import bakeryCounterBackdrop from '../assets/images/bakery_counter_backdrop_1797952352281.jpg';
-import partyCounterBackdrop from '../assets/images/party_counter_backdrop_1797954341171.jpg';
+import bakeryCounterBackdrop from '../assets/images/bakery_counter_backdrop_1797952352281.webp';
+import partyCounterBackdrop from '../assets/images/party_counter_backdrop_1797954341171.webp';
 
 export interface ConveyorFoodEntry {
   key: string;
