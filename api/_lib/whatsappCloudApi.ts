@@ -278,6 +278,7 @@ export interface SendWhatsAppTemplateResult {
 let memoryState: WhatsAppCloudStoredState | null = null;
 const memoryOptOuts = new Set<string>();
 const memoryGreetedSenders = new Set<string>();
+const memorySeenMessageIds = new Set<string>();
 const memoryKeywordRateLimits = new Map<string, { count: number; resetAtMs: number }>();
 
 export interface StoredCustomerMarketingOptIn {
@@ -387,6 +388,7 @@ export function resetWhatsAppMemoryStateForTests(): void {
   memoryState = null;
   memoryOptOuts.clear();
   memoryGreetedSenders.clear();
+  memorySeenMessageIds.clear();
   memoryMarketingOptIns = null;
   memoryKeywordRateLimits.clear();
 }
@@ -653,9 +655,17 @@ export function detectOptOutKeyword(text: unknown): 'stop' | 'start' | null {
 }
 
 export const VENDOR_AD_WELCOME_REPLY_TEXT =
-  'Hi thanks for messaging FindMyBites! Please share your menu with pricing, bakery name and area. Listing is FREE on www.findmybites.com.';
+  'Hi thanks for messaging FindMyBites! Add yourself free: www.findmybites.com/for-bakers — add your business name, area, menu/services with pricing. Need help? Reply here.';
 
-const VENDOR_SIGNUP_KEYWORDS = new Set(['list', 'join', 'bakery']);
+const VENDOR_SIGNUP_KEYWORDS = new Set([
+  'list',
+  'join',
+  'bakery',
+  'vendor',
+  'vendors',
+  'business',
+  'partner',
+]);
 const CUSTOMER_HELP_KEYWORDS = new Set(['cake', 'cakes', 'order', 'event', 'events']);
 const VENDOR_AD_INFO_KEYWORDS = new Set([
   'hello',
@@ -1672,16 +1682,6 @@ function resolveSafeHttpsOrigin(): string {
 // CLICK-TO-WHATSAPP 24H INTERACTIVE KEYWORD REPLIES
 // ============================================================================
 
-function buildSignedFlowTokenForSender(e164: string): string {
-  const payload = { phone: e164, utm_source: 'whatsapp_flow', utm_medium: 'keyword_reply', iat: Date.now() };
-  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const secret =
-    getEnvValue('WHATSAPP_APP_SECRET') || getEnvValue('WHATSAPP_WEBHOOK_VERIFY_TOKEN');
-  if (!secret) return `fmb_v0.${encoded}`;
-  const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url').slice(0, 24);
-  return `fmb_v1.${encoded}.${sig}`;
-}
-
 export interface SendInteractiveReplyResult {
   ok: boolean;
   skipped?: boolean;
@@ -1872,75 +1872,12 @@ export async function sendWhatsAppInteractiveReply(
   }
 
   const origin = resolveSafeHttpsOrigin();
-  const flowId = getWhatsAppEnvValue('WHATSAPP_FLOW_ID');
-  const listingUrl = `${origin}/for-bakers?utm_source=whatsapp_keyword`;
 
   let primaryMode: 'flow' | 'cta_url' | 'button' | 'text' = 'text';
   let messageBody: Record<string, unknown>;
   let fallbackTextBody: Record<string, unknown> | null = null;
 
-  if (kind === 'vendor_signup') {
-    fallbackTextBody = {
-      messaging_product: 'whatsapp',
-      recipient_type: 'individual',
-      to: parsed.graphDigits,
-      type: 'text',
-      text: {
-        preview_url: true,
-        body: `List your bakery free on FindMyBites!\n\nFree storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.\n\nStart your free listing here: ${listingUrl}\n\nReply STOP anytime to opt out.`,
-      },
-    };
-    if (flowId) {
-      primaryMode = 'flow';
-      messageBody = {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: parsed.graphDigits,
-        type: 'interactive',
-        interactive: {
-          type: 'flow',
-          header: { type: 'text', text: 'List your bakery free on FindMyBites' },
-          body: {
-            text: 'Free storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.',
-          },
-          footer: { text: 'Takes under 2 minutes · Reply STOP to opt out' },
-          action: {
-            name: 'flow',
-            parameters: {
-              flow_message_version: '3',
-              flow_token: buildSignedFlowTokenForSender(parsed.e164),
-              flow_id: flowId,
-              flow_cta: 'List my bakery free',
-              flow_action: 'data_exchange',
-            },
-          },
-        },
-      };
-    } else {
-      primaryMode = 'cta_url';
-      messageBody = {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to: parsed.graphDigits,
-        type: 'interactive',
-        interactive: {
-          type: 'cta_url',
-          header: { type: 'text', text: 'List your bakery free on FindMyBites' },
-          body: {
-            text: 'Free storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.',
-          },
-          footer: { text: 'Reply STOP anytime to opt out' },
-          action: {
-            name: 'cta_url',
-            parameters: {
-              display_text: 'List my bakery free',
-              url: listingUrl,
-            },
-          },
-        },
-      };
-    }
-  } else if (kind === 'vendor_ad_welcome') {
+  if (kind === 'vendor_signup' || kind === 'vendor_ad_welcome') {
     primaryMode = 'text';
     messageBody = {
       messaging_product: 'whatsapp',
@@ -2359,8 +2296,8 @@ export async function processWhatsAppWebhookPayload(
             continue;
           }
 
-          // Dedupe repeated webhook deliveries of the exact same wamid
-          if (msgId && seenMessageIds.has(msgId)) {
+          // Dedupe repeated or concurrent webhook deliveries of the exact same wamid
+          if (msgId && (seenMessageIds.has(msgId) || memorySeenMessageIds.has(msgId))) {
             newEvents.push({
               id: `wa_evt_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
               receivedAtIso: nowIso,
@@ -2373,7 +2310,14 @@ export async function processWhatsAppWebhookPayload(
             });
             continue;
           }
-          if (msgId) seenMessageIds.add(msgId);
+          if (msgId) {
+            seenMessageIds.add(msgId);
+            memorySeenMessageIds.add(msgId);
+            if (memorySeenMessageIds.size > 2000) {
+              const oldest = memorySeenMessageIds.values().next().value;
+              if (oldest) memorySeenMessageIds.delete(oldest);
+            }
+          }
 
           let inboundText = '';
           let buttonReplyId = '';
@@ -2465,21 +2409,28 @@ export async function processWhatsAppWebhookPayload(
               !alreadyGreeted &&
               inboundText.trim().length > 0;
             const intent = explicitIntent || (isFirstMessageFallback ? 'vendor_ad_welcome' : null);
+            const isVendorWelcomeIntent =
+              intent === 'vendor_signup' || intent === 'vendor_ad_welcome';
             if (intent) {
               keywordMatched = intent;
-              if (intent === 'vendor_ad_welcome' && senderHash) {
-                memoryGreetedSenders.add(senderHash);
-                state.greetedSenders = state.greetedSenders || {};
-                state.greetedSenders[senderHash] = nowIso;
-                const keys = Object.keys(state.greetedSenders);
-                if (keys.length > MAX_OPT_OUT_RECORDS) {
-                  delete state.greetedSenders[keys[0]];
-                }
-              }
               if (!parsedFrom.ok) {
                 replyResult = 'skipped:invalid_phone';
                 replyErrorMessage = parsedFrom.error;
+              } else if (isVendorWelcomeIntent && alreadyGreeted) {
+                replyResult = 'skipped:already_greeted';
               } else if (!opts.disableKeywordReplies) {
+                const senderOptedOut =
+                  Boolean(senderHash) &&
+                  (memoryOptOuts.has(senderHash) || Boolean(state.optOuts?.[senderHash]));
+                if (isVendorWelcomeIntent && senderHash && !senderOptedOut) {
+                  memoryGreetedSenders.add(senderHash);
+                  state.greetedSenders = state.greetedSenders || {};
+                  state.greetedSenders[senderHash] = nowIso;
+                  const keys = Object.keys(state.greetedSenders);
+                  if (keys.length > MAX_OPT_OUT_RECORDS) {
+                    delete state.greetedSenders[keys[0]];
+                  }
+                }
                 const r = await sendWhatsAppInteractiveReply(parsedFrom.e164, intent, {
                   supabase,
                   fetchImpl: opts.fetchImpl,

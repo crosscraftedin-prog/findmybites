@@ -1019,7 +1019,7 @@ async function run() {
       });
     }) as typeof fetch;
 
-    // 1) Vendor types BAKERY -> Flow CTA "List my bakery free"
+    // 1) Vendor types BAKERY/LIST/VENDOR -> exact general plain-text welcome reply (once only)
     const res1 = await processWhatsAppWebhookPayload(
       null,
       {
@@ -1048,11 +1048,10 @@ async function run() {
     );
     assert.equal(res1.keywordRepliesTriggered, 1);
     assert.equal(outboundPayloads.length, 1);
-    const flowInteractive = outboundPayloads[0].interactive as Record<string, unknown>;
-    assert.equal(flowInteractive.type, 'flow');
+    assert.equal(outboundPayloads[0].type, 'text');
     assert.equal(
-      ((flowInteractive.action as Record<string, unknown>).parameters as Record<string, unknown>).flow_cta,
-      'List my bakery free'
+      (outboundPayloads[0].text as Record<string, unknown>).body,
+      'Hi thanks for messaging FindMyBites! Add yourself free: www.findmybites.com/for-bakers — add your business name, area, menu/services with pricing. Need help? Reply here.'
     );
 
     // 2) Customer types CAKE -> customer help + browse link + Yes/No marketing opt-in buttons
@@ -1645,60 +1644,30 @@ async function run() {
         rawBody: listPayload,
       });
       assert.equal(res.statusCode, 200);
-      assert.equal(outboundRequests.length, 1, 'Expected 1 fallback listing link reply');
+      assert.equal(outboundRequests.length, 1, 'Expected exactly 1 general vendor reply');
       assert.equal(
         outboundRequests[0].url,
         `https://graph.facebook.com/${WHATSAPP_GRAPH_API_VERSION}/${SENTINEL_PHONE_ID}/messages`
       );
       assert.equal(outboundRequests[0].auth, `Bearer ${SENTINEL_TOKEN}`);
       assert.equal(outboundRequests[0].body.to, '919848077889');
-      assert.equal(outboundRequests[0].body.type, 'interactive');
-      const inter = outboundRequests[0].body.interactive as Record<string, unknown>;
-      assert.equal(inter.type, 'cta_url');
-      assert.match(
-        String(((inter.action as Record<string, unknown>).parameters as Record<string, unknown>).url),
-        /^https:\/\/www\.findmybites\.com\/for-bakers\?utm_source=whatsapp_keyword$/
+      assert.equal(outboundRequests[0].body.type, 'text');
+      assert.equal(
+        (outboundRequests[0].body.text as Record<string, unknown>).body,
+        'Hi thanks for messaging FindMyBites! Add yourself free: www.findmybites.com/for-bakers — add your business name, area, menu/services with pricing. Need help? Reply here.'
       );
 
       const adminAfterList = await getAdminWhatsAppSettings(null);
       assert.equal(adminAfterList.lastWebhookKind, 'message');
       assert.equal(adminAfterList.lastWebhookField, 'messages');
       assert.equal(adminAfterList.recentWebhookEvents[0]?.keywordMatched, 'vendor_signup');
-      assert.equal(adminAfterList.recentWebhookEvents[0]?.replyResult, 'sent:cta_url');
+      assert.equal(adminAfterList.recentWebhookEvents[0]?.replyResult, 'sent:text');
       assert.equal(adminAfterList.recentSendAudit[0]?.ok, true);
       assert.equal(adminAfterList.recentSendAudit[0]?.trigger, 'keyword_reply');
       assert.equal(adminAfterList.recentSendAudit[0]?.toLast4, '7889');
       assert.equal(JSON.stringify(adminAfterList).includes(SENTINEL_TOKEN), false);
 
-      // Now simulate Meta returning HTTP 400 on cta_url -> must automatically fall back to plain text with listing URL!
-      outboundRequests.length = 0;
-      let callIdx = 0;
-      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        callIdx += 1;
-        outboundRequests.push({
-          url: String(input),
-          auth: String((init?.headers as Record<string, string>)?.Authorization || ''),
-          body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
-        });
-        if (callIdx === 1) {
-          return new Response(
-            JSON.stringify({
-              error: {
-                message: `(#100) cta_url unsupported token=${SENTINEL_TOKEN}`,
-                code: 100,
-                error_subcode: 2494055,
-                fbtrace_id: 'FbTraceFallback123',
-              },
-            }),
-            { status: 400, headers: { 'Content-Type': 'application/json' } }
-          );
-        }
-        return new Response(JSON.stringify({ messages: [{ id: 'wamid.TEXT_FALLBACK_1' }] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }) as typeof fetch;
-
+      // Re-sending LIST or Hello from the same vendor must NOT send a duplicate reply
       const listPayload2 = JSON.stringify({
         object: 'whatsapp_business_account',
         entry: [
@@ -1717,7 +1686,7 @@ async function run() {
                       from: '919848077889',
                       id: 'wamid.IN_LIST_2',
                       type: 'text',
-                      text: { body: 'LIST' },
+                      text: { body: 'Hello LIST' },
                     },
                   ],
                 },
@@ -1734,16 +1703,85 @@ async function run() {
         rawBody: listPayload2,
       });
       assert.equal(res2.statusCode, 200);
-      assert.equal(outboundRequests.length, 2, 'Expected primary cta_url + plain-text fallback');
+      assert.equal(outboundRequests.length, 1, 'Second LIST/Hello from same vendor must NOT duplicate reply');
+
+      const adminAfterDup = await getAdminWhatsAppSettings(null);
+      assert.equal(adminAfterDup.recentWebhookEvents[0]?.replyResult, 'skipped:already_greeted');
+
+      // Now simulate Meta returning HTTP 400 on interactive customer CAKE reply -> auto-falls back to plain text!
+      outboundRequests.length = 0;
+      let callIdx = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        callIdx += 1;
+        outboundRequests.push({
+          url: String(input),
+          auth: String((init?.headers as Record<string, string>)?.Authorization || ''),
+          body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
+        });
+        if (callIdx === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: `(#100) button unsupported token=${SENTINEL_TOKEN}`,
+                code: 100,
+                error_subcode: 2494055,
+                fbtrace_id: 'FbTraceFallback123',
+              },
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ messages: [{ id: 'wamid.TEXT_FALLBACK_1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const cakePayload = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            id: SENTINEL_WABA_ID,
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  metadata: {
+                    display_phone_number: '917799874374',
+                    phone_number_id: SENTINEL_PHONE_ID,
+                  },
+                  messages: [
+                    {
+                      from: '919848077890',
+                      id: 'wamid.IN_CAKE_FB',
+                      type: 'text',
+                      text: { body: 'CAKE' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const resCake = await invokeWebhook({
+        method: 'POST',
+        url: '/api/whatsapp/webhook',
+        headers: { 'x-hub-signature-256': signPayload(cakePayload, SENTINEL_APP_SECRET) },
+        rawBody: cakePayload,
+      });
+      assert.equal(resCake.statusCode, 200);
+      assert.equal(outboundRequests.length, 2, 'Expected primary customer button + plain-text fallback');
       assert.equal(outboundRequests[1].body.type, 'text');
       assert.match(
         String((outboundRequests[1].body.text as Record<string, unknown>).body),
-        /https:\/\/www\.findmybites\.com\/for-bakers\?utm_source=whatsapp_keyword/
+        /Looking for custom cakes, home food, catering, or party services\?/
       );
 
       const adminAfterFb = await getAdminWhatsAppSettings(null);
       assert.equal(adminAfterFb.recentWebhookEvents[0]?.replyResult, 'sent:text_fallback');
-      assert.equal(adminAfterFb.recentSendAudit[0]?.templateName, 'keyword:vendor_signup(text_fallback)');
+      assert.equal(adminAfterFb.recentSendAudit[0]?.templateName, 'keyword:customer_help(text_fallback)');
       assert.equal(JSON.stringify(adminAfterFb).includes(SENTINEL_TOKEN), false);
     } finally {
       globalThis.fetch = origFetch;
@@ -2460,7 +2498,10 @@ async function run() {
       );
     }) as typeof fetch;
 
-    // 1) Ad lead messages "Hello! Can I get more info?"
+    const expectedVendorReply =
+      'Hi thanks for messaging FindMyBites! Add yourself free: www.findmybites.com/for-bakers — add your business name, area, menu/services with pricing. Need help? Reply here.';
+
+    // 1) Ad lead messages "Hello! Can I get more info?" -> exact reply ONCE
     const r1 = await processWhatsAppWebhookPayload(
       null,
       {
@@ -2490,17 +2531,53 @@ async function run() {
     assert.equal(r1.keywordRepliesTriggered, 1);
     assert.equal(outboundPayloads.length, 1);
     assert.equal(outboundPayloads[0].type, 'text');
-    assert.equal(
-      (outboundPayloads[0].text as Record<string, unknown>).body,
-      'Hi thanks for messaging FindMyBites! Please share your menu with pricing, bakery name and area. Listing is FREE on www.findmybites.com.'
-    );
-    assert.equal(
-      VENDOR_AD_WELCOME_REPLY_TEXT,
-      'Hi thanks for messaging FindMyBites! Please share your menu with pricing, bakery name and area. Listing is FREE on www.findmybites.com.'
-    );
-    assert.equal(/home baker|5 photos|gps/i.test(VENDOR_AD_WELCOME_REPLY_TEXT), false);
+    assert.equal((outboundPayloads[0].text as Record<string, unknown>).body, expectedVendorReply);
+    assert.equal(VENDOR_AD_WELCOME_REPLY_TEXT, expectedVendorReply);
+    assert.equal(/bakery name|home baker|5 photos|gps/i.test(VENDOR_AD_WELCOME_REPLY_TEXT), false);
 
-    // 2) Brand-new sender sends arbitrary first message (no keyword match) -> greeted ONCE
+    // 1b) Same lead sends "LIST" or "Hi" again, OR duplicate wamid -> ZERO duplicate replies
+    const r1Dup = await processWhatsAppWebhookPayload(
+      null,
+      {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messages: [
+                    {
+                      from: '919848076111',
+                      id: 'wamid.AD_LEAD_1',
+                      type: 'text',
+                      text: { body: 'Hello! Can I get more info?' },
+                    },
+                    {
+                      from: '919848076111',
+                      id: 'wamid.AD_LEAD_2',
+                      type: 'text',
+                      text: { body: 'LIST' },
+                    },
+                    {
+                      from: '919848076111',
+                      id: 'wamid.AD_LEAD_3',
+                      type: 'text',
+                      text: { body: 'Hi here are my pricing details' },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+      { fetchImpl: mockFetch }
+    );
+    assert.equal(r1Dup.keywordRepliesTriggered, 0);
+    assert.equal(outboundPayloads.length, 1, 'Must never send duplicate reply to same vendor');
+
+    // 2) Brand-new vendor sends arbitrary first message (no keyword match) -> greeted ONCE
     const r2 = await processWhatsAppWebhookPayload(
       null,
       {
@@ -2516,7 +2593,7 @@ async function run() {
                       from: '919848076222',
                       id: 'wamid.FIRST_MSG_1',
                       type: 'text',
-                      text: { body: 'Saw your Instagram reel today' },
+                      text: { body: 'We do catering and balloon decor in Kondapur' },
                     },
                   ],
                 },
@@ -2529,12 +2606,9 @@ async function run() {
     );
     assert.equal(r2.keywordRepliesTriggered, 1);
     assert.equal(outboundPayloads.length, 2);
-    assert.equal(
-      (outboundPayloads[1].text as Record<string, unknown>).body,
-      VENDOR_AD_WELCOME_REPLY_TEXT
-    );
+    assert.equal((outboundPayloads[1].text as Record<string, unknown>).body, expectedVendorReply);
 
-    // 3) Same sender replies with their bakery name & area -> must NOT spam welcome again
+    // 3) Same sender replies with their business details -> must NOT spam welcome again
     const r3 = await processWhatsAppWebhookPayload(
       null,
       {
@@ -2550,7 +2624,7 @@ async function run() {
                       from: '919848076222',
                       id: 'wamid.FIRST_MSG_2',
                       type: 'text',
-                      text: { body: 'Sweet Cravings, Kompally — sending 5 photos next' },
+                      text: { body: 'Royal Caterers, Kondapur — sending menu next' },
                     },
                   ],
                 },
@@ -2563,6 +2637,37 @@ async function run() {
     );
     assert.equal(r3.keywordRepliesTriggered, 0);
     assert.equal(outboundPayloads.length, 2);
+
+    // 3b) Concurrent duplicate webhook delivery for a new vendor -> exactly 1 reply only
+    const concurrentPayload = {
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                messages: [
+                  {
+                    from: '919848076444',
+                    id: 'wamid.CONCURRENT_LIST_1',
+                    type: 'text',
+                    text: { body: 'LIST' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const [c1, c2] = await Promise.all([
+      processWhatsAppWebhookPayload(null, concurrentPayload, { fetchImpl: mockFetch }),
+      processWhatsAppWebhookPayload(null, concurrentPayload, { fetchImpl: mockFetch }),
+    ]);
+    assert.equal(c1.keywordRepliesTriggered + c2.keywordRepliesTriggered, 1);
+    assert.equal(outboundPayloads.length, 3);
+    assert.equal((outboundPayloads[2].text as Record<string, unknown>).body, expectedVendorReply);
 
     // 4) Opted-out sender (STOP) receives ZERO auto-reply even on "Hello can I get more info"
     await processWhatsAppWebhookPayload(
