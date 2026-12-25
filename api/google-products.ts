@@ -4,9 +4,11 @@
 import {
   buildShopProductSlug,
   getProductShopEligibility,
+  hasRealProductPhoto,
   type ShopProductLike,
   type VendorShopVisibility,
 } from '../src/utils/shopVisibility.ts';
+import { normalizeLocationDisplay } from '../src/utils/locationNormalization.ts';
 import {
   filterPublicVendorProducts,
   isJunkOrTestVendor,
@@ -48,7 +50,26 @@ const DEMO_VENDOR_SLUGS = new Set([
   'spin360-booths-mumbai',
 ]);
 
-interface SupabaseVendorFeedRow {
+// Exact columns guaranteed by supabase/schema.sql (never select non-existent columns like is_demo)
+const VENDOR_FEED_SELECT_COLUMNS = [
+  'id',
+  'slug',
+  'bio_handle',
+  'name',
+  'marketplace',
+  'category',
+  'area',
+  'city',
+  'state',
+  'country',
+  'image',
+  'custom_links',
+  'products',
+  'status',
+  'updated_at',
+].join(',');
+
+export interface SupabaseVendorFeedRow {
   id?: string;
   slug?: string;
   bio_handle?: string | null;
@@ -59,8 +80,10 @@ interface SupabaseVendorFeedRow {
   city?: string | null;
   state?: string | null;
   country?: string | null;
+  image?: string | null;
   custom_links?: Array<Record<string, unknown>> | null;
   products?: Array<Record<string, unknown>> | null;
+  status?: string | null;
   is_demo?: boolean | null;
   updated_at?: string | null;
 }
@@ -70,6 +93,12 @@ interface RawFeedProduct extends ShopProductLike {
   dietaryTags?: string[];
   foodType?: string;
   gallery?: string[];
+}
+
+export interface GoogleMerchantFeedResult {
+  xml: string;
+  itemCount: number;
+  vendorCount: number;
 }
 
 function stripXmlControlChars(str: string): string {
@@ -146,6 +175,9 @@ function resolvePublicImageUrl(rawImage: unknown, siteOrigin: string): string | 
   if (lower.startsWith('data:') || lower.startsWith('javascript:') || lower.startsWith('blob:')) {
     return null;
   }
+  if (!hasRealProductPhoto(trimmed)) {
+    return null;
+  }
   if (lower.startsWith('https://') || lower.startsWith('http://')) {
     try {
       const parsed = new URL(trimmed);
@@ -192,13 +224,20 @@ function mapGoogleProductCategory(
   productName: string
 ): string {
   const haystack = `${category} ${productName}`.toLowerCase();
-  if (marketplace === 'party' || /\b(decor|balloon|photo\s*booth|360|dj|entertainment|party\s+setup|backdrop)\b/.test(haystack)) {
+  if (
+    marketplace === 'party' ||
+    /\b(decor|balloon|photo\s*booth|360|dj|entertainment|party\s+setup|backdrop)\b/.test(haystack)
+  ) {
     return 'Arts & Entertainment > Party & Celebration > Party Supplies';
   }
   if (/\b(cookie|biscuit|macaron)\b/.test(haystack)) {
     return 'Food, Beverages & Tobacco > Food Items > Bakery > Cookies';
   }
-  if (/\b(brownie|cake|cupcake|pastry|cheesecake|tiramisu|plum|yule|hamper|dessert|tart|muffin|donut)\b/.test(haystack)) {
+  if (
+    /\b(brownie|cake|cupcake|pastry|cheesecake|tiramisu|plum|yule|hamper|dessert|tart|muffin|donut)\b/.test(
+      haystack
+    )
+  ) {
     return 'Food, Beverages & Tobacco > Food Items > Bakery > Cakes & Dessert Bars';
   }
   if (/\b(chocolate|truffle|fudge|praline)\b/.test(haystack)) {
@@ -216,7 +255,10 @@ function mapGoogleProductCategory(
 async function fetchActiveVendorsForFeed(): Promise<SupabaseVendorFeedRow[]> {
   const supaUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
   const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!supaUrl || !supaKey) return [];
+  if (!supaUrl || !supaKey) {
+    console.warn('[GoogleProductsFeed] Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
+    return [];
+  }
 
   try {
     const rows: SupabaseVendorFeedRow[] = [];
@@ -224,39 +266,48 @@ async function fetchActiveVendorsForFeed(): Promise<SupabaseVendorFeedRow[]> {
     for (let offset = 0; offset < 2000; offset += pageSize) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5000);
-      const resp = await fetch(
-        `${supaUrl}/rest/v1/vendors?select=id,slug,bio_handle,name,marketplace,category,area,city,state,country,custom_links,products,is_demo,updated_at&status=eq.active&order=updated_at.desc&limit=${pageSize}&offset=${offset}`,
-        {
-          headers: {
-            apikey: supaKey,
-            Authorization: `Bearer ${supaKey}`,
-          },
-          signal: controller.signal,
-        }
-      );
+      const url = `${supaUrl}/rest/v1/vendors?select=${VENDOR_FEED_SELECT_COLUMNS}&status=eq.active&order=updated_at.desc&limit=${pageSize}&offset=${offset}`;
+      const resp = await fetch(url, {
+        headers: {
+          apikey: supaKey,
+          Authorization: `Bearer ${supaKey}`,
+        },
+        signal: controller.signal,
+      });
       clearTimeout(timeout);
-      if (!resp.ok) break;
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        console.error(
+          `[GoogleProductsFeed] Supabase query failed (${resp.status}) at offset ${offset}:`,
+          errBody.slice(0, 300)
+        );
+        break;
+      }
       const batch = (await resp.json()) as SupabaseVendorFeedRow[];
       if (!Array.isArray(batch) || batch.length === 0) break;
       rows.push(...batch);
       if (batch.length < pageSize) break;
     }
     return rows;
-  } catch {
+  } catch (err) {
+    console.error('[GoogleProductsFeed] Failed to fetch active vendors:', err);
     return [];
   }
 }
 
-export function renderGoogleMerchantFeedXmlFromRows(
+export function renderGoogleMerchantFeedFromRows(
   vendorRows: SupabaseVendorFeedRow[],
   origin = DEFAULT_SITE_ORIGIN
-): string {
+): GoogleMerchantFeedResult {
   const siteOrigin = origin.replace(/\/$/, '');
   const seenIds = new Set<string>();
+  const includedVendorSlugs = new Set<string>();
   const itemBlocks: string[] = [];
 
   for (const row of vendorRows) {
     if (row.is_demo === true) continue;
+    if (row.status === 'paused' || row.status === 'pending_review') continue;
+
     const vendorSlug = sanitizeSlugSegment(row.slug || '');
     if (!vendorSlug || DEMO_VENDOR_SLUGS.has(vendorSlug)) continue;
     const bio = sanitizeSlugSegment(row.bio_handle || '');
@@ -268,8 +319,11 @@ export function renderGoogleMerchantFeedXmlFromRows(
     const vendorName = cleanMerchantText(String(row.name || vendorSlug), 70) || 'FindMyBites';
     const vendorCategory = cleanMerchantText(String(row.category || 'Local Bakery & Food'), 100);
     const marketplace = row.marketplace === 'party' ? 'party' : 'food';
-    const city = cleanMerchantText(String(row.city || 'Hyderabad'), 60);
-    const area = cleanMerchantText(String(row.area || ''), 60);
+    const city = cleanMerchantText(
+      normalizeLocationDisplay(String(row.city || '')) || 'Hyderabad',
+      60
+    );
+    const area = cleanMerchantText(normalizeLocationDisplay(String(row.area || '')) || '', 60);
     const placeLabel =
       area && area.toLowerCase() !== city.toLowerCase() ? `${area}, ${city}` : city;
 
@@ -312,6 +366,8 @@ export function renderGoogleMerchantFeedXmlFromRows(
       shopVisibility,
     };
 
+    const vendorFallbackImage = resolvePublicImageUrl(row.image, siteOrigin);
+
     for (const product of publicProducts) {
       const eligibility = getProductShopEligibility(vendorForShop, product);
       if (!eligibility.shownInShop) continue;
@@ -319,7 +375,8 @@ export function renderGoogleMerchantFeedXmlFromRows(
       const priceInr = Math.round(eligibility.effectivePriceUsd * INR_PER_USD);
       if (!Number.isFinite(priceInr) || priceInr <= 0) continue;
 
-      const imageLink = resolvePublicImageUrl(product.image, siteOrigin);
+      // Prefer the product's own public HTTPS photo; if stored inline as data:image/*, fall back to vendor's public cover photo
+      const imageLink = resolvePublicImageUrl(product.image, siteOrigin) || vendorFallbackImage;
       if (!imageLink) continue;
 
       const productSlug = buildShopProductSlug(product, publicProducts);
@@ -380,7 +437,8 @@ export function renderGoogleMerchantFeedXmlFromRows(
         `      <g:link>${escapeXml(productUrl)}</g:link>`,
         `      <g:image_link>${escapeXml(imageLink)}</g:image_link>`,
         ...additionalImages.map(
-          (extraUrl) => `      <g:additional_image_link>${escapeXml(extraUrl)}</g:additional_image_link>`
+          (extraUrl) =>
+            `      <g:additional_image_link>${escapeXml(extraUrl)}</g:additional_image_link>`
         ),
         `      <g:availability>${product.inStock === false ? 'out_of_stock' : 'in_stock'}</g:availability>`,
         `      <g:price>${priceInr}.00 INR</g:price>`,
@@ -397,11 +455,12 @@ export function renderGoogleMerchantFeedXmlFromRows(
         '    </item>',
       ];
 
+      includedVendorSlugs.add(vendorSlug);
       itemBlocks.push(lines.join('\n'));
     }
   }
 
-  return [
+  const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">',
     '  <channel>',
@@ -413,11 +472,31 @@ export function renderGoogleMerchantFeedXmlFromRows(
     '</rss>',
     '',
   ].join('\n');
+
+  return {
+    xml,
+    itemCount: itemBlocks.length,
+    vendorCount: includedVendorSlugs.size,
+  };
+}
+
+export function renderGoogleMerchantFeedXmlFromRows(
+  vendorRows: SupabaseVendorFeedRow[],
+  origin = DEFAULT_SITE_ORIGIN
+): string {
+  return renderGoogleMerchantFeedFromRows(vendorRows, origin).xml;
+}
+
+export async function buildGoogleMerchantFeed(
+  origin = DEFAULT_SITE_ORIGIN
+): Promise<GoogleMerchantFeedResult> {
+  const vendorRows = await fetchActiveVendorsForFeed();
+  return renderGoogleMerchantFeedFromRows(vendorRows, origin);
 }
 
 export async function buildGoogleMerchantFeedXml(origin = DEFAULT_SITE_ORIGIN): Promise<string> {
-  const vendorRows = await fetchActiveVendorsForFeed();
-  return renderGoogleMerchantFeedXmlFromRows(vendorRows, origin);
+  const result = await buildGoogleMerchantFeed(origin);
+  return result.xml;
 }
 
 interface VercelRequestLike {
@@ -431,8 +510,10 @@ interface VercelResponseLike {
 }
 
 export default async function handler(_req: VercelRequestLike, res: VercelResponseLike) {
-  const xml = await buildGoogleMerchantFeedXml(DEFAULT_SITE_ORIGIN);
+  const result = await buildGoogleMerchantFeed(DEFAULT_SITE_ORIGIN);
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('X-Feed-Item-Count', String(result.itemCount));
+  res.setHeader('X-Feed-Vendor-Count', String(result.vendorCount));
   res.setHeader('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=1800');
-  res.status(200).send(xml);
+  res.status(200).send(result.xml);
 }

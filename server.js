@@ -24428,6 +24428,23 @@ var DEMO_VENDOR_SLUGS2 = /* @__PURE__ */ new Set([
   "chhatarpur-villa-lawns-delhi",
   "spin360-booths-mumbai"
 ]);
+var VENDOR_FEED_SELECT_COLUMNS = [
+  "id",
+  "slug",
+  "bio_handle",
+  "name",
+  "marketplace",
+  "category",
+  "area",
+  "city",
+  "state",
+  "country",
+  "image",
+  "custom_links",
+  "products",
+  "status",
+  "updated_at"
+].join(",");
 function stripXmlControlChars(str) {
   return str.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "");
 }
@@ -24467,6 +24484,9 @@ function resolvePublicImageUrl(rawImage, siteOrigin) {
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
   if (lower.startsWith("data:") || lower.startsWith("javascript:") || lower.startsWith("blob:")) {
+    return null;
+  }
+  if (!hasRealProductPhoto(trimmed)) {
     return null;
   }
   if (lower.startsWith("https://") || lower.startsWith("http://")) {
@@ -24513,7 +24533,9 @@ function mapGoogleProductCategory(marketplace, category, productName) {
   if (/\b(cookie|biscuit|macaron)\b/.test(haystack)) {
     return "Food, Beverages & Tobacco > Food Items > Bakery > Cookies";
   }
-  if (/\b(brownie|cake|cupcake|pastry|cheesecake|tiramisu|plum|yule|hamper|dessert|tart|muffin|donut)\b/.test(haystack)) {
+  if (/\b(brownie|cake|cupcake|pastry|cheesecake|tiramisu|plum|yule|hamper|dessert|tart|muffin|donut)\b/.test(
+    haystack
+  )) {
     return "Food, Beverages & Tobacco > Food Items > Bakery > Cakes & Dessert Bars";
   }
   if (/\b(chocolate|truffle|fudge|praline)\b/.test(haystack)) {
@@ -24530,41 +24552,52 @@ function mapGoogleProductCategory(marketplace, category, productName) {
 async function fetchActiveVendorsForFeed() {
   const supaUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
   const supaKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-  if (!supaUrl || !supaKey) return [];
+  if (!supaUrl || !supaKey) {
+    console.warn("[GoogleProductsFeed] Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
+    return [];
+  }
   try {
     const rows = [];
     const pageSize = 200;
     for (let offset = 0; offset < 2e3; offset += pageSize) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5e3);
-      const resp = await fetch(
-        `${supaUrl}/rest/v1/vendors?select=id,slug,bio_handle,name,marketplace,category,area,city,state,country,custom_links,products,is_demo,updated_at&status=eq.active&order=updated_at.desc&limit=${pageSize}&offset=${offset}`,
-        {
-          headers: {
-            apikey: supaKey,
-            Authorization: `Bearer ${supaKey}`
-          },
-          signal: controller.signal
-        }
-      );
+      const url = `${supaUrl}/rest/v1/vendors?select=${VENDOR_FEED_SELECT_COLUMNS}&status=eq.active&order=updated_at.desc&limit=${pageSize}&offset=${offset}`;
+      const resp = await fetch(url, {
+        headers: {
+          apikey: supaKey,
+          Authorization: `Bearer ${supaKey}`
+        },
+        signal: controller.signal
+      });
       clearTimeout(timeout);
-      if (!resp.ok) break;
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => "");
+        console.error(
+          `[GoogleProductsFeed] Supabase query failed (${resp.status}) at offset ${offset}:`,
+          errBody.slice(0, 300)
+        );
+        break;
+      }
       const batch = await resp.json();
       if (!Array.isArray(batch) || batch.length === 0) break;
       rows.push(...batch);
       if (batch.length < pageSize) break;
     }
     return rows;
-  } catch {
+  } catch (err) {
+    console.error("[GoogleProductsFeed] Failed to fetch active vendors:", err);
     return [];
   }
 }
-function renderGoogleMerchantFeedXmlFromRows(vendorRows, origin = DEFAULT_SITE_ORIGIN2) {
+function renderGoogleMerchantFeedFromRows(vendorRows, origin = DEFAULT_SITE_ORIGIN2) {
   const siteOrigin = origin.replace(/\/$/, "");
   const seenIds = /* @__PURE__ */ new Set();
+  const includedVendorSlugs = /* @__PURE__ */ new Set();
   const itemBlocks = [];
   for (const row of vendorRows) {
     if (row.is_demo === true) continue;
+    if (row.status === "paused" || row.status === "pending_review") continue;
     const vendorSlug = sanitizeSlugSegment2(row.slug || "");
     if (!vendorSlug || DEMO_VENDOR_SLUGS2.has(vendorSlug)) continue;
     const bio = sanitizeSlugSegment2(row.bio_handle || "");
@@ -24574,8 +24607,11 @@ function renderGoogleMerchantFeedXmlFromRows(vendorRows, origin = DEFAULT_SITE_O
     const vendorName = cleanMerchantText(String(row.name || vendorSlug), 70) || "FindMyBites";
     const vendorCategory = cleanMerchantText(String(row.category || "Local Bakery & Food"), 100);
     const marketplace = row.marketplace === "party" ? "party" : "food";
-    const city = cleanMerchantText(String(row.city || "Hyderabad"), 60);
-    const area = cleanMerchantText(String(row.area || ""), 60);
+    const city = cleanMerchantText(
+      normalizeLocationDisplay(String(row.city || "")) || "Hyderabad",
+      60
+    );
+    const area = cleanMerchantText(normalizeLocationDisplay(String(row.area || "")) || "", 60);
     const placeLabel = area && area.toLowerCase() !== city.toLowerCase() ? `${area}, ${city}` : city;
     if (isJunkOrTestVendor({
       slug: vendorSlug,
@@ -24603,12 +24639,13 @@ function renderGoogleMerchantFeedXmlFromRows(vendorRows, origin = DEFAULT_SITE_O
       marketplace,
       shopVisibility
     };
+    const vendorFallbackImage = resolvePublicImageUrl(row.image, siteOrigin);
     for (const product of publicProducts) {
       const eligibility = getProductShopEligibility(vendorForShop, product);
       if (!eligibility.shownInShop) continue;
       const priceInr = Math.round(eligibility.effectivePriceUsd * INR_PER_USD);
       if (!Number.isFinite(priceInr) || priceInr <= 0) continue;
-      const imageLink = resolvePublicImageUrl(product.image, siteOrigin);
+      const imageLink = resolvePublicImageUrl(product.image, siteOrigin) || vendorFallbackImage;
       if (!imageLink) continue;
       const productSlug = buildShopProductSlug(product, publicProducts);
       const offerId = buildMerchantOfferId(vendorSlug, productSlug, seenIds);
@@ -24672,10 +24709,11 @@ function renderGoogleMerchantFeedXmlFromRows(vendorRows, origin = DEFAULT_SITE_O
         ...area && area.toLowerCase() !== city.toLowerCase() ? [`      <g:custom_label_2>${escapeXml2(area)}</g:custom_label_2>`] : [],
         "    </item>"
       ];
+      includedVendorSlugs.add(vendorSlug);
       itemBlocks.push(lines.join("\n"));
     }
   }
-  return [
+  const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">',
     "  <channel>",
@@ -24687,10 +24725,15 @@ function renderGoogleMerchantFeedXmlFromRows(vendorRows, origin = DEFAULT_SITE_O
     "</rss>",
     ""
   ].join("\n");
+  return {
+    xml,
+    itemCount: itemBlocks.length,
+    vendorCount: includedVendorSlugs.size
+  };
 }
-async function buildGoogleMerchantFeedXml(origin = DEFAULT_SITE_ORIGIN2) {
+async function buildGoogleMerchantFeed(origin = DEFAULT_SITE_ORIGIN2) {
   const vendorRows = await fetchActiveVendorsForFeed();
-  return renderGoogleMerchantFeedXmlFromRows(vendorRows, origin);
+  return renderGoogleMerchantFeedFromRows(vendorRows, origin);
 }
 
 // api/seo.ts
@@ -27943,9 +27986,11 @@ app.get("/sitemap.xml", async (req, res) => {
 app.get("/google-products.xml", async (req, res) => {
   try {
     const baseUrl = resolveBaseUrl(req);
-    const xml = await buildGoogleMerchantFeedXml(baseUrl);
+    const result = await buildGoogleMerchantFeed(baseUrl);
     res.setHeader("Cache-Control", "public, max-age=900");
-    res.type("application/xml; charset=utf-8").send(xml);
+    res.setHeader("X-Feed-Item-Count", String(result.itemCount));
+    res.setHeader("X-Feed-Vendor-Count", String(result.vendorCount));
+    res.type("application/xml; charset=utf-8").send(result.xml);
   } catch (err) {
     console.error("Google Merchant product feed error:", err);
     res.status(500).type("text/plain").send("Failed to generate Google product feed");
