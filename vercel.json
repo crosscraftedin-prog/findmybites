@@ -72,6 +72,10 @@
       "destination": "/api/sitemap"
     },
     {
+      "source": "/google-products.xml",
+      "destination": "/api/google-products"
+    },
+    {
       "source": "/llms.txt",
       "destination": "/api/seo?path=/llms.txt"
     },
@@ -176,7 +180,7 @@
       "destination": "/api/seo?path=/:city/:locality/:category"
     },
     {
-      "source": "/((?!api/|assets/|src/assets/|icons/|sw\\.js|registerSW\\.js|workbox-|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|pwa-|og-cover\\.png|.*\\.(?:png|jpg|jpeg|webp|gif|svg|ico|js|mjs|css|json|webmanifest|woff|woff2|ttf|map|txt|xml)$).*)",
+      "source": "/((?!api/|assets/|src/assets/|icons/|sw\\.js|registerSW\\.js|workbox-|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|google-products\\.xml|favicon\\.ico|favicon-32x32\\.png|apple-touch-icon\\.png|pwa-|og-cover\\.png|.*\\.(?:png|jpg|jpeg|webp|gif|svg|ico|js|mjs|css|json|webmanifest|woff|woff2|ttf|map|txt|xml)$).*)",
       "destination": "/index.html"
     }
   ],

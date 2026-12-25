@@ -490,18 +490,19 @@ export function ShopMarketplaceView({
   }, [allEntries]);
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-background pb-[env(safe-area-inset-bottom)] text-foreground">
       {/* Sticky Top Header */}
-      <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+      <header className="sticky top-0 z-30 w-full overflow-x-clip border-b border-border bg-background/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground transition-colors hover:bg-accent whitespace-nowrap sm:min-h-[36px]"
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent whitespace-nowrap sm:min-h-[36px] sm:px-3"
             >
               <ArrowLeft className="size-3.5" aria-hidden="true" />
-              <span>Marketplace</span>
+              <span className="hidden sm:inline">Marketplace</span>
+              <span className="sm:hidden">Back</span>
             </button>
             <div className="min-w-0">
               <h1 className="truncate text-sm font-extrabold tracking-tight text-foreground sm:text-base">
@@ -526,12 +527,12 @@ export function ShopMarketplaceView({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <select
               aria-label="Currency selector"
               value={currency}
               onChange={(e) => onChangeCurrency(e.target.value as CurrencyCode)}
-              className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-card px-2.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
+              className="min-h-[44px] max-w-[108px] min-w-0 cursor-pointer rounded-lg border border-border bg-card px-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none sm:min-h-[36px] sm:max-w-none sm:px-2.5"
             >
               {Object.values(CURRENCIES).map((c) => (
                 <option key={c.code} value={c.code}>
@@ -545,7 +546,7 @@ export function ShopMarketplaceView({
                 onClose();
                 onOpenListBusiness();
               }}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap shrink-0 sm:min-h-[36px]"
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap shrink-0 sm:min-h-[36px] sm:px-3"
             >
               <Store className="size-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">List Your Menu</span>
@@ -593,7 +594,7 @@ export function ShopMarketplaceView({
             <div
               role="group"
               aria-label="Marketplace type"
-              className="inline-flex shrink-0 rounded-xl border border-border bg-muted/60 p-1"
+              className="grid w-full grid-cols-3 rounded-xl border border-border bg-muted/60 p-1 sm:inline-flex sm:w-auto sm:shrink-0"
             >
               {(
                 [
@@ -612,7 +613,7 @@ export function ShopMarketplaceView({
                       setSelectedCategory('All');
                       setVisibleCount(PAGE_SIZE);
                     }}
-                    className={`min-h-[44px] cursor-pointer rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:min-h-[36px] ${
+                    className={`min-h-[44px] min-w-0 cursor-pointer truncate rounded-lg px-2 text-[11px] font-semibold transition-colors whitespace-nowrap sm:min-h-[36px] sm:shrink-0 sm:px-3 sm:text-xs ${
                       active
                         ? 'bg-background text-foreground shadow-xs'
                         : 'text-muted-foreground hover:text-foreground'
@@ -626,7 +627,7 @@ export function ShopMarketplaceView({
           </div>
 
           {/* Filter Dropdowns & Dietary Controls */}
-          <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-border/70 pt-3.5">
+          <div className="mt-3.5 flex min-w-0 flex-wrap items-center gap-2 border-t border-border/70 pt-3.5">
             <span className="inline-flex items-center gap-1.5 pr-1 text-xs font-semibold text-muted-foreground">
               <SlidersHorizontal className="size-3.5" aria-hidden="true" />
               Filters
@@ -641,7 +642,7 @@ export function ShopMarketplaceView({
                 setVisibleCount(PAGE_SIZE);
                 onSelectCategorySlug?.(nextCat === 'All' ? null : slugifySeoSegment(nextCat));
               }}
-              className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
+              className="min-h-[44px] w-full max-w-full min-w-0 cursor-pointer truncate rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px] sm:w-auto sm:max-w-[220px]"
             >
               <option value="All">All categories</option>
               {availableCategories.map((cat) => (
@@ -658,12 +659,12 @@ export function ShopMarketplaceView({
                 setSelectedLocality(e.target.value);
                 setVisibleCount(PAGE_SIZE);
               }}
-              className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
+              className="min-h-[44px] w-full max-w-full min-w-0 cursor-pointer truncate rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px] sm:w-auto sm:max-w-[220px]"
             >
               <option value="All">All areas &amp; cities</option>
               {availableLocalities.map((loc) => (
                 <option key={loc} value={loc}>
-                  {loc}
+                  {loc.length > 42 ? `${loc.slice(0, 39).trimEnd()}…` : loc}
                 </option>
               ))}
             </select>
@@ -675,7 +676,7 @@ export function ShopMarketplaceView({
                 setPriceBucket(e.target.value as PriceBucket);
                 setVisibleCount(PAGE_SIZE);
               }}
-              className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
+              className="min-h-[44px] w-full max-w-full min-w-0 cursor-pointer truncate rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px] sm:w-auto sm:max-w-[200px]"
             >
               <option value="any">Any price</option>
               <option value="under-500">{priceLabels.under500}</option>
@@ -686,7 +687,7 @@ export function ShopMarketplaceView({
 
             {/* Dietary interactive buttons */}
             {marketplaceFilter !== 'party' && (
-              <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1 sm:p-0.5">
+              <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-background p-1 sm:p-0.5">
                 {(
                   [
                     { id: 'all', label: 'Any diet' },
@@ -714,7 +715,7 @@ export function ShopMarketplaceView({
               </div>
             )}
 
-            <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
               {hasSnackBoxVendors && onOpenSnackBoxesPage && marketplaceFilter !== 'party' && (
                 <button
                   type="button"
@@ -748,7 +749,7 @@ export function ShopMarketplaceView({
                 aria-label="Sort products"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as ShopSortOption)}
-                className="min-h-[44px] cursor-pointer rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px]"
+                className="min-h-[44px] w-full max-w-full min-w-0 cursor-pointer truncate rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-brand focus:outline-none sm:min-h-[36px] sm:w-auto sm:max-w-[220px]"
               >
                 <option value="featured">Sort: Featured</option>
                 <option value="price-asc">Price: Low to High</option>
@@ -961,7 +962,7 @@ export function ShopMarketplaceView({
                 return (
                   <article
                     key={entry.key}
-                    className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-brand/50"
+                    className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-brand/50"
                   >
                     {/* 4:3 Real Product Image (never falls back to store cover) */}
                     <button
@@ -983,9 +984,9 @@ export function ShopMarketplaceView({
                     </button>
 
                     {/* Product Details */}
-                    <div className="flex flex-1 flex-col p-4">
+                    <div className="flex min-w-0 flex-1 flex-col p-4">
                       {/* Unboxed Metadata Line (Zero static pills) */}
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
                         <button
                           type="button"
                           onClick={() => onSelectVendor(vendor)}
@@ -997,7 +998,7 @@ export function ShopMarketplaceView({
                           <span className="text-[11px] font-semibold text-brand">· Featured</span>
                         )}
                         <span aria-hidden="true">·</span>
-                        <span className="truncate">{locationText}</span>
+                        <span className="min-w-0 max-w-full truncate">{locationText}</span>
                         {distanceKm !== null && (
                           <>
                             <span aria-hidden="true">·</span>

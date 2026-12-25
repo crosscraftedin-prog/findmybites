@@ -64,6 +64,7 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/sitemap\.xml$/,
+            /^\/google-products\.xml$/,
             /^\/robots\.txt$/,
             /^\/llms\.txt$/,
             /^\/BingSiteAuth\.xml$/i,

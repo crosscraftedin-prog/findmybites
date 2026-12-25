@@ -107,10 +107,19 @@
     color: var(--foreground);
     background-color: var(--background);
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
     overscroll-behavior-x: none;
   }
 
-  body {
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
     overscroll-behavior-x: none;
   }
 
@@ -122,8 +131,22 @@
     touch-action: manipulation;
   }
 
+  select {
+    max-width: 100%;
+    min-width: 0;
+  }
+
   button, a, input, select, textarea {
     outline-color: var(--brand);
+  }
+}
+
+/* Prevent iOS Safari / standalone PWA from auto-zooming and shifting horizontally when focusing inputs or dropdowns */
+@media (max-width: 639px) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
   }
 }
 

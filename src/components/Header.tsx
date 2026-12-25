@@ -346,7 +346,7 @@ export function Header({
       </div>
 
       {/* Compact mobile / tablet quick-jump bar (visible below lg) */}
-      <div className="flex items-center gap-2 overflow-x-auto border-t border-border/60 bg-background/70 px-3 py-1.5 text-xs lg:hidden">
+      <div className="flex items-center gap-2 overflow-x-auto overscroll-x-contain border-t border-border/60 bg-background/70 px-3 py-1.5 text-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:hidden">
         <button
           type="button"
           onClick={onOpenListBusiness}

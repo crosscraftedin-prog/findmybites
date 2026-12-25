@@ -914,7 +914,7 @@ export function VendorWebsiteView({
     <div
       data-ecosystem={vendor.marketplace === 'party' ? 'PIMPMYPARTY' : 'FINDMYBITES'}
       style={buildBrandThemeCssVars(vendor.orderingConfig?.brandAccentColor)}
-      className="fixed inset-0 z-50 overflow-y-auto bg-background text-foreground"
+      className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-x-none bg-background pb-[env(safe-area-inset-bottom)] text-foreground"
       role="dialog"
       aria-modal="true"
       aria-label={`${vendor.name} one-page vendor website`}

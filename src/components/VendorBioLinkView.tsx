@@ -192,7 +192,7 @@ export function VendorBioLinkView({
 
   return (
     <div
-      className={`fixed inset-0 z-50 overflow-y-auto ${t.pageBg}`}
+      className={`fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-x-none pb-[env(safe-area-inset-bottom)] ${t.pageBg}`}
       role="dialog"
       aria-modal="true"
       aria-label={`${vendor.name} FindMyBites link in bio`}

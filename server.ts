@@ -12,6 +12,7 @@ import { runJoshEventPlanner } from './api/_lib/joshPlanner.js';
 import { ProductCopyError, generateProductCopy } from './api/_lib/productAiWriter.js';
 import { guardEventPlannerRequest, guardProductCopyRequest } from './api/_lib/aiGuards.js';
 import { buildDynamicSitemapXml } from './api/sitemap.js';
+import { buildGoogleMerchantFeedXml } from './api/google-products.js';
 import seoCrawlerHandler, { captureSeoRender } from './api/seo.js';
 import cronPurgeLeadsHandler from './api/cron/purge-leads.js';
 import cronLeadRoutingHandler from './api/cron/lead-routing.js';
@@ -225,6 +226,18 @@ app.get('/sitemap.xml', async (req, res) => {
   } catch (err) {
     console.error('Dynamic sitemap error:', err);
     res.status(500).type('text/plain').send('Failed to generate sitemap');
+  }
+});
+
+app.get('/google-products.xml', async (req, res) => {
+  try {
+    const baseUrl = resolveBaseUrl(req);
+    const xml = await buildGoogleMerchantFeedXml(baseUrl);
+    res.setHeader('Cache-Control', 'public, max-age=900');
+    res.type('application/xml; charset=utf-8').send(xml);
+  } catch (err) {
+    console.error('Google Merchant product feed error:', err);
+    res.status(500).type('text/plain').send('Failed to generate Google product feed');
   }
 });
 

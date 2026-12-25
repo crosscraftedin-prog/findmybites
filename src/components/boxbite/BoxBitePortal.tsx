@@ -345,7 +345,7 @@ export function BoxBitePortal({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-[60] overflow-y-auto"
+      className="fixed inset-0 z-[60] overflow-y-auto overflow-x-hidden overscroll-x-none pb-[env(safe-area-inset-bottom)]"
       style={{
         backgroundColor: colors.cream,
         color: colors.chocolate,

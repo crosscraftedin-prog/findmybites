@@ -112,6 +112,7 @@ const RESERVED_TOP_LEVEL_SLUGS = new Set([
   'city',
   'category',
   'sitemap.xml',
+  'google-products.xml',
   'robots.txt',
   'box-and-bite',
   'discover',

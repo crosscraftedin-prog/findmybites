@@ -1911,6 +1911,7 @@ export function AdminSeoManagerTab({
 
   const origin = getSiteOrigin();
   const liveSitemapUrl = `${origin}/sitemap.xml`;
+  const liveMerchantFeedUrl = `${origin}/google-products.xml`;
 
   const handleSaveGlobalSeo = async (e: FormEvent) => {
     e.preventDefault();
@@ -2051,6 +2052,50 @@ export function AdminSeoManagerTab({
                 {item.label}
               </button>
             ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 1B. Live Google Merchant Center & Business Profile Product Feed */}
+      <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-300">
+              <Globe2 className="size-4" />
+              Google Merchant Center &amp; Business Profile Product Feed (Free)
+            </p>
+            <h3 className="mt-1 text-base font-extrabold text-foreground">
+              Auto-Sync Live Shop Products to Google Shopping &amp; GMB
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Paste{' '}
+              <code className="break-all rounded bg-background px-1.5 py-0.5 font-mono text-foreground">
+                {liveMerchantFeedUrl}
+              </code>{' '}
+              into <strong>Google Merchant Center → Products → Data sources → Add product source → Add products from a file (URL)</strong>, then link your <strong>Google Business Profile</strong> under <strong>Settings → Business info / Apps</strong>. Any new or updated Shop product with a real photo and confirmed INR price syncs automatically.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(liveMerchantFeedUrl).catch(() => undefined);
+                onToast('Google Merchant feed URL copied!');
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-amber-600/40 bg-background px-3 py-2 text-xs font-bold text-foreground hover:border-amber-600"
+            >
+              <Copy className="size-3.5" />
+              Copy Feed URL
+            </button>
+            <a
+              href="/google-products.xml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-amber-700"
+            >
+              <ExternalLink className="size-3.5" />
+              Open Feed XML
+            </a>
           </div>
         </div>
       </div>

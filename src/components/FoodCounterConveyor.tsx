@@ -673,7 +673,7 @@ export function FoodCounterConveyor({
                 el.scrollLeft -= half;
               }
             }}
-            className="flex gap-4 overflow-x-auto px-4 pb-5 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:gap-5 sm:px-6"
+            className="flex gap-4 overflow-x-auto overscroll-x-contain px-4 pb-5 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:gap-5 sm:px-6"
           >
             {renderedBeltItems.map((entry, idx) => {
               const qty = quantityByEntryKey.get(entry.key) ?? 0;

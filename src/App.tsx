@@ -4271,7 +4271,7 @@ export default function App() {
                   aria-label="Currency selector"
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                  className="cursor-pointer rounded-lg border border-border bg-card px-2.5 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                  className="max-w-full min-w-0 cursor-pointer rounded-lg border border-border bg-card px-2.5 py-2 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
                 >
                   {Object.values(CURRENCIES).map((c) => (
                     <option key={c.code} value={c.code}>
@@ -4283,7 +4283,7 @@ export default function App() {
                   aria-label="Sort vendors"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortOption)}
-                  className="cursor-pointer rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
+                  className="max-w-full min-w-0 cursor-pointer rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground focus:border-brand focus:outline-none"
                 >
                   <option value="featured">Sort: Paid on Top</option>
                   {userCoords && <option value="nearest">Sort: Near Me (Paid first)</option>}
@@ -4315,7 +4315,7 @@ export default function App() {
                     aria-label="Filter by country"
                     value={selectedCountry}
                     onChange={(e) => handleCountrySelect(e.target.value as LaunchCountry)}
-                    className="cursor-pointer rounded-full border border-border bg-background px-3.5 py-1.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                    className="max-w-full min-w-0 cursor-pointer rounded-full border border-border bg-background px-3.5 py-1.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
                   >
                     {(['All', 'India'] as const).map((c) => (
                       <option key={c} value={c}>
@@ -4330,7 +4330,7 @@ export default function App() {
                       aria-label={`Filter by ${COUNTRY_REGION_LABEL[selectedCountry]}`}
                       value={selectedState}
                       onChange={(e) => handleStateSelect(e.target.value)}
-                      className="cursor-pointer rounded-full border border-brand bg-background px-3.5 py-1.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
+                      className="max-w-full min-w-0 cursor-pointer rounded-full border border-brand bg-background px-3.5 py-1.5 text-xs font-semibold text-foreground focus:border-brand focus:outline-none"
                     >
                       <option value="All">
                         All {COUNTRY_REGION_LABEL[selectedCountry]}s in {selectedCountry}
@@ -6794,7 +6794,7 @@ export default function App() {
         )}
 
         {shopOpen && (
-          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[55] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             {shopProductTarget ? (
               <ProductDetailPage
                 vendors={allVendors.filter(
@@ -6931,7 +6931,7 @@ export default function App() {
         )}
 
         {cookiesPageOpen && (
-          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[55] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             <CookiesMarketplacePage
               vendors={allVendors}
               currency={currency}
@@ -6962,7 +6962,7 @@ export default function App() {
         )}
 
         {snackBoxesPageOpen && (
-          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[55] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             <SnackBoxesMarketplacePage
               vendors={allVendors}
               currency={currency}
@@ -6993,7 +6993,7 @@ export default function App() {
         )}
 
         {forBakersOpen && (
-          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[55] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             <ForBakersPage
               razorpayLive={razorpayLive}
               contactPhone={siteSettings.contactPhone}
@@ -7058,7 +7058,7 @@ export default function App() {
         )}
 
         {stampCardsMasterEnabled && stampJoinSlug && (
-          <div className="fixed inset-0 z-[57] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[57] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             <PublicStampJoinPage
               vendorSlug={stampJoinSlug}
               onOpenCardPath={(cardPath) => {
@@ -7088,7 +7088,7 @@ export default function App() {
         )}
 
         {stampCardsMasterEnabled && stampCardToken && (
-          <div className="fixed inset-0 z-[57] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[57] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             <CustomerStampCardPage
               token={stampCardToken}
               onBackHome={() => {
@@ -7105,7 +7105,7 @@ export default function App() {
         )}
 
         {bakerRespondToken && (
-          <div className="fixed inset-0 z-[58] overflow-y-auto bg-[#FAF7F2]">
+          <div className="fixed inset-0 z-[58] overflow-y-auto overflow-x-hidden overscroll-x-none bg-[#FAF7F2]">
             <BakerLeadRespondPage
               token={bakerRespondToken}
               onBackHome={() => {
@@ -7121,7 +7121,7 @@ export default function App() {
         )}
 
         {loyaltyModuleEnabled && discoverOpen && (
-          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[55] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             <FoodDiscoverPage
               vendors={allVendors}
               loyaltyOutlets={loyaltyOutlets}
@@ -7149,7 +7149,7 @@ export default function App() {
           );
           if (!matchedOutlet) return null;
           return (
-            <div className="fixed inset-0 z-[56] overflow-y-auto bg-background">
+            <div className="fixed inset-0 z-[56] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
               <OutletPublicPage
                 vendor={matchedOutlet}
                 initialLoyalty={loyaltyOutlets[matchedOutlet.id]}
@@ -7169,7 +7169,7 @@ export default function App() {
         })()}
 
         {loyaltyModuleEnabled && howItWorksOpen && (
-          <div className="fixed inset-0 z-[55] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[55] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             <HowItWorksPage
               plans={loyaltyPlans}
               addons={loyaltyAddons}
@@ -7190,7 +7190,7 @@ export default function App() {
         )}
 
         {loyaltyModuleEnabled && walletOpen && (
-          <div className="fixed inset-0 z-[57] overflow-y-auto bg-background">
+          <div className="fixed inset-0 z-[57] overflow-y-auto overflow-x-hidden overscroll-x-none bg-background">
             <CustomerWalletPage
               vendors={allVendors}
               loyaltyOutlets={loyaltyOutlets}

@@ -182,7 +182,7 @@ export function ProductDetailPage({
       : null;
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-background pb-[env(safe-area-inset-bottom)]">
       {/* Top Bar */}
       <div className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
