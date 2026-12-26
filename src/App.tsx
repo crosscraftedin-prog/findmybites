@@ -35,7 +35,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
-  Snowflake,
   Sparkles,
   Star,
   TrendingUp,
@@ -64,7 +63,6 @@ import {
   PWAInstallBanner,
   PWAUpdatePrompt,
 } from './components/PWAInstallBanner';
-import { SnowfallOverlay } from './components/SnowfallOverlay';
 import { LetterTileStrip } from './components/TactileStorefrontElements';
 import { VendorCard } from './components/VendorCard';
 import type { VendorMetrics } from './components/VendorWebsiteView';
@@ -580,12 +578,12 @@ const HOW_IT_WORKS_STEPS = [
 
 const HERO_META = {
   FINDMYBITES: {
-    eyebrow: 'Christmas & New Year 2026 · Hyderabad · Local Bakers, Catering & Party Food',
+    eyebrow: 'New Year Cakes & Party Specials · Hyderabad · Local Bakers, Catering & Party Food',
     headlineLead: 'Custom cakes, local bakers',
     headlineAccent: '& party catering in Hyderabad',
     subtitle:
-      'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad on FindMyBites.',
-    searchPlaceholder: 'Search custom cakes, Christmas boxes, brownies, catering in Hyderabad…',
+      'Order custom New Year cakes, celebration boxes, party catering & decor from trusted home bakers and vendors in Hyderabad on FindMyBites.',
+    searchPlaceholder: 'Search New Year cakes, custom cakes, brownies, catering in Hyderabad…',
     image: HERO_FOOD_IMAGE,
     overlay: 'from-amber-950/85 via-orange-950/70 to-rose-950/45',
     chips: [
@@ -720,11 +718,6 @@ export default function App() {
   const [listModalPlan, setListModalPlan] = useState<PlanTier>('free');
   const [listModalChristmas, setListModalChristmas] = useState(false);
   const [openDinnerSignal, setOpenDinnerSignal] = useState(0);
-  const [snowEnabled, setSnowEnabled] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    return window.innerWidth >= 1024 && !prefersReducedMotion;
-  });
   const [dashboardOpen, setDashboardOpen] = useState(false);
   const [razorpayCheckoutState, setRazorpayCheckoutState] = useState<{
     vendor: Vendor;
@@ -945,10 +938,6 @@ export default function App() {
     () => mergeChristmasDishes(cloudChristmasDishes).activeDishes,
     [cloudChristmasDishes]
   );
-
-  useEffect(() => {
-    setSnowEnabled(siteSettings.snowfallEnabled);
-  }, [siteSettings.snowfallEnabled]);
 
   useEffect(() => {
     if (!authReady || !authUser) {
@@ -3395,11 +3384,15 @@ export default function App() {
       <main id="main-content" className="flex-1">
         {/* Dynamic Seasonal Promotion Strip (Controlled Live from Admin Site Controls) */}
         {siteSettings.promoEnabled && (
-          <div className="border-b border-emerald-800/40 bg-gradient-to-r from-[#0B2B22] via-[#154234] to-[#6A1123] text-white">
+          <div className="border-b border-amber-500/25 bg-gradient-to-r from-[#1A130F] via-[#261A13] to-[#3A2212] text-white">
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs sm:px-6 lg:px-8">
               <div className="flex items-center gap-2 font-semibold">
-                <Snowflake className="size-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-                <span>{siteSettings.promoText}</span>
+                <Sparkles className="size-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                <span>
+                  {/christmas|plum cake|yule/i.test(siteSettings.promoText || '')
+                    ? DEFAULT_SITE_SETTINGS.promoText
+                    : siteSettings.promoText}
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {isHyderabadEligible && (
@@ -3408,27 +3401,29 @@ export default function App() {
                     onClick={() => {
                       setOpenDinnerSignal((s) => s + 1);
                       document
-                        .getElementById('christmas-special')
+                        .getElementById('new-year-special')
                         ?.scrollIntoView({ behavior: 'smooth' });
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-emerald-400 px-3 py-1 text-[11px] font-extrabold text-neutral-950 transition-colors hover:bg-emerald-300"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold text-amber-100 transition-colors hover:bg-white/25"
                   >
                     <UtensilsCrossed className="size-3" aria-hidden="true" />
-                    Christmas Dinner &amp; Lunch (Hyd)
+                    New Year Party Menu (Hyd)
                   </button>
                 )}
                 <a
-                  href="#christmas-special"
+                  href="#new-year-special"
                   className="rounded-full bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-neutral-950 transition-colors hover:bg-amber-300"
                 >
-                  {siteSettings.promoCtaLabel}
+                  {/christmas/i.test(siteSettings.promoCtaLabel || '')
+                    ? DEFAULT_SITE_SETTINGS.promoCtaLabel
+                    : siteSettings.promoCtaLabel}
                 </a>
                 <button
                   type="button"
                   onClick={() => handleOpenListModal('free', true)}
                   className="cursor-pointer rounded-full border border-white/30 bg-white/10 px-3 py-1 text-[11px] font-bold text-white transition-colors hover:bg-white/20"
                 >
-                  List Christmas Cakes Free
+                  List New Year Cakes Free
                 </button>
               </div>
             </div>
@@ -3712,7 +3707,7 @@ export default function App() {
             onGetQuote={(v, prefillItem) =>
               setLeadQuoteTarget({
                 vendor: v,
-                initialItem: prefillItem || `Christmas Pre-Order (${v.category})`,
+                initialItem: prefillItem || `New Year Cake Pre-Order (${v.category})`,
               })
             }
             onNotify={setNotice}
@@ -3813,12 +3808,12 @@ export default function App() {
                     setCurrency('INR');
                     setOpenDinnerSignal((s) => s + 1);
                     document
-                      .getElementById('christmas-special')
+                      .getElementById('new-year-special')
                       ?.scrollIntoView({ behavior: 'smooth' });
                   }}
                   className="inline-flex cursor-pointer items-center gap-1.5 py-1 transition-colors hover:text-brand whitespace-nowrap"
                 >
-                  Christmas Catering
+                  New Year Catering
                 </button>
                 <span className="text-[#C8B9AA] dark:text-white/20" aria-hidden="true">·</span>
                 <button
@@ -6202,18 +6197,6 @@ export default function App() {
                 >
                   Shipping &amp; Delivery
                 </a>
-                <button
-                  type="button"
-                  onClick={() => setSnowEnabled((prev) => !prev)}
-                  aria-pressed={snowEnabled}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground transition-colors hover:border-brand"
-                >
-                  <Snowflake
-                    className={`size-3.5 ${snowEnabled ? 'text-sky-500' : 'text-muted-foreground'}`}
-                    aria-hidden="true"
-                  />
-                  <span>{snowEnabled ? 'Snow: On' : 'Snow: Off'}</span>
-                </button>
                 <select
                   aria-label="Language"
                   value={language}
@@ -6258,14 +6241,14 @@ export default function App() {
         !boxAndBiteOpen && (
           <a
             href={`https://wa.me/${CHRISTMAS_BOOKING_WHATSAPP}?text=${encodeURIComponent(
-              'Hi, I want to know about Christmas orders'
+              'Hi, I want to order a New Year cake'
             )}`}
             target="_blank"
             rel="noopener noreferrer"
             className="fixed bottom-[calc(64px+env(safe-area-inset-bottom))] left-3 right-3 z-40 flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-xs font-extrabold text-white shadow-lg ring-1 ring-white/25 transition-colors hover:bg-[#1ebe5d] lg:hidden"
           >
             <MessageCircle className="size-4 shrink-0" aria-hidden="true" />
-            <span>WhatsApp for Christmas Orders</span>
+            <span>WhatsApp for New Year Cakes</span>
           </a>
         )}
 
@@ -6332,7 +6315,7 @@ export default function App() {
           onOpenBoxAndBite={() => openBoxAndBite('top')}
           onOpenListBusiness={() => handleOpenListModal('free')}
           onJumpToChristmas={() =>
-            document.getElementById('christmas-special')?.scrollIntoView({ behavior: 'smooth' })
+            document.getElementById('new-year-special')?.scrollIntoView({ behavior: 'smooth' })
           }
           onTrackWhatsAppClick={trackWhatsAppClick}
           onGetQuote={(v, prefillItem) =>
@@ -7203,42 +7186,6 @@ export default function App() {
           </div>
         )}
       </Suspense>
-
-      {/* Festive Winter Snowfall Overlay — off on mobile/reduced-motion & paused when any modal is open */}
-      <SnowfallOverlay
-        enabled={snowEnabled}
-        paused={Boolean(
-          resolvedActiveVendor ||
-            resolvedBioVendor ||
-            activeVendor ||
-            bioVendor ||
-            locationPickerOpen ||
-            drawerTab ||
-            aiPlannerOpen ||
-            eventRequestModalOpen ||
-            listModalOpen ||
-            dashboardOpen ||
-            razorpayCheckoutState ||
-            legalPolicyTab ||
-            adminPanelOpen ||
-            claimModalOpen ||
-            pricingKitOpen ||
-            growthHubOpen ||
-            shopOpen ||
-            cookiesPageOpen ||
-            snackBoxesPageOpen ||
-            forBakersOpen ||
-            boxAndBiteOpen ||
-            discoverOpen ||
-            outletSlug ||
-            howItWorksOpen ||
-            walletOpen ||
-            stampJoinSlug ||
-            stampCardToken ||
-            shareVendor ||
-            promoStoryVendor
-        )}
-      />
     </div>
   );
 }

@@ -4,7 +4,11 @@ export const CHRISTMAS_BOOKING_WHATSAPP = '917799874374';
 export const CHRISTMAS_BOOKING_PHONE_DISPLAY = '+91 77998 74374';
 export const MIN_CHRISTMAS_GUESTS = 10;
 
-export type ChristmasMealType = 'Christmas Lunch' | 'Christmas Dinner';
+export type ChristmasMealType =
+  | 'New Year Lunch'
+  | 'New Year Eve Dinner'
+  | 'Christmas Lunch'
+  | 'Christmas Dinner';
 
 export type CustomMenuCategoryId =
   | 'christmas-specials'
@@ -72,7 +76,7 @@ export const HYDERABAD_LOCALITIES = [
 ] as const;
 
 export const CUSTOM_MENU_CATEGORIES: CustomMenuCategory[] = [
-  { id: 'christmas-specials', label: 'Christmas Specials' },
+  { id: 'christmas-specials', label: 'New Year Specials' },
   { id: 'starters', label: 'Starters & Kebabs' },
   { id: 'biryani-rice', label: 'Biryani & Rice' },
   { id: 'curries-dal', label: 'Curries & Dal' },
@@ -124,17 +128,17 @@ export const CHRISTMAS_CUSTOM_DISHES: CustomMenuDish[] = [
   },
   {
     id: 'xmas-plum-cake-slice',
-    name: 'Rich Spiced Christmas Plum Cake',
+    name: 'Belgian Chocolate New Year Cake Slice',
     category: 'christmas-specials',
     foodType: 'veg',
     priceInrPerGuest: 75,
     portion: '90g slice',
-    description: 'Slow-matured dry fruit & warm spice Christmas plum cake (eggless available).',
+    description: 'Rich Dutch cocoa celebration cake slice (eggless available).',
     popular: true,
   },
   {
     id: 'xmas-yule-log',
-    name: 'Chocolate Hazelnut Yule Log',
+    name: 'Chocolate Hazelnut Celebration Roll',
     category: 'christmas-specials',
     foodType: 'veg',
     priceInrPerGuest: 110,
@@ -509,7 +513,7 @@ export const CHRISTMAS_CUSTOM_DISHES: CustomMenuDish[] = [
   // 8. Beverages & Sides
   {
     id: 'bv-christmas-punch',
-    name: 'Spiced Christmas Berry Punch',
+    name: 'Spiced Berry Celebration Punch',
     category: 'beverages-sides',
     foodType: 'veg',
     priceInrPerGuest: 55,
@@ -549,8 +553,8 @@ export const CHRISTMAS_CUSTOM_DISHES: CustomMenuDish[] = [
 export const CHRISTMAS_PLATTER_PRESETS: ChristmasPlatterPreset[] = [
   {
     id: 'christmas-veg',
-    title: 'Christmas Veg',
-    subtitle: 'Curated vegetarian Christmas lunch & dinner feast',
+    title: 'New Year Veg',
+    subtitle: 'Curated vegetarian New Year party lunch & dinner feast',
     foodBadge: 'veg',
     defaultDishIds: [
       'sc-tomato-soup',
@@ -563,8 +567,8 @@ export const CHRISTMAS_PLATTER_PRESETS: ChristmasPlatterPreset[] = [
   },
   {
     id: 'christmas-non-veg',
-    title: 'Christmas Non-Veg',
-    subtitle: 'Signature roasts, Hyderabadi biryani & festive spread',
+    title: 'New Year Non-Veg',
+    subtitle: 'Signature roasts, Hyderabadi biryani & party spread',
     foodBadge: 'non-veg',
     defaultDishIds: [
       'xmas-roast-chicken',

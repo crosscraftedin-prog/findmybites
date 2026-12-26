@@ -17,7 +17,6 @@ import {
   RotateCcw,
   Send,
   SlidersHorizontal,
-  Snowflake,
   Sparkles,
   Store,
   Users,
@@ -1534,10 +1533,10 @@ export function JoshPlannerDrawer({
                           onOpenChange(false);
                           onJumpToChristmas();
                         }}
-                        className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-emerald-700 px-4 text-xs font-bold text-white transition-colors hover:bg-emerald-800"
+                        className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-amber-500 px-4 text-xs font-bold text-neutral-950 transition-colors hover:bg-amber-400"
                       >
-                        <Snowflake className="size-4 text-amber-200" aria-hidden="true" />
-                        Open Custom Christmas Feast Menu
+                        <Sparkles className="size-4" aria-hidden="true" />
+                        Open Custom New Year Party Menu
                       </button>
                     )}
 
@@ -2088,10 +2087,10 @@ export function JoshPlannerDrawer({
                               onOpenChange(false);
                               onJumpToChristmas();
                             }}
-                            className="mt-2.5 inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-800"
+                            className="mt-2.5 inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 text-xs font-bold text-neutral-950 shadow-xs hover:bg-amber-400"
                           >
-                            <Snowflake className="size-3.5 text-amber-200" aria-hidden="true" />
-                            Explore Christmas Specials &amp; Menu
+                            <Sparkles className="size-3.5" aria-hidden="true" />
+                            Explore New Year Cakes &amp; Menu
                           </button>
                         )}
 

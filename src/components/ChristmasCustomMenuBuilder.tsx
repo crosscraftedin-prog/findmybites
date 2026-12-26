@@ -35,10 +35,10 @@ interface ChristmasCustomMenuBuilderProps {
 const QUICK_GUEST_COUNTS = [10, 15, 25, 40, 60, 100] as const;
 
 const QUICK_DATES = [
-  { value: '2026-12-24', label: 'Dec 24 (Eve)' },
-  { value: '2026-12-25', label: 'Dec 25 (Christmas)' },
-  { value: '2026-12-26', label: 'Dec 26' },
+  { value: '2026-12-30', label: 'Dec 30' },
   { value: '2026-12-31', label: 'Dec 31 (NYE)' },
+  { value: '2027-01-01', label: "Jan 1 (New Year's Day)" },
+  { value: '2027-01-02', label: 'Jan 2' },
 ] as const;
 
 function formatInr(amount: number): string {
@@ -54,8 +54,8 @@ export function ChristmasCustomMenuBuilder({
     [dishes]
   );
 
-  const [mealType, setMealType] = useState<ChristmasMealType>('Christmas Dinner');
-  const [eventDate, setEventDate] = useState('2026-12-25');
+  const [mealType, setMealType] = useState<ChristmasMealType>('New Year Eve Dinner');
+  const [eventDate, setEventDate] = useState('2026-12-31');
   const [guests, setGuests] = useState<number>(15);
   const [foodFilter, setFoodFilter] = useState<'all' | 'veg' | 'non-veg'>('all');
   const [activeCategory, setActiveCategory] = useState<CustomMenuCategoryId | 'all'>('all');
@@ -183,7 +183,7 @@ export function ChristmasCustomMenuBuilder({
       `Estimated Total (${effectiveGuests} guests): ${formatInr(totalInr)}`,
       specialNotes.trim() ? `Notes: ${specialNotes.trim()}` : '',
       '',
-      'Please confirm availability and final quote for our Hyderabad Christmas order!',
+      'Please confirm availability and final quote for our Hyderabad New Year party order!',
     ]
       .filter((line) => line !== '')
       .join('\n');
@@ -221,7 +221,7 @@ export function ChristmasCustomMenuBuilder({
               <span>Booking Desk {CHRISTMAS_BOOKING_PHONE_DISPLAY}</span>
             </p>
             <h3 className="mt-1.5 text-xl font-extrabold tracking-tight text-foreground sm:text-2xl">
-              Build Your Own Christmas Lunch &amp; Dinner Menu
+              Build Your Own New Year Party Menu
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
               Pick every starter, roast, biryani, curry, bread &amp; dessert dish-by-dish with
@@ -233,9 +233,9 @@ export function ChristmasCustomMenuBuilder({
           <div
             className="inline-flex shrink-0 self-start rounded-xl border border-border bg-muted/60 p-1 lg:self-auto"
             role="group"
-            aria-label="Choose Christmas meal slot"
+            aria-label="Choose New Year meal slot"
           >
-            {(['Christmas Lunch', 'Christmas Dinner'] as const).map((slot) => {
+            {(['New Year Lunch', 'New Year Eve Dinner'] as const).map((slot) => {
               const active = mealType === slot;
               return (
                 <button
@@ -509,7 +509,7 @@ export function ChristmasCustomMenuBuilder({
                 }}
                 className="mt-2 cursor-pointer text-xs font-bold text-brand hover:underline"
               >
-                Show all Christmas dishes
+                Show all party dishes
               </button>
             </div>
           ) : (

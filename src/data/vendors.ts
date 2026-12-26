@@ -773,7 +773,7 @@ export interface VendorPromoCode {
   active?: boolean;
 }
 
-export const FESTIVAL_PREORDER_OPTIONS = ['Christmas', 'Diwali', "Valentine's"] as const;
+export const FESTIVAL_PREORDER_OPTIONS = ['New Year', 'Diwali', "Valentine's", 'Christmas'] as const;
 export type FestivalPreorderName = (typeof FESTIVAL_PREORDER_OPTIONS)[number];
 
 export interface VendorOrderingConfig {
@@ -1315,16 +1315,16 @@ export function isVendorLeadModeActive(
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteTitle: 'FindMyBites Hyderabad | Order Custom Cakes, Christmas Boxes, Party Catering & Decor',
+  siteTitle: 'FindMyBites Hyderabad | Order New Year Cakes, Custom Cakes, Party Catering & Decor',
   siteDescription:
-    'Order custom cakes, Christmas boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Free storefronts, QR posters & easy ordering.',
+    'Order custom New Year cakes, celebration boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Free storefronts, QR posters & easy ordering.',
   siteKeywords:
-    'custom cakes hyderabad, home bakers hyderabad, christmas boxes hyderabad, party catering hyderabad, party decor hyderabad, eggless cakes kukatpally, cakes kphb, madhapur, gachibowli, kondapur, banjara hills, jubilee hills, miyapur, secunderabad, FindMyBites',
+    'new year cakes hyderabad, custom cakes hyderabad, home bakers hyderabad, party catering hyderabad, party decor hyderabad, eggless cakes kukatpally, cakes kphb, madhapur, gachibowli, kondapur, banjara hills, jubilee hills, miyapur, secunderabad, FindMyBites',
   promoEnabled: true,
   promoText:
-    'Christmas & New Year 2026 Baker Spotlight — Plum Cakes, Yule Logs, Hampers & NYE Party Catering!',
-  promoCtaLabel: 'Explore Christmas Bakers',
-  snowfallEnabled: true,
+    'New Year Cakes Spotlight — Pre-Order Custom New Year Cakes, Celebration Hampers & Party Catering!',
+  promoCtaLabel: 'Explore New Year Cakes',
+  snowfallEnabled: false,
   requireVendorApproval: false,
   razorpayLive: false,
   manualUpiId: 'findmybites@upi',

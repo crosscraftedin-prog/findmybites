@@ -41,7 +41,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
-  Snowflake,
   Sparkles,
   Store,
   Tag,
@@ -797,7 +796,7 @@ export function VendorDashboardModal({
   const [editOrderAdvanceEnabled, setEditOrderAdvanceEnabled] = useState(false);
   const [editOrderAdvancePercent, setEditOrderAdvancePercent] = useState(30);
   const [editFestivalPreorderOpen, setEditFestivalPreorderOpen] = useState(false);
-  const [editFestivalName, setEditFestivalName] = useState<FestivalPreorderName>('Christmas');
+  const [editFestivalName, setEditFestivalName] = useState<FestivalPreorderName>('New Year');
   const isAdminEditor = Boolean(isAdmin);
   const [editFssaiNumber, setEditFssaiNumber] = useState('');
   const [editVerified, setEditVerified] = useState(false);
@@ -978,7 +977,7 @@ export function VendorDashboardModal({
       setEditOrderAdvanceEnabled(Boolean(oc?.advancePaymentEnabled));
       setEditOrderAdvancePercent(oc?.advancePercent ?? 30);
       setEditFestivalPreorderOpen(Boolean(oc?.festivalPreorderOpen));
-      setEditFestivalName(oc?.festivalName || 'Christmas');
+      setEditFestivalName(oc?.festivalName || 'New Year');
       setEditFssaiNumber(oc?.fssaiNumber || '');
       setEditVerified(Boolean(v.verified));
       setEditOrderTimeSlots(
@@ -1155,15 +1154,15 @@ export function VendorDashboardModal({
       });
       onNotify(
         next
-          ? `${v.name} is now highlighted in the Christmas & New Year Spotlight!`
-          : `Removed ${v.name} from the Christmas Spotlight.`
+          ? `${v.name} is now highlighted in the New Year Cakes Spotlight!`
+          : `Removed ${v.name} from the New Year Cakes Spotlight.`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       onNotify(
         msg.toLowerCase().includes('permission')
           ? 'Could not update — permission denied. Please refresh or sign in again.'
-          : msg || 'Could not update Christmas highlight. Please try again.'
+          : msg || 'Could not update New Year Spotlight highlight. Please try again.'
       );
     } finally {
       setBusyId(null);
@@ -3139,12 +3138,12 @@ export function VendorDashboardModal({
                                 onClick={() => void handleToggleChristmasHighlight(v)}
                                 className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
                                   v.christmasSpecial
-                                    ? 'border-emerald-500 bg-emerald-700 text-white hover:bg-emerald-800'
-                                    : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
+                                    ? 'border-amber-500 bg-amber-500 text-neutral-950 hover:bg-amber-400'
+                                    : 'border-amber-500/40 bg-amber-500/10 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
                                 }`}
                               >
-                                <Snowflake className="size-3.5" aria-hidden="true" />
-                                {v.christmasSpecial ? 'In Christmas' : 'Highlight Xmas'}
+                                <Sparkles className="size-3.5" aria-hidden="true" />
+                                {v.christmasSpecial ? 'In New Year Spotlight' : 'Feature New Year'}
                               </button>
                               <button
                                 type="button"
@@ -3713,8 +3712,8 @@ export function VendorDashboardModal({
                                 );
                               })()}
 
-                              {/* Christmas & New Year Spotlight Controls */}
-                              <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/85 p-3 text-white">
+                              {/* New Year Cakes Spotlight Controls */}
+                              <div className="rounded-xl border border-amber-500/35 bg-[#1B1410] p-3 text-white">
                                 <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-amber-200">
                                   <input
                                     type="checkbox"
@@ -3722,8 +3721,8 @@ export function VendorDashboardModal({
                                     onChange={(e) => setEditChristmasSpecial(e.target.checked)}
                                     className="size-4 accent-amber-400"
                                   />
-                                  <Snowflake className="size-3.5" aria-hidden="true" />
-                                  <span>Highlight in Christmas &amp; New Year 2026 Spotlight</span>
+                                  <Sparkles className="size-3.5" aria-hidden="true" />
+                                  <span>Highlight in New Year Cakes Spotlight</span>
                                 </label>
                                 {editChristmasSpecial && (
                                   <input
@@ -3731,7 +3730,7 @@ export function VendorDashboardModal({
                                     maxLength={140}
                                     value={editChristmasOffer}
                                     onChange={(e) => setEditChristmasOffer(e.target.value)}
-                                    placeholder="Christmas menu highlight (e.g. Rum Plum Cakes, Yule Logs & NYE Hampers)"
+                                    placeholder="New Year cake highlight (e.g. Custom New Year Cakes, Bento Boxes & Party Hampers)"
                                     className="mt-2 w-full rounded-lg border border-white/25 bg-black/30 px-2.5 py-1.5 text-xs text-white placeholder:text-white/50"
                                   />
                                 )}

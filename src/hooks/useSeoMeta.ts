@@ -78,11 +78,11 @@ interface SeoMetaOptions {
   allVendors?: Vendor[];
 }
 
-const DEFAULT_HYDERABAD_TITLE = 'FindMyBites Hyderabad | Custom Cakes, Catering & Decor';
+const DEFAULT_HYDERABAD_TITLE = 'FindMyBites Hyderabad | New Year Cakes, Custom Cakes, Catering & Decor';
 const DEFAULT_HYDERABAD_DESCRIPTION =
-  'Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. Free storefronts, QR posters & easy ordering.';
+  'Order custom New Year cakes, celebration boxes, party catering and decor from local home bakers and vendors in Hyderabad. Free storefronts, QR posters & easy ordering.';
 const DEFAULT_HYDERABAD_KEYWORDS =
-  'custom cakes hyderabad, home bakers hyderabad, christmas boxes hyderabad, party catering hyderabad, party decor hyderabad, FindMyBites';
+  'new year cakes hyderabad, custom cakes hyderabad, home bakers hyderabad, party catering hyderabad, party decor hyderabad, FindMyBites';
 
 const STALE_MULTI_COUNTRY_RE = /\b(dubai|sri\s*lanka|pakistan|bangladesh|nepal)\b/i;
 

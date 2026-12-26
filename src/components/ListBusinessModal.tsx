@@ -27,7 +27,6 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
-  Snowflake,
   Sparkles,
   Trash2,
   Upload,
@@ -4020,8 +4019,8 @@ export function ListBusinessModal({
             </div>
           </div>
 
-          {/* Christmas & New Year 2026 Free Spotlight Opt-In */}
-          <div className="rounded-xl border border-emerald-500/40 bg-gradient-to-r from-emerald-950/90 via-emerald-900/90 to-rose-950/90 p-4 text-white">
+          {/* New Year Cakes Free Spotlight Opt-In */}
+          <div className="rounded-xl border border-amber-500/35 bg-[#1B1410] p-4 text-white">
             <label className="flex cursor-pointer items-start gap-2.5 text-xs">
               <input
                 type="checkbox"
@@ -4031,26 +4030,26 @@ export function ListBusinessModal({
               />
               <div className="flex-1">
                 <p className="inline-flex items-center gap-1.5 font-extrabold text-amber-200">
-                  <Snowflake className="size-3.5" aria-hidden="true" />
-                  Feature in Christmas &amp; New Year 2026 Spotlight (Free Holiday Boost)
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                  Feature in New Year Cakes Spotlight (Free Boost)
                 </p>
-                <p className="mt-0.5 text-emerald-100/85">
-                  Selling plum cakes, Christmas bakes, festive hampers, or NYE party packages?
-                  Get highlighted in our promoted homepage Christmas section!
+                <p className="mt-0.5 text-[#D8C9BC]">
+                  Selling New Year cakes, custom bakes, celebration hampers, or NYE party packages?
+                  Get highlighted in our promoted homepage New Year section!
                 </p>
               </div>
             </label>
             {christmasSpecial && (
               <div className="mt-3">
                 <label className="block text-[11px] font-bold text-amber-200">
-                  Christmas &amp; New Year Special Offer / Menu Highlight
+                  New Year Cakes &amp; Special Offer Highlight
                 </label>
                 <input
                   type="text"
                   maxLength={140}
                   value={christmasOffer}
                   onChange={(e) => setChristmasOffer(e.target.value)}
-                  placeholder="e.g. Rich Rum & Eggless Plum Cakes, Yule Logs & Secret Santa Hampers — Pre-book by Dec 22!"
+                  placeholder="e.g. Custom New Year Theme Cakes, Bento Boxes & Party Hampers — Pre-book now!"
                   className="mt-1 w-full rounded-lg border border-white/25 bg-black/30 px-3 py-2 text-xs text-white placeholder:text-white/50 focus:border-amber-300 focus:outline-none"
                 />
                 </div>

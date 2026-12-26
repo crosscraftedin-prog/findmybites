@@ -104,7 +104,11 @@ export function PromoCardModal({
     computedStartUsd > 0 ? formatMoney(computedStartUsd, currency) : 'Ask for Quote';
   const festivalPreorderBanner =
     isPaidPlanTier(vendor.planTier) && vendor.orderingConfig?.festivalPreorderOpen
-      ? `${vendor.orderingConfig.festivalName || 'Christmas'} Pre-Orders Open`
+      ? `${
+          (vendor.orderingConfig.festivalName === 'Christmas'
+            ? 'New Year'
+            : vendor.orderingConfig.festivalName) || 'New Year'
+        } Pre-Orders Open`
       : '';
   const activePromoRibbon = festivalPreorderBanner || vendor.promoBanner || '';
 

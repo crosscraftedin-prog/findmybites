@@ -8,7 +8,6 @@ import {
   PartyPopper,
   ShieldCheck,
   ShoppingBag,
-  Snowflake,
   Sparkles,
   Store,
   Sun,
@@ -174,11 +173,11 @@ export function Header({
             </a>
           )}
           <a
-            href="#christmas-special"
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/10 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 xl:text-sm whitespace-nowrap shrink-0"
+            href="#new-year-special"
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-bold text-amber-800 transition-colors hover:bg-amber-500/25 dark:bg-amber-400/15 dark:text-amber-200 xl:text-sm whitespace-nowrap shrink-0"
           >
-            <Snowflake className="size-3.5" aria-hidden="true" />
-            Christmas
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            New Year Cakes
           </a>
           <a
             href="/box-and-bite"
@@ -416,11 +415,11 @@ export function Header({
           Explore
         </a>
         <a
-          href="#christmas-special"
-          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 font-bold text-emerald-700 dark:text-emerald-300"
+          href="#new-year-special"
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-3.5 font-bold text-amber-800 dark:text-amber-200"
         >
-          <Snowflake className="size-3.5" aria-hidden="true" />
-          Christmas
+          <Sparkles className="size-3.5" aria-hidden="true" />
+          New Year Cakes
         </a>
         <a
           href="/box-and-bite"

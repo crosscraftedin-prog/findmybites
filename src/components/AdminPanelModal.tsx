@@ -33,7 +33,7 @@ import {
   Settings2,
   ShieldCheck,
   ShoppingBag,
-  Snowflake,
+  Sparkles,
   Trash2,
   Upload,
   UtensilsCrossed,
@@ -1278,7 +1278,7 @@ export function AdminPanelModal({
                 },
                 {
                   id: 'christmas-menu',
-                  label: 'Christmas Menu',
+                  label: 'New Year Menu',
                   icon: UtensilsCrossed,
                   badge: activeChristmasDishCount,
                   badgeTone: 'bg-emerald-600 text-white',
@@ -2301,15 +2301,15 @@ export function AdminPanelModal({
                           />
                         )}
                         {!isParty && (
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300">
                             <input
                               type="checkbox"
                               checked={christmasSpecial}
                               onChange={(e) => setChristmasSpecial(e.target.checked)}
-                              className="size-4 accent-emerald-600"
+                              className="size-4 accent-amber-500"
                             />
-                            <Snowflake className="size-3.5" />
-                            Feature in Christmas 2026
+                            <Sparkles className="size-3.5" />
+                            Feature in New Year Cakes
                           </label>
                         )}
                         <select
@@ -2349,17 +2349,17 @@ export function AdminPanelModal({
                   </div>
 
                   {!isParty && christmasSpecial && (
-                    <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
-                      <label className="mb-1 block text-xs font-bold text-emerald-800 dark:text-emerald-300">
-                        Christmas &amp; New Year Offer Banner
+                    <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                      <label className="mb-1 block text-xs font-bold text-amber-800 dark:text-amber-300">
+                        New Year Cakes Offer Banner
                       </label>
                       <input
                         type="text"
                         value={christmasOffer}
                         onChange={(e) => setChristmasOffer(e.target.value)}
                         maxLength={140}
-                        placeholder="e.g. Rum Plum Cakes & Gingerbread Boxes · Pre-order by Dec 23"
-                        className="w-full rounded-lg border border-emerald-500/30 bg-background px-3 py-1.5 text-xs text-foreground focus:border-emerald-600 focus:outline-none"
+                        placeholder="e.g. Custom New Year Theme Cakes & Party Hampers · Pre-order now"
+                        className="w-full rounded-lg border border-amber-500/30 bg-background px-3 py-1.5 text-xs text-foreground focus:border-amber-500 focus:outline-none"
                       />
                     </div>
                   )}

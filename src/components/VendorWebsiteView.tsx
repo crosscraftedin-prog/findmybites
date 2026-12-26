@@ -1502,11 +1502,13 @@ export function VendorWebsiteView({
 
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               {isPaid && vendor.orderingConfig?.festivalPreorderOpen && (
-                <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-300/45 bg-gradient-to-r from-red-700/90 to-emerald-700/90 px-3.5 py-2 text-xs font-extrabold text-white shadow-md backdrop-blur-md">
+                <div className="inline-flex items-center gap-2 rounded-xl border border-amber-300/45 bg-gradient-to-r from-[#241913]/95 to-[#4A2B16]/95 px-3.5 py-2 text-xs font-extrabold text-white shadow-md backdrop-blur-md">
                   <Sparkles className="size-4 shrink-0 text-amber-300" aria-hidden="true" />
                   <span>
-                    {vendor.orderingConfig.festivalName || 'Christmas'} Pre-Orders Open — Book Your
-                    Slot Early!
+                    {(vendor.orderingConfig.festivalName === 'Christmas'
+                      ? 'New Year'
+                      : vendor.orderingConfig.festivalName) || 'New Year'}{' '}
+                    Pre-Orders Open — Book Your Slot Early!
                   </span>
                 </div>
               )}

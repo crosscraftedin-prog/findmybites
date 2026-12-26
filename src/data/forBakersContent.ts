@@ -53,8 +53,8 @@ export const FOR_BAKERS_WHATSAPP_HELP_MESSAGE =
  */
 export const FOR_BAKERS_SEASONAL_BANNER = {
   enabled: true,
-  label: 'Festive season',
-  text: 'Christmas & New Year orders are coming — get listed before customers start searching.',
+  label: 'New Year season',
+  text: 'New Year cake & party orders are live — get listed before customers start searching.',
 } as const;
 
 export interface ForBakersStep {
