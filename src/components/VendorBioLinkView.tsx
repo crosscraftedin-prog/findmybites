@@ -25,7 +25,9 @@ import {
 import {
   BioTheme,
   CurrencyCode,
+  SiteSettings,
   Vendor,
+  VendorProduct,
   buildWhatsAppUrl,
   formatMoney,
   getVendorBioHandle,
@@ -34,6 +36,7 @@ import {
 import { FoodTypeBadge } from './FoodTypeBadge';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
+import { ShopBuyNowModal } from './ShopBuyNowModal';
 import { isBlockedContactCustomLinkUrl } from '../utils/contactFilter';
 import { computeVendorStartingPriceUsd, isVendorVerified } from '../utils/vendorCatalogRules';
 
@@ -41,6 +44,7 @@ interface VendorBioLinkViewProps {
   vendor: Vendor | null;
   currency: CurrencyCode;
   canEdit?: boolean;
+  siteSettings?: SiteSettings;
   leadModeActive?: boolean;
   onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
   onClose: () => void;
@@ -118,6 +122,7 @@ export function VendorBioLinkView({
   vendor,
   currency,
   canEdit = false,
+  siteSettings,
   leadModeActive = false,
   onGetQuote,
   onClose,
@@ -130,19 +135,21 @@ export function VendorBioLinkView({
   const [copiedMode, setCopiedMode] = useState<'fmb' | 'at' | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [storyOpen, setStoryOpen] = useState(false);
+  const [buyNowProduct, setBuyNowProduct] = useState<VendorProduct | null>(null);
 
   useEffect(() => {
     if (!vendor) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !qrOpen && !storyOpen) onClose();
+      if (e.key === 'Escape' && !qrOpen && !storyOpen && !buyNowProduct) onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [vendor, qrOpen, storyOpen, onClose]);
+  }, [vendor, qrOpen, storyOpen, buyNowProduct, onClose]);
 
   if (!vendor) return null;
 
   const hideDirectWhatsApp = leadModeActive || !vendor.whatsappNumber?.trim();
+  const isFoodBuyNowStore = vendor.marketplace !== 'party';
   const handle = getVendorBioHandle(vendor);
   const fmbShortUrl = `https://www.findmybites.com/fmb/${handle}`;
   const atShortUrl = `https://www.findmybites.com/@${handle}`;
@@ -343,19 +350,35 @@ export function VendorBioLinkView({
             {hideDirectWhatsApp ? (
               <button
                 type="button"
-                onClick={() =>
-                  onGetQuote ? onGetQuote(vendor, vendor.category) : onOpenStorefront(vendor)
-                }
+                onClick={() => {
+                  if (isFoodBuyNowStore && vendor.products.length > 0) {
+                    setBuyNowProduct(vendor.products[0]);
+                    return;
+                  }
+                  if (onGetQuote) {
+                    onGetQuote(vendor, vendor.category);
+                  } else {
+                    onOpenStorefront(vendor);
+                  }
+                }}
                 className="flex w-full cursor-pointer items-center justify-between rounded-2xl bg-brand px-4 py-3.5 text-brand-foreground shadow-lg transition-transform hover:scale-[1.015] hover:bg-brand-hover"
               >
                 <div className="flex items-center gap-3">
                   <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/20">
-                    <MessageCircle className="size-5" aria-hidden="true" />
+                    {isFoodBuyNowStore ? (
+                      <ShoppingBag className="size-5" aria-hidden="true" />
+                    ) : (
+                      <MessageCircle className="size-5" aria-hidden="true" />
+                    )}
                   </span>
                   <div className="text-left">
-                    <p className="text-sm font-extrabold leading-tight">Get a Quote</p>
+                    <p className="text-sm font-extrabold leading-tight">
+                      {isFoodBuyNowStore ? 'Buy Now' : 'Get a Quote'}
+                    </p>
                     <p className="text-[11px] font-medium text-white/90">
-                      Share your date &amp; requirement on FindMyBites
+                      {isFoodBuyNowStore
+                        ? 'Order directly via FindMyBites WhatsApp'
+                        : 'Share your date & requirement on FindMyBites'}
                     </p>
                   </div>
                 </div>
@@ -532,11 +555,15 @@ export function VendorBioLinkView({
                     <button
                       key={prod.id}
                       type="button"
-                      onClick={() =>
-                        onGetQuote
-                          ? onGetQuote(vendor, prod.name, prod.id)
-                          : onOpenStorefront(vendor)
-                      }
+                      onClick={() => {
+                        if (isFoodBuyNowStore) {
+                          setBuyNowProduct(prod);
+                        } else if (onGetQuote) {
+                          onGetQuote(vendor, prod.name, prod.id);
+                        } else {
+                          onOpenStorefront(vendor);
+                        }
+                      }}
                       className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl border p-2.5 text-left transition-all ${t.linkBg} ${t.linkHover}`}
                     >
                       <div className="flex aspect-[4/3] w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-white dark:border-white/10 dark:bg-neutral-900">
@@ -570,7 +597,9 @@ export function VendorBioLinkView({
                           {prod.variants && prod.variants.length > 1 ? 'From ' : ''}
                           {formatMoney(prod.priceUsd, currency)}
                         </p>
-                        <span className="text-[10px] font-bold text-brand">Get quote →</span>
+                        <span className="text-[10px] font-bold text-brand">
+                          {isFoodBuyNowStore ? 'Buy Now →' : 'Get quote →'}
+                        </span>
                       </div>
                     </button>
                   ) : (
@@ -722,6 +751,15 @@ export function VendorBioLinkView({
         leadModeActive={hideDirectWhatsApp}
         onClose={() => setStoryOpen(false)}
         onTrackShare={onTrackShare}
+      />
+
+      <ShopBuyNowModal
+        isOpen={Boolean(buyNowProduct)}
+        vendor={vendor}
+        product={buyNowProduct}
+        currency={currency}
+        siteSettings={siteSettings}
+        onClose={() => setBuyNowProduct(null)}
       />
     </div>
   );

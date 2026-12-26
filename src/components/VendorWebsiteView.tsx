@@ -46,6 +46,7 @@ import {
   BookingEnquiry,
   CloudVendorMetric,
   CurrencyCode,
+  SiteSettings,
   Vendor,
   VendorProduct,
   VendorProductVariant,
@@ -84,6 +85,7 @@ import { FoodTypeBadge, FoodTypeIcon } from './FoodTypeBadge';
 import { ProductShareModal } from './ProductShareModal';
 import { PromoCardModal } from './PromoCardModal';
 import { QrPosterModal } from './QrPosterModal';
+import { ShopBuyNowModal } from './ShopBuyNowModal';
 import {
   StorefrontDesktopSidebar,
   StorefrontMobileFilterControls,
@@ -179,6 +181,7 @@ interface VendorWebsiteViewProps {
   onTrackWhatsAppClick?: (vendorId: string) => void;
   onTrackShare?: (vendorId: string) => void;
   razorpayLive?: boolean;
+  siteSettings?: SiteSettings;
   leadModeActive?: boolean;
   allowDirectOrderingOnLeadMode?: boolean;
   onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
@@ -208,6 +211,7 @@ export function VendorWebsiteView({
   onTrackWhatsAppClick,
   onTrackShare,
   razorpayLive = false,
+  siteSettings,
   leadModeActive = false,
   allowDirectOrderingOnLeadMode = false,
   onGetQuote,
@@ -228,6 +232,10 @@ export function VendorWebsiteView({
   const [activeLocationLabel, setActiveLocationLabel] = useState<string>('');
   const lastInternalStateRef = useRef<string | null>(null);
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
+  const [buyNowTarget, setBuyNowTarget] = useState<{
+    product: VendorProduct;
+    variantIndex?: number;
+  } | null>(null);
   const [selectedColorsByProduct, setSelectedColorsByProduct] = useState<Record<string, string[]>>({});
   const [catalogView, setCatalogView] = useState<
     'builder' | 'cookie-box' | 'snack-box' | 'cake-designer' | 'catalog'
@@ -549,6 +557,19 @@ export function VendorWebsiteView({
 
   const quickTags = getVendorQuickTags(vendor);
   const shareUrl = `findmybites.com/v/${vendor.slug}`;
+  const isFoodBuyNowStore = vendor.marketplace !== 'party';
+
+  const openBuyNowForProduct = (product?: VendorProduct, preferredVariantId?: string) => {
+    const target = product ?? activeProduct ?? vendor.products[0];
+    if (target) {
+      const variants = target.variants && target.variants.length > 0 ? target.variants : [];
+      const chosenId = preferredVariantId ?? selectedVariants[target.id];
+      const idx = chosenId ? variants.findIndex((v) => v.id === chosenId) : 0;
+      setBuyNowTarget({ product: target, variantIndex: idx >= 0 ? idx : 0 });
+      return;
+    }
+    onGetQuote?.(vendor, vendor.category);
+  };
 
   const getMinQtyForBasketKey = (basketKey: string): number => {
     const prodId = basketKey.split('::')[0];
@@ -996,11 +1017,24 @@ export function VendorWebsiteView({
             {hideDirectWhatsApp ? (
               <button
                 type="button"
-                onClick={() => onGetQuote?.(vendor, vendor.category)}
+                onClick={() =>
+                  isFoodBuyNowStore
+                    ? openBuyNowForProduct(activeProduct, activeProductVariant?.id)
+                    : onGetQuote?.(vendor, vendor.category)
+                }
                 className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover whitespace-nowrap shrink-0"
               >
-                <MessageCircle className="size-4" aria-hidden="true" />
-                <span>Get quote</span>
+                {isFoodBuyNowStore ? (
+                  <>
+                    <ShoppingBag className="size-4" aria-hidden="true" />
+                    <span>Buy Now</span>
+                  </>
+                ) : (
+                  <>
+                    <MessageCircle className="size-4" aria-hidden="true" />
+                    <span>Get quote</span>
+                  </>
+                )}
               </button>
             ) : (
               <a
@@ -1553,11 +1587,24 @@ export function VendorWebsiteView({
               {hideDirectWhatsApp ? (
                 <button
                   type="button"
-                  onClick={() => onGetQuote?.(vendor, vendor.category)}
+                  onClick={() =>
+                    isFoodBuyNowStore
+                      ? openBuyNowForProduct(activeProduct, activeProductVariant?.id)
+                      : onGetQuote?.(vendor, vendor.category)
+                  }
                   className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-3 text-sm font-bold text-brand-foreground shadow-lg transition-transform hover:scale-[1.02] hover:bg-brand-hover"
                 >
-                  <MessageCircle className="size-5" aria-hidden="true" />
-                  Get quote
+                  {isFoodBuyNowStore ? (
+                    <>
+                      <ShoppingBag className="size-5" aria-hidden="true" />
+                      Buy Now
+                    </>
+                  ) : (
+                    <>
+                      <MessageCircle className="size-5" aria-hidden="true" />
+                      Get quote
+                    </>
+                  )}
                 </button>
               ) : (
                 <a
@@ -1820,11 +1867,24 @@ export function VendorWebsiteView({
                     {hideDirectWhatsApp ? (
                       <button
                         type="button"
-                        onClick={() => onGetQuote?.(vendor, vendor.category)}
+                        onClick={() =>
+                          isFoodBuyNowStore
+                            ? openBuyNowForProduct(activeProduct, activeProductVariant?.id)
+                            : onGetQuote?.(vendor, vendor.category)
+                        }
                         className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2.5 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover"
                       >
-                        <MessageCircle className="size-3.5" aria-hidden="true" />
-                        Get quote
+                        {isFoodBuyNowStore ? (
+                          <>
+                            <ShoppingBag className="size-3.5" aria-hidden="true" />
+                            Buy Now
+                          </>
+                        ) : (
+                          <>
+                            <MessageCircle className="size-3.5" aria-hidden="true" />
+                            Get quote
+                          </>
+                        )}
                       </button>
                     ) : (
                       <a
@@ -1902,12 +1962,21 @@ export function VendorWebsiteView({
               )}
               <div className="mt-4 border-t border-border pt-4 text-xs text-muted-foreground">
                 {hideDirectWhatsApp ? (
-                  <>
-                    <p className="font-semibold text-foreground">FindMyBites Quote Request</p>
-                    <p className="mt-0.5 leading-relaxed">
-                      Use <strong>Get quote</strong> to share your date and requirement through FindMyBites.
-                    </p>
-                  </>
+                  isFoodBuyNowStore ? (
+                    <>
+                      <p className="font-semibold text-foreground">Order via FindMyBites</p>
+                      <p className="mt-0.5 leading-relaxed">
+                        Tap <strong>Buy Now</strong> on any item to send your order straight to FindMyBites WhatsApp.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-semibold text-foreground">FindMyBites Quote Request</p>
+                      <p className="mt-0.5 leading-relaxed">
+                        Use <strong>Get quote</strong> to share your date and requirement through FindMyBites.
+                      </p>
+                    </>
+                  )
                 ) : (
                   <>
                     <p className="font-semibold text-foreground">Direct WhatsApp Hotline</p>
@@ -2422,11 +2491,24 @@ export function VendorWebsiteView({
                       {hideDirectWhatsApp ? (
                         <button
                           type="button"
-                          onClick={() => onGetQuote?.(vendor, vendor.category)}
+                          onClick={() =>
+                            isFoodBuyNowStore
+                              ? openBuyNowForProduct(activeProduct, activeProductVariant?.id)
+                              : onGetQuote?.(vendor, vendor.category)
+                          }
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
                         >
-                          <MessageCircle className="size-3.5" aria-hidden="true" />
-                          Get quote
+                          {isFoodBuyNowStore ? (
+                            <>
+                              <ShoppingBag className="size-3.5" aria-hidden="true" />
+                              Buy Now
+                            </>
+                          ) : (
+                            <>
+                              <MessageCircle className="size-3.5" aria-hidden="true" />
+                              Get quote
+                            </>
+                          )}
                         </button>
                       ) : (
                         <a
@@ -2652,7 +2734,11 @@ export function VendorWebsiteView({
                             }}
                             onAskPrice={(prod) => {
                               if (hideDirectWhatsApp || !vendor.whatsappNumber?.trim()) {
-                                onGetQuote?.(vendor, prod.name, prod.id);
+                                if (isFoodBuyNowStore) {
+                                  openBuyNowForProduct(prod);
+                                } else {
+                                  onGetQuote?.(vendor, prod.name, prod.id);
+                                }
                                 return;
                               }
                               onTrackWhatsAppClick?.(vendor.id);
@@ -2979,11 +3065,24 @@ export function VendorWebsiteView({
                       ) : !allowDirectOrder ? (
                         <button
                           type="button"
-                          onClick={() => onGetQuote?.(vendor, waItemName, product.id)}
+                          onClick={() =>
+                            isFoodBuyNowStore
+                              ? openBuyNowForProduct(product, selectedVariant?.id)
+                              : onGetQuote?.(vendor, waItemName, product.id)
+                          }
                           className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
                         >
-                          <MessageCircle className="size-3.5" aria-hidden="true" />
-                          Get quote
+                          {isFoodBuyNowStore ? (
+                            <>
+                              <ShoppingBag className="size-3.5" aria-hidden="true" />
+                              Buy Now
+                            </>
+                          ) : (
+                            <>
+                              <MessageCircle className="size-3.5" aria-hidden="true" />
+                              Get quote
+                            </>
+                          )}
                         </button>
                       ) : isOrderingPaused ? (
                         <button
@@ -3133,11 +3232,24 @@ export function VendorWebsiteView({
                         (hideDirectWhatsApp ? (
                           <button
                             type="button"
-                            onClick={() => onGetQuote?.(vendor, waItemName, product.id)}
+                            onClick={() =>
+                              isFoodBuyNowStore
+                                ? openBuyNowForProduct(product, selectedVariant?.id)
+                                : onGetQuote?.(vendor, waItemName, product.id)
+                            }
                             className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
                           >
-                            <MessageCircle className="size-3.5" aria-hidden="true" />
-                            Get quote
+                            {isFoodBuyNowStore ? (
+                              <>
+                                <ShoppingBag className="size-3.5" aria-hidden="true" />
+                                Buy Now
+                              </>
+                            ) : (
+                              <>
+                                <MessageCircle className="size-3.5" aria-hidden="true" />
+                                Get quote
+                              </>
+                            )}
                           </button>
                         ) : (
                           <a
@@ -3180,11 +3292,12 @@ export function VendorWebsiteView({
               <div className="flex h-full flex-col justify-between gap-5">
                 <div>
                   <h2 className="text-xl font-extrabold text-foreground">
-                    Request a Quote
+                    {isFoodBuyNowStore ? 'Order via WhatsApp' : 'Request a Quote'}
                   </h2>
                   <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                    Tell us your date, locality, and what you are looking for. FindMyBites will review
-                    your request and connect you with the right baker or event vendor.
+                    {isFoodBuyNowStore
+                      ? 'Pick your item, delivery date, time slot, and area. Tap Buy Now to send your order directly to FindMyBites WhatsApp for quick confirmation.'
+                      : 'Tell us your date, locality, and what you are looking for. FindMyBites will review your request and connect you with the right baker or event vendor.'}
                   </p>
                   {activeProduct && (
                     <div className="mt-4 rounded-xl border border-border bg-muted/40 p-3.5">
@@ -3208,16 +3321,27 @@ export function VendorWebsiteView({
                   <button
                     type="button"
                     onClick={() =>
-                      onGetQuote?.(
-                        vendor,
-                        activeProduct ? activeProductLabel : vendor.category,
-                        activeProduct?.id
-                      )
+                      isFoodBuyNowStore
+                        ? openBuyNowForProduct(activeProduct, activeProductVariant?.id)
+                        : onGetQuote?.(
+                            vendor,
+                            activeProduct ? activeProductLabel : vendor.category,
+                            activeProduct?.id
+                          )
                     }
                     className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-6 py-3 text-sm font-bold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
                   >
-                    <MessageCircle className="size-4" aria-hidden="true" />
-                    Get quote
+                    {isFoodBuyNowStore ? (
+                      <>
+                        <ShoppingBag className="size-4" aria-hidden="true" />
+                        Buy Now
+                      </>
+                    ) : (
+                      <>
+                        <MessageCircle className="size-4" aria-hidden="true" />
+                        Get quote
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
@@ -4013,25 +4137,36 @@ export function VendorWebsiteView({
               </button>
             )}
             {hideDirectWhatsApp ? (
-              onGetQuote && (
+              isFoodBuyNowStore ? (
                 <button
                   type="button"
-                  onClick={() =>
-                    onGetQuote(
-                      vendor,
-                      basketItems.length > 0
-                        ? `${basketItems.map((i) => `${i.qty}x ${i.displayName}`).join(', ')} (Est. ${formatMoney(basketTotalUsd, currency)})`
-                        : activeProduct
-                          ? activeProductLabel
-                          : vendor.category,
-                      basketItems.length === 0 ? activeProduct?.id : undefined
-                    )
-                  }
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:text-sm"
+                  onClick={() => openBuyNowForProduct(activeProduct, activeProductVariant?.id)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-extrabold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:text-sm"
                 >
-                  <MessageCircle className="size-4" aria-hidden="true" />
-                  {basketItems.length > 0 ? 'Get quote' : 'Get quote'}
+                  <ShoppingBag className="size-4" aria-hidden="true" />
+                  Buy Now
                 </button>
+              ) : (
+                onGetQuote && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onGetQuote(
+                        vendor,
+                        basketItems.length > 0
+                          ? `${basketItems.map((i) => `${i.qty}x ${i.displayName}`).join(', ')} (Est. ${formatMoney(basketTotalUsd, currency)})`
+                          : activeProduct
+                            ? activeProductLabel
+                            : vendor.category,
+                        basketItems.length === 0 ? activeProduct?.id : undefined
+                      )
+                    }
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-md transition-colors hover:bg-brand-hover sm:text-sm"
+                  >
+                    <MessageCircle className="size-4" aria-hidden="true" />
+                    {basketItems.length > 0 ? 'Get quote' : 'Get quote'}
+                  </button>
+                )
               )
             ) : (
               <a
@@ -4071,6 +4206,15 @@ export function VendorWebsiteView({
           setCustomCookieBoxes([]);
         }}
         onTrackWhatsAppClick={onTrackWhatsAppClick}
+      />
+      <ShopBuyNowModal
+        isOpen={Boolean(buyNowTarget)}
+        vendor={vendor}
+        product={buyNowTarget?.product ?? null}
+        initialVariantIndex={buyNowTarget?.variantIndex ?? 0}
+        currency={currency}
+        siteSettings={siteSettings}
+        onClose={() => setBuyNowTarget(null)}
       />
       <QrPosterModal
         vendor={qrOpen ? vendor : null}

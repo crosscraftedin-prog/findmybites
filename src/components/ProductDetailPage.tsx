@@ -35,6 +35,7 @@ import {
 } from '../utils/vendorCatalogRules';
 import { slugifySeoSegment } from '../utils/seoDirectory';
 import { FoodTypeBadge } from './FoodTypeBadge';
+import { ShopBuyNowModal } from './ShopBuyNowModal';
 
 interface ProductDetailPageProps {
   vendors: Vendor[];
@@ -79,6 +80,7 @@ export function ProductDetailPage({
   }, [vendors, vendorSlug, productSlug]);
 
   const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
+  const [buyNowOpen, setBuyNowOpen] = useState(false);
 
   if (isLoading && !resolved) {
     return (
@@ -408,6 +410,14 @@ export function ProductDetailPage({
             <div className="mt-6 flex flex-wrap gap-3">
               <button
                 type="button"
+                onClick={() => setBuyNowOpen(true)}
+                className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-extrabold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
+              >
+                <ShoppingBag className="size-4" aria-hidden="true" />
+                Buy Now
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   onGetQuote(
                     vendor,
@@ -415,20 +425,19 @@ export function ProductDetailPage({
                     product.id
                   )
                 }
-                className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-extrabold text-brand-foreground shadow-sm hover:bg-brand-hover"
+                className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 py-3 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand"
               >
-                <ShoppingBag className="size-4" aria-hidden="true" />
-                Request Quote / Order
+                Request Quote
               </button>
               {whatsappDirectUrl && (
                 <a
                   href={whatsappDirectUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#25D366] px-5 py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#1ebe5d]"
+                  className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#25D366]/40 bg-[#25D366]/10 px-4 py-3 text-sm font-bold text-[#15803d] transition-colors hover:bg-[#25D366]/20 dark:text-[#4ade80]"
                 >
                   <MessageCircle className="size-4" aria-hidden="true" />
-                  Order on WhatsApp
+                  Ask Baker
                 </a>
               )}
             </div>
@@ -544,6 +553,16 @@ export function ProductDetailPage({
           </section>
         )}
       </article>
+
+      <ShopBuyNowModal
+        isOpen={buyNowOpen}
+        vendor={vendor}
+        product={product}
+        initialVariantIndex={selectedVariantIdx}
+        currency={currency}
+        siteSettings={siteSettings}
+        onClose={() => setBuyNowOpen(false)}
+      />
     </div>
   );
 }

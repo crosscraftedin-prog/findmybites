@@ -6361,6 +6361,7 @@ export default function App() {
             onTrackWhatsAppClick={trackWhatsAppClick}
             onTrackShare={trackShare}
             razorpayLive={false}
+            siteSettings={siteSettings}
             leadModeActive={isVendorLeadModeActive(resolvedActiveVendor, siteSettings)}
             allowDirectOrderingOnLeadMode={Boolean(siteSettings.allowDirectOrderingOnLeadMode)}
             onGetQuote={(v, prefillItem, productId) =>
@@ -6403,6 +6404,7 @@ export default function App() {
             vendor={resolvedBioVendor}
             currency={currency}
             canEdit={canEditVendor(resolvedBioVendor)}
+            siteSettings={siteSettings}
             leadModeActive={isVendorLeadModeActive(resolvedBioVendor, siteSettings)}
             onGetQuote={(v, prefillItem) =>
               setLeadQuoteTarget({

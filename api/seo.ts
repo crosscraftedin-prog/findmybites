@@ -1213,6 +1213,9 @@ function renderHtml(params: {
       `<meta name="apple-domain-verification" content="${escapeHtml(params.siteContact.appleDomainVerification)}" />`
     );
   }
+  verificationMetaLines.push(
+    `<meta name="p:domain_verify" content="775f42c14c4be0e35a370d80e007c471" />`
+  );
   const verificationBlock = verificationMetaLines.length
     ? `\n  ${verificationMetaLines.join('\n  ')}`
     : '';

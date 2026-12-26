@@ -9,6 +9,7 @@ import {
   Package,
   Search,
   Send,
+  ShoppingBag,
   SlidersHorizontal,
   Store,
   UtensilsCrossed,
@@ -42,6 +43,7 @@ import { computeReliableDistanceKm } from '../utils/locationNormalization';
 import { vendorHasCookieBoxBuilder } from '../utils/cookieBox';
 import { vendorHasSnackBoxBuilder } from '../utils/snackBox';
 import { FoodCounterConveyor } from './FoodCounterConveyor';
+import { ShopBuyNowModal } from './ShopBuyNowModal';
 
 interface ShopMarketplaceViewProps {
   vendors: Vendor[];
@@ -197,6 +199,11 @@ export function ShopMarketplaceView({
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [previewEntry, setPreviewEntry] = useState<CatalogProductEntry | null>(null);
 
+  const [buyNowTarget, setBuyNowTarget] = useState<{
+    vendor: Vendor;
+    product: VendorProduct;
+  } | null>(null);
+
   const openPreview = (entry: CatalogProductEntry | null) => {
     setPreviewEntry(entry);
     onProductPreviewChange?.(entry ? { vendor: entry.vendor, product: entry.product } : null);
@@ -205,7 +212,9 @@ export function ShopMarketplaceView({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (previewEntry) {
+        if (buyNowTarget) {
+          setBuyNowTarget(null);
+        } else if (previewEntry) {
           openPreview(null);
         } else {
           onClose();
@@ -214,7 +223,7 @@ export function ShopMarketplaceView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewEntry, onClose]);
+  }, [buyNowTarget, previewEntry, onClose]);
 
   // Flatten ONLY eligible, shown Shop products across active non-demo vendors
   const allEntries = useMemo<CatalogProductEntry[]>(() => {
@@ -931,8 +940,6 @@ export function ShopMarketplaceView({
                   isEggless,
                   isPerGuest,
                 } = entry;
-                const leadMode =
-                  isVendorLeadModeActive(vendor, siteSettings) || !vendor.whatsappNumber?.trim();
                 const locationText =
                   vendor.area && vendor.area.toLowerCase() !== vendor.city.toLowerCase()
                     ? `${vendor.area}, ${vendor.city}`
@@ -947,12 +954,6 @@ export function ShopMarketplaceView({
                       : isEggless
                         ? 'Eggless'
                         : '';
-                const waUrl = leadMode
-                  ? ''
-                  : buildWhatsAppUrl(
-                      vendor,
-                      `Hi ${vendor.name}, I saw "${product.name}" on FindMyBites Shop and would like to enquire about ordering it.`
-                    );
                 const variantCount = product.variants?.length ?? 0;
                 const formattedPrice = formatMoney(effectivePriceUsd, currency);
                 const perGuestPriceText = isPerGuest
@@ -1055,26 +1056,14 @@ export function ShopMarketplaceView({
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1.5">
-                            {leadMode ? (
-                              <button
-                                type="button"
-                                onClick={() => onGetQuote(vendor, product.name, product.id)}
-                                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
-                              >
-                                <Send className="size-3.5" aria-hidden="true" />
-                                Get quote
-                              </button>
-                            ) : (
-                              <a
-                                href={waUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#25D366] px-3 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
-                              >
-                                <MessageCircle className="size-3.5" aria-hidden="true" />
-                                WhatsApp
-                              </a>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => setBuyNowTarget({ vendor, product })}
+                              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-extrabold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover whitespace-nowrap"
+                            >
+                              <ShoppingBag className="size-3.5" aria-hidden="true" />
+                              Buy Now
+                            </button>
                           </div>
                         </div>
 
@@ -1228,6 +1217,19 @@ export function ShopMarketplaceView({
               )}
 
               <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = previewEntry;
+                    openPreview(null);
+                    setBuyNowTarget({ vendor: target.vendor, product: target.product });
+                  }}
+                  className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-extrabold text-brand-foreground transition-colors hover:bg-brand-hover"
+                >
+                  <ShoppingBag className="size-4" aria-hidden="true" />
+                  Buy Now
+                </button>
+
                 {isVendorLeadModeActive(previewEntry.vendor, siteSettings) ||
                 !previewEntry.vendor.whatsappNumber?.trim() ? (
                   <button
@@ -1237,10 +1239,10 @@ export function ShopMarketplaceView({
                       openPreview(null);
                       onGetQuote(target.vendor, target.product.name, target.product.id);
                     }}
-                    className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-extrabold text-brand-foreground transition-colors hover:bg-brand-hover"
+                    className="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-4 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand whitespace-nowrap"
                   >
                     <Send className="size-4" aria-hidden="true" />
-                    Get quote from {previewEntry.vendor.name}
+                    Get quote
                   </button>
                 ) : (
                   <a
@@ -1250,10 +1252,10 @@ export function ShopMarketplaceView({
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 text-sm font-extrabold text-white transition-colors hover:bg-[#1ebe5d]"
+                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-4 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand whitespace-nowrap"
                   >
                     <MessageCircle className="size-4" aria-hidden="true" />
-                    Message on WhatsApp
+                    Ask Baker
                   </a>
                 )}
 
@@ -1267,13 +1269,23 @@ export function ShopMarketplaceView({
                   className="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border bg-background px-4 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand whitespace-nowrap"
                 >
                   <ExternalLink className="size-4" aria-hidden="true" />
-                  More from this store
+                  Store
                 </button>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* Buy Now → Direct WhatsApp Order Modal */}
+      <ShopBuyNowModal
+        isOpen={Boolean(buyNowTarget)}
+        vendor={buyNowTarget?.vendor ?? null}
+        product={buyNowTarget?.product ?? null}
+        currency={currency}
+        siteSettings={siteSettings}
+        onClose={() => setBuyNowTarget(null)}
+      />
     </div>
   );
 }
