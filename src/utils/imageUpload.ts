@@ -89,8 +89,31 @@ export async function compressImageFile(
   return compressDataUrlImage(rawDataUrl, options);
 }
 
+const GOOGLE_MAPS_URL_IN_TEXT_RE =
+  /https?:\/\/(?:(?:www\.)?(?:google\.[a-z.]{2,6}\/maps|maps\.google\.[a-z.]{2,6})|maps\.app\.goo\.gl|goo\.gl\/maps|g\.page|share\.google)[^\s"'<>]*/i;
+
+/**
+ * Extracts a clean Google Maps URL from a raw paste (including mobile share text
+ * like "VK Home Foods https://maps.app.goo.gl/...").
+ */
+export function extractGoogleMapsUrl(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(GOOGLE_MAPS_URL_IN_TEXT_RE);
+  if (!match) return null;
+  const cleaned = match[0].replace(/[),.;]+$/, '');
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Extracts latitude & longitude from a Google Maps link or plain "lat, lng" paste.
+ * Prefers exact place pin (!3dlat!4dlng) over map viewport center (@lat,lng).
  */
 export function parseCoordsFromMapsLink(
   input: string
@@ -98,11 +121,10 @@ export function parseCoordsFromMapsLink(
   const trimmed = input.trim();
   if (!trimmed) return null;
 
-  // Match @lat,lng (Google Maps URLs) or q=lat,lng or !3dlat!4dlng
   const patterns = [
-    /@(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
-    /[?&](?:q|ll)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
     /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
+    /[?&](?:q|ll|query)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i,
+    /@(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
     /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/,
   ];
 
@@ -125,3 +147,49 @@ export function parseCoordsFromMapsLink(
   }
   return null;
 }
+
+/**
+ * Resolves exact GPS coordinates from either a full Google Maps URL, plain "lat, lng",
+ * or a short Google Maps share link (maps.app.goo.gl, goo.gl/maps, g.page, share.google)
+ * via the server-side redirect resolver.
+ */
+export async function resolveCoordsFromMapsLink(
+  input: string
+): Promise<{ lat: number; lng: number; resolvedUrl?: string } | null> {
+  const local = parseCoordsFromMapsLink(input);
+  if (local) return local;
+
+  const mapsUrl = extractGoogleMapsUrl(input);
+  if (!mapsUrl) return null;
+
+  try {
+    const resp = await fetch(
+      `/api/db/resolve-maps-link?url=${encodeURIComponent(mapsUrl)}`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      lat?: number;
+      lng?: number;
+      resolvedUrl?: string;
+    };
+    if (
+      data.ok &&
+      typeof data.lat === 'number' &&
+      typeof data.lng === 'number' &&
+      Number.isFinite(data.lat) &&
+      Number.isFinite(data.lng)
+    ) {
+      return {
+        lat: Number(data.lat.toFixed(6)),
+        lng: Number(data.lng.toFixed(6)),
+        resolvedUrl: data.resolvedUrl,
+      };
+    }
+  } catch {
+    // Ignore transient network errors; caller can still keep the URL
+  }
+  return null;
+}
+

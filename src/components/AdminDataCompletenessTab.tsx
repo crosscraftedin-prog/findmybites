@@ -41,7 +41,11 @@ import {
 } from '../utils/vendorCatalogRules';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import { formatUtmBadgeLabel } from '../utils/utmAttribution';
-import { compressImageFile } from '../utils/imageUpload';
+import {
+  compressImageFile,
+  extractGoogleMapsUrl,
+  resolveCoordsFromMapsLink,
+} from '../utils/imageUpload';
 import { generateStoreBioWithAi, updateVendorInCloud } from '../services/firestoreService';
 
 type CompletenessKey = VendorCompletenessItem['key'];
@@ -446,12 +450,13 @@ function InlineQuickFixPanel({
           jumpToNext
         );
       } else if (fieldKey === 'coordinates') {
-        const parsedFromLink = parseCoordsFromInput(mapsLink);
+        const parsedFromLink =
+          parseCoordsFromInput(mapsLink) || (await resolveCoordsFromMapsLink(mapsLink));
         const lat = latInput.trim() ? Number(latInput.trim()) : parsedFromLink?.lat ?? NaN;
         const lng = lngInput.trim() ? Number(lngInput.trim()) : parsedFromLink?.lng ?? NaN;
         if (!isValidLatLng(lat, lng)) {
           setError(
-            'Enter valid Latitude & Longitude, or paste a full Google Maps URL containing @lat,lng coordinates.'
+            'Enter valid Latitude & Longitude, or paste a Google Maps link (short or full URL).'
           );
           setSaving(false);
           return;
@@ -463,7 +468,7 @@ function InlineQuickFixPanel({
           setSaving(false);
           return;
         }
-        const trimmedUrl = mapsLink.trim();
+        const trimmedUrl = extractGoogleMapsUrl(mapsLink) || mapsLink.trim();
         const isHttpUrl = /^https?:\/\//i.test(trimmedUrl);
         await updateVendorInCloud(vendor.id, {
           lat: Number(lat.toFixed(6)),

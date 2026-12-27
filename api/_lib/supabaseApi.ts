@@ -2871,6 +2871,141 @@ export function createSupabaseApiRouter(): MicroRouter {
     });
   });
 
+  // --- Resolve short Google Maps share links (maps.app.goo.gl, goo.gl/maps, g.page, share.google) to exact lat/lng ---
+  router.get('/resolve-maps-link', async (req, res) => {
+    res.setHeader?.('Cache-Control', 'no-store');
+    const rawUrl = String(req.query?.url || '').trim();
+    if (!rawUrl || rawUrl.length > 600) {
+      return res.status(400).json({ ok: false, error: 'Missing or invalid Google Maps URL.' });
+    }
+
+    const isAllowedGoogleMapsHost = (urlObj: URL): boolean => {
+      if (urlObj.protocol !== 'https:' && urlObj.protocol !== 'http:') return false;
+      const host = urlObj.hostname.toLowerCase();
+      if (host === 'maps.app.goo.gl' || host === 'g.page' || host === 'share.google') return true;
+      if (host === 'goo.gl' && urlObj.pathname.toLowerCase().startsWith('/maps')) return true;
+      if (/^maps\.google\.[a-z.]{2,6}$/.test(host)) return true;
+      if (/^(?:www\.)?google\.[a-z.]{2,6}$/.test(host)) {
+        return (
+          urlObj.pathname.toLowerCase().startsWith('/maps') ||
+          urlObj.pathname.toLowerCase().startsWith('/search') ||
+          urlObj.pathname === '/'
+        );
+      }
+      return false;
+    };
+
+    const parseCoordsFromUrl = (target: string): { lat: number; lng: number } | null => {
+      const patterns = [
+        /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
+        /[?&](?:q|ll|query)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i,
+        /@(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
+      ];
+      for (const re of patterns) {
+        const m = target.match(re);
+        if (m) {
+          const lat = Number(m[1]);
+          const lng = Number(m[2]);
+          if (
+            Number.isFinite(lat) &&
+            Number.isFinite(lng) &&
+            lat >= -90 &&
+            lat <= 90 &&
+            lng >= -180 &&
+            lng <= 180
+          ) {
+            return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+          }
+        }
+      }
+      // Fallback: DMS format like 17°23'55.2"N+78°35'27.3"E
+      const decoded = decodeURIComponent(target);
+      const dms = decoded.match(
+        /(\d{1,2})°(\d{1,2})'(\d{1,2}(?:\.\d+)?)"([NS])[\s+]+(\d{1,3})°(\d{1,2})'(\d{1,2}(?:\.\d+)?)"([EW])/i
+      );
+      if (dms) {
+        const latAbs = Number(dms[1]) + Number(dms[2]) / 60 + Number(dms[3]) / 3600;
+        const lngAbs = Number(dms[5]) + Number(dms[6]) / 60 + Number(dms[7]) / 3600;
+        const lat = dms[4].toUpperCase() === 'S' ? -latAbs : latAbs;
+        const lng = dms[8].toUpperCase() === 'W' ? -lngAbs : lngAbs;
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+        }
+      }
+      return null;
+    };
+
+    let currentUrl: URL;
+    try {
+      currentUrl = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ ok: false, error: 'Invalid URL format.' });
+    }
+
+    if (!isAllowedGoogleMapsHost(currentUrl)) {
+      return res.status(400).json({ ok: false, error: 'Only Google Maps links are supported.' });
+    }
+
+    const direct = parseCoordsFromUrl(currentUrl.toString());
+    if (direct) {
+      return res.json({ ok: true, ...direct, resolvedUrl: currentUrl.toString() });
+    }
+
+    try {
+      let urlToFollow = currentUrl;
+      for (let hop = 0; hop < 5; hop++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          const resp = await fetch(urlToFollow.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; FindMyBitesMapsResolver/1.0)',
+              Accept: 'text/html,application/xhtml+xml',
+            },
+          });
+          clearTimeout(timer);
+
+          const loc = resp.headers.get('location');
+          if (loc && resp.status >= 300 && resp.status < 400) {
+            const nextUrl = new URL(loc, urlToFollow);
+            const coords = parseCoordsFromUrl(nextUrl.toString());
+            if (coords) {
+              return res.json({ ok: true, ...coords, resolvedUrl: nextUrl.toString() });
+            }
+            if (!isAllowedGoogleMapsHost(nextUrl)) {
+              break;
+            }
+            urlToFollow = nextUrl;
+            continue;
+          }
+
+          // Some Google pages include coordinates inside meta/canonical or body links
+          const finalCoords = parseCoordsFromUrl(resp.url || urlToFollow.toString());
+          if (finalCoords) {
+            return res.json({
+              ok: true,
+              ...finalCoords,
+              resolvedUrl: resp.url || urlToFollow.toString(),
+            });
+          }
+          break;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      return res.json({
+        ok: false,
+        resolvedUrl: urlToFollow.toString(),
+        error: 'Could not extract coordinates from this Google Maps link.',
+      });
+    } catch {
+      return res.status(502).json({ ok: false, error: 'Failed to resolve Google Maps link.' });
+    }
+  });
+
   // --- AUTH STATUS (server-verified Firebase token -> admin capability flag) ---
   router.get('/auth/me', async (req, res) => {
     res.setHeader?.('Cache-Control', 'no-store');

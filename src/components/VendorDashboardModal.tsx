@@ -125,7 +125,12 @@ import {
   updateVendorInCloud,
 } from '../services/firestoreService';
 import { requestBrowserGpsLocation } from '../utils/geolocation';
-import { compressDataUrlImage, compressImageFile } from '../utils/imageUpload';
+import {
+  compressDataUrlImage,
+  compressImageFile,
+  extractGoogleMapsUrl,
+  resolveCoordsFromMapsLink,
+} from '../utils/imageUpload';
 import {
   FREE_PLAN_MAX_PRODUCTS,
   isValidUpiId,
@@ -1413,6 +1418,12 @@ export function VendorDashboardModal({
         (c) => c && c !== resolvedPrimaryCategory
       );
 
+      const cleanMapsUrl =
+        extractGoogleMapsUrl(editGoogleMapsUrl) || editGoogleMapsUrl.trim();
+      const mapsUrlChanged = cleanMapsUrl !== (vendor.googleMapsUrl || '').trim();
+      const resolvedMapsCoords =
+        cleanMapsUrl && mapsUrlChanged ? await resolveCoordsFromMapsLink(cleanMapsUrl) : null;
+
       await updateVendorInCloud(vendor.id, {
         name: editName,
         ownerName: editOwnerName.trim(),
@@ -1438,7 +1449,10 @@ export function VendorDashboardModal({
         bioHandle: editBioHandle,
         bioTheme: editBioTheme,
         instagramHandle: editInstagram,
-        googleMapsUrl: editGoogleMapsUrl.trim(),
+        googleMapsUrl: cleanMapsUrl,
+        ...(resolvedMapsCoords
+          ? { lat: resolvedMapsCoords.lat, lng: resolvedMapsCoords.lng }
+          : {}),
         googleReviewUrl: editGoogleReviewUrl.trim(),
         customLinks: editCustomLinks,
         orderingConfig,

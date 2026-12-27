@@ -82,7 +82,11 @@ import {
   adminLogHandoverSent,
   adminRevokeTransfer,
 } from '../services/firestoreService';
-import { compressImageFile } from '../utils/imageUpload';
+import {
+  compressImageFile,
+  extractGoogleMapsUrl,
+  resolveCoordsFromMapsLink,
+} from '../utils/imageUpload';
 import { maskPhone, maskSecretCode } from '../utils/adminSafety';
 import {
   FREE_PLAN_MAX_PRODUCTS,
@@ -452,6 +456,7 @@ export function AdminPanelModal({
   const [phoneLocal, setPhoneLocal] = useState('');
   const [bioHandle, setBioHandle] = useState('');
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
+  const [resolvingMapsPin, setResolvingMapsPin] = useState(false);
   const [googleReviewUrl, setGoogleReviewUrl] = useState('');
   const [tagline, setTagline] = useState(FOOD_DEFAULT_TAGLINE);
   const [description, setDescription] = useState(FOOD_DEFAULT_DESCRIPTION);
@@ -674,6 +679,24 @@ export function AdminPanelModal({
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
+  };
+
+  const handleAdminGoogleMapsChange = (rawValue: string) => {
+    setGoogleMapsUrl(rawValue);
+    const cleanUrl = extractGoogleMapsUrl(rawValue);
+    if (!cleanUrl && !/-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(rawValue)) return;
+    setResolvingMapsPin(true);
+    void resolveCoordsFromMapsLink(cleanUrl || rawValue)
+      .then((coords) => {
+        if (coords) {
+          setLat(Number(coords.lat.toFixed(6)));
+          setLng(Number(coords.lng.toFixed(6)));
+          onToast(`Extracted GPS pin from Google Maps: ${coords.lat}, ${coords.lng}`);
+        }
+      })
+      .finally(() => {
+        setResolvingMapsPin(false);
+      });
   };
 
   const handleCoverUpload = async (file: File | null) => {
@@ -1074,7 +1097,9 @@ export function AdminPanelModal({
           : undefined,
       bioHandle: bioHandle.trim() || slugBase,
       bioTheme: isParty ? 'party' : 'saffron',
-      ...(googleMapsUrl.trim() ? { googleMapsUrl: googleMapsUrl.trim() } : {}),
+      ...((extractGoogleMapsUrl(googleMapsUrl) || googleMapsUrl.trim())
+        ? { googleMapsUrl: extractGoogleMapsUrl(googleMapsUrl) || googleMapsUrl.trim() }
+        : {}),
       ...(googleReviewUrl.trim() ? { googleReviewUrl: googleReviewUrl.trim() } : {}),
       serviceAreas: [
         sanitizePlainText(area, 100) || city.trim(),
@@ -2180,15 +2205,20 @@ export function AdminPanelModal({
 
                     <div>
                       <label className="mb-1 block text-xs font-bold text-foreground">
-                        Google Maps Place Link (Optional)
+                        Google Maps Place Link (Auto-fills GPS Pin)
                       </label>
                       <input
                         type="url"
                         value={googleMapsUrl}
-                        onChange={(e) => setGoogleMapsUrl(e.target.value)}
+                        onChange={(e) => handleAdminGoogleMapsChange(e.target.value)}
                         placeholder="https://maps.app.goo.gl/..."
                         className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
                       />
+                      {resolvingMapsPin && (
+                        <p className="mt-1 text-[11px] font-medium text-brand">
+                          Extracting GPS coordinates from Google Maps link…
+                        </p>
+                      )}
                     </div>
 
                     <div>

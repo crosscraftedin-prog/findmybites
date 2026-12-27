@@ -86,7 +86,12 @@ import {
   suggestStartingPriceUnitForCategory,
   usdToLocal,
 } from '../data/vendors';
-import { compressImageFile, parseCoordsFromMapsLink } from '../utils/imageUpload';
+import {
+  compressImageFile,
+  extractGoogleMapsUrl,
+  parseCoordsFromMapsLink,
+  resolveCoordsFromMapsLink,
+} from '../utils/imageUpload';
 import { requestBrowserGpsLocation, resolveRegionFromCoords } from '../utils/geolocation';
 import { validateVendorLeadModeContactText } from '../utils/contactFilter';
 import {
@@ -702,7 +707,31 @@ export function ListBusinessModal({
       setLngInput(String(parsed.lng));
       setGpsStatus({
         type: 'ok',
-        text: `Extracted coordinates: ${parsed.lat}, ${parsed.lng}`,
+        text: `Extracted exact pin from Google Maps: ${parsed.lat}, ${parsed.lng}`,
+      });
+      return;
+    }
+
+    const mapsUrl = extractGoogleMapsUrl(value);
+    if (mapsUrl) {
+      setGpsStatus({
+        type: 'ok',
+        text: 'Resolving exact GPS pin from your Google Maps link…',
+      });
+      void resolveCoordsFromMapsLink(mapsUrl).then((resolved) => {
+        if (!resolved) {
+          setGpsStatus({
+            type: 'ok',
+            text: 'Google Maps link saved for Directions. You can also enter Lat/Lng or tap GPS if you are at the kitchen.',
+          });
+          return;
+        }
+        setLatInput(String(resolved.lat));
+        setLngInput(String(resolved.lng));
+        setGpsStatus({
+          type: 'ok',
+          text: `Extracted exact pin from Google Maps: ${resolved.lat}, ${resolved.lng}`,
+        });
       });
     }
   };
@@ -1129,13 +1158,7 @@ export function ListBusinessModal({
       bioHandle = slug;
     }
 
-    const trimmedMaps = mapsPaste.trim();
-    const googleMapsUrl =
-      /^https?:\/\/(www\.)?(google\.[a-z.]+\/maps|maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(
-        trimmedMaps
-      )
-        ? trimmedMaps
-        : undefined;
+    const googleMapsUrl = extractGoogleMapsUrl(mapsPaste) || undefined;
 
     const firstUploadedProductImg = products.find((p) => p.image.trim().length > 0)?.image || '';
     const coverImg = coverDataUrl || firstUploadedProductImg || defaultCover;

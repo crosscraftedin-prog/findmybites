@@ -126,7 +126,10 @@ import {
   isProductPriceUnconfirmed,
   isVendorVerified,
 } from '../utils/vendorCatalogRules';
-import { normalizeLocationDisplay } from '../utils/locationNormalization';
+import {
+  isGenericFallbackCoords,
+  normalizeLocationDisplay,
+} from '../utils/locationNormalization';
 import {
   DEFAULT_STOREFRONT_FILTER_STATE,
   type StorefrontFilterState,
@@ -924,9 +927,13 @@ export function VendorWebsiteView({
 
   const isPaid = vendor.planTier === 'business' || vendor.planTier === 'pro';
   const isOrderingPaused = vendor.orderingConfig?.acceptingOrders === false;
-  const safeGoogleMapsUrl = vendor.googleMapsUrl
-    ? sanitizeSafeHttpUrl(vendor.googleMapsUrl)
-    : null;
+  const safeGoogleMapsUrl =
+    (vendor.googleMapsUrl ? sanitizeSafeHttpUrl(vendor.googleMapsUrl) : null) ||
+    (!isGenericFallbackCoords(vendor.lat, vendor.lng)
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+          `${vendor.lat},${vendor.lng}`
+        )}`
+      : null);
   const safeGoogleReviewUrl = vendor.googleReviewUrl
     ? sanitizeSafeHttpUrl(vendor.googleReviewUrl)
     : null;
@@ -1931,6 +1938,19 @@ export function VendorWebsiteView({
                     .join(', ');
                 })()}
               </p>
+              {safeGoogleMapsUrl && (
+                <div className="mt-3">
+                  <a
+                    href={safeGoogleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-bold text-foreground transition-colors hover:border-brand hover:text-brand"
+                  >
+                    <Navigation className="size-3.5 text-brand" aria-hidden="true" />
+                    Open in Google Maps
+                  </a>
+                </div>
+              )}
               {(vendor.allStatesCoverage || (vendor.serviceStates && vendor.serviceStates.length > 0)) && (
                 <div className="mt-4 border-t border-border pt-3.5">
                   <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">

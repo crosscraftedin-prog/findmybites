@@ -496,6 +496,21 @@ function extractOrderingConfig(customLinks: unknown): VendorRecord['orderingConf
   return undefined;
 }
 
+function extractGoogleMapsUrlFromLinks(customLinks: unknown): string | undefined {
+  if (!Array.isArray(customLinks)) return undefined;
+  for (const item of customLinks) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      (item as Record<string, unknown>).id === '__fmb_gbp_maps__'
+    ) {
+      const url = (item as Record<string, unknown>).url;
+      if (typeof url === 'string' && url.trim()) return url.trim();
+    }
+  }
+  return undefined;
+}
+
 function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null {
   const slug = typeof row.slug === 'string' ? row.slug.trim() : '';
   const name = typeof row.name === 'string' ? row.name.trim() : '';
@@ -633,9 +648,9 @@ function parseSupabaseVendor(row: Record<string, unknown>): VendorRecord | null 
         ? row.seo_keywords.trim()
         : undefined,
     googleMapsUrl:
-      typeof row.google_maps_url === 'string' && row.google_maps_url.trim()
+      (typeof row.google_maps_url === 'string' && row.google_maps_url.trim()
         ? row.google_maps_url.trim()
-        : undefined,
+        : undefined) || extractGoogleMapsUrlFromLinks(row.custom_links),
     instagramUrl:
       typeof row.instagram_url === 'string' && row.instagram_url.trim()
         ? row.instagram_url.trim()
