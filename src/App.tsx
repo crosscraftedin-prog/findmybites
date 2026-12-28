@@ -69,6 +69,7 @@ import type { VendorMetrics } from './components/VendorWebsiteView';
 import { BOXBITE_IMAGES } from './data/boxAndBiteCatalog';
 import { BOX_AND_BITE_CONFIG } from './data/boxAndBiteConfig';
 import floatingCakeImg from './assets/images/floating-cake.webp';
+import floatingEventsDjImg from './assets/images/floating-events-dj.png';
 import {
   buildShopProductSlug,
   findShopProductBySlug,
@@ -3524,7 +3525,7 @@ export default function App() {
                     }`}
                   />
                   <img
-                    src="/assets/aistudio/Pastel_Balloon_Arch_DJ_Party_Setup_a956487d.png"
+                    src={floatingEventsDjImg}
                     alt="Party decor and DJ setup in Hyderabad"
                     aria-hidden={ecosystem !== 'PIMPMYPARTY'}
                     width={620}
