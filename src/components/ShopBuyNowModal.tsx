@@ -141,6 +141,7 @@ export function ShopBuyNowModal({
       vendor.slug
     )}/${encodeURIComponent(buildShopProductSlug(product, vendor.products))}`;
 
+    const isGiftingVendor = /(corporate\s*gifting|gifting|hamper)/i.test(vendor.category || '');
     const lines = [
       'Hi FindMyBites! I want to buy this item from the Shop:',
       '',
@@ -148,7 +149,7 @@ export function ShopBuyNowModal({
       activeVariant?.label ? `*Option / Size:* ${activeVariant.label}` : '',
       `*Quantity:* ${qty}${isPerGuest ? ' guests' : ''}`,
       unitPriceUsd > 0 ? `*Price:* ${unitFormatted}${qty > 1 ? ` (Est. Total: ${totalFormatted})` : ''}` : '',
-      `*Baker / Store:* ${vendor.name} (${vendorLocation})`,
+      `*${isGiftingVendor ? 'Gifting Store' : 'Baker / Store'}:* ${vendor.name} (${vendorLocation})`,
       `*Link:* ${productUrl}`,
       '',
       '*Order Details:*',
@@ -158,7 +159,9 @@ export function ShopBuyNowModal({
         ? `• Delivery Area / Address: ${areaAddress.trim()}`
         : '',
       customerName.trim() ? `• Name: ${customerName.trim()}` : '',
-      notes.trim() ? `• Message on Cake / Notes: ${notes.trim()}` : '',
+      notes.trim()
+        ? `• ${isGiftingVendor ? 'Logo / Engraving / Customization Notes' : 'Message on Cake / Notes'}: ${notes.trim()}`
+        : '',
       '',
       'Please confirm availability & share payment details!',
     ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
@@ -417,21 +420,34 @@ export function ShopBuyNowModal({
             )}
           </div>
 
-          {/* Cake Message / Eggless / Notes */}
-          <div>
-            <label className="block text-xs font-semibold text-foreground">
-              Message on Cake / Eggless / Special Notes{' '}
-              <span className="font-normal text-muted-foreground">(optional)</span>
-            </label>
-            <input
-              type="text"
-              maxLength={180}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder='e.g. "Happy New Year 2027" · Eggless'
-              className="mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
-            />
-          </div>
+          {/* Customization / Cake Message / Notes */}
+          {(() => {
+            const isGiftingVendor = /(corporate\s*gifting|gifting|hamper)/i.test(
+              vendor.category || ''
+            );
+            return (
+              <div>
+                <label className="block text-xs font-semibold text-foreground">
+                  {isGiftingVendor
+                    ? 'Logo Printing / Engraving / Bulk Notes'
+                    : 'Message on Cake / Eggless / Special Notes'}{' '}
+                  <span className="font-normal text-muted-foreground">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={180}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder={
+                    isGiftingVendor
+                      ? 'e.g. Company logo print, name engraving, color or bulk pack notes'
+                      : 'e.g. "Happy New Year 2027" · Eggless'
+                  }
+                  className="mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
+                />
+              </div>
+            );
+          })()}
         </div>
 
         {/* Sticky Footer CTA */}

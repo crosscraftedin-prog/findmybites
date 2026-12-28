@@ -128,6 +128,7 @@ interface ListBusinessModalProps {
   initialPlanTier?: PlanTier;
   initialBillingCycle?: BillingCycle;
   initialChristmasSpecial?: boolean;
+  initialCategory?: string;
   defaultCountry?: Exclude<LaunchCountry, 'All'>;
   existingSlugs?: string[];
   currency: CurrencyCode;
@@ -193,6 +194,7 @@ const DEFAULT_IMAGE_BY_CATEGORY: Record<string, string> = {
   'Bar, Mocktails & Beverage Carts': IMG_BAR,
   'Snack Boxes & Party Platters': IMG_GIFTING,
   'Dessert Tables & Sweet Stations': IMG_DESSERTS,
+  'Corporate Gifting': IMG_GIFTING,
   'Gifting, Hampers & Return Favors': IMG_GIFTING,
   'Mithai, Chocolatiers & Dates': IMG_MITHAI,
   'Food Trucks & Pop-Up Carts': IMG_LIVE_COUNTER,
@@ -217,6 +219,7 @@ export function ListBusinessModal({
   initialPlanTier = 'free',
   initialBillingCycle = 'monthly',
   initialChristmasSpecial = false,
+  initialCategory,
   defaultCountry = 'India',
   existingSlugs = [],
   currency,
@@ -514,11 +517,30 @@ export function ListBusinessModal({
         setLngInput('');
         setFormCurrency(COUNTRY_DEFAULT_CURRENCY[defaultCountry] || currency || 'INR');
       }
+
+      if (initialCategory) {
+        const isPartyCat = (PARTY_CATEGORIES as readonly string[]).includes(initialCategory);
+        const targetMarket: 'food' | 'party' = isPartyCat ? 'party' : 'food';
+        setMarketplace(targetMarket);
+        setCategory(initialCategory);
+        const suggestedUnit = suggestStartingPriceUnitForCategory(initialCategory, targetMarket);
+        setStartingPriceUnit(suggestedUnit);
+        setSecondaryPriceUnit(suggestedUnit);
+        if (initialCategory === 'Corporate Gifting') {
+          setProducts((prev) =>
+            prev.map((item, idx) =>
+              idx === 0 && !item.name.trim()
+                ? { ...item, unitType: 'set', unitQuantity: '1', serves: '1 set' }
+                : item
+            )
+          );
+        }
+      }
     } else {
       draftHydratedRef.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialChristmasSpecial, isOpen, defaultCountry]);
+  }, [initialChristmasSpecial, initialCategory, isOpen, defaultCountry]);
 
   // Auto-save onboarding draft to localStorage so mobile bakers never lose progress
   useEffect(() => {
@@ -2140,7 +2162,7 @@ export function ListBusinessModal({
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  Food, Cakes &amp; Catering
+                  Food, Cakes &amp; Corporate Gifting
                 </button>
                 <button
                   type="button"
@@ -2172,6 +2194,15 @@ export function ListBusinessModal({
                   const suggestedMode = suggestBuilderModeForCategory(nextCat);
                   setCustomBuilderMode(suggestedMode);
                   setCustomBuilderMinQty(getCustomBuilderModeConfig(suggestedMode).defaultMinQty);
+                  if (nextCat === 'Corporate Gifting') {
+                    setProducts((prev) =>
+                      prev.map((item, idx) =>
+                        idx === 0 && !item.name.trim()
+                          ? { ...item, unitType: 'set', unitQuantity: '1', serves: '1 set' }
+                          : item
+                      )
+                    );
+                  }
                 }}
                 className="min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
               >
@@ -2193,16 +2224,66 @@ export function ListBusinessModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-extrabold text-foreground">
-                    Add your 1st {marketplace === 'party' ? 'package or service' : 'cake or menu item'} *
+                    Add your 1st{' '}
+                    {category === 'Corporate Gifting'
+                      ? 'corporate gift product'
+                      : marketplace === 'party'
+                        ? 'package or service'
+                        : 'cake or menu item'}{' '}
+                    *
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Customers love seeing a real photo and starting price before reaching out. You can add more items anytime.
+                    {category === 'Corporate Gifting'
+                      ? 'List custom mugs, bottles, diaries, T-shirts, 3-in-1 / 5-in-1 executive gift sets, crystal keepsakes or employee welcome kits with a real photo & price.'
+                      : 'Customers love seeing a real photo and starting price before reaching out. You can add more items anytime.'}
                   </p>
                 </div>
                 <span className="rounded-md bg-background px-2 py-0.5 text-[11px] font-bold text-brand ring-1 ring-brand-border">
                   Photo + Price required
                 </span>
               </div>
+
+              {category === 'Corporate Gifting' && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-muted-foreground">
+                    Quick templates:
+                  </span>
+                  {[
+                    { name: 'Custom Logo Ceramic Mug (Sublimation)', unitType: 'pcs' as ProductUnitType, price: 249 },
+                    { name: '3-in-1 Executive Corporate Gift Set', unitType: 'set' as ProductUnitType, price: 799 },
+                    { name: 'Laser Engraved Vacuum Steel Bottle', unitType: 'pcs' as ProductUnitType, price: 499 },
+                    { name: 'Engraved Office Diary & Metal Pen Set', unitType: 'set' as ProductUnitType, price: 449 },
+                    { name: 'Custom Printed Corporate T-Shirt', unitType: 'pcs' as ProductUnitType, price: 399 },
+                    { name: 'Employee Welcome Kit (5-in-1 Box)', unitType: 'box' as ProductUnitType, price: 1499 },
+                    { name: '3D Crystal Photo Keepsake Frame', unitType: 'pcs' as ProductUnitType, price: 899 },
+                  ].map((tpl) => (
+                    <button
+                      key={tpl.name}
+                      type="button"
+                      onClick={() => {
+                        setStepError(null);
+                        setProducts((prev) =>
+                          prev.map((item, i) =>
+                            i === 0
+                              ? {
+                                  ...item,
+                                  name: tpl.name,
+                                  unitType: tpl.unitType,
+                                  unitQuantity: '1',
+                                  serves: formatProductServesLabel('1', tpl.unitType),
+                                  priceLocal: formCurrency === 'INR' ? tpl.price : item.priceLocal,
+                                }
+                              : item
+                          )
+                        );
+                      }}
+                      className="cursor-pointer rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-foreground transition-colors hover:border-brand hover:text-brand"
+                    >
+                      + {tpl.name.split(' (')[0]}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="sm:col-span-2">
@@ -2222,9 +2303,11 @@ export function ListBusinessModal({
                       );
                     }}
                     placeholder={
-                      marketplace === 'party'
-                        ? 'e.g. Birthday Balloon Arch Setup'
-                        : 'e.g. 1 kg Belgian Chocolate Truffle Cake'
+                      category === 'Corporate Gifting'
+                        ? 'e.g. 3-in-1 Corporate Gift Set / Custom Logo Ceramic Mug'
+                        : marketplace === 'party'
+                          ? 'e.g. Birthday Balloon Arch Setup'
+                          : 'e.g. 1 kg Belgian Chocolate Truffle Cake'
                     }
                     className="mt-1.5 min-h-[44px] w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-foreground focus:border-brand focus:outline-none"
                   />

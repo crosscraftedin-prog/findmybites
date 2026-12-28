@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   BookOpen,
   Compass,
+  Gift,
   KeyRound,
   LogIn,
   Moon,
@@ -45,6 +46,7 @@ interface HeaderProps {
   onOpenWallet?: () => void;
   onOpenHowItWorks?: () => void;
   onOpenBoxAndBite?: () => void;
+  onOpenCorporateGifting?: () => void;
   onSignIn: () => void;
   onNotice?: (message: string) => void;
 }
@@ -72,6 +74,7 @@ export function Header({
   onOpenWallet,
   onOpenHowItWorks,
   onOpenBoxAndBite,
+  onOpenCorporateGifting,
   onSignIn,
   onNotice,
 }: HeaderProps) {
@@ -178,6 +181,18 @@ export function Header({
           >
             <Sparkles className="size-3.5" aria-hidden="true" />
             New Year Cakes
+          </a>
+          <a
+            href="#corporate-gifting-hub"
+            onClick={(e) => {
+              if (!onOpenCorporateGifting || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenCorporateGifting();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-rose-500/12 px-2.5 py-1.5 text-xs font-bold text-rose-800 transition-colors hover:bg-rose-500/20 dark:bg-rose-400/15 dark:text-rose-200 xl:text-sm whitespace-nowrap shrink-0"
+          >
+            <Gift className="size-3.5" aria-hidden="true" />
+            Corporate Gifting
           </a>
           <a
             href="/box-and-bite"
@@ -420,6 +435,18 @@ export function Header({
         >
           <Sparkles className="size-3.5" aria-hidden="true" />
           New Year Cakes
+        </a>
+        <a
+          href="#corporate-gifting-hub"
+          onClick={(e) => {
+            if (!onOpenCorporateGifting || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onOpenCorporateGifting();
+          }}
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/12 px-3.5 font-bold text-rose-800 dark:text-rose-200"
+        >
+          <Gift className="size-3.5" aria-hidden="true" />
+          Corporate Gifting
         </a>
         <a
           href="/box-and-bite"

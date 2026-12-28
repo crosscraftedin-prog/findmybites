@@ -270,6 +270,21 @@ function mapGoogleProductCategory(
   productName: string
 ): string {
   const haystack = `${category} ${productName}`.toLowerCase();
+  if (/\b(mug|flask|bottle|tumbler|sipper|drinkware)\b/.test(haystack)) {
+    return 'Home & Garden > Kitchen & Dining > Tableware > Drinkware';
+  }
+  if (/\b(t-shirt|tshirt|tee|polo|cap|apparel)\b/.test(haystack)) {
+    return 'Apparel & Accessories > Clothing > Shirts & Tops';
+  }
+  if (/\b(diary|notebook|planner|pen|stationery|desk)\b/.test(haystack)) {
+    return 'Office Supplies > General Office Supplies';
+  }
+  if (/\b(wallet|card\s*holder|keychain|crystal|photo\s*frame|cushion|pillow)\b/.test(haystack)) {
+    return 'Arts & Entertainment > Hobbies & Creative Arts > Collectibles';
+  }
+  if (/\b(corporate\s*gift|welcome\s*kit|gift\s*set|executive\s*combo)\b/.test(haystack)) {
+    return 'Arts & Entertainment > Party & Celebration > Gift Giving';
+  }
   if (/\b(cookie|biscuit|macaron)\b/.test(haystack)) {
     return 'Food, Beverages & Tobacco > Food Items > Bakery > Cookies';
   }

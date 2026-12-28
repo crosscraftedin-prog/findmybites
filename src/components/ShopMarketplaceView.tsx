@@ -4,6 +4,7 @@ import {
   Check,
   Cookie,
   ExternalLink,
+  Gift,
   MapPin,
   MessageCircle,
   Package,
@@ -58,7 +59,7 @@ interface ShopMarketplaceViewProps {
   onClose: () => void;
   onSelectVendor: (vendor: Vendor) => void;
   onGetQuote: (vendor: Vendor, itemName: string, productId: string) => void;
-  onOpenListBusiness: () => void;
+  onOpenListBusiness: (initialCategory?: string) => void;
   onOpenCateringDirectory?: () => void;
   onOpenCookiesPage?: () => void;
   onOpenSnackBoxesPage?: () => void;
@@ -295,6 +296,7 @@ export function ShopMarketplaceView({
   }, [vendors, allEntries]);
 
   // Derive real categories and localities from actual live shown Shop items
+  // Always keep 'Corporate Gifting' selectable when viewing All or Food so vendors & buyers can discover it immediately
   const availableCategories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const entry of allEntries) {
@@ -302,6 +304,9 @@ export function ShopMarketplaceView({
       for (const cat of entry.categories) {
         counts.set(cat, (counts.get(cat) ?? 0) + 1);
       }
+    }
+    if (marketplaceFilter !== 'party' && !counts.has('Corporate Gifting')) {
+      counts.set('Corporate Gifting', 0);
     }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -584,7 +589,7 @@ export function ShopMarketplaceView({
                   setQuery(e.target.value);
                   setVisibleCount(PAGE_SIZE);
                 }}
-                placeholder="Search cakes, brownies, snack boxes, balloon decor, area, or vendor..."
+                placeholder="Search cakes, brownies, corporate gifts, mugs, snack boxes, area, or vendor..."
                 className="h-11 w-full rounded-xl border border-border bg-background pl-10 pr-12 text-sm text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
               />
               {query && (
@@ -725,6 +730,27 @@ export function ShopMarketplaceView({
             )}
 
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextIsCorp = selectedCategory !== 'Corporate Gifting';
+                  if (nextIsCorp && marketplaceFilter === 'party') {
+                    setMarketplaceFilter('all');
+                  }
+                  const nextCat = nextIsCorp ? 'Corporate Gifting' : 'All';
+                  setSelectedCategory(nextCat);
+                  setVisibleCount(PAGE_SIZE);
+                  onSelectCategorySlug?.(nextCat === 'All' ? null : slugifySeoSegment(nextCat));
+                }}
+                className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-bold whitespace-nowrap transition-colors sm:min-h-[36px] ${
+                  selectedCategory === 'Corporate Gifting'
+                    ? 'border-rose-600 bg-rose-600 text-white shadow-xs'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-800 hover:bg-rose-500/20 dark:text-rose-200'
+                }`}
+              >
+                <Gift className="size-3.5 shrink-0" aria-hidden="true" />
+                Corporate Gifting
+              </button>
               {hasSnackBoxVendors && onOpenSnackBoxesPage && marketplaceFilter !== 'party' && (
                 <button
                   type="button"
@@ -887,44 +913,88 @@ export function ShopMarketplaceView({
           </div>
         ) : visibleEntries.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-dashed border-border bg-card px-6 py-14 text-center">
-            <Package className="mx-auto size-10 text-muted-foreground/60" aria-hidden="true" />
+            {selectedCategory === 'Corporate Gifting' ? (
+              <Gift className="mx-auto size-10 text-rose-500" aria-hidden="true" />
+            ) : (
+              <Package className="mx-auto size-10 text-muted-foreground/60" aria-hidden="true" />
+            )}
             <h2 className="mt-3 text-lg font-bold text-foreground">
-              {allEntries.length === 0
+              {selectedCategory === 'Corporate Gifting'
+                ? 'Corporate Gifting Marketplace — Now Inviting Vendors'
+                : allEntries.length === 0
                 ? 'No vendor products listed yet'
                 : 'No products match your search'}
             </h2>
-            <p className="mx-auto mt-1.5 max-w-md text-sm text-muted-foreground">
-              {allEntries.length === 0
+            <p className="mx-auto mt-1.5 max-w-lg text-sm text-muted-foreground">
+              {selectedCategory === 'Corporate Gifting'
+                ? 'Be among the first corporate gifting stores to list custom sublimation mugs, laser-engraved bottles, 3-in-1 & 5-in-1 executive gift sets, diaries & metal pens, logo T-shirts, crystal photo frames, and employee welcome kits — with 0% commission on direct WhatsApp orders.'
+                : allEntries.length === 0
                 ? 'Live menus appear here automatically as soon as bakers, caterers, and decorators publish products to their stores.'
                 : 'Try clearing a filter, searching a broader term like "cake", "brownie", or "decor", or browsing all stores.'}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
-                >
-                  Clear all filters
-                </button>
+              {selectedCategory === 'Corporate Gifting' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenListBusiness('Corporate Gifting');
+                    }}
+                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+                  >
+                    <Gift className="size-3.5" aria-hidden="true" />
+                    List Your Gifting Products Free
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      'Hi! We launched the Corporate Gifting category on FindMyBites Hyderabad for custom mugs, engraved bottles, diaries & pens, logo T-shirts, 3-in-1/5-in-1 gift sets, crystal frames & employee welcome kits. List your gifting catalog for FREE (0% commission on WhatsApp orders): https://www.findmybites.com/category/corporate-gifting'
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#25D366] px-4 text-xs font-bold text-white hover:bg-[#1ebe5d]"
+                  >
+                    <MessageCircle className="size-3.5" aria-hidden="true" />
+                    Invite a Gifting Vendor
+                  </a>
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-4 text-xs font-semibold text-foreground hover:bg-accent"
+                  >
+                    View all Shop products
+                  </button>
+                </>
+              ) : (
+                <>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-brand-foreground hover:bg-brand-hover"
+                    >
+                      Clear all filters
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-4 text-xs font-semibold text-foreground hover:bg-accent"
+                  >
+                    Browse all stores
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenListBusiness();
+                    }}
+                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-brand/40 bg-brand-soft px-4 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground"
+                  >
+                    List your menu free
+                  </button>
+                </>
               )}
-              <button
-                type="button"
-                onClick={onClose}
-                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-4 text-xs font-semibold text-foreground hover:bg-accent"
-              >
-                Browse all stores
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenListBusiness();
-                }}
-                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-brand/40 bg-brand-soft px-4 text-xs font-bold text-brand hover:bg-brand hover:text-brand-foreground"
-              >
-                List your menu free
-              </button>
             </div>
           </div>
         ) : (

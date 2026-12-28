@@ -717,6 +717,7 @@ export default function App() {
   const [listModalOpen, setListModalOpen] = useState(false);
   const [listModalPlan, setListModalPlan] = useState<PlanTier>('free');
   const [listModalChristmas, setListModalChristmas] = useState(false);
+  const [listModalCategory, setListModalCategory] = useState<string | undefined>(undefined);
   const [openDinnerSignal, setOpenDinnerSignal] = useState(0);
   const [dashboardOpen, setDashboardOpen] = useState(false);
   const [razorpayCheckoutState, setRazorpayCheckoutState] = useState<{
@@ -2937,7 +2938,11 @@ export default function App() {
     setBookings((prev) => prev.filter((b) => b.id !== bookingId));
   };
 
-  const handleOpenListModal = (plan: PlanTier = 'free', christmasDefault = false) => {
+  const handleOpenListModal = (
+    plan: PlanTier = 'free',
+    christmasDefault = false,
+    defaultCategory?: string
+  ) => {
     const wantsPaidUpgrade = plan === 'business' || plan === 'pro';
     if (
       wantsPaidUpgrade &&
@@ -2961,6 +2966,7 @@ export default function App() {
     }
     setListModalPlan(plan);
     setListModalChristmas(christmasDefault);
+    setListModalCategory(defaultCategory);
     setListModalOpen(true);
   };
 
@@ -3204,6 +3210,23 @@ export default function App() {
         onOpenWallet={() => openWallet()}
         onOpenHowItWorks={openHowItWorks}
         onOpenBoxAndBite={() => openBoxAndBite('top')}
+        onOpenCorporateGifting={() => {
+          setActiveVendor(null);
+          setBioVendor(null);
+          setSeoDirectoryRoute(null);
+          setShopOpen(false);
+          setBoxAndBiteOpen(false);
+          setCookiesPageOpen(false);
+          setSnackBoxesPageOpen(false);
+          setForBakersOpen(false);
+          setEcosystem('FINDMYBITES');
+          setSelectedCategory('Corporate Gifting');
+          window.setTimeout(() => {
+            document
+              .getElementById('corporate-gifting-hub')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 80);
+        }}
         onSignIn={() => {
           setClaimHintSlug(null);
           setClaimModalTab('login');
@@ -3486,20 +3509,37 @@ export default function App() {
 
           <div className="relative mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8 lg:py-24 xl:max-w-7xl">
             <div className="mx-auto max-w-4xl text-center xl:grid xl:max-w-none xl:grid-cols-[minmax(0,1fr)_300px] xl:items-start xl:gap-10 xl:text-left">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none mx-auto mb-5 flex w-[140px] flex-col items-center select-none xl:order-2 xl:mx-0 xl:mb-0 xl:mt-1 xl:w-[300px]"
-              >
-                <img
-                  src={floatingCakeImg}
-                  alt=""
-                  width={620}
-                  height={700}
-                  loading="eager"
-                  decoding="async"
-                  className="animate-hero-cake-float block w-full h-auto"
+              <div className="pointer-events-none mx-auto mb-5 flex w-[140px] flex-col items-center select-none xl:order-2 xl:mx-0 xl:mb-0 xl:mt-1 xl:w-[300px]">
+                <div className="animate-hero-cake-float grid w-full place-items-center">
+                  <img
+                    src={floatingCakeImg}
+                    alt=""
+                    aria-hidden={ecosystem !== 'FINDMYBITES'}
+                    width={620}
+                    height={700}
+                    loading="eager"
+                    decoding="async"
+                    className={`col-start-1 row-start-1 block h-auto w-full object-contain transition-opacity duration-500 ease-in-out ${
+                      ecosystem === 'FINDMYBITES' ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                  <img
+                    src="/assets/aistudio/Pastel_Balloon_Arch_DJ_Party_Setup_a956487d.png"
+                    alt="Party decor and DJ setup in Hyderabad"
+                    aria-hidden={ecosystem !== 'PIMPMYPARTY'}
+                    width={620}
+                    height={620}
+                    loading="eager"
+                    decoding="async"
+                    className={`col-start-1 row-start-1 block h-auto w-full object-contain transition-opacity duration-500 ease-in-out ${
+                      ecosystem === 'PIMPMYPARTY' ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                </div>
+                <span
+                  aria-hidden="true"
+                  className="animate-hero-cake-shadow -mt-1.5 block h-4 w-[70%] rounded-full bg-black/45 blur-md xl:-mt-2 xl:h-6 xl:blur-lg"
                 />
-                <span className="animate-hero-cake-shadow -mt-1.5 block h-4 w-[70%] rounded-full bg-black/45 blur-md xl:-mt-2 xl:h-6 xl:blur-lg" />
               </div>
 
               <div className="xl:order-1">
@@ -3988,6 +4028,94 @@ export default function App() {
                   />
                 </div>
               </div>
+
+              {/* Corporate Gifting Marketplace & Vendor Invite Strip */}
+              <div
+                id="corporate-gifting-hub"
+                className="lg:col-span-12 mt-2 scroll-mt-24 border-t pt-6"
+                style={{ borderColor: BOX_AND_BITE_CONFIG.colors.hairline }}
+              >
+                <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="max-w-3xl">
+                    <p
+                      className="text-[11px] font-bold uppercase tracking-[0.16em]"
+                      style={{ color: BOX_AND_BITE_CONFIG.colors.olive }}
+                    >
+                      New Marketplace Category · Now Inviting Gifting Vendors
+                    </p>
+                    <h3
+                      className="mt-1 text-xl font-semibold sm:text-2xl"
+                      style={{ fontFamily: 'var(--font-editorial)' }}
+                    >
+                      Corporate Gifting &amp; Custom Branded Merchandise
+                    </h3>
+                    <p className="mt-1.5 text-xs leading-relaxed opacity-85 sm:text-sm">
+                      List or order custom-printed mugs, laser-engraved vacuum flasks, 3-in-1 &amp;
+                      5-in-1 executive gift sets, diaries &amp; metal pens, logo T-shirts, 3D
+                      crystal photo keepsakes, and employee welcome kits.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {[
+                        'Corporate Gift Sets (3-in-1 / 5-in-1)',
+                        'Sublimation Mugs & Bottles',
+                        'Laser Engraved Pens & Diaries',
+                        'Custom Logo T-Shirts',
+                        'Crystal & Photo Keepsakes',
+                        'Employee Welcome Kits',
+                      ].map((item) => (
+                        <span
+                          key={item}
+                          className="rounded-md border px-2.5 py-1 text-[11px] font-semibold"
+                          style={{
+                            borderColor: BOX_AND_BITE_CONFIG.colors.hairline,
+                            backgroundColor: 'rgba(255,255,255,0.65)',
+                          }}
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEcosystem('FINDMYBITES');
+                        setSelectedCategory('Corporate Gifting');
+                        document
+                          .getElementById('vendors')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap"
+                      style={{
+                        borderColor: BOX_AND_BITE_CONFIG.colors.chocolate,
+                        color: BOX_AND_BITE_CONFIG.colors.chocolate,
+                      }}
+                    >
+                      Browse Corporate Gifting
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenListModal('free', false, 'Corporate Gifting')}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-4 py-2.5 text-xs font-bold text-brand-foreground shadow-xs transition-colors hover:bg-brand-hover whitespace-nowrap"
+                    >
+                      List as Gifting Vendor (Free)
+                      <ArrowRight className="size-3.5" aria-hidden="true" />
+                    </button>
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        'Hi! We launched the Corporate Gifting category on FindMyBites Hyderabad for custom mugs, engraved bottles, diaries & pens, logo T-shirts, 3-in-1/5-in-1 gift sets, crystal frames & employee welcome kits. List your gifting catalog for FREE (0% commission on WhatsApp orders): https://www.findmybites.com/category/corporate-gifting'
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#25D366] px-3.5 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
+                    >
+                      <MessageCircle className="size-3.5" aria-hidden="true" />
+                      Invite Gifting Vendor
+                    </a>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -4005,9 +4133,9 @@ export default function App() {
                   style={{ fontFamily: 'var(--font-editorial)' }}
                 >
                   {categoryTab === 'all'
-                    ? 'All 24 FindMyBites & PimpMyParty categories'
+                    ? `All ${CATEGORY_CARDS.length} FindMyBites & PimpMyParty categories`
                     : ecosystem === 'FINDMYBITES'
-                      ? '12 FindMyBites food, beverage & gifting categories'
+                      ? `${FOOD_CATEGORIES.length} FindMyBites food, beverage & gifting categories`
                       : '12 PimpMyParty decor, venue & entertainment categories'}
                 </h2>
                 <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
@@ -4703,55 +4831,100 @@ export default function App() {
                   <div className="space-y-8">
                     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card px-6 py-12 text-center">
                       <h3 className="text-lg font-bold text-foreground">
-                        {seoDirectoryRoute?.localityName
-                          ? `No active ${
-                              seoDirectoryRoute.categoryEntry?.shortLabel?.toLowerCase() || 'vendors'
-                            } listed in ${seoDirectoryRoute.localityName} yet`
-                          : seoDirectoryRoute?.categoryEntry
-                            ? `No confirmed ${
-                                seoDirectoryRoute.categoryEntry.shortLabel?.toLowerCase() ||
-                                seoDirectoryRoute.categoryEntry.category.toLowerCase()
-                              } listed yet`
-                            : 'No vendors found within these filters'}
+                        {selectedCategory === 'Corporate Gifting'
+                          ? 'Now Inviting Corporate Gifting Vendors in Hyderabad'
+                          : seoDirectoryRoute?.localityName
+                            ? `No active ${
+                                seoDirectoryRoute.categoryEntry?.shortLabel?.toLowerCase() || 'vendors'
+                              } listed in ${seoDirectoryRoute.localityName} yet`
+                            : seoDirectoryRoute?.categoryEntry
+                              ? `No confirmed ${
+                                  seoDirectoryRoute.categoryEntry.shortLabel?.toLowerCase() ||
+                                  seoDirectoryRoute.categoryEntry.category.toLowerCase()
+                                } listed yet`
+                              : 'No vendors found within these filters'}
                       </h3>
-                      <p className="mt-1 max-w-md text-sm text-muted-foreground">
-                        {seoDirectoryRoute?.localityName && seoDirectoryRoute.cityEntry
-                          ? cityElsewhereVendors.length > 0
-                            ? `We do not have a confirmed baker in ${seoDirectoryRoute.localityName} yet. You can browse verified kitchens elsewhere in ${seoDirectoryRoute.cityEntry.city} below.`
-                            : `Browse all ${seoDirectoryRoute.cityEntry.city} listings or list your bakery free.`
-                          : 'Expand your Near Me radius to All, switch cities, or click Plan your Event to get matched with nearby options.'}
+                      <p className="mt-1.5 max-w-lg text-sm text-muted-foreground">
+                        {selectedCategory === 'Corporate Gifting'
+                          ? 'Sell custom-printed mugs, laser-engraved bottles, office diaries & metal pens, logo T-shirts, crystal photo frames, 3-in-1/5-in-1 gift sets, or employee welcome kits? List your store for FREE with 0% commission on WhatsApp orders.'
+                          : seoDirectoryRoute?.localityName && seoDirectoryRoute.cityEntry
+                            ? cityElsewhereVendors.length > 0
+                              ? `We do not have a confirmed baker in ${seoDirectoryRoute.localityName} yet. You can browse verified kitchens elsewhere in ${seoDirectoryRoute.cityEntry.city} below.`
+                              : `Browse all ${seoDirectoryRoute.cityEntry.city} listings or list your bakery free.`
+                            : 'Expand your Near Me radius to All, switch cities, or click Plan your Event to get matched with nearby options.'}
                       </p>
                       <div className="mt-5 flex flex-wrap justify-center gap-3">
-                        {seoDirectoryRoute?.cityEntry ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleNavigateSeoPath(
-                                seoDirectoryRoute.categoryEntry
-                                  ? `/${seoDirectoryRoute.cityEntry!.slug}/${seoDirectoryRoute.categoryEntry.slug}`
-                                  : `/city/${seoDirectoryRoute.cityEntry!.slug}`
-                              )
-                            }
-                            className="cursor-pointer rounded-full bg-brand px-5 py-2 text-xs font-semibold text-brand-foreground"
-                          >
-                            Browse all {seoDirectoryRoute.cityEntry.city} listings
-                          </button>
+                        {selectedCategory === 'Corporate Gifting' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenListModal('free', false, 'Corporate Gifting')
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-brand px-5 py-2.5 text-xs font-bold text-brand-foreground shadow-xs hover:bg-brand-hover"
+                            >
+                              List Your Gifting Store Free
+                              <ArrowRight className="size-3.5" aria-hidden="true" />
+                            </button>
+                            <a
+                              href={`https://wa.me/?text=${encodeURIComponent(
+                                'Hi! We launched the Corporate Gifting category on FindMyBites Hyderabad for custom mugs, engraved bottles, diaries & pens, logo T-shirts, 3-in-1/5-in-1 gift sets, crystal frames & employee welcome kits. List your gifting catalog for FREE (0% commission on WhatsApp orders): https://www.findmybites.com/category/corporate-gifting'
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#1ebe5d]"
+                            >
+                              <MessageCircle className="size-3.5" aria-hidden="true" />
+                              Invite a Gifting Vendor
+                            </a>
+                            <button
+                              type="button"
+                              onClick={resetFilters}
+                              className="cursor-pointer rounded-full border border-border bg-background px-5 py-2.5 text-xs font-semibold text-foreground hover:bg-accent"
+                            >
+                              View all categories
+                            </button>
+                          </>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={resetFilters}
-                            className="cursor-pointer rounded-full bg-brand px-5 py-2 text-xs font-semibold text-brand-foreground"
-                          >
-                            Reset filters
-                          </button>
+                          <>
+                            {seoDirectoryRoute?.cityEntry ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleNavigateSeoPath(
+                                    seoDirectoryRoute.categoryEntry
+                                      ? `/${seoDirectoryRoute.cityEntry!.slug}/${seoDirectoryRoute.categoryEntry.slug}`
+                                      : `/city/${seoDirectoryRoute.cityEntry!.slug}`
+                                  )
+                                }
+                                className="cursor-pointer rounded-full bg-brand px-5 py-2 text-xs font-semibold text-brand-foreground"
+                              >
+                                Browse all {seoDirectoryRoute.cityEntry.city} listings
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={resetFilters}
+                                className="cursor-pointer rounded-full bg-brand px-5 py-2 text-xs font-semibold text-brand-foreground"
+                              >
+                                Reset filters
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenListModal(
+                                  'free',
+                                  false,
+                                  selectedCategory !== 'All' ? selectedCategory : undefined
+                                )
+                              }
+                              className="cursor-pointer rounded-full border border-border bg-background px-5 py-2 text-xs font-semibold text-foreground hover:bg-accent"
+                            >
+                              Be the first, list free
+                            </button>
+                          </>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleOpenListModal('free')}
-                          className="cursor-pointer rounded-full border border-border bg-background px-5 py-2 text-xs font-semibold text-foreground hover:bg-accent"
-                        >
-                          Be the first, list free
-                        </button>
                       </div>
                     </div>
 
@@ -6474,6 +6647,7 @@ export default function App() {
             initialPlanTier={listModalPlan}
             initialBillingCycle={pricingBillingCycle}
             initialChristmasSpecial={listModalChristmas}
+            initialCategory={listModalCategory}
             defaultCountry={detectDefaultCountry()}
             existingSlugs={allVendors.flatMap((v) => [v.slug, getVendorBioHandle(v)])}
             currency={currency}
@@ -6860,7 +7034,9 @@ export default function App() {
                     initialProductId: productId,
                   });
                 }}
-                onOpenListBusiness={() => handleOpenListModal('free')}
+                onOpenListBusiness={(initialCategory) =>
+                  handleOpenListModal('free', false, initialCategory)
+                }
                 onOpenCateringDirectory={() => {
                   closeShop();
                   handleNavigateSeoPath('/hyderabad/catering-services');

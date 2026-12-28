@@ -177,13 +177,14 @@ export const LAUNCH_CITY_PRESETS: LaunchCityPreset[] = [
   { city: 'Kathmandu', state: 'Bagmati Province', country: 'Nepal', lat: 27.7172, lng: 85.324 },
 ];
 
-export type ProductUnitType = 'kg' | 'g' | 'pcs' | 'box' | 'dozen' | 'pax' | 'custom';
+export type ProductUnitType = 'kg' | 'g' | 'pcs' | 'set' | 'box' | 'dozen' | 'pax' | 'custom';
 
 export const PRODUCT_UNIT_OPTIONS: Array<{ value: ProductUnitType; label: string }> = [
   { value: 'kg', label: 'kg' },
   { value: 'g', label: 'grams (g)' },
   { value: 'pcs', label: 'pieces (pcs)' },
-  { value: 'box', label: 'box' },
+  { value: 'set', label: 'set / combo' },
+  { value: 'box', label: 'box / kit' },
   { value: 'dozen', label: 'dozen (12 pcs)' },
   { value: 'pax', label: 'pax / guests' },
   { value: 'custom', label: 'Custom text' },
@@ -216,6 +217,8 @@ export function formatProductServesLabel(
       return `${cleanQty} g`;
     case 'pcs':
       return `${cleanQty} ${cleanQty === '1' ? 'piece' : 'pieces'}`;
+    case 'set':
+      return `${cleanQty} ${cleanQty === '1' ? 'set' : 'sets'}`;
     case 'box':
       return `${cleanQty} ${cleanQty === '1' ? 'box' : 'boxes'}`;
     case 'dozen':
@@ -240,7 +243,9 @@ export function parseProductUnitFromServes(
   if (gMatch) return { qty: gMatch[1], unit: 'g', custom: s };
   const pcsMatch = s.match(/^(\d+(?:\.\d+)?)\s*(?:pcs?|pieces?)\b/i);
   if (pcsMatch) return { qty: pcsMatch[1], unit: 'pcs', custom: s };
-  const boxMatch = s.match(/^(\d+(?:\.\d+)?)\s*(?:box|boxes)\b/i);
+  const setMatch = s.match(/^(\d+(?:\.\d+)?)\s*(?:set|sets|combo|combos)\b/i);
+  if (setMatch) return { qty: setMatch[1], unit: 'set', custom: s };
+  const boxMatch = s.match(/^(\d+(?:\.\d+)?)\s*(?:box|boxes|kit|kits)\b/i);
   if (boxMatch) return { qty: boxMatch[1], unit: 'box', custom: s };
   const dozMatch = s.match(/^(\d+(?:\.\d+)?)\s*dozen\b/i);
   if (dozMatch) return { qty: dozMatch[1], unit: 'dozen', custom: s };
@@ -833,6 +838,8 @@ export const STARTING_PRICE_UNIT_OPTIONS = [
   'per event',
   'per kg',
   'per box',
+  'per set',
+  'per piece',
   'per day',
   'per function',
   'per hour',
@@ -845,6 +852,9 @@ export function suggestStartingPriceUnitForCategory(
   marketplace: 'food' | 'party' = 'food'
 ): string {
   const lower = (category || '').toLowerCase();
+  if (lower.includes('corporate gifting')) {
+    return 'per set';
+  }
   if (lower.includes('catering') || lower.includes('live counter') || lower.includes('food stall')) {
     return 'per plate';
   }
@@ -1732,6 +1742,7 @@ export interface CategoryMeta {
 export const FOOD_CATEGORIES = [
   'Bakers & Cakes',
   'Home Bakers & Cloud Kitchens',
+  'Corporate Gifting',
   'Home Food & Cloud Kitchens',
   'Live Counters & Food Stalls',
   'Catering Services',
@@ -1779,6 +1790,14 @@ export const CATEGORY_CARDS: CategoryMeta[] = [
     ecosystem: 'food',
     image: IMG_DESSERTS,
     accent: 'from-orange-400 to-amber-500',
+  },
+  {
+    id: 'Corporate Gifting',
+    label: 'Corporate Gifting',
+    subtitle: 'Custom mugs, bottles, diaries, T-shirts, logo combos & employee kits',
+    ecosystem: 'food',
+    image: IMG_GIFTING,
+    accent: 'from-amber-500 to-rose-500',
   },
   {
     id: 'Home Food & Cloud Kitchens',

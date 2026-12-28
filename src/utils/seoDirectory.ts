@@ -220,6 +220,7 @@ export const TOP_CAKE_SEO_CATEGORY_SLUGS = [
   'wedding-cakes',
   'home-bakers',
   'custom-cakes',
+  'corporate-gifting',
 ] as const;
 
 // Top PimpMyParty event & celebration categories for internal linking
@@ -371,6 +372,27 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     displayLabel: 'Christmas Plum Cakes',
     shortLabel: 'Christmas Plum Cakes',
     isChristmasHub: true,
+  },
+  {
+    slug: 'corporate-gifts',
+    category: 'Corporate Gifting',
+    marketplace: 'food',
+    displayLabel: 'Corporate Gifts & Custom Merchandise',
+    shortLabel: 'Corporate Gifts',
+  },
+  {
+    slug: 'custom-mugs-and-gifts',
+    category: 'Corporate Gifting',
+    marketplace: 'food',
+    displayLabel: 'Custom Printed Mugs, Bottles & Photo Gifts',
+    shortLabel: 'Custom Mugs & Gifts',
+  },
+  {
+    slug: 'employee-welcome-kits',
+    category: 'Corporate Gifting',
+    marketplace: 'food',
+    displayLabel: 'Employee Welcome Kits & Logo Gift Sets',
+    shortLabel: 'Employee Welcome Kits',
   },
 ];
 
