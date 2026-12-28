@@ -350,12 +350,27 @@ async function fetchActiveVendorsForFeed(): Promise<SupabaseVendorFeedRow[]> {
   }
 }
 
+function normalizeFeedOrigin(origin: string): string {
+  const cleaned = (origin || DEFAULT_SITE_ORIGIN).trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(cleaned);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'findmybites.com' || host === 'www.findmybites.com') {
+      return DEFAULT_SITE_ORIGIN;
+    }
+  } catch {
+    return DEFAULT_SITE_ORIGIN;
+  }
+  return cleaned || DEFAULT_SITE_ORIGIN;
+}
+
 export function renderGoogleMerchantFeedFromRows(
   vendorRows: SupabaseVendorFeedRow[],
   origin = DEFAULT_SITE_ORIGIN
 ): GoogleMerchantFeedResult {
-  const siteOrigin = origin.replace(/\/$/, '');
+  const siteOrigin = normalizeFeedOrigin(origin);
   const seenIds = new Set<string>();
+  const seenUrls = new Set<string>();
   const includedVendorSlugs = new Set<string>();
   const itemBlocks: string[] = [];
 
@@ -454,8 +469,11 @@ export function renderGoogleMerchantFeedFromRows(
       if (!imageLink) continue;
 
       const productSlug = buildShopProductSlug(product, publicProducts);
-      const offerId = buildMerchantOfferId(vendorSlug, productSlug, seenIds);
+      if (!productSlug) continue;
       const productUrl = `${siteOrigin}/shop/p/${encodeURIComponent(vendorSlug)}/${encodeURIComponent(productSlug)}`;
+      if (seenUrls.has(productUrl)) continue;
+      seenUrls.add(productUrl);
+      const offerId = buildMerchantOfferId(vendorSlug, productSlug, seenIds);
 
       const rawName = cleanMerchantText(String(product.name || ''), 120);
       if (!rawName) continue;

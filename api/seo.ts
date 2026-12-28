@@ -2882,12 +2882,20 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       // Single clean Offer per priced item (NO price: 0, NO nested duplicate Offer, NO ?item= URL)
       const offerCatalogEntries = vendor.products
         .slice(0, 12)
-        .filter((p) => p.priceUsd > 0 && !isProductPriceUnconfirmed(p))
         .map((p) => {
-          const localPrice = Math.round(p.priceUsd * curr.rate);
+          const elig = getProductShopEligibility(vendor, p);
+          const effectivePriceUsd = elig.effectivePriceUsd > 0 ? elig.effectivePriceUsd : p.priceUsd;
+          return { p, elig, effectivePriceUsd };
+        })
+        .filter(({ p, effectivePriceUsd }) => effectivePriceUsd > 0 && !isProductPriceUnconfirmed(p))
+        .map(({ p, elig, effectivePriceUsd }) => {
+          const localPrice = Math.round(effectivePriceUsd * curr.rate);
+          const offerUrl = elig.shownInShop
+            ? `${SITE_ORIGIN}/shop/p/${encodeURIComponent(vendor.slug)}/${encodeURIComponent(buildShopProductSlug(p, vendor.products))}`
+            : canonical;
           return {
             '@type': 'Offer',
-            url: canonical,
+            url: offerUrl,
             price: localPrice,
             priceCurrency: curr.code,
             availability:

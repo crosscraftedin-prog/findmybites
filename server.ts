@@ -55,14 +55,50 @@ app.all('/api/whatsapp/*', (_req, res) => {
 const CRAWLER_UA_RE =
   /(googlebot|google-inspectiontool|google-site-verification|google-extended|adsbot-google|mediapartners-google|googleother|storebot-google|bingbot|bingpreview|bingwebmaster|adidxbot|msnbot|yandex|baiduspider|duckduckbot|duckassistbot|slurp|facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher|whatsapp|twitterbot|linkedinbot|telegrambot|slackbot|discordbot|pinterest|applebot|embedly|quora|outbrain|rogerbot|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-web|claude-user|anthropic-ai|perplexitybot|perplexity-user|amazonbot|bytespider|petalbot|mistralai-user|cohere-ai|youbot|ccbot|ahrefsbot|semrushbot|screaming frog|headlesschrome|chrome-lighthouse|lighthouse|muse|curl\/|wget\/)/i;
 
+const CANONICAL_SITE_ORIGIN = 'https://www.findmybites.com';
+
+function normalizeCanonicalSiteOrigin(rawOrigin: string): string {
+  const cleaned = rawOrigin.replace(/\/+$/, '');
+  try {
+    const parsed = new URL(cleaned);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'findmybites.com' || host === 'www.findmybites.com') {
+      return CANONICAL_SITE_ORIGIN;
+    }
+  } catch {
+    // fall through
+  }
+  return cleaned;
+}
+
 function resolveBaseUrl(req: express.Request): string {
   if (process.env.APP_URL && !process.env.APP_URL.includes('MY_APP_URL')) {
-    return process.env.APP_URL.replace(/\/$/, '');
+    return normalizeCanonicalSiteOrigin(process.env.APP_URL);
   }
-  const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'www.findmybites.com';
-  return `${proto}://${host}`;
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'www.findmybites.com')
+    .split(',')[0]
+    .trim();
+  return normalizeCanonicalSiteOrigin(`${proto}://${host}`);
 }
+
+// Permanent HTTP 301 redirect from apex findmybites.com -> https://www.findmybites.com
+// Ensures crawlers, Google Merchant Center, and users never see a mismatched non-www store URL.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const hostname = rawHost.split(':')[0];
+  if (hostname === 'findmybites.com') {
+    const target = `${CANONICAL_SITE_ORIGIN}${req.originalUrl || '/'}`;
+    return res.redirect(301, target);
+  }
+  return next();
+});
 
 const DEFAULT_LLMS_TXT = `# FindMyBites
 
@@ -229,10 +265,9 @@ app.get('/sitemap.xml', async (req, res) => {
   }
 });
 
-app.get('/google-products.xml', async (req, res) => {
+app.get('/google-products.xml', async (_req, res) => {
   try {
-    const baseUrl = resolveBaseUrl(req);
-    const result = await buildGoogleMerchantFeed(baseUrl);
+    const result = await buildGoogleMerchantFeed(CANONICAL_SITE_ORIGIN);
     res.setHeader('Cache-Control', 'public, max-age=900');
     res.setHeader('X-Feed-Item-Count', String(result.itemCount));
     res.setHeader('X-Feed-Vendor-Count', String(result.vendorCount));
@@ -521,13 +556,23 @@ async function startServer() {
     req: express.Request,
     res: express.Response,
     rawTemplate: string
-  ): Promise<{ status: number; html: string }> => {
+  ): Promise<{ status: number; html: string; redirectTo?: string }> => {
     const p = req.path || '/';
     const item = typeof req.query.item === 'string' ? req.query.item : undefined;
     try {
       const captured = await captureSeoRender(p, item);
       if (captured.headers['x-robots-tag']) {
         res.setHeader('X-Robots-Tag', captured.headers['x-robots-tag']);
+      }
+      if (
+        (captured.status === 301 || captured.status === 302) &&
+        captured.headers['location']
+      ) {
+        return {
+          status: captured.status,
+          html: '',
+          redirectTo: captured.headers['location'],
+        };
       }
       let out = rawTemplate;
       if (captured.headMetaHtml) {
@@ -595,7 +640,10 @@ async function startServer() {
       if (!isHtmlDocumentRequest(req)) {
         return res.status(404).end();
       }
-      const { status, html } = await injectSeoIntoSpaShell(req, res, distIndexHtml);
+      const { status, html, redirectTo } = await injectSeoIntoSpaShell(req, res, distIndexHtml);
+      if (redirectTo) {
+        return res.redirect(status, redirectTo);
+      }
       res.status(status).type('text/html; charset=utf-8').send(html);
     });
   } else {
@@ -649,7 +697,10 @@ async function startServer() {
       try {
         const rawIndex = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawIndex);
-        const { status, html } = await injectSeoIntoSpaShell(req, res, transformed);
+        const { status, html, redirectTo } = await injectSeoIntoSpaShell(req, res, transformed);
+        if (redirectTo) {
+          return res.redirect(status, redirectTo);
+        }
         res.status(status).type('text/html; charset=utf-8').send(html);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);

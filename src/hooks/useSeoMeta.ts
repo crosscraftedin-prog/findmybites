@@ -249,7 +249,11 @@ export function useSeoMeta({
   allVendors = [],
 }: SeoMetaOptions) {
   useEffect(() => {
-    const origin = window.location.origin;
+    const rawHost = window.location.hostname.toLowerCase();
+    const origin =
+      rawHost === 'findmybites.com' || rawHost === 'www.findmybites.com'
+        ? 'https://www.findmybites.com'
+        : window.location.origin;
     const homeDefaults = resolveHomepageTitleAndDescription(siteSettings);
 
     let title = homeDefaults.title;
@@ -330,6 +334,7 @@ export function useSeoMeta({
         let targetVendor = allVendors.find(
           (v) => v.slug.toLowerCase() === shopProductTarget.vendorSlug.toLowerCase()
         );
+        let ssrCanonicalProductSlug: string | null = null;
         if (!targetVendor && typeof document !== 'undefined') {
           try {
             const el = document.getElementById('__fmb_ssr_product__');
@@ -345,6 +350,7 @@ export function useSeoMeta({
                 parsed.productSlug?.toLowerCase() === shopProductTarget.productSlug.toLowerCase()
               ) {
                 targetVendor = parsed.vendor;
+                ssrCanonicalProductSlug = parsed.productSlug || null;
               }
             }
           } catch {
@@ -364,6 +370,8 @@ export function useSeoMeta({
             elig.reasons[0] === 'Sold out'
         );
         if (targetVendor && targetProd && (elig?.shownInShop || isOutOfStockOnly)) {
+          const resolvedSlug =
+            ssrCanonicalProductSlug || buildShopProductSlug(targetProd, targetVendor.products);
           title = buildShortSeoTitle(`${targetProd.name} by ${targetVendor.name}`, 'FindMyBites');
           description = trimSeoTextAtWordBoundary(
             targetProd.description ||
@@ -371,7 +379,7 @@ export function useSeoMeta({
             155
           );
           keywords = `${targetProd.name}, ${targetVendor.name}, ${targetVendor.category}, FindMyBites Shop`;
-          canonical = `${origin}/shop/p/${encodeURIComponent(targetVendor.slug)}/${encodeURIComponent(buildShopProductSlug(targetProd, targetVendor.products))}`;
+          canonical = `${origin}/shop/p/${encodeURIComponent(targetVendor.slug)}/${encodeURIComponent(resolvedSlug)}`;
         } else {
           title = 'Shop | FindMyBites';
           description = 'Browse available cakes, bakes, and party packages on FindMyBites Shop.';
@@ -670,21 +678,28 @@ export function useSeoMeta({
       const areaSlug = slugifySeoSegment(activeVendor.area || '');
       const catSlug = slugifySeoSegment(activeVendor.category);
 
-      // Emit clean Offer items without duplicate nested Offer or price: 0
-      const catalogItems = activeVendor.products.slice(0, 12).map((p) => {
-        const localPrice = usdToLocal(p.priceUsd, currencyCode);
-        const itemOffered: Record<string, unknown> = {
-          '@type': isParty ? 'Service' : 'Product',
-          name: p.name,
-          description:
-            p.description ||
-            `${p.name} by ${activeVendor.name} in ${areaDisplay || cityDisplay}`,
-          image: resolvePublicImage(p.image),
-          ...(isParty
-            ? { provider: { '@type': 'LocalBusiness', name: activeVendor.name } }
-            : { brand: { '@type': 'Brand', name: activeVendor.name } }),
-        };
-        if (localPrice > 0) {
+      // Emit clean Offer items with guaranteed availability & canonical Shop product URL (never emit bare Product without Offer/availability)
+      const catalogItems = activeVendor.products
+        .slice(0, 12)
+        .map((p) => {
+          const elig = getProductShopEligibility(activeVendor, p);
+          const effectiveUsd = elig.effectivePriceUsd > 0 ? elig.effectivePriceUsd : p.priceUsd;
+          const localPrice = usdToLocal(effectiveUsd, currencyCode);
+          if (localPrice <= 0) return null;
+          const offerUrl = elig.shownInShop
+            ? `${origin}/shop/p/${encodeURIComponent(activeVendor.slug)}/${encodeURIComponent(buildShopProductSlug(p, activeVendor.products))}`
+            : canonical;
+          const itemOffered: Record<string, unknown> = {
+            '@type': isParty ? 'Service' : 'Product',
+            name: p.name,
+            description:
+              p.description ||
+              `${p.name} by ${activeVendor.name} in ${areaDisplay || cityDisplay}`,
+            image: resolvePublicImage(p.image),
+            ...(isParty
+              ? { provider: { '@type': 'LocalBusiness', name: activeVendor.name } }
+              : { brand: { '@type': 'Brand', name: activeVendor.name } }),
+          };
           return {
             '@type': 'Offer',
             price: localPrice,
@@ -693,12 +708,11 @@ export function useSeoMeta({
               p.inStock === false
                 ? 'https://schema.org/OutOfStock'
                 : 'https://schema.org/InStock',
-            url: canonical,
+            url: offerUrl,
             itemOffered,
           };
-        }
-        return itemOffered;
-      });
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
       const businessNode: Record<string, unknown> = {
         '@type': schemaType,
