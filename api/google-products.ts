@@ -1,10 +1,12 @@
 // Live Google Merchant Center RSS 2.0 Product Feed (used by Vercel /api/google-products & Express /google-products.xml)
-// Automatically reflects every live, approved, Shop-eligible product with a real public photo and confirmed INR price.
+// Emits ONLY live, approved physical food & bakery products with a real product photo and confirmed INR price.
+// Strictly excludes Party & Events, services, rentals, decorations, entertainment, catering, live counters, and PartyPop items.
 
 import {
   buildShopProductSlug,
   getProductShopEligibility,
   hasRealProductPhoto,
+  isCateringOrLiveCounterVendor,
   type ShopProductLike,
   type VendorShopVisibility,
 } from '../src/utils/shopVisibility.ts';
@@ -13,6 +15,51 @@ import {
   filterPublicVendorProducts,
   isJunkOrTestVendor,
 } from '../src/utils/vendorCatalogRules.ts';
+
+const EXCLUDED_VENDOR_BRAND_RE =
+  /\b(partypop|party\s*pop|pimpmyparty|pimp\s*my\s*party)\b/i;
+
+const EXCLUDED_VENDOR_CATEGORY_RE =
+  /\b(party|events?|decor|decorations?|balloons?|entertainment|mascots?|magicians?|magic\s*show|dj|sound|lighting|photography|videography|photo\s*booth|360|rentals?|rent|tents?|venues?|lawns?|banquets?|planners?|anchors?|emcees?|artists?|bartenders?|bar\s*services?|mocktail\s*carts?|caterers?|catering|live\s*counters?|live\s*stalls?|live\s*stations?|chaat\s*counters?|services?)\b/i;
+
+const EXCLUDED_PRODUCT_SERVICE_RE =
+  /\b(partypop|party\s*pop|for\s+rent|on\s+rent|rentals?|bouncy\s*castle|trampoline|ball\s*pool|ball\s*pit|magician|caricature|game\s*organis|tattoo\s*artist|guitarist|pottery|balloons?|sculptor|anchor|emcee|face\s*painting|nail\s*art|puppet\s*show|crafty\s*corner|hair\s*beading|mascot|juggling|pebble\s*stone|photo\s*booth|360\s*degree|clown|mirror\s*man|clay\s*art|photography|videography|charlie\s*chaplin|ventriloquist|mehndi|cartoon\s*character|live\s*counter|live\s*stall|live\s*station|cotton\s*candy\s*stall|pop\s*corn\s*stall|popcorn\s*stall|ice\s*gola\s*counter|chocolate\s*fountain|decorations?|decor|backdrop|neon\s*light|setup\s*service|catering\s*service|per\s*plate|per\s*guest|per\s*pax|per\s*person|full\s*event|video\s*call|event\s*planning|dj\s*night|sound\s*system)\b/i;
+
+const SERVICE_DURATION_SERVES_RE =
+  /\b(\d+(?:\.\d+)?\s*(?:hr|hrs|hour|hours|hour's|min|mins|minute|minutes)|full\s*event)\b/i;
+
+function isExcludedMerchantVendor(params: {
+  marketplace: string;
+  vendorName: string;
+  vendorSlug: string;
+  bioHandle: string;
+  vendorCategory: string;
+  extraCategories: string[];
+}): boolean {
+  if (params.marketplace !== 'food') return true;
+  const identityText = `${params.vendorName} ${params.vendorSlug} ${params.bioHandle}`;
+  if (EXCLUDED_VENDOR_BRAND_RE.test(identityText)) return true;
+
+  const categories = [params.vendorCategory, ...params.extraCategories].filter(Boolean);
+  if (categories.some((cat) => EXCLUDED_VENDOR_CATEGORY_RE.test(cat))) {
+    // Allow physical packaged snack/party platter boxes if the category is specifically "Snack Boxes & Party Platters"
+    const allNonPlatterExcluded = categories.some(
+      (cat) =>
+        !/^\s*snack\s+boxes?\s*&\s*party\s+platters?\s*$/i.test(cat) &&
+        EXCLUDED_VENDOR_CATEGORY_RE.test(cat)
+    );
+    if (allNonPlatterExcluded) return true;
+  }
+
+  return false;
+}
+
+function isExcludedMerchantProduct(product: RawFeedProduct): boolean {
+  const combined = `${product.name || ''} ${product.description || ''} ${product.menuSection || ''} ${product.builderSection || ''}`;
+  if (EXCLUDED_PRODUCT_SERVICE_RE.test(combined)) return true;
+  if (SERVICE_DURATION_SERVES_RE.test(String(product.serves || ''))) return true;
+  return false;
+}
 
 const DEFAULT_SITE_ORIGIN = 'https://www.findmybites.com';
 const INR_PER_USD = 84;
@@ -219,22 +266,15 @@ function buildMerchantOfferId(vendorSlug: string, productSlug: string, seenIds: 
 }
 
 function mapGoogleProductCategory(
-  marketplace: string,
   category: string,
   productName: string
 ): string {
   const haystack = `${category} ${productName}`.toLowerCase();
-  if (
-    marketplace === 'party' ||
-    /\b(decor|balloon|photo\s*booth|360|dj|entertainment|party\s+setup|backdrop)\b/.test(haystack)
-  ) {
-    return 'Arts & Entertainment > Party & Celebration > Party Supplies';
-  }
   if (/\b(cookie|biscuit|macaron)\b/.test(haystack)) {
     return 'Food, Beverages & Tobacco > Food Items > Bakery > Cookies';
   }
   if (
-    /\b(brownie|cake|cupcake|pastry|cheesecake|tiramisu|plum|yule|hamper|dessert|tart|muffin|donut)\b/.test(
+    /\b(brownie|cake|cupcake|pastry|cheesecake|tiramisu|plum|yule|hamper|dessert|tart|muffin|donut|jar)\b/.test(
       haystack
     )
   ) {
@@ -243,7 +283,7 @@ function mapGoogleProductCategory(
   if (/\b(chocolate|truffle|fudge|praline)\b/.test(haystack)) {
     return 'Food, Beverages & Tobacco > Food Items > Candy & Chocolate';
   }
-  if (/\b(snack|samosa|chaat|savory|savoury|box|platter|sandwich|puff)\b/.test(haystack)) {
+  if (/\b(snack|samosa|chaat|savory|savoury|box|platter|sandwich|puff|chikki|chicky)\b/.test(haystack)) {
     return 'Food, Beverages & Tobacco > Food Items > Snack Foods';
   }
   if (/\b(baker|bakery|bread|sourdough|bun)\b/.test(haystack)) {
@@ -353,6 +393,19 @@ export function renderGoogleMerchantFeedFromRows(
     ) as unknown as RawFeedProduct[];
 
     const extraCategoryNames = extractExtraCategoryNames(row.custom_links);
+    if (
+      isExcludedMerchantVendor({
+        marketplace,
+        vendorName,
+        vendorSlug,
+        bioHandle: bio,
+        vendorCategory,
+        extraCategories: extraCategoryNames,
+      })
+    ) {
+      continue;
+    }
+
     const shopVisibility = extractShopVisibility(row.custom_links);
     const vendorForShop = {
       id: row.id || vendorSlug,
@@ -366,17 +419,22 @@ export function renderGoogleMerchantFeedFromRows(
       shopVisibility,
     };
 
-    const vendorFallbackImage = resolvePublicImageUrl(row.image, siteOrigin);
+    if (isCateringOrLiveCounterVendor(vendorForShop)) {
+      continue;
+    }
 
     for (const product of publicProducts) {
+      if (isExcludedMerchantProduct(product)) continue;
+
       const eligibility = getProductShopEligibility(vendorForShop, product);
       if (!eligibility.shownInShop) continue;
+      if (eligibility.isPerGuest) continue;
 
       const priceInr = Math.round(eligibility.effectivePriceUsd * INR_PER_USD);
       if (!Number.isFinite(priceInr) || priceInr <= 0) continue;
 
-      // Prefer the product's own public HTTPS photo; if stored inline as data:image/*, fall back to vendor's public cover photo
-      const imageLink = resolvePublicImageUrl(product.image, siteOrigin) || vendorFallbackImage;
+      // Require the product's own real public HTTPS photo (never fall back to a generic vendor cover photo)
+      const imageLink = resolvePublicImageUrl(product.image, siteOrigin);
       if (!imageLink) continue;
 
       const productSlug = buildShopProductSlug(product, publicProducts);
@@ -412,9 +470,9 @@ export function renderGoogleMerchantFeedFromRows(
         5000
       );
 
-      const googleCategory = mapGoogleProductCategory(marketplace, vendorCategory, rawName);
+      const googleCategory = mapGoogleProductCategory(vendorCategory, rawName);
       const productType = cleanMerchantText(
-        `FindMyBites > ${marketplace === 'party' ? 'Party & Events' : 'Food & Bakery'} > ${vendorCategory}`,
+        `FindMyBites > Food & Bakery > ${vendorCategory}`,
         750
       );
 
@@ -448,7 +506,7 @@ export function renderGoogleMerchantFeedFromRows(
         `      <g:google_product_category>${escapeXml(googleCategory)}</g:google_product_category>`,
         `      <g:product_type>${escapeXml(productType)}</g:product_type>`,
         `      <g:custom_label_0>${escapeXml(city)}</g:custom_label_0>`,
-        `      <g:custom_label_1>${escapeXml(marketplace === 'party' ? 'Party & Events' : 'Food & Bakery')}</g:custom_label_1>`,
+        '      <g:custom_label_1>Food &amp; Bakery</g:custom_label_1>',
         ...(area && area.toLowerCase() !== city.toLowerCase()
           ? [`      <g:custom_label_2>${escapeXml(area)}</g:custom_label_2>`]
           : []),
@@ -464,9 +522,9 @@ export function renderGoogleMerchantFeedFromRows(
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">',
     '  <channel>',
-    '    <title>FindMyBites Shop — Hyderabad Custom Cakes, Bakery &amp; Party Products</title>',
+    '    <title>FindMyBites Shop — Hyderabad Custom Cakes, Bakery &amp; Food Products</title>',
     `    <link>${escapeXml(`${siteOrigin}/shop`)}</link>`,
-    '    <description>Live product catalog of custom cakes, home bakers, snack boxes, cookies, and party packages from verified local vendors on FindMyBites.</description>',
+    '    <description>Live product catalog of handcrafted cakes, brownies, cookies, fudges, and bakery boxes from verified local food vendors on FindMyBites.</description>',
     ...itemBlocks,
     '  </channel>',
     '</rss>',
