@@ -136,6 +136,27 @@ export function getEffectiveProductPriceUsd(product: ShopProductLike | null | un
   return Number.isFinite(base) && base > 0 ? base : 0;
 }
 
+/**
+ * Returns the variant index whose price matches getEffectiveProductPriceUsd (the lowest
+ * positive-priced variant, or 0 if no variant has a positive price). Ensures the default
+ * variant shown on /shop/p/:vendor/:product always matches the exact price in google-products.xml.
+ */
+export function getDefaultProductVariantIndex(product: ShopProductLike | null | undefined): number {
+  if (!product || !Array.isArray(product.variants) || product.variants.length === 0) {
+    return 0;
+  }
+  let bestIdx = -1;
+  let bestPrice = Infinity;
+  for (let i = 0; i < product.variants.length; i += 1) {
+    const p = Number(product.variants[i]?.priceUsd);
+    if (Number.isFinite(p) && p > 0 && p < bestPrice) {
+      bestPrice = p;
+      bestIdx = i;
+    }
+  }
+  return bestIdx >= 0 ? bestIdx : 0;
+}
+
 export function detectPerGuestUnit(product: ShopProductLike | null | undefined): 'guest' | 'plate' | 'pax' | null {
   if (!product) return null;
   const serves = (product.serves || '').trim();

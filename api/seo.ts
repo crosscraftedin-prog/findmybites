@@ -6,6 +6,7 @@ import {
   buildShopProductSlug,
   findShopProductBySlug,
   formatPerGuestPriceLabel,
+  getDefaultProductVariantIndex,
   getProductShopEligibility,
   type ShopItemType,
   type VendorShopVisibility,
@@ -18,6 +19,7 @@ import {
   buildOrganizationSameAs,
   normalizeOfficialSupportPhone,
   normalizePhoneForSchema,
+  normalizeSupportPhoneDigits,
   parseDiscoverySettingsJson,
   validateGoogleBusinessProfileUrl,
   validateGoogleReviewUrl,
@@ -1190,6 +1192,7 @@ function renderHtml(params: {
   noIndex?: boolean;
   robotsContent?: string;
   siteContact?: SiteContactAndPayment;
+  extraHeadHtml?: string;
 }): string {
   const jsonLdTags = params.jsonLdList
     .map((schema) => `<script type="application/ld+json">${safeJsonLd(schema)}</script>`)
@@ -1259,7 +1262,7 @@ function renderHtml(params: {
   <meta name="twitter:description" content="${escapeHtml(params.description)}" />
   <meta name="twitter:image" content="${escapeHtml(resolvedOgImage)}" />
   <meta name="twitter:image:alt" content="${escapeHtml(resolvedOgImageAlt)}" />
-  ${jsonLdTags}
+  ${jsonLdTags}${params.extraHeadHtml ? `\n  ${params.extraHeadHtml}` : ''}
 </head>
 <body style="font-family:system-ui,-apple-system,sans-serif;max-width:960px;margin:0 auto;padding:24px;color:#111;line-height:1.6;">
   <header style="padding-bottom:14px;border-bottom:1px solid #e5e7eb;margin-bottom:18px;">
@@ -2102,8 +2105,18 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         ? getProductShopEligibility(vendor, matchedProduct)
         : null;
 
+      // Distinguish an explicitly out-of-stock product (show Out of Stock page with no Buy button)
+      // from truly hidden/ineligible items (noindex + redirect to vendor storefront).
+      const isOutOfStockOnly = Boolean(
+        matchedProduct &&
+          matchedProduct.inStock === false &&
+          eligibility &&
+          eligibility.reasons.length === 1 &&
+          eligibility.reasons[0] === 'Sold out'
+      );
+
       // Hidden / ineligible item on a Shop product URL -> noindex + redirect to vendor storefront
-      if (!matchedProduct || !eligibility?.shownInShop) {
+      if (!matchedProduct || !eligibility || (!eligibility.shownInShop && !isOutOfStockOnly)) {
         const vendorUrl = `${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}`;
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         res.setHeader('Cache-Control', 'public, s-maxage=60');
@@ -2141,11 +2154,23 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       }
 
       const curr = COUNTRY_CURRENCY[vendor.country] || COUNTRY_CURRENCY.India;
-      const localPrice = Math.round(eligibility.effectivePriceUsd * curr.rate);
+      const defaultVariantIdx = getDefaultProductVariantIndex(matchedProduct);
+      const defaultVariant =
+        matchedProduct.variants && matchedProduct.variants.length > 0
+          ? matchedProduct.variants[defaultVariantIdx] ?? matchedProduct.variants[0] ?? null
+          : null;
+      const defaultVariantPriceUsd =
+        defaultVariant && typeof defaultVariant.priceUsd === 'number' && defaultVariant.priceUsd > 0
+          ? defaultVariant.priceUsd
+          : eligibility.effectivePriceUsd;
+      const localPrice = Math.round(defaultVariantPriceUsd * curr.rate);
       const formattedPrice = `${curr.symbol}${localPrice.toLocaleString('en-IN')}`;
       const displayPrice = eligibility.isPerGuest
         ? formatPerGuestPriceLabel(formattedPrice, matchedProduct)
         : formattedPrice;
+      const isAvailable = matchedProduct.inStock !== false;
+      const availabilityLabel = isAvailable ? 'In Stock' : 'Out of Stock';
+      const defaultVariantLabel = defaultVariant?.label || defaultVariant?.serves || '';
       const vendorUrl = `${SITE_ORIGIN}/v/${encodeURIComponent(vendor.slug)}`;
       const catSlug = slugifySegment(vendor.category);
       const catUrl = `${SITE_ORIGIN}/shop/category/${encodeURIComponent(catSlug)}`;
@@ -2154,6 +2179,22 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         vendor.area && vendor.area.toLowerCase() !== vendor.city.toLowerCase()
           ? `${vendor.area}, ${vendor.city}`
           : vendor.city;
+
+      const supportWhatsappDigits = normalizeSupportPhoneDigits(contact.contactPhone);
+      const isGiftingVendor = /(corporate\s*gifting|gifting|hamper)/i.test(vendor.category || '');
+      const waOrderLines = [
+        'Hi FindMyBites! I want to buy this item from the Shop:',
+        '',
+        `*Product:* ${matchedProduct.name}`,
+        defaultVariantLabel ? `*Option / Size:* ${defaultVariantLabel}` : '',
+        '*Quantity:* 1',
+        localPrice > 0 ? `*Price:* ${displayPrice}` : '',
+        `*${isGiftingVendor ? 'Gifting Store' : 'Baker / Store'}:* ${vendor.name} (${placeLabel})`,
+        `*Link:* ${canonical}`,
+        '',
+        'Please confirm availability & share payment details!',
+      ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
+      const buyNowWhatsAppHref = `https://wa.me/${supportWhatsappDigits}?text=${encodeURIComponent(waOrderLines.join('\n'))}`;
 
       const prodAlt = `${matchedProduct.name} by ${vendor.name} in ${placeLabel}`;
       const prodDietBadges: string[] = [];
@@ -2206,10 +2247,63 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
             .join('')}</ul></section>`
         : '';
 
+      const purchaseCtaHtml = isAvailable
+        ? `<div style="margin:14px 0 18px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;">
+            <a href="${escapeHtml(buyNowWhatsAppHref)}" target="_blank" rel="noopener noreferrer" role="button" data-fmb-buy-now="true" style="display:inline-block;background:#ef6c22;color:#ffffff;font-weight:800;font-size:16px;padding:12px 28px;border-radius:12px;text-decoration:none;">Buy Now</a>
+            <span style="display:inline-block;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-weight:700;font-size:13px;padding:6px 12px;border-radius:999px;">${escapeHtml(availabilityLabel)}</span>
+          </div>`
+        : `<div style="margin:14px 0 18px;">
+            <p style="display:inline-block;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-weight:700;font-size:14px;padding:8px 14px;border-radius:10px;margin:0;">Currently Out of Stock — Unavailable for purchase</p>
+          </div>`;
+
+      // Safe public SSR hydration payload so the React ProductDetailPage renders immediately at t=0ms
+      // with zero homepage flash and zero loading skeleton (never includes private owner fields).
+      const ssrBootstrapPayload = {
+        vendorSlug: vendor.slug,
+        productSlug: prodCanonicalSlug,
+        vendor: {
+          id: vendor.id,
+          slug: vendor.slug,
+          bioHandle: vendor.bioHandle,
+          name: vendor.name,
+          category: vendor.category,
+          extraCategories: vendor.extraCategories,
+          marketplace: vendor.marketplace === 'party' ? 'party' : 'food',
+          city: vendor.city,
+          state: vendor.state,
+          country: vendor.country,
+          area: vendor.area,
+          serviceAreas: vendor.serviceAreas,
+          specialties: vendor.specialties,
+          lat: vendor.lat,
+          lng: vendor.lng,
+          whatsappNumber: vendor.leadModeEnabled ? '' : vendor.whatsappNumber,
+          priceTier: vendor.priceTier,
+          startingPriceUsd: vendor.startingPriceUsd,
+          rating: vendor.rating,
+          reviewCount: vendor.reviewCount,
+          verified: vendor.verified,
+          claimStatus: vendor.claimStatus,
+          tagline: vendor.tagline,
+          description: vendor.description,
+          image: vendor.image,
+          isDemo: false,
+          status: 'active',
+          shopVisibility: vendor.shopVisibility,
+          orderingConfig: vendor.orderingConfig
+            ? {
+                ...vendor.orderingConfig,
+                leadModeEnabled: vendor.leadModeEnabled,
+              }
+            : { leadModeEnabled: vendor.leadModeEnabled },
+          products: [matchedProduct, ...sameVendorOthers],
+        },
+      };
+
       const html = renderHtml({
         title: buildSafeTitle(`${matchedProduct.name} by ${vendor.name}`),
         description: buildSafeDescription(
-          `${matchedProduct.name} (${displayPrice}) from ${vendor.name} in ${placeLabel}. ${matchedProduct.description || `View details and order on FindMyBites.`}`
+          `${matchedProduct.name} (${displayPrice}, ${availabilityLabel}) from ${vendor.name} in ${placeLabel}. ${matchedProduct.description || 'Order now on FindMyBites.'}`
         ),
         keywords: `${matchedProduct.name}, ${vendor.name}, ${vendor.category} ${vendor.city}, FindMyBites Shop`,
         canonical,
@@ -2217,22 +2311,24 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         ogImageAlt: prodAlt,
         breadcrumbsHtml: `<nav aria-label="Breadcrumb" style="font-size:13px;color:#555;margin-bottom:12px;"><a href="${SITE_ORIGIN}/">Home</a> › <a href="${SITE_ORIGIN}/shop">Shop</a> › <a href="${catUrl}">${escapeHtml(vendor.category)}</a> › <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> › <span>${escapeHtml(matchedProduct.name)}</span></nav>`,
         h1: matchedProduct.name,
-        introParagraph:
-          matchedProduct.description ||
-          `${matchedProduct.name} by ${vendor.name} in ${placeLabel}.`,
+        introParagraph: `${displayPrice}${defaultVariantLabel ? ` · ${defaultVariantLabel}` : ''} · ${availabilityLabel} · Sold by ${vendor.name} (${placeLabel})`,
         bodyHtml: `<section>
+          ${purchaseCtaHtml}
           <img src="${escapeHtml(prodImage)}" alt="${escapeHtml(prodAlt)}" width="480" height="360" style="max-width:360px;height:auto;border-radius:12px;margin-bottom:16px;" />
           <p><strong>Price:</strong> ${escapeHtml(displayPrice)}</p>
+          <p><strong>Availability:</strong> ${escapeHtml(availabilityLabel)}</p>
+          <p><strong>Sold by:</strong> <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.category)} · ${escapeHtml(placeLabel)})${isVendorVerified(vendor) ? ' · Verified vendor' : vendor.claimStatus === 'pending' ? ' · Unclaimed listing' : ''}</p>
+          ${matchedProduct.description ? `<p>${escapeHtml(matchedProduct.description)}</p>` : ''}
           ${prodDietBadges.length ? `<p><strong>Dietary:</strong> ${escapeHtml(prodDietBadges.join(' · '))}</p>` : ''}
           ${matchedProduct.serves ? `<p><strong>Weight / Serves:</strong> ${escapeHtml(matchedProduct.serves)}</p>` : ''}
           ${prodVariantsHtml}
           ${prodFulfillmentLines.length ? `<p><strong>Fulfillment:</strong> ${escapeHtml(prodFulfillmentLines.join(' · '))}</p>` : ''}
-          <p><strong>Sold by:</strong> <a href="${vendorUrl}">${escapeHtml(vendor.name)}</a> (${escapeHtml(vendor.category)} · ${escapeHtml(placeLabel)})${isVendorVerified(vendor) ? ' · Verified vendor' : vendor.claimStatus === 'pending' ? ' · Unclaimed listing' : ''}</p>
           <p><a href="${vendorUrl}">View full menu from ${escapeHtml(vendor.name)}</a> · <a href="${catUrl}">Browse ${escapeHtml(vendor.category)} in Shop</a></p>
         </section>${relatedItemsHtml}`,
         footerHtml: buildActiveFooterHtml(indexableAll, contact, vendor.marketplace === 'party'),
         siteContact: contact,
         isParty: vendor.marketplace === 'party',
+        extraHeadHtml: `<script id="__fmb_ssr_product__" type="application/json">${safeJsonLd(ssrBootstrapPayload)}</script>`,
         jsonLdList: [
           {
             '@context': 'https://schema.org',
@@ -2251,7 +2347,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
               url: canonical,
               price: localPrice,
               priceCurrency: curr.code,
-              availability: 'https://schema.org/InStock',
+              availability: isAvailable
+                ? 'https://schema.org/InStock'
+                : 'https://schema.org/OutOfStock',
               seller: { '@type': 'LocalBusiness', name: vendor.name, url: vendorUrl },
             },
           },

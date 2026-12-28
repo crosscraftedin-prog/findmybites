@@ -327,15 +327,43 @@ export function useSeoMeta({
       }
     } else if (activeView === 'shop') {
       if (shopProductTarget) {
-        const targetVendor = allVendors.find(
+        let targetVendor = allVendors.find(
           (v) => v.slug.toLowerCase() === shopProductTarget.vendorSlug.toLowerCase()
         );
+        if (!targetVendor && typeof document !== 'undefined') {
+          try {
+            const el = document.getElementById('__fmb_ssr_product__');
+            if (el?.textContent) {
+              const parsed = JSON.parse(el.textContent) as {
+                vendorSlug?: string;
+                productSlug?: string;
+                vendor?: Vendor;
+              };
+              if (
+                parsed?.vendor &&
+                parsed.vendorSlug?.toLowerCase() === shopProductTarget.vendorSlug.toLowerCase() &&
+                parsed.productSlug?.toLowerCase() === shopProductTarget.productSlug.toLowerCase()
+              ) {
+                targetVendor = parsed.vendor;
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
         const targetProd = targetVendor
           ? findShopProductBySlug(targetVendor.products || [], shopProductTarget.productSlug)
           : undefined;
         const elig =
           targetVendor && targetProd ? getProductShopEligibility(targetVendor, targetProd) : null;
-        if (targetVendor && targetProd && elig?.shownInShop) {
+        const isOutOfStockOnly = Boolean(
+          targetProd &&
+            targetProd.inStock === false &&
+            elig &&
+            elig.reasons.length === 1 &&
+            elig.reasons[0] === 'Sold out'
+        );
+        if (targetVendor && targetProd && (elig?.shownInShop || isOutOfStockOnly)) {
           title = buildShortSeoTitle(`${targetProd.name} by ${targetVendor.name}`, 'FindMyBites');
           description = trimSeoTextAtWordBoundary(
             targetProd.description ||

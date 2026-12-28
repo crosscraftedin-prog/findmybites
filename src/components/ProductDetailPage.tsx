@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
+  CheckCircle2,
   ChevronRight,
   Clock,
   MapPin,
@@ -26,6 +27,7 @@ import {
   buildShopProductSlug,
   findShopProductBySlug,
   formatPerGuestPriceLabel,
+  getDefaultProductVariantIndex,
   getProductShopEligibility,
 } from '../utils/shopVisibility';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
@@ -52,6 +54,31 @@ interface ProductDetailPageProps {
   onNotify?: (msg: string) => void;
 }
 
+function readSsrBootstrapVendor(vendorSlug: string, productSlug: string): Vendor | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const el = document.getElementById('__fmb_ssr_product__');
+    if (!el || !el.textContent) return null;
+    const parsed = JSON.parse(el.textContent) as {
+      vendorSlug?: string;
+      productSlug?: string;
+      vendor?: Vendor;
+    };
+    if (
+      parsed?.vendor &&
+      typeof parsed.vendorSlug === 'string' &&
+      parsed.vendorSlug.toLowerCase() === vendorSlug.toLowerCase() &&
+      typeof parsed.productSlug === 'string' &&
+      parsed.productSlug.toLowerCase() === productSlug.toLowerCase()
+    ) {
+      return parsed.vendor;
+    }
+  } catch {
+    // ignore malformed or absent SSR bootstrap script
+  }
+  return null;
+}
+
 export function ProductDetailPage({
   vendors,
   vendorSlug,
@@ -66,21 +93,35 @@ export function ProductDetailPage({
   onGetQuote,
   onNotify,
 }: ProductDetailPageProps) {
+  const ssrFallbackVendor = useMemo(
+    () => readSsrBootstrapVendor(vendorSlug, productSlug),
+    [vendorSlug, productSlug]
+  );
+
   const resolved = useMemo(() => {
     const vSlugLower = vendorSlug.toLowerCase();
     const pSlugLower = productSlug.toLowerCase();
-    const vendor = vendors.find(
-      (v) => !v.isDemo && v.slug.toLowerCase() === vSlugLower
-    );
+    const vendor =
+      vendors.find((v) => !v.isDemo && v.slug.toLowerCase() === vSlugLower) ||
+      ssrFallbackVendor;
     if (!vendor) return null;
     const product = findShopProductBySlug(vendor.products || [], pSlugLower) ?? null;
     if (!product) return { vendor, product: null, eligibility: null };
     const eligibility = getProductShopEligibility(vendor, product);
     return { vendor, product, eligibility };
-  }, [vendors, vendorSlug, productSlug]);
+  }, [vendors, vendorSlug, productSlug, ssrFallbackVendor]);
 
-  const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
+  const defaultVariantIdx = useMemo(
+    () => getDefaultProductVariantIndex(resolved?.product),
+    [resolved?.product]
+  );
+
+  const [selectedVariantIdx, setSelectedVariantIdx] = useState(defaultVariantIdx);
   const [buyNowOpen, setBuyNowOpen] = useState(false);
+
+  useEffect(() => {
+    setSelectedVariantIdx(defaultVariantIdx);
+  }, [vendorSlug, productSlug, defaultVariantIdx]);
 
   if (isLoading && !resolved) {
     return (
@@ -98,7 +139,15 @@ export function ProductDetailPage({
     );
   }
 
-  if (!resolved || !resolved.product || !resolved.eligibility?.shownInShop) {
+  const isOutOfStockOnly = Boolean(
+    resolved?.product &&
+      resolved.product.inStock === false &&
+      resolved.eligibility &&
+      resolved.eligibility.reasons.length === 1 &&
+      resolved.eligibility.reasons[0] === 'Sold out'
+  );
+
+  if (!resolved || !resolved.product || (!resolved.eligibility?.shownInShop && !isOutOfStockOnly)) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-16 text-center sm:px-6">
         <h1 className="text-2xl font-extrabold text-foreground">Product Not Available</h1>
@@ -130,14 +179,20 @@ export function ProductDetailPage({
   }
 
   const { vendor, product, eligibility } = resolved;
+  const isAvailable = product.inStock !== false;
   const variants = product.variants && product.variants.length > 0 ? product.variants : [];
-  const activeVariant = variants[selectedVariantIdx] ?? variants[0] ?? null;
+  const safeVariantIdx =
+    selectedVariantIdx >= 0 && selectedVariantIdx < variants.length
+      ? selectedVariantIdx
+      : defaultVariantIdx;
+  const activeVariant = variants[safeVariantIdx] ?? variants[0] ?? null;
+  const activeVariantLabel = activeVariant?.label || activeVariant?.serves || '';
   const activePriceUsd =
     activeVariant && typeof activeVariant.priceUsd === 'number' && activeVariant.priceUsd > 0
       ? activeVariant.priceUsd
-      : eligibility.effectivePriceUsd;
+      : eligibility!.effectivePriceUsd;
   const formattedBasePrice = formatMoney(activePriceUsd, currency);
-  const displayPrice = eligibility.isPerGuest
+  const displayPrice = eligibility!.isPerGuest
     ? formatPerGuestPriceLabel(formattedBasePrice, product)
     : formattedBasePrice;
 
@@ -176,10 +231,10 @@ export function ProductDetailPage({
   };
 
   const whatsappDirectUrl =
-    !leadMode && vendor.whatsappNumber
+    isAvailable && !leadMode && vendor.whatsappNumber
       ? buildWhatsAppUrl(
           vendor,
-          `Hi ${vendor.name}, I saw "${product.name}" (${activeVariant?.label || product.serves || displayPrice}) on FindMyBites and would like to order.`
+          `Hi ${vendor.name}, I saw "${product.name}"${activeVariantLabel ? ` (${activeVariantLabel})` : ''} at ${displayPrice} on FindMyBites and would like to order.`
         )
       : null;
 
@@ -300,10 +355,29 @@ export function ProductDetailPage({
               {product.name}
             </h1>
 
-            <div className="mt-3 flex flex-wrap items-baseline gap-2">
-              <span className="font-mono text-2xl font-extrabold text-brand sm:text-3xl">
+            <div className="mt-3 flex flex-wrap items-center gap-2.5">
+              <span
+                data-fmb-product-price="true"
+                className="font-mono text-2xl font-extrabold text-brand sm:text-3xl"
+              >
                 {displayPrice}
               </span>
+              {isAvailable ? (
+                <span
+                  data-fmb-availability="in_stock"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300"
+                >
+                  <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                  In Stock
+                </span>
+              ) : (
+                <span
+                  data-fmb-availability="out_of_stock"
+                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 py-0.5 text-xs font-bold text-rose-700 dark:text-rose-300"
+                >
+                  Out of Stock
+                </span>
+              )}
               {product.minOrderQty && product.minOrderQty > 1 && (
                 <span className="text-xs font-semibold text-muted-foreground">
                   · Min order {product.minOrderQty}
@@ -311,21 +385,30 @@ export function ProductDetailPage({
               )}
             </div>
 
-            {product.description && (
-              <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
-                {product.description}
-              </p>
-            )}
+            <p className="mt-2 text-xs font-semibold text-muted-foreground">
+              Sold by{' '}
+              <a
+                href={`/v/${encodeURIComponent(vendor.slug)}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onSelectVendor(vendor);
+                }}
+                className="font-extrabold text-foreground hover:text-brand hover:underline"
+              >
+                {vendor.name}
+              </a>{' '}
+              · {placeLabel}
+            </p>
 
             {/* Variant / Weight Selector */}
             {variants.length > 0 && (
-              <div className="mt-5">
+              <div className="mt-4">
                 <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
                   Select Weight / Option
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {variants.map((vr, idx) => {
-                    const isSelected = idx === selectedVariantIdx;
+                    const isSelected = idx === safeVariantIdx;
                     const vrPrice =
                       typeof vr.priceUsd === 'number' && vr.priceUsd > 0
                         ? formatMoney(vr.priceUsd, currency)
@@ -348,6 +431,57 @@ export function ProductDetailPage({
                   })}
                 </div>
               </div>
+            )}
+
+            {/* Primary Order / Quote CTAs — positioned above the fold */}
+            {isAvailable ? (
+              <div className="mt-5 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  data-fmb-buy-now="true"
+                  onClick={() => setBuyNowOpen(true)}
+                  className="inline-flex min-h-[48px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-6 py-3 text-sm font-extrabold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
+                >
+                  <ShoppingBag className="size-4" aria-hidden="true" />
+                  Buy Now
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onGetQuote(
+                      vendor,
+                      activeVariantLabel
+                        ? `${product.name} (${activeVariantLabel} — ${displayPrice})`
+                        : `${product.name} (${displayPrice})`,
+                      product.id
+                    )
+                  }
+                  className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 py-3 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand"
+                >
+                  Request Quote
+                </button>
+                {whatsappDirectUrl && (
+                  <a
+                    href={whatsappDirectUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#25D366]/40 bg-[#25D366]/10 px-4 py-3 text-sm font-bold text-[#15803d] transition-colors hover:bg-[#25D366]/20 dark:text-[#4ade80]"
+                  >
+                    <MessageCircle className="size-4" aria-hidden="true" />
+                    Ask Baker
+                  </a>
+                )}
+              </div>
+            ) : (
+              <div className="mt-5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs font-bold text-rose-700 dark:text-rose-300">
+                Currently out of stock and unavailable for purchase. Browse other available items from {vendor.name} below.
+              </div>
+            )}
+
+            {product.description && (
+              <p className="mt-5 text-sm leading-relaxed text-muted-foreground">
+                {product.description}
+              </p>
             )}
 
             {/* Fulfillment & Ordering Details (only shown when real vendor data exists) */}
@@ -405,42 +539,6 @@ export function ProductDetailPage({
               </div>
               );
             })()}
-
-            {/* Primary Order / Quote CTAs */}
-            <div className="mt-6 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={() => setBuyNowOpen(true)}
-                className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-extrabold text-brand-foreground shadow-sm transition-colors hover:bg-brand-hover"
-              >
-                <ShoppingBag className="size-4" aria-hidden="true" />
-                Buy Now
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onGetQuote(
-                    vendor,
-                    activeVariant?.label ? `${product.name} (${activeVariant.label})` : product.name,
-                    product.id
-                  )
-                }
-                className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-card px-5 py-3 text-sm font-bold text-foreground transition-colors hover:border-brand hover:text-brand"
-              >
-                Request Quote
-              </button>
-              {whatsappDirectUrl && (
-                <a
-                  href={whatsappDirectUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#25D366]/40 bg-[#25D366]/10 px-4 py-3 text-sm font-bold text-[#15803d] transition-colors hover:bg-[#25D366]/20 dark:text-[#4ade80]"
-                >
-                  <MessageCircle className="size-4" aria-hidden="true" />
-                  Ask Baker
-                </a>
-              )}
-            </div>
 
             {/* Vendor Card */}
             <div className="mt-6 rounded-2xl border border-border bg-card p-4">
@@ -554,15 +652,17 @@ export function ProductDetailPage({
         )}
       </article>
 
-      <ShopBuyNowModal
-        isOpen={buyNowOpen}
-        vendor={vendor}
-        product={product}
-        initialVariantIndex={selectedVariantIdx}
-        currency={currency}
-        siteSettings={siteSettings}
-        onClose={() => setBuyNowOpen(false)}
-      />
+      {isAvailable && (
+        <ShopBuyNowModal
+          isOpen={buyNowOpen}
+          vendor={vendor}
+          product={product}
+          initialVariantIndex={safeVariantIdx}
+          currency={currency}
+          siteSettings={siteSettings}
+          onClose={() => setBuyNowOpen(false)}
+        />
+      )}
     </div>
   );
 }

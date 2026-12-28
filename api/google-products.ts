@@ -439,6 +439,7 @@ export function renderGoogleMerchantFeedFromRows(
     }
 
     for (const product of publicProducts) {
+      if (product.inStock === false) continue;
       if (isExcludedMerchantProduct(product)) continue;
 
       const eligibility = getProductShopEligibility(vendorForShop, product);
@@ -513,7 +514,7 @@ export function renderGoogleMerchantFeedFromRows(
           (extraUrl) =>
             `      <g:additional_image_link>${escapeXml(extraUrl)}</g:additional_image_link>`
         ),
-        `      <g:availability>${product.inStock === false ? 'out_of_stock' : 'in_stock'}</g:availability>`,
+        '      <g:availability>in_stock</g:availability>',
         `      <g:price>${priceInr}.00 INR</g:price>`,
         `      <g:brand>${escapeXml(vendorName)}</g:brand>`,
         '      <g:condition>new</g:condition>',

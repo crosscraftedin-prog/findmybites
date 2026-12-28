@@ -64,6 +64,7 @@ import {
   PWAUpdatePrompt,
 } from './components/PWAInstallBanner';
 import { LetterTileStrip } from './components/TactileStorefrontElements';
+import { ProductDetailPage } from './components/ProductDetailPage';
 import { VendorCard } from './components/VendorCard';
 import type { VendorMetrics } from './components/VendorWebsiteView';
 import { BOXBITE_IMAGES } from './data/boxAndBiteCatalog';
@@ -73,6 +74,7 @@ import floatingEventsDjImg from './assets/images/floating-events-dj.png';
 import {
   buildShopProductSlug,
   findShopProductBySlug,
+  getProductShopEligibility,
   isProductShownInShop,
 } from './utils/shopVisibility';
 import {
@@ -162,9 +164,6 @@ const BoxBitePortal = lazyWithRetry(() =>
 );
 const ForBakersPage = lazyWithRetry(() =>
   import('./components/ForBakersPage').then((m) => ({ default: m.ForBakersPage }))
-);
-const ProductDetailPage = lazyWithRetry(() =>
-  import('./components/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage }))
 );
 const LeadQuoteModal = lazyWithRetry(() =>
   import('./components/LeadQuoteModal').then((m) => ({ default: m.LeadQuoteModal }))
@@ -758,14 +757,46 @@ export default function App() {
   const [pricingKitOpen, setPricingKitOpen] = useState(false);
   const [growthHubOpen, setGrowthHubOpen] = useState(false);
   const [forBakersOpen, setForBakersOpen] = useState(false);
-  const [shopOpen, setShopOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    return p === '/shop' || p.startsWith('/shop/');
+  });
   const [cookiesPageOpen, setCookiesPageOpen] = useState(false);
   const [snackBoxesPageOpen, setSnackBoxesPageOpen] = useState(false);
-  const [shopCategorySlug, setShopCategorySlug] = useState<string | null>(null);
+  const [shopCategorySlug, setShopCategorySlug] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const segs = window.location.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+    if (segs.length === 3 && segs[0].toLowerCase() === 'shop' && segs[1].toLowerCase() === 'category') {
+      try {
+        return decodeURIComponent(segs[2]).toLowerCase();
+      } catch {
+        return segs[2].toLowerCase();
+      }
+    }
+    return null;
+  });
   const [shopProductTarget, setShopProductTarget] = useState<{
     vendorSlug: string;
     productSlug: string;
-  } | null>(null);
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const segs = window.location.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+    if (segs.length === 4 && segs[0].toLowerCase() === 'shop' && segs[1].toLowerCase() === 'p') {
+      try {
+        return {
+          vendorSlug: decodeURIComponent(segs[2]).toLowerCase(),
+          productSlug: decodeURIComponent(segs[3]).toLowerCase(),
+        };
+      } catch {
+        return {
+          vendorSlug: segs[2].toLowerCase(),
+          productSlug: segs[3].toLowerCase(),
+        };
+      }
+    }
+    return null;
+  });
   const [boxAndBiteOpen, setBoxAndBiteOpen] = useState(false);
   const [boxAndBiteSection, setBoxAndBiteSection] = useState<'top' | 'builder' | 'quote'>('top');
   const [loyaltyModuleEnabled, setLoyaltyModuleEnabled] = useState(false);
@@ -1713,7 +1744,17 @@ export default function App() {
           const matchedVendor = findVendorBySlugOrAlias(vSlug);
           if (matchedVendor) {
             const matchedProduct = findShopProductBySlug(matchedVendor.products || [], pSlug);
-            if (!matchedProduct || !isProductShownInShop(matchedVendor, matchedProduct)) {
+            const prodElig = matchedProduct
+              ? getProductShopEligibility(matchedVendor, matchedProduct)
+              : null;
+            const isOutOfStockOnly = Boolean(
+              matchedProduct &&
+                matchedProduct.inStock === false &&
+                prodElig &&
+                prodElig.reasons.length === 1 &&
+                prodElig.reasons[0] === 'Sold out'
+            );
+            if (!matchedProduct || (!isProductShownInShop(matchedVendor, matchedProduct) && !isOutOfStockOnly)) {
               // Hidden or ineligible Shop item -> redirect cleanly to vendor storefront with a short notice
               setNotFoundPath(null);
               setShopOpen(false);
@@ -3170,6 +3211,92 @@ export default function App() {
   const sidebarCategories = nearMeAllEcosystems
     ? [...FOOD_CATEGORIES, ...PARTY_CATEGORIES]
     : ecoCategories;
+
+  // Render direct /shop/p/:vendorSlug/:productSlug landing pages standalone (never mount homepage behind/before it)
+  if (shopOpen && shopProductTarget && !notFoundPath && !resolvedActiveVendor && !legalPolicyTab) {
+    return (
+      <div className="min-h-screen bg-background text-foreground">
+        <ProductDetailPage
+          vendors={allVendors.filter(
+            (v) => !v.isDemo && v.status !== 'paused' && v.status !== 'pending_review'
+          )}
+          vendorSlug={shopProductTarget.vendorSlug}
+          productSlug={shopProductTarget.productSlug}
+          isLoading={!cloudVendorsLoaded}
+          currency={currency}
+          siteSettings={siteSettings}
+          onBackToShop={() => {
+            setShopProductTarget(null);
+            try {
+              window.history.pushState(
+                { shop: true },
+                '',
+                shopCategorySlug
+                  ? `/shop/category/${encodeURIComponent(shopCategorySlug)}`
+                  : '/shop'
+              );
+            } catch {
+              // ignore sandbox history restrictions
+            }
+          }}
+          onNavigateCategory={(catSlug) => {
+            setShopProductTarget(null);
+            closeShop();
+            handleNavigateSeoPath(`/category/${catSlug}`);
+          }}
+          onSelectVendor={(vendor) => {
+            setShopProductTarget(null);
+            closeShop();
+            setActiveVendor(vendor);
+          }}
+          onSelectProduct={(vSlug, pSlug) => {
+            setShopProductTarget({ vendorSlug: vSlug, productSlug: pSlug });
+            try {
+              window.history.pushState(
+                { shopProduct: pSlug },
+                '',
+                `/shop/p/${encodeURIComponent(vSlug)}/${encodeURIComponent(pSlug)}`
+              );
+            } catch {
+              // ignore sandbox history restrictions
+            }
+          }}
+          onGetQuote={(vendor, itemName, productId) => {
+            setLeadQuoteTarget({
+              vendor,
+              initialItem: itemName,
+              initialProductId: productId,
+            });
+          }}
+          onNotify={setNotice}
+        />
+
+        {notice && (
+          <div
+            role="status"
+            className="fixed bottom-4 left-3 right-3 z-50 rounded-xl border border-border bg-foreground px-3.5 py-2.5 text-xs font-medium text-background shadow-xl sm:left-auto sm:right-4 sm:max-w-sm"
+          >
+            {notice}
+          </div>
+        )}
+
+        <Suspense fallback={null}>
+          {leadQuoteTarget && (
+            <LeadQuoteModal
+              vendor={leadQuoteTarget.vendor}
+              initialItem={leadQuoteTarget.initialItem}
+              initialProductId={leadQuoteTarget.initialProductId}
+              defaultLocality={locationQuery.trim() || userCoords?.label || undefined}
+              leadRoutingMode={siteSettings.leadRoutingMode}
+              user={authUser}
+              onClose={() => setLeadQuoteTarget(null)}
+              onOpenPrivacyPolicy={() => openLegalPolicy('privacy', PRIVACY_LEADS_SECTION_ID)}
+            />
+          )}
+        </Suspense>
+      </div>
+    );
+  }
 
   return (
     <div

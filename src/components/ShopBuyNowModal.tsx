@@ -22,6 +22,7 @@ import { normalizeLocationDisplay } from '../utils/locationNormalization';
 import {
   buildShopProductSlug,
   formatPerGuestPriceLabel,
+  getEffectiveProductPriceUsd,
   getProductShopEligibility,
 } from '../utils/shopVisibility';
 
@@ -98,12 +99,13 @@ export function ShopBuyNowModal({
   }, [isOpen, onClose]);
 
   const activeVariant = variants[variantIdx] ?? variants[0] ?? null;
+  const activeVariantLabel = activeVariant?.label || activeVariant?.serves || '';
   const unitPriceUsd = useMemo(() => {
     if (!product) return 0;
     if (activeVariant && typeof activeVariant.priceUsd === 'number' && activeVariant.priceUsd > 0) {
       return activeVariant.priceUsd;
     }
-    return typeof product.priceUsd === 'number' ? product.priceUsd : 0;
+    return getEffectiveProductPriceUsd(product);
   }, [product, activeVariant]);
 
   const isPerGuest = Boolean(
@@ -145,8 +147,8 @@ export function ShopBuyNowModal({
     const lines = [
       'Hi FindMyBites! I want to buy this item from the Shop:',
       '',
-      `*Product:* ${product.name}`,
-      activeVariant?.label ? `*Option / Size:* ${activeVariant.label}` : '',
+      '*Product:* ' + product.name,
+      activeVariantLabel ? `*Option / Size:* ${activeVariantLabel}` : '',
       `*Quantity:* ${qty}${isPerGuest ? ' guests' : ''}`,
       unitPriceUsd > 0 ? `*Price:* ${unitFormatted}${qty > 1 ? ` (Est. Total: ${totalFormatted})` : ''}` : '',
       `*${isGiftingVendor ? 'Gifting Store' : 'Baker / Store'}:* ${vendor.name} (${vendorLocation})`,
@@ -170,7 +172,7 @@ export function ShopBuyNowModal({
   }, [
     vendor,
     product,
-    activeVariant,
+    activeVariantLabel,
     qty,
     isPerGuest,
     unitPriceUsd,
@@ -274,18 +276,21 @@ export function ShopBuyNowModal({
                 {variants.map((v, idx) => {
                   const selected = idx === variantIdx;
                   return (
-                    <button
-                      key={v.id || v.label}
-                      type="button"
-                      onClick={() => setVariantIdx(idx)}
-                      className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
-                        selected
-                          ? 'border-brand bg-brand text-brand-foreground'
-                          : 'border-border bg-background text-foreground hover:border-brand'
-                      }`}
-                    >
-                      {v.label} · {formatMoney(v.priceUsd, currency)}
-                    </button>
+                      <button
+                        key={v.id || v.label || `opt-${idx}`}
+                        type="button"
+                        onClick={() => setVariantIdx(idx)}
+                        className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                          selected
+                            ? 'border-brand bg-brand text-brand-foreground'
+                            : 'border-border bg-background text-foreground hover:border-brand'
+                        }`}
+                      >
+                        {v.label || v.serves || `Option ${idx + 1}`}
+                        {typeof v.priceUsd === 'number' && v.priceUsd > 0
+                          ? ` · ${formatMoney(v.priceUsd, currency)}`
+                          : ''}
+                      </button>
                   );
                 })}
               </div>
