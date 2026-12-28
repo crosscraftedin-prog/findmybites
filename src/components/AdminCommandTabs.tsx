@@ -73,10 +73,12 @@ import {
 } from '../data/leads';
 import {
   AdminAuditLogEntry,
+  AdminGeneratedResetOtpResult,
   AdminReviewRecord,
   CampaignAnalyticsSummary,
   adminDeleteBookingInCloud,
   adminDeleteEventRequestInCloud,
+  adminGenerateVendorResetOtp,
   adminUpdateEventRequestStatus,
   deleteReviewInCloud,
   deleteVendorInCloud,
@@ -734,6 +736,32 @@ export function AdminApprovalsTab({
   const [rejectReason, setRejectReason] = useState<string>('Please add a clear menu photo & confirm your WhatsApp number so we can approve your store.');
   const [copiedContactVendorId, setCopiedContactVendorId] = useState<string | null>(null);
   const [showContactReport, setShowContactReport] = useState(true);
+  const [issuedResetOtp, setIssuedResetOtp] = useState<{
+    vendorName: string;
+    result: AdminGeneratedResetOtpResult;
+  } | null>(null);
+  const [issuingResetOtpId, setIssuingResetOtpId] = useState<string | null>(null);
+
+  const handleIssueVendorResetOtp = async (vendor: Vendor) => {
+    setIssuingResetOtpId(vendor.id);
+    try {
+      const result = await adminGenerateVendorResetOtp(
+        vendor.whatsappNumber,
+        vendor.name,
+        adminUser
+      );
+      setIssuedResetOtp({ vendorName: vendor.name, result });
+      onToast(
+        result.autoSentViaCloudApi
+          ? `6-digit Reset OTP sent automatically on WhatsApp to ${vendor.name}.`
+          : `6-digit Reset OTP generated for ${vendor.name} — tap Send on WhatsApp.`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not generate reset OTP.');
+    } finally {
+      setIssuingResetOtpId(null);
+    }
+  };
 
   const vendorsWithContactText = useMemo(
     () =>
@@ -962,6 +990,61 @@ export function AdminApprovalsTab({
           </div>
         ) : null}
       </div>
+
+      {/* Admin Issued Vendor Password Reset OTP Banner */}
+      {issuedResetOtp && (
+        <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
+                Password Reset OTP for {issuedResetOtp.vendorName} ({issuedResetOtp.result.maskedPhone})
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {issuedResetOtp.result.autoSentViaCloudApi
+                  ? 'Sent automatically via WhatsApp Cloud API. Valid for 15 minutes.'
+                  : 'Valid for 15 minutes. Tap Send on WhatsApp below to deliver the 6-digit code to the vendor.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIssuedResetOtp(null)}
+              aria-label="Close OTP banner"
+              className="cursor-pointer rounded-lg p-1 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2.5">
+            <span className="rounded-xl border border-emerald-500/40 bg-background px-4 py-2 font-mono text-lg font-black tracking-[0.3em] text-foreground">
+              {issuedResetOtp.result.otp}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard
+                  ?.writeText(issuedResetOtp.result.otp)
+                  .then(() => onToast('6-digit OTP copied!'))
+                  .catch(() => onToast('Could not copy OTP.'));
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-bold text-foreground hover:border-brand"
+            >
+              <Copy className="size-3.5" />
+              Copy OTP
+            </button>
+            <a
+              href={`https://wa.me/${issuedResetOtp.result.phone12}?text=${encodeURIComponent(
+                issuedResetOtp.result.whatsappMessage
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#1ebe5d]"
+            >
+              <MessageCircle className="size-3.5" />
+              Send OTP on WhatsApp
+            </a>
+          </div>
+        </div>
+      )}
 
       {/* Inline Transfer Banner */}
       {transferTarget && (
@@ -1661,6 +1744,21 @@ export function AdminApprovalsTab({
                         <MessageCircle className="size-3" />
                         WhatsApp
                       </a>
+
+                      <button
+                        type="button"
+                        disabled={issuingResetOtpId === v.id}
+                        onClick={() => void handleIssueVendorResetOtp(v)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-200"
+                        title="Generate & send a 6-digit WhatsApp password reset OTP for this vendor"
+                      >
+                        {issuingResetOtpId === v.id ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <KeyRound className="size-3" />
+                        )}
+                        Reset OTP
+                      </button>
 
                       {isOwnedByAdmin && v.claimStatus !== 'claimed' && (
                         <button

@@ -3,6 +3,7 @@ import fs from 'fs';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { registerRazorpayRoutes } from './razorpayApi.ts';
+import { registerPasswordResetRoutes } from './passwordResetApi.ts';
 import { isLoyaltyModuleEnabled, registerLoyaltyRoutes } from './loyaltyApi.ts';
 import {
   DEFAULT_STAMP_RETENTION_MONTHS,
@@ -9173,6 +9174,15 @@ export function createSupabaseApiRouter(): MicroRouter {
   });
 
   registerStampCardsRoutes(router, {
+    getSupabase,
+    requireAuth,
+    requireAdmin,
+    isRootAdmin,
+    handleApiError,
+    recordAdminAuditLog,
+  });
+
+  registerPasswordResetRoutes(router, {
     getSupabase,
     requireAuth,
     requireAdmin,

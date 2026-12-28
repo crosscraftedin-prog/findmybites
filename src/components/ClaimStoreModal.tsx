@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Eye,
@@ -12,6 +13,7 @@ import {
   Mail,
   MessageCircle,
   Phone,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Store,
@@ -31,6 +33,7 @@ import {
   type LegalPolicyTab,
 } from './LegalPoliciesModal';
 import {
+  createRotatedPhonePasswordAccount,
   formatUserDisplayLabel,
   mapAuthErrorMessage,
   registerVendorWithPhonePassword,
@@ -40,7 +43,15 @@ import {
   signInWithEmailPassword,
   signInWithGoogle,
 } from '../firebase';
-import { ensureUserProfile, lookupStoreClaimCandidates, redeemStoreClaim } from '../services/firestoreService';
+import {
+  completeVendorPasswordReset,
+  ensureUserProfile,
+  lookupStoreClaimCandidates,
+  redeemStoreClaim,
+  requestVendorPasswordResetOtp,
+  resolvePhoneLoginAlias,
+  verifyVendorPasswordResetOtp,
+} from '../services/firestoreService';
 import { trackEvent } from '../utils/analytics';
 
 export type ClaimModalInitialTab = 'claim' | 'login' | 'signup';
@@ -106,7 +117,24 @@ export function ClaimStoreModal({
   const [signingIn, setSigningIn] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
   const [resetMessage, setResetMessage] = useState<string | null>(null);
-  const [showPhoneResetHelp, setShowPhoneResetHelp] = useState(false);
+
+  // Unified Reset Password Flow (WhatsApp OTP for Mobile + Email Link for Email)
+  const [showResetFlow, setShowResetFlow] = useState(false);
+  const [resetMethod, setResetMethod] = useState<AuthMethod>('phone');
+  const [resetStep, setResetStep] = useState<'phone' | 'otp' | 'new_password'>('phone');
+  const [resetPhone, setResetPhone] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetOtp, setResetOtp] = useState('');
+  const [resetDeliveryMode, setResetDeliveryMode] = useState<
+    'whatsapp_otp' | 'whatsapp_support_code' | null
+  >(null);
+  const [resetMaskedPhone, setResetMaskedPhone] = useState('');
+  const [resetVerifiedToken, setResetVerifiedToken] = useState('');
+  const [resetTargetAuthEmail, setResetTargetAuthEmail] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
 
   // Sign Up Tab (Google, Phone + Password, or Email + Password)
   const [signupMethod, setSignupMethod] = useState<AuthMethod>('phone');
@@ -125,16 +153,23 @@ export function ClaimStoreModal({
       setTab(initialTab);
       setError(null);
       setResetMessage(null);
-      setShowPhoneResetHelp(false);
+      setShowResetFlow(false);
     } else {
-      // Clear sensitive password fields whenever modal closes
+      // Clear sensitive password & OTP fields whenever modal closes
       setNewPassword('');
       setConfirmPassword('');
       setLoginPassword('');
       setSignupPassword('');
       setClaimLegalAccepted(false);
       setResetMessage(null);
-      setShowPhoneResetHelp(false);
+      setShowResetFlow(false);
+      setResetStep('phone');
+      setResetOtp('');
+      setResetVerifiedToken('');
+      setResetTargetAuthEmail('');
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setResetDeliveryMode(null);
     }
   }, [open, initialTab]);
 
@@ -403,9 +438,19 @@ export function ClaimStoreModal({
     }
     setSigningIn(true);
     try {
+      let resolvedAuthEmail: string | undefined;
+      try {
+        const aliasResp = await resolvePhoneLoginAlias(fullPhone);
+        if (aliasResp.ok && aliasResp.authEmail) {
+          resolvedAuthEmail = aliasResp.authEmail;
+        }
+      } catch {
+        // Fallback to default v{phone}@phone.findmybites.com if alias lookup is unavailable
+      }
+
       let user: User;
       try {
-        user = await signInVendorWithPhonePassword(fullPhone, loginPassword);
+        user = await signInVendorWithPhonePassword(fullPhone, loginPassword, resolvedAuthEmail);
       } catch (firstErr) {
         if (rawStripped && rawStripped !== fullPhone && rawStripped.length >= 7) {
           user = await signInVendorWithPhonePassword(rawStripped, loginPassword);
@@ -424,12 +469,138 @@ export function ClaimStoreModal({
     }
   };
 
-  const handleForgotPassword = async () => {
+  const openResetPasswordFlow = (method: AuthMethod) => {
     setError(null);
     setResetMessage(null);
-    const cleanEmail = loginEmail.trim().toLowerCase();
+    setResetMethod(method);
+    setResetStep('phone');
+    setResetOtp('');
+    setResetVerifiedToken('');
+    setResetTargetAuthEmail('');
+    setResetNewPassword('');
+    setResetConfirmPassword('');
+    setResetDeliveryMode(null);
+    if (method === 'phone' && loginPhone.trim()) {
+      setResetPhone(loginPhone.trim());
+    }
+    if (method === 'email' && loginEmail.trim()) {
+      setResetEmail(loginEmail.trim());
+    }
+    setShowResetFlow(true);
+  };
+
+  const handleRequestPhoneResetOtp = async (e?: FormEvent) => {
+    e?.preventDefault();
+    setError(null);
+    setResetMessage(null);
+    const fullPhone = combinePhone(loginDialCode, resetPhone);
+    if (fullPhone.length < 10) {
+      setError('Please enter your 10-digit registered WhatsApp / mobile number.');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      const resp = await requestVendorPasswordResetOtp(fullPhone);
+      setResetDeliveryMode(resp.deliveryMode);
+      setResetMaskedPhone(resp.maskedPhone);
+      setResetStep('otp');
+      setResetOtp('');
+      setResetMessage(
+        resp.deliveryMode === 'whatsapp_otp'
+          ? `6-digit OTP sent on WhatsApp to ${resp.maskedPhone}. Enter it below (valid for 10 minutes).`
+          : `Ready to reset ${resp.maskedPhone}. Tap the WhatsApp button below to get your 6-digit code from FindMyBites, then enter it here.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send reset OTP. Please try again.');
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleVerifyPhoneResetOtp = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setResetMessage(null);
+    const fullPhone = combinePhone(loginDialCode, resetPhone);
+    const cleanOtp = resetOtp.replace(/\D/g, '').slice(0, 6);
+    if (cleanOtp.length !== 6) {
+      setError('Please enter the 6-digit OTP from WhatsApp.');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      const resp = await verifyVendorPasswordResetOtp(fullPhone, cleanOtp);
+      setResetVerifiedToken(resp.resetToken);
+      setResetTargetAuthEmail(resp.nextAuthEmail);
+      setResetMaskedPhone(resp.maskedPhone);
+      setResetStep('new_password');
+      setResetMessage(`WhatsApp verified (${resp.maskedPhone}). Set your new password below.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid or expired OTP. Please try again.');
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleCompletePhonePasswordReset = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setResetMessage(null);
+    if (resetNewPassword.length < 6) {
+      setError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setError('Passwords do not match. Tap the eye icon to double-check.');
+      return;
+    }
+    if (!resetVerifiedToken || !resetTargetAuthEmail) {
+      setError('Your reset session expired. Please verify a fresh WhatsApp OTP.');
+      setResetStep('phone');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      let newUser: User;
+      try {
+        newUser = await createRotatedPhonePasswordAccount(
+          resetTargetAuthEmail,
+          resetNewPassword
+        );
+      } catch (createErr) {
+        const errCode =
+          typeof createErr === 'object' && createErr !== null && 'code' in createErr
+            ? String((createErr as { code?: unknown }).code || '')
+            : '';
+        if (errCode === 'auth/email-already-in-use') {
+          newUser = await signInWithEmailPassword(resetTargetAuthEmail, resetNewPassword);
+        } else {
+          throw createErr;
+        }
+      }
+      await completeVendorPasswordReset(resetVerifiedToken, newUser);
+      void ensureUserProfile(newUser, []).catch(() => {});
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setResetOtp('');
+      setResetVerifiedToken('');
+      setShowResetFlow(false);
+      onLoginSuccess(newUser);
+      onClose();
+    } catch (err) {
+      setError(mapAuthErrorMessage(err));
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleForgotPasswordEmail = async (e?: FormEvent) => {
+    e?.preventDefault();
+    setError(null);
+    setResetMessage(null);
+    const cleanEmail = (showResetFlow ? resetEmail : loginEmail).trim().toLowerCase();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Enter your registered email address above first, then click Forgot password.');
+      setError('Please enter your registered email address.');
       return;
     }
     setSendingReset(true);
@@ -543,16 +714,20 @@ export function ClaimStoreModal({
               <h2 className="text-base font-extrabold text-foreground">
                 {tab === 'claim'
                   ? 'Claim Your Storefront'
-                  : tab === 'signup'
-                    ? 'Create Free Account'
-                    : 'Welcome Back'}
+                  : tab === 'login' && showResetFlow
+                    ? 'Reset Your Password'
+                    : tab === 'signup'
+                      ? 'Create Free Account'
+                      : 'Welcome Back'}
               </h2>
               <p className="text-[11px] text-muted-foreground">
                 {tab === 'claim'
                   ? 'Enter your WhatsApp secret code & set your password'
-                  : tab === 'signup'
-                    ? '1-tap Google or 10-digit Mobile — takes 10 seconds'
-                    : 'Sign in with Google, Mobile Number, or Email'}
+                  : tab === 'login' && showResetFlow
+                    ? 'Verify with WhatsApp OTP or Email link to regain access'
+                    : tab === 'signup'
+                      ? '1-tap Google or 10-digit Mobile — takes 10 seconds'
+                      : 'Sign in with Google, Mobile Number, or Email'}
               </p>
             </div>
           </div>
@@ -567,14 +742,17 @@ export function ClaimStoreModal({
           </button>
         </div>
 
-        {/* Clean Mode Switcher (2 focused tabs for normal auth; back bar when claiming) */}
-        {tab === 'claim' ? (
+        {/* Clean Mode Switcher (2 focused tabs for normal auth; back bar when claiming or resetting password) */}
+        {tab === 'claim' || (tab === 'login' && showResetFlow) ? (
           <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/40 px-4 py-2 text-xs">
-            <span className="font-bold text-foreground">Store Ownership Transfer</span>
+            <span className="font-bold text-foreground">
+              {tab === 'claim' ? 'Store Ownership Transfer' : 'Account Password Recovery'}
+            </span>
             <button
               type="button"
               onClick={() => {
                 setTab('login');
+                setShowResetFlow(false);
                 setError(null);
                 setResetMessage(null);
               }}
@@ -589,6 +767,7 @@ export function ClaimStoreModal({
               type="button"
               onClick={() => {
                 setTab('login');
+                setShowResetFlow(false);
                 setError(null);
                 setResetMessage(null);
               }}
@@ -605,6 +784,7 @@ export function ClaimStoreModal({
               type="button"
               onClick={() => {
                 setTab('signup');
+                setShowResetFlow(false);
                 setError(null);
                 setResetMessage(null);
               }}
@@ -928,8 +1108,322 @@ export function ClaimStoreModal({
               </div>
             ))}
 
-          {/* TAB 2: SIGN IN (GOOGLE, PHONE + PASSWORD, OR EMAIL + PASSWORD) */}
-          {tab === 'login' && (
+          {/* TAB 2: SIGN IN OR RESET PASSWORD */}
+          {tab === 'login' && showResetFlow && (
+            <div className="space-y-4">
+              {/* Reset Method Switcher */}
+              <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/40 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetMethod('phone');
+                    setError(null);
+                    setResetMessage(null);
+                  }}
+                  className={`inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
+                    resetMethod === 'phone'
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <MessageCircle className="size-3.5 text-[#25D366]" />
+                  WhatsApp OTP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetMethod('email');
+                    setError(null);
+                    setResetMessage(null);
+                  }}
+                  className={`inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
+                    resetMethod === 'email'
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Mail className="size-3.5 text-brand" />
+                  Email Link
+                </button>
+              </div>
+
+              {resetMethod === 'phone' ? (
+                resetStep === 'phone' ? (
+                  <form onSubmit={(e) => void handleRequestPhoneResetOtp(e)} className="space-y-3.5">
+                    <div className="rounded-xl border border-border bg-muted/35 p-3 text-xs leading-relaxed text-muted-foreground">
+                      Enter the 10-digit mobile / WhatsApp number linked to your vendor store. We
+                      will send a 6-digit OTP to verify your number and let you set a new password
+                      immediately.
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-foreground">
+                        Registered 10-Digit Mobile / WhatsApp Number
+                      </label>
+                      <div className="flex gap-1.5">
+                        <div
+                          aria-label="Country code +91"
+                          className="flex min-h-[44px] w-16 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 px-2 py-2.5 font-mono text-sm font-bold text-foreground"
+                        >
+                          +91
+                        </div>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          required
+                          autoComplete="tel-national"
+                          value={resetPhone}
+                          onChange={(e) => setResetPhone(e.target.value)}
+                          placeholder="98480 12345"
+                          className="min-h-[44px] flex-1 rounded-xl border border-border bg-card px-3 py-2.5 font-mono text-sm font-semibold text-foreground focus:border-brand focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={resetBusy}
+                      className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#25D366] py-3 text-sm font-extrabold text-white shadow-md transition-colors hover:bg-[#1ebe5d] disabled:opacity-60"
+                    >
+                      {resetBusy ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <MessageCircle className="size-4" />
+                      )}
+                      Send 6-Digit OTP on WhatsApp
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fullPhone = combinePhone(loginDialCode, resetPhone);
+                        if (fullPhone.length < 10) {
+                          setError('Enter your 10-digit mobile number above first.');
+                          return;
+                        }
+                        setError(null);
+                        setResetMaskedPhone(`+91 ••••••${fullPhone.slice(-4)}`);
+                        setResetDeliveryMode('whatsapp_support_code');
+                        setResetStep('otp');
+                      }}
+                      className="w-full cursor-pointer text-center text-xs font-semibold text-brand hover:underline"
+                    >
+                      Already received a 6-digit OTP on WhatsApp? Enter code →
+                    </button>
+                  </form>
+                ) : resetStep === 'otp' ? (
+                  <form onSubmit={(e) => void handleVerifyPhoneResetOtp(e)} className="space-y-3.5">
+                    {resetDeliveryMode === 'whatsapp_support_code' && (
+                      <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs leading-relaxed">
+                        <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                          Need your 6-digit WhatsApp code?
+                        </p>
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          Tap below to message FindMyBites from your registered WhatsApp number. Our
+                          team will send your 6-digit reset OTP right away, then enter it below.
+                        </p>
+                        <a
+                          href={`https://wa.me/${getBusinessWhatsAppDigits(businessPhone)}?text=${encodeURIComponent(
+                            `Hi FindMyBites, please send my 6-digit password reset OTP for +91 ${resetPhone.trim()}.`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#1ebe5d]"
+                        >
+                          <MessageCircle className="size-4" aria-hidden="true" />
+                          Get 6-Digit OTP on WhatsApp
+                        </a>
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="block text-xs font-bold text-foreground">
+                          Enter 6-Digit WhatsApp OTP ({resetMaskedPhone || `+91 ${resetPhone}`})
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetStep('phone');
+                            setResetOtp('');
+                            setError(null);
+                            setResetMessage(null);
+                          }}
+                          className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+                        >
+                          Change number
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        autoComplete="one-time-code"
+                        value={resetOtp}
+                        onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="123456"
+                        className="min-h-[48px] w-full rounded-xl border border-border bg-card px-4 py-2.5 text-center font-mono text-xl font-black tracking-[0.45em] text-foreground focus:border-brand focus:outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={resetBusy || resetOtp.length !== 6}
+                      className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-extrabold text-brand-foreground shadow-md hover:bg-brand-hover disabled:opacity-60"
+                    >
+                      {resetBusy ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="size-4" />
+                      )}
+                      Verify OTP &amp; Continue
+                    </button>
+
+                    <div className="flex items-center justify-between text-xs">
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={() => void handleRequestPhoneResetOtp()}
+                        className="inline-flex cursor-pointer items-center gap-1 font-bold text-brand hover:underline disabled:opacity-50"
+                      >
+                        <RefreshCw className="size-3" />
+                        Resend OTP
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowResetFlow(false);
+                          setError(null);
+                          setResetMessage(null);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 font-semibold text-muted-foreground hover:text-foreground"
+                      >
+                        <ArrowLeft className="size-3" />
+                        Back to Sign In
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={(e) => void handleCompletePhonePasswordReset(e)}
+                    className="space-y-3.5"
+                  >
+                    <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs">
+                      <CheckCircle2 className="size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <div>
+                        <p className="font-extrabold text-emerald-900 dark:text-emerald-200">
+                          WhatsApp Verified ({resetMaskedPhone})
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Choose your new password below. Your store &amp; orders will open
+                          automatically.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-foreground">
+                        New Password (min 6 characters)
+                      </label>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                        <input
+                          type={showResetPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={resetNewPassword}
+                          onChange={(e) => setResetNewPassword(e.target.value)}
+                          placeholder="Enter your new password"
+                          className="min-h-[44px] w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-11 text-sm text-foreground focus:border-brand focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowResetPassword((p) => !p)}
+                          aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2 top-1/2 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground"
+                        >
+                          {showResetPassword ? (
+                            <EyeOff className="size-4" />
+                          ) : (
+                            <Eye className="size-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-foreground">
+                        Confirm New Password
+                      </label>
+                      <input
+                        type={showResetPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={resetConfirmPassword}
+                        onChange={(e) => setResetConfirmPassword(e.target.value)}
+                        placeholder="Re-enter your new password"
+                        className="min-h-[44px] w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground focus:border-brand focus:outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={resetBusy}
+                      className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow-md hover:bg-emerald-700 disabled:opacity-60"
+                    >
+                      {resetBusy ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <KeyRound className="size-4" />
+                      )}
+                      Save New Password &amp; Sign In
+                    </button>
+                  </form>
+                )
+              ) : (
+                <form onSubmit={(e) => void handleForgotPasswordEmail(e)} className="space-y-3.5">
+                  <div className="rounded-xl border border-border bg-muted/35 p-3 text-xs leading-relaxed text-muted-foreground">
+                    Enter the email address you registered with. We will email you a secure link to
+                    set a new password right away.
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-foreground">
+                      Registered Email Address
+                    </label>
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={resetEmail}
+                        onChange={(e) => setResetEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="min-h-[44px] w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-3 text-sm text-foreground focus:border-brand focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={sendingReset}
+                    className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-extrabold text-brand-foreground shadow-md hover:bg-brand-hover disabled:opacity-60"
+                  >
+                    {sendingReset ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Mail className="size-4" />
+                    )}
+                    Send Password Reset Email
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {tab === 'login' && !showResetFlow && (
             <div className="space-y-4">
               {isInAppBrowser && (
                 <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
@@ -977,7 +1471,6 @@ export function ClaimStoreModal({
                     setLoginMethod('phone');
                     setError(null);
                     setResetMessage(null);
-                    setShowPhoneResetHelp(false);
                   }}
                   className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
                     loginMethod === 'phone'
@@ -994,7 +1487,6 @@ export function ClaimStoreModal({
                     setLoginMethod('email');
                     setError(null);
                     setResetMessage(null);
-                    setShowPhoneResetHelp(false);
                   }}
                   className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition-colors ${
                     loginMethod === 'email'
@@ -1055,28 +1547,13 @@ export function ClaimStoreModal({
                 <div>
                   <div className="mb-1 flex items-center justify-between">
                     <label className="block text-xs font-bold text-foreground">Password</label>
-                    {loginMethod === 'email' ? (
-                      <button
-                        type="button"
-                        disabled={sendingReset}
-                        onClick={() => void handleForgotPassword()}
-                        className="cursor-pointer text-[11px] font-bold text-brand hover:underline disabled:opacity-50"
-                      >
-                        {sendingReset ? 'Sending link…' : 'Forgot password?'}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setError(null);
-                          setResetMessage(null);
-                          setShowPhoneResetHelp((prev) => !prev);
-                        }}
-                        className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
-                      >
-                        Forgot password?
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => openResetPasswordFlow(loginMethod)}
+                      className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+                    >
+                      Forgot password?
+                    </button>
                   </div>
                   <div className="relative">
                     <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -1098,31 +1575,6 @@ export function ClaimStoreModal({
                       {showLoginPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
                   </div>
-
-                  {loginMethod === 'phone' && showPhoneResetHelp && (
-                    <div className="mt-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs leading-relaxed text-foreground">
-                      <p className="font-bold text-emerald-900 dark:text-emerald-200">
-                        Reset your Phone + Password account on WhatsApp
-                      </p>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        Phone + Password accounts do not use email reset links. Message FindMyBites
-                        support from your registered WhatsApp number and we will help reset access.
-                      </p>
-                      <a
-                        href={`https://wa.me/${getBusinessWhatsAppDigits(businessPhone)}?text=${encodeURIComponent(
-                          loginPhone.trim()
-                            ? `Hi FindMyBites, I forgot my Phone + Password login password for +91 ${loginPhone.trim()}. Please help me reset it.`
-                            : 'Hi FindMyBites, I forgot my Phone + Password login password. Please help me reset it.'
-                        )}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#1ebe5d]"
-                      >
-                        <MessageCircle className="size-4" aria-hidden="true" />
-                        Reset Password on WhatsApp
-                      </a>
-                    </div>
-                  )}
                 </div>
 
                 <button

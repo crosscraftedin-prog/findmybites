@@ -92,7 +92,7 @@ export function formatUserDisplayLabel(user: Pick<User, 'displayName' | 'email'>
   const name = user.displayName?.trim();
   if (name) return name;
   const email = user.email?.trim() || '';
-  const phoneMatch = email.match(/^v(\d+)@phone\.findmybites\.com$/i);
+  const phoneMatch = email.match(/^v(\d+)(?:\.r\d+)?@phone\.findmybites\.com$/i);
   if (phoneMatch) return `+${phoneMatch[1]}`;
   return email || 'Member';
 }
@@ -114,11 +114,29 @@ export async function registerVendorWithPhonePassword(
   return credential.user;
 }
 
+export async function createRotatedPhonePasswordAccount(
+  targetAuthEmail: string,
+  password: string,
+  displayName?: string
+): Promise<User> {
+  const cleanEmail = targetAuthEmail.trim().toLowerCase();
+  const credential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  if (displayName && displayName.trim()) {
+    try {
+      await updateProfile(credential.user, { displayName: displayName.trim().slice(0, 80) });
+    } catch {
+      // Non-fatal profile name update
+    }
+  }
+  return credential.user;
+}
+
 export async function signInVendorWithPhonePassword(
   phoneDigits: string,
-  password: string
+  password: string,
+  overrideAuthEmail?: string
 ): Promise<User> {
-  const email = phoneToVendorAuthEmail(phoneDigits);
+  const email = overrideAuthEmail?.trim().toLowerCase() || phoneToVendorAuthEmail(phoneDigits);
   const credential = await signInWithEmailAndPassword(auth, email, password);
   return credential.user;
 }

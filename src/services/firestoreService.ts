@@ -2046,3 +2046,88 @@ export async function rotateExposedClaimTokensInCloud(
     }
   );
 }
+
+export async function resolvePhoneLoginAlias(
+  phone: string
+): Promise<{ ok: boolean; version: number; authEmail: string }> {
+  return apiFetch<{ ok: boolean; version: number; authEmail: string }>(
+    '/auth/phone-login-alias',
+    {
+      method: 'POST',
+      body: { phone },
+    }
+  );
+}
+
+export interface VendorPasswordResetOtpRequestResult {
+  ok: boolean;
+  deliveryMode: 'whatsapp_otp' | 'whatsapp_support_code';
+  maskedPhone: string;
+  expiresInSeconds: number;
+  storeCount: number;
+}
+
+export async function requestVendorPasswordResetOtp(
+  phone: string
+): Promise<VendorPasswordResetOtpRequestResult> {
+  return apiFetch<VendorPasswordResetOtpRequestResult>('/auth/password-reset/request-otp', {
+    method: 'POST',
+    body: { phone },
+  });
+}
+
+export interface VendorPasswordResetOtpVerifyResult {
+  ok: boolean;
+  resetToken: string;
+  nextAuthEmail: string;
+  maskedPhone: string;
+}
+
+export async function verifyVendorPasswordResetOtp(
+  phone: string,
+  otp: string
+): Promise<VendorPasswordResetOtpVerifyResult> {
+  return apiFetch<VendorPasswordResetOtpVerifyResult>('/auth/password-reset/verify-otp', {
+    method: 'POST',
+    body: { phone, otp },
+  });
+}
+
+export async function completeVendorPasswordReset(
+  resetToken: string,
+  authUser: User
+): Promise<{ ok: boolean; transferredCount: number; vendorNames: string[] }> {
+  return apiFetch<{ ok: boolean; transferredCount: number; vendorNames: string[] }>(
+    '/auth/password-reset/complete',
+    {
+      method: 'POST',
+      requireAuth: true,
+      authUser,
+      body: { resetToken },
+    }
+  );
+}
+
+export interface AdminGeneratedResetOtpResult {
+  ok: boolean;
+  otp: string;
+  phone12: string;
+  maskedPhone: string;
+  expiresInMinutes: number;
+  autoSentViaCloudApi: boolean;
+  whatsappMessage: string;
+}
+
+export async function adminGenerateVendorResetOtp(
+  phone: string,
+  vendorName?: string,
+  user?: User | null
+): Promise<AdminGeneratedResetOtpResult> {
+  return apiFetch<AdminGeneratedResetOtpResult>('/admin/password-reset/generate-otp', {
+    method: 'POST',
+    requireAuth: true,
+    authUser: user,
+    body: { phone, vendorName },
+  });
+}
+
