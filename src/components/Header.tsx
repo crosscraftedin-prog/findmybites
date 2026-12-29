@@ -47,6 +47,7 @@ interface HeaderProps {
   onOpenHowItWorks?: () => void;
   onOpenBoxAndBite?: () => void;
   onOpenCorporateGifting?: () => void;
+  onOpenNewYearCakes?: () => void;
   onSignIn: () => void;
   onNotice?: (message: string) => void;
 }
@@ -75,6 +76,7 @@ export function Header({
   onOpenHowItWorks,
   onOpenBoxAndBite,
   onOpenCorporateGifting,
+  onOpenNewYearCakes,
   onSignIn,
   onNotice,
 }: HeaderProps) {
@@ -176,7 +178,12 @@ export function Header({
             </a>
           )}
           <a
-            href="#new-year-special"
+            href="/hyderabad/new-year-cakes"
+            onClick={(e) => {
+              if (!onOpenNewYearCakes || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenNewYearCakes();
+            }}
             className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-bold text-amber-800 transition-colors hover:bg-amber-500/25 dark:bg-amber-400/15 dark:text-amber-200 xl:text-sm whitespace-nowrap shrink-0"
           >
             <Sparkles className="size-3.5" aria-hidden="true" />
@@ -430,7 +437,12 @@ export function Header({
           Explore
         </a>
         <a
-          href="#new-year-special"
+          href="/hyderabad/new-year-cakes"
+          onClick={(e) => {
+            if (!onOpenNewYearCakes || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            onOpenNewYearCakes();
+          }}
           className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-3.5 font-bold text-amber-800 dark:text-amber-200"
         >
           <Sparkles className="size-3.5" aria-hidden="true" />

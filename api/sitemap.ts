@@ -362,6 +362,7 @@ function getCanonicalCategorySlugsForVendor(v: ActiveCloudVendor): string[] {
   for (const extra of v.extraCategorySlugs) slugs.add(extra);
 
   if (v.isBaker) {
+    slugs.add('new-year-cakes');
     slugs.add('home-bakers');
     slugs.add('custom-cakes');
     if (v.hasConfirmedEggless) {

@@ -78,11 +78,12 @@ interface SeoMetaOptions {
   allVendors?: Vendor[];
 }
 
-const DEFAULT_HYDERABAD_TITLE = 'FindMyBites Hyderabad | New Year Cakes, Custom Cakes, Catering & Decor';
+const DEFAULT_HYDERABAD_TITLE =
+  'FindMyBites Hyderabad | Custom Cakes, New Year Cakes, Catering & Decor';
 const DEFAULT_HYDERABAD_DESCRIPTION =
-  'Order custom New Year cakes, celebration boxes, party catering and decor from local home bakers and vendors in Hyderabad. Free storefronts, QR posters & easy ordering.';
+  'Order custom cakes, New Year cakes, party catering and decor from local home bakers and vendors in Hyderabad & Secunderabad.';
 const DEFAULT_HYDERABAD_KEYWORDS =
-  'new year cakes hyderabad, custom cakes hyderabad, home bakers hyderabad, party catering hyderabad, party decor hyderabad, FindMyBites';
+  'new year cakes hyderabad, custom cakes hyderabad, home bakers hyderabad, party catering hyderabad, party decor hyderabad, christmas cakes hyderabad, FindMyBites';
 
 const STALE_MULTI_COUNTRY_RE = /\b(dubai|sri\s*lanka|pakistan|bangladesh|nepal)\b/i;
 
@@ -208,13 +209,21 @@ function resolveHomepageTitleAndDescription(siteSettings: SiteSettings): {
   const rawDesc = (siteSettings.siteDescription || '').trim();
   const rawKw = (siteSettings.siteKeywords || '').trim();
 
+  const titleHasStaleSeasonal = /\bchristmas\b/i.test(rawTitle);
+  const descHasStaleSeasonal = /\bchristmas\b/i.test(rawDesc);
+
   const titleIsValidHyderabad =
     Boolean(rawTitle) &&
     !STALE_MULTI_COUNTRY_RE.test(rawTitle) &&
+    !titleHasStaleSeasonal &&
+    /new\s*year/i.test(rawTitle) &&
     /hyderabad/i.test(rawTitle);
   const descIsValidHyderabad =
     Boolean(rawDesc) &&
     !STALE_MULTI_COUNTRY_RE.test(rawDesc) &&
+    !descHasStaleSeasonal &&
+    /new\s*year/i.test(rawDesc) &&
+    /secunderabad/i.test(rawDesc) &&
     /hyderabad/i.test(rawDesc);
 
   const policyText = getCommissionPolicyText(siteSettings);
@@ -223,12 +232,12 @@ function resolveHomepageTitleAndDescription(siteSettings: SiteSettings): {
 
   return {
     title: titleIsValidHyderabad
-      ? trimSeoTextAtWordBoundary(rawTitle, 60)
+      ? trimSeoTextAtWordBoundary(rawTitle, 72)
       : DEFAULT_HYDERABAD_TITLE,
     description:
-      descIsValidHyderabad && !descHasLegacyZeroComm
-        ? trimSeoTextAtWordBoundary(rawDesc, 155)
-        : trimSeoTextAtWordBoundary(`${DEFAULT_HYDERABAD_DESCRIPTION} ${policyText}`, 155),
+      descIsValidHyderabad && !descHasLegacyZeroComm && rawDesc.includes(policyText)
+        ? rawDesc
+        : `${DEFAULT_HYDERABAD_DESCRIPTION} ${policyText}`,
     keywords:
       rawKw && !STALE_MULTI_COUNTRY_RE.test(rawKw) ? rawKw : DEFAULT_HYDERABAD_KEYWORDS,
   };

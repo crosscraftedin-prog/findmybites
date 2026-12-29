@@ -41,6 +41,7 @@ import {
   isVendorVerified,
   vendorHasConfirmedEggless,
 } from '../utils/vendorCatalogRules';
+import { getEffectiveProductPriceUsd } from '../utils/shopVisibility';
 
 interface VendorCardProps {
   vendor: Vendor;
@@ -52,6 +53,9 @@ interface VendorCardProps {
   browsingCity?: string;
   canEdit?: boolean;
   leadModeActive?: boolean;
+  showMenuPreview?: boolean;
+  newYearAvailabilityNote?: string;
+  customWhatsAppText?: string;
   onToggleSave: (vendorId: string) => void;
   onSelect: (vendor: Vendor) => void;
   onGetQuote?: (vendor: Vendor) => void;
@@ -70,6 +74,9 @@ export function VendorCard({
   browsingCity,
   canEdit = false,
   leadModeActive = false,
+  showMenuPreview = false,
+  newYearAvailabilityNote,
+  customWhatsAppText,
   onToggleSave,
   onSelect,
   onGetQuote,
@@ -123,9 +130,10 @@ export function VendorCard({
       )
     : null;
   const cardWaText =
-    browsingState && browsingState !== vendor.state && isMultiState
+    customWhatsAppText ||
+    (browsingState && browsingState !== vendor.state && isMultiState
       ? `Hi ${vendor.name}, I found your storefront on FindMyBites while browsing ${browsingState}. I'd like to enquire about an order for ${browsingState}!`
-      : undefined;
+      : undefined);
 
   return (
     <article
@@ -434,6 +442,44 @@ export function VendorCard({
             )}
           </p>
         </a>
+
+        {/* Real DB Menu Preview & Honest Availability Note (shown on New Year Cakes page) */}
+        {showMenuPreview && visibleProducts.length > 0 && (
+          <div className="mt-3 rounded-xl border border-border/80 bg-muted/40 p-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+              Real Menu Items ({visibleProducts.length})
+            </p>
+            <ul className="mt-1.5 space-y-1 text-xs">
+              {visibleProducts.slice(0, 4).map((item) => {
+                const effPrice = getEffectiveProductPriceUsd(item);
+                return (
+                  <li
+                    key={item.id}
+                    className="flex items-baseline justify-between gap-2 text-foreground"
+                  >
+                    <span className="truncate font-medium">{item.name}</span>
+                    {effPrice > 0 && (
+                      <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-brand">
+                        {formatMoney(effPrice, currency)}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+              {visibleProducts.length > 4 && (
+                <li className="text-[11px] text-muted-foreground">
+                  +{visibleProducts.length - 4} more on storefront
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+
+        {newYearAvailabilityNote && (
+          <p className="mt-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+            {newYearAvailabilityNote}
+          </p>
+        )}
 
         {/* Direct Action Row: Open One-Page Website + Direct WhatsApp (+ Owner Edit Storefront) */}
         <div className="mt-auto space-y-2 border-t border-border/70 pt-3 mt-4">

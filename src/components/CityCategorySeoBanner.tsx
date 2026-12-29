@@ -71,7 +71,7 @@ export function CityCategorySeoBanner({
   );
 
   const relatedCategories = SEO_CATEGORIES.filter((c) => {
-    if (c.slug === activeCategory?.slug || c.isChristmasHub) return false;
+    if (c.slug === activeCategory?.slug) return false;
     const isCandidate = isPartyRoute
       ? TOP_PARTY_SEO_CATEGORY_SLUGS.includes(
           c.slug as (typeof TOP_PARTY_SEO_CATEGORY_SLUGS)[number]
@@ -252,6 +252,19 @@ export function CityCategorySeoBanner({
             <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground sm:text-base">
               {route.introParagraph}
             </p>
+            {activeCategory?.isNewYearHub && (
+              <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950 dark:text-amber-100">
+                <strong className="font-bold">Live local baker menus &amp; prices:</strong> Every baker, cake item, and INR price shown below comes directly from active local baker storefronts.{' '}
+                <strong className="font-bold">Ask baker to confirm New Year availability</strong> and slot timings directly on WhatsApp or via Get a quote before ordering.{' '}
+                <a
+                  href="/hyderabad/christmas-cakes"
+                  onClick={(e) => handleLinkClick(e, '/hyderabad/christmas-cakes')}
+                  className="font-bold underline hover:text-brand"
+                >
+                  Looking for Christmas Cakes? View Christmas Cakes in Hyderabad →
+                </a>
+              </div>
+            )}
             {!isLoading && matchingCount === 0 && (
               <div className="mt-3 inline-flex flex-wrap items-center gap-2 rounded-xl border border-brand-border bg-brand-soft px-3.5 py-2 text-xs font-bold text-brand">
                 <span>Be the first, list free</span>

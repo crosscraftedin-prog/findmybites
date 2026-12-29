@@ -39,9 +39,13 @@ import { ChristmasCustomMenuBuilder } from './ChristmasCustomMenuBuilder';
 import { normalizeLocationDisplay, normalizeLocationSlug } from '../utils/locationNormalization';
 import {
   computeVendorStartingPriceUsd,
+  filterPublicVendorProducts,
   getEffectiveVendorTagline,
+  hasConfirmedNewYearAvailability,
+  isActualCakeOrBakeryVendor,
   isVendorVerified,
 } from '../utils/vendorCatalogRules';
+import { getEffectiveProductPriceUsd } from '../utils/shopVisibility';
 
 type FestiveTab = 'all' | 'bakers' | 'hampers' | 'catering' | 'dinner-lunch' | 'decor';
 
@@ -64,6 +68,8 @@ interface ChristmasSpotlightSectionProps {
   onNotify?: (message: string) => void;
   siteSettings?: SiteSettings;
   onGetQuote?: (vendor: Vendor, prefillItem?: string, productId?: string) => void;
+  onOpenNewYearPage?: () => void;
+  onOpenChristmasPage?: () => void;
 }
 
 const BASE_FESTIVE_TABS: Array<{ id: Exclude<FestiveTab, 'dinner-lunch'>; label: string }> = [
@@ -137,8 +143,10 @@ export function ChristmasSpotlightSection({
   onNotify,
   siteSettings,
   onGetQuote,
+  onOpenNewYearPage,
+  onOpenChristmasPage,
 }: ChristmasSpotlightSectionProps) {
-  const [activeTab, setActiveTab] = useState<FestiveTab>('all');
+  const [activeTab, setActiveTab] = useState<FestiveTab>('bakers');
 
   useEffect(() => {
     if (!isHyderabadEligible && activeTab === 'dinner-lunch') {
@@ -173,17 +181,22 @@ export function ChristmasSpotlightSection({
           ? vendorCoversState(v, selectedState, selectedCountry)
           : selectedCountry === 'All' || v.country === selectedCountry
       )
-      .filter((v) => isChristmasVendor(v))
-      .filter((v) => matchesFestiveTab(v, activeTab))
+      .filter((v) => {
+        if (activeTab === 'bakers') return isActualCakeOrBakeryVendor(v);
+        if (activeTab === 'all') return isActualCakeOrBakeryVendor(v) || isChristmasVendor(v);
+        return isChristmasVendor(v) && matchesFestiveTab(v, activeTab);
+      })
       .sort((a, b) => {
         const cityLower = selectedCity.trim().toLowerCase();
         const aLocal = cityLower && a.city.trim().toLowerCase() === cityLower ? 1 : 0;
         const bLocal = cityLower && b.city.trim().toLowerCase() === cityLower ? 1 : 0;
         if (bLocal !== aLocal) return bLocal - aLocal;
-        // Explicit opted-in seasonal specials first, then Paid SaaS tiers, then Rating
-        const aOpt = a.christmasSpecial ? 1 : 0;
-        const bOpt = b.christmasSpecial ? 1 : 0;
-        if (bOpt !== aOpt) return bOpt - aOpt;
+        const aConfirmedNy = hasConfirmedNewYearAvailability(a) ? 1 : 0;
+        const bConfirmedNy = hasConfirmedNewYearAvailability(b) ? 1 : 0;
+        if (bConfirmedNy !== aConfirmedNy) return bConfirmedNy - aConfirmedNy;
+        const aPriced = computeVendorStartingPriceUsd(a) > 0 ? 1 : 0;
+        const bPriced = computeVendorStartingPriceUsd(b) > 0 ? 1 : 0;
+        if (bPriced !== aPriced) return bPriced - aPriced;
         const planDiff = planRankWeight(b.planTier) - planRankWeight(a.planTier);
         if (planDiff !== 0) return planDiff;
         const aRating = a.reviewCount > 0 ? a.rating : 0;
@@ -194,7 +207,7 @@ export function ChristmasSpotlightSection({
   }, [vendors, activeTab, selectedState, selectedCountry, selectedCity]);
 
   const promoShareText = encodeURIComponent(
-    `New Year Cakes & Party Specials on FindMyBites × PimpMyParty! Pre-order custom New Year cakes, celebration bento boxes, gift hampers & party catering in Hyderabad:\nhttps://www.findmybites.com/#new-year-special`
+    `Browse real Hyderabad home bakers and cake menus for New Year on FindMyBites:\nhttps://www.findmybites.com/hyderabad/new-year-cakes`
   );
 
   return (
@@ -228,35 +241,49 @@ export function ChristmasSpotlightSection({
               className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl"
               style={{ fontFamily: 'var(--font-editorial)' }}
             >
-              New Year Cakes, Custom Bakes{' '}
-              <span className="text-amber-300">&amp; Party Specials</span>
+              New Year Cakes from Local Bakers{' '}
+              <span className="text-amber-300">in Hyderabad</span>
             </h2>
 
             <p className="mt-2.5 text-sm leading-relaxed text-[#D8C9BC] sm:text-base">
-              Handpicked home bakers, patisseries, gift hamper studios, mocktail bars &amp; party
-              decorators accepting New Year cake and celebration pre-orders directly on WhatsApp.
+              Browse real menus and live prices from active home bakers and vendors in Hyderabad
+              &amp; Secunderabad. Ask each baker directly via WhatsApp or Get a quote to confirm New
+              Year availability.
             </p>
           </div>
 
           {/* Promotional Action Buttons */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onOpenChristmasListModal}
+            <a
+              href="/hyderabad/new-year-cakes"
+              onClick={(e) => {
+                if (!onOpenNewYearPage || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onOpenNewYearPage();
+              }}
               className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-extrabold text-neutral-950 shadow-lg transition-colors hover:bg-amber-300 sm:text-sm"
             >
               <Cake className="size-4" aria-hidden="true" />
-              Selling New Year Cakes? Get Featured Free
+              View All New Year Cakes →
+            </a>
+
+            <button
+              type="button"
+              onClick={onOpenChristmasListModal}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-white/5 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-white/15 sm:text-sm"
+            >
+              <Sparkles className="size-4 text-amber-300" aria-hidden="true" />
+              List Free
             </button>
 
             <a
               href={`https://wa.me/?text=${promoShareText}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/5 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-white/15 sm:text-sm"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/5 px-3.5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-white/15 sm:text-sm"
             >
               <Share2 className="size-4" aria-hidden="true" />
-              Promote on WhatsApp
+              Share
             </a>
           </div>
         </div>
@@ -345,6 +372,9 @@ export function ChristmasSpotlightSection({
               );
               const isCoverLogo = Boolean(vendor.logo && vendor.image && vendor.logo === vendor.image);
 
+              const confirmedNewYear = hasConfirmedNewYearAvailability(vendor);
+              const visibleProducts = filterPublicVendorProducts(vendor.products);
+
               return (
                 <article
                   key={`nye-${vendor.id}`}
@@ -353,7 +383,7 @@ export function ChristmasSpotlightSection({
                   <div className="relative aspect-[16/10] w-full overflow-hidden bg-black/40">
                     <img
                       src={vendor.image}
-                      alt={`${vendor.name} — New Year cake & celebration special`}
+                      alt={`${vendor.name} — ${vendor.category} in ${ownAreaLabel}`}
                       width={480}
                       height={300}
                       loading="lazy"
@@ -374,18 +404,22 @@ export function ChristmasSpotlightSection({
                     />
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-black/25" />
 
-                    <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
-                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/45 bg-[#14100E]/85 px-2.5 py-1 text-[11px] font-bold text-amber-200 backdrop-blur-sm">
-                        <Sparkles className="size-3 text-amber-300" aria-hidden="true" />
-                        New Year Special
-                      </span>
-                      {builderModeConfig && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-neutral-950/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
-                          <Package className="size-3 text-amber-300" aria-hidden="true" />
-                          {builderModeConfig.customerTitle}
-                        </span>
-                      )}
-                    </div>
+                    {(confirmedNewYear || builderModeConfig) && (
+                      <div className="absolute left-3 top-3 flex flex-col items-start gap-1.5">
+                        {confirmedNewYear && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/45 bg-[#14100E]/85 px-2.5 py-1 text-[11px] font-bold text-amber-200 backdrop-blur-sm">
+                            <Sparkles className="size-3 text-amber-300" aria-hidden="true" />
+                            New Year Special
+                          </span>
+                        )}
+                        {builderModeConfig && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-neutral-950/85 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
+                            <Package className="size-3 text-amber-300" aria-hidden="true" />
+                            {builderModeConfig.customerTitle}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="absolute right-3 top-3 flex items-center gap-1.5">
                       {hasActiveBusinessPlan(vendor) && (
@@ -511,9 +545,38 @@ export function ChristmasSpotlightSection({
                           </span>
                         )}
                       </div>
+                      {/* Real DB Menu Preview */}
+                      {visibleProducts.length > 0 && (
+                        <div className="mt-3 rounded-lg border border-white/10 bg-black/25 p-2.5">
+                          <ul className="space-y-1 text-xs">
+                            {visibleProducts.slice(0, 3).map((item) => {
+                              const effPrice = getEffectiveProductPriceUsd(item);
+                              return (
+                                <li
+                                  key={item.id}
+                                  className="flex items-baseline justify-between gap-2 text-[#EFE5DC]"
+                                >
+                                  <span className="truncate">{item.name}</span>
+                                  {effPrice > 0 && (
+                                    <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-amber-300">
+                                      {formatMoney(effPrice, currency)}
+                                    </span>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+
+                      {!confirmedNewYear && (
+                        <p className="mt-2.5 rounded-lg border border-amber-300/30 bg-amber-400/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
+                          Ask baker to confirm New Year availability
+                        </p>
+                      )}
                     </div>
 
-                    <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
+                    <div className="mt-auto space-y-2 border-t border-white/10 pt-3 mt-4">
                       {editable && (
                         <button
                           type="button"
@@ -521,13 +584,17 @@ export function ChristmasSpotlightSection({
                           className="inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 text-xs font-extrabold text-neutral-950 hover:bg-amber-300"
                         >
                           <Edit3 className="size-3.5" aria-hidden="true" />
-                          Edit My New Year Offer
+                          Edit My Storefront
                         </button>
                       )}
                       <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onSelectVendor(vendor)}
+                        <a
+                          href={`/v/${encodeURIComponent(vendor.slug)}`}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                            e.preventDefault();
+                            onSelectVendor(vendor);
+                          }}
                           className={`inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
                             builderModeConfig
                               ? 'border-amber-300 bg-amber-400 text-neutral-950 hover:bg-amber-300'
@@ -542,10 +609,10 @@ export function ChristmasSpotlightSection({
                           ) : (
                             <>
                               <ExternalLink className="size-3.5" aria-hidden="true" />
-                              View Menu
+                              View Website
                             </>
                           )}
-                        </button>
+                        </a>
                         {isVendorLeadModeActive(vendor, siteSettings) ||
                         !vendor.whatsappNumber?.trim() ? (
                           <button
@@ -554,20 +621,20 @@ export function ChristmasSpotlightSection({
                               onGetQuote
                                 ? onGetQuote(
                                     vendor,
-                                    sanitizeSeasonalOffer(vendor.christmasOffer) || 'New Year Cake Pre-Order'
+                                    'New Year Cake Enquiry — please confirm New Year availability'
                                   )
                                 : onSelectVendor(vendor)
                             }
                             className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-brand-foreground transition-colors hover:bg-brand-hover whitespace-nowrap"
                           >
                             <MessageCircle className="size-3.5" aria-hidden="true" />
-                            Get quote
+                            Get a quote
                           </button>
                         ) : (
                           <a
                             href={buildWhatsAppUrl(
                               vendor,
-                              `Hi ${vendor.name}! I saw your New Year Cakes Special on FindMyBites (www.findmybites.com) and would love to see your New Year cakes & party packages.`
+                              `Hi ${vendor.name}! I found your storefront on FindMyBites (www.findmybites.com). Could you confirm New Year cake availability and share available options?`
                             )}
                             target="_blank"
                             rel="noopener noreferrer"
@@ -575,7 +642,7 @@ export function ChristmasSpotlightSection({
                             className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-xs font-bold text-white transition-colors hover:bg-[#1ebe5d] whitespace-nowrap"
                           >
                             <MessageCircle className="size-3.5" aria-hidden="true" />
-                            Pre-Order
+                            WhatsApp
                           </a>
                         )}
                       </div>
@@ -586,6 +653,32 @@ export function ChristmasSpotlightSection({
             })}
           </div>
         )}
+
+        {/* Clear footer links to dedicated New Year & Christmas Cakes pages */}
+        <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5 text-xs text-[#D6C6B9]">
+          <a
+            href="/hyderabad/new-year-cakes"
+            onClick={(e) => {
+              if (!onOpenNewYearPage || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenNewYearPage();
+            }}
+            className="font-bold text-amber-300 hover:underline"
+          >
+            Browse all Hyderabad New Year Cakes &amp; live baker menus →
+          </a>
+          <a
+            href="/hyderabad/christmas-cakes"
+            onClick={(e) => {
+              if (!onOpenChristmasPage || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onOpenChristmasPage();
+            }}
+            className="font-semibold text-[#D6C6B9] hover:text-white hover:underline"
+          >
+            Christmas Cakes in Hyderabad →
+          </a>
+        </div>
       </div>
     </section>
   );

@@ -30,6 +30,7 @@ export interface SeoCategoryEntry {
   category: string;
   marketplace: 'food' | 'party';
   isChristmasHub?: boolean;
+  isNewYearHub?: boolean;
   displayLabel?: string;
   shortLabel?: string;
   searchKeyword?: string;
@@ -100,6 +101,8 @@ export const CANONICAL_CATEGORY_ALIAS: Record<string, string> = {
   'cakes-near-me': 'custom-cakes',
   'christmas-plum-cakes': 'christmas-cakes',
   'plum-cakes': 'christmas-cakes',
+  'nye-cakes': 'new-year-cakes',
+  'new-year-cake': 'new-year-cakes',
   'brownies-near-me': 'brownies',
 };
 
@@ -213,6 +216,8 @@ export const TOP_INDIA_SEO_CITY_SLUGS = [
 
 // Top cake & baker categories for footer & hub internal linking
 export const TOP_CAKE_SEO_CATEGORY_SLUGS = [
+  'new-year-cakes',
+  'christmas-cakes',
   'eggless-cakes',
   'bento-cakes',
   'custom-birthday-cakes',
@@ -358,6 +363,14 @@ export const SEO_CATEGORIES: SeoCategoryEntry[] = [
     searchKeyword: 'cupcake',
   },
   {
+    slug: 'new-year-cakes',
+    category: 'Bakers & Cakes',
+    marketplace: 'food',
+    displayLabel: 'New Year Cakes',
+    shortLabel: 'New Year Cakes',
+    isNewYearHub: true,
+  },
+  {
     slug: 'christmas-cakes',
     category: 'Bakers & Cakes',
     marketplace: 'food',
@@ -478,6 +491,23 @@ export function buildLocalFaqs(
       {
         question: `How can a party vendor in ${areaLabel} get listed?`,
         answer: `Local decorators, planners, and event vendors in ${areaLabel} can create a free storefront with up to 10 packages and a free QR poster on FindMyBites. ${policy}`,
+      },
+    ];
+  }
+
+  if (categorySlug === 'new-year-cakes') {
+    return [
+      {
+        question: `How do I order New Year cakes in ${areaLabel}?`,
+        answer: `Browse active local home bakers in ${areaLabel} on FindMyBites, check their real cake menus and INR prices, and use Get a quote or WhatsApp to ask the baker to confirm New Year availability and delivery options. ${policy}`,
+      },
+      {
+        question: `How do fees and commissions work on FindMyBites?`,
+        answer: policy,
+      },
+      {
+        question: `Can home bakers list their cakes in ${areaLabel} for free?`,
+        answer: `Yes. Home bakers in ${areaLabel} can publish a free storefront with up to 10 products and a free QR poster. ${policy}`,
       },
     ];
   }
@@ -633,19 +663,24 @@ export function resolveSeoDirectoryRoute(
     isParty ? 'PimpMyParty' : 'FindMyBites'
   );
 
+  const isNewYear = Boolean(categoryEntry?.isNewYearHub);
   const introParagraph = isParty
     ? cityEntry
       ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View packages and enquire on PimpMyParty by FindMyBites.`
       : `Browse local ${subject.toLowerCase()} on PimpMyParty by FindMyBites. View packages and enquire easily.`
-    : isNonBakerFood
+    : isNewYear
       ? cityEntry
-        ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. Compare listed menus and order on FindMyBites.`
-        : `Browse local ${subject.toLowerCase()} on FindMyBites. Compare listed menus and order easily.`
-      : cityEntry
-        ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View real menus and order on FindMyBites.`
-        : `Browse local ${subject.toLowerCase()} on FindMyBites. View real menus and order easily.`;
+        ? `Browse active local home bakers in ${placeHeading} with their real menus and INR prices. Ask each baker to confirm New Year availability via Get a quote or WhatsApp on FindMyBites.`
+        : `Browse active local home bakers with their real menus and INR prices. Ask each baker to confirm New Year availability via Get a quote or WhatsApp on FindMyBites.`
+      : isNonBakerFood
+        ? cityEntry
+          ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. Compare listed menus and order on FindMyBites.`
+          : `Browse local ${subject.toLowerCase()} on FindMyBites. Compare listed menus and order easily.`
+        : cityEntry
+          ? `Browse local ${subject.toLowerCase()} serving ${placeHeading}. View real menus and order on FindMyBites.`
+          : `Browse local ${subject.toLowerCase()} on FindMyBites. View real menus and order easily.`;
 
-  const description = trimSeoTextAtWordBoundary(introParagraph, 155);
+  const description = trimSeoTextAtWordBoundary(introParagraph, 160);
 
   const keywords = `${subject.toLowerCase()} in ${placeHeading.toLowerCase()}, ${isParty ? 'PimpMyParty' : 'FindMyBites'}`;
 

@@ -89,6 +89,7 @@ import {
 import {
   computeVendorStartingPriceUsd,
   filterPublicVendorProducts,
+  hasConfirmedNewYearAvailability,
   isActualCakeOrBakeryVendor,
   isJunkOrTestVendor,
   isVendorVerified,
@@ -578,11 +579,11 @@ const HOW_IT_WORKS_STEPS = [
 
 const HERO_META = {
   FINDMYBITES: {
-    eyebrow: 'New Year Cakes & Party Specials · Hyderabad · Local Bakers, Catering & Party Food',
-    headlineLead: 'Custom cakes, local bakers',
-    headlineAccent: '& party catering in Hyderabad',
+    eyebrow: 'New Year Cakes · Hyderabad & Secunderabad · Local Bakers, Catering & Decor',
+    headlineLead: 'Custom Cakes, New Year Cakes,',
+    headlineAccent: 'Party Catering & Decor in Hyderabad',
     subtitle:
-      'Order custom New Year cakes, celebration boxes, party catering & decor from trusted home bakers and vendors in Hyderabad on FindMyBites.',
+      'Order custom cakes, New Year cakes, party catering and decor from local home bakers and vendors in Hyderabad & Secunderabad. Free storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.',
     searchPlaceholder: 'Search New Year cakes, custom cakes, brownies, catering in Hyderabad…',
     image: HERO_FOOD_IMAGE,
     overlay: 'from-amber-950/85 via-orange-950/70 to-rose-950/45',
@@ -3338,6 +3339,7 @@ export default function App() {
         onOpenWallet={() => openWallet()}
         onOpenHowItWorks={openHowItWorks}
         onOpenBoxAndBite={() => openBoxAndBite('top')}
+        onOpenNewYearCakes={() => handleNavigateSeoPath('/hyderabad/new-year-cakes')}
         onOpenCorporateGifting={() => {
           setActiveVendor(null);
           setBioVendor(null);
@@ -3562,7 +3564,12 @@ export default function App() {
                   </button>
                 )}
                 <a
-                  href="#new-year-special"
+                  href="/hyderabad/new-year-cakes"
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    handleNavigateSeoPath('/hyderabad/new-year-cakes');
+                  }}
                   className="rounded-full bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-neutral-950 transition-colors hover:bg-amber-300"
                 >
                   {/christmas/i.test(siteSettings.promoCtaLabel || '')
@@ -3687,7 +3694,7 @@ export default function App() {
                 snackBoxesPageOpen ||
                 boxAndBiteOpen ? (
                   <h2
-                    className="mx-auto mt-4 max-w-4xl text-4xl font-bold leading-[1.06] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[4.1rem] xl:mx-0"
+                    className="mx-auto mt-4 max-w-4xl text-3xl font-bold leading-[1.08] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[3.75rem] xl:mx-0"
                     style={{ fontFamily: 'var(--font-editorial)' }}
                   >
                     {hero.headlineLead}{' '}
@@ -3701,7 +3708,7 @@ export default function App() {
                   </h2>
                 ) : (
                   <h1
-                    className="mx-auto mt-4 max-w-4xl text-4xl font-bold leading-[1.06] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[4.1rem] xl:mx-0"
+                    className="mx-auto mt-4 max-w-4xl text-3xl font-bold leading-[1.08] tracking-tight text-[#FFFBF5] sm:text-5xl lg:text-[3.75rem] xl:mx-0"
                     style={{ fontFamily: 'var(--font-editorial)' }}
                   >
                     {hero.headlineLead}{' '}
@@ -3779,8 +3786,20 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Simplified Hero Box Builder Actions */}
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-xs font-semibold text-[#F5EBE1] xl:justify-start">
+                  {/* Hero Quick Actions — One-tap New Year Cakes CTA above the fold on mobile & desktop */}
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5 text-xs font-semibold text-[#F5EBE1] xl:justify-start">
+                    <a
+                      href="/hyderabad/new-year-cakes"
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        handleNavigateSeoPath('/hyderabad/new-year-cakes');
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 font-extrabold text-neutral-950 shadow-sm transition-colors hover:bg-amber-300 whitespace-nowrap"
+                    >
+                      <Sparkles className="size-3.5" aria-hidden="true" />
+                      Explore New Year Cakes
+                    </a>
                     <button
                       type="button"
                       onClick={openCookiesPage}
@@ -3875,9 +3894,11 @@ export default function App() {
             onGetQuote={(v, prefillItem) =>
               setLeadQuoteTarget({
                 vendor: v,
-                initialItem: prefillItem || `New Year Cake Pre-Order (${v.category})`,
+                initialItem: prefillItem || 'New Year Cake Enquiry — please confirm New Year availability',
               })
             }
+            onOpenNewYearPage={() => handleNavigateSeoPath('/hyderabad/new-year-cakes')}
+            onOpenChristmasPage={() => handleNavigateSeoPath('/hyderabad/christmas-cakes')}
             onNotify={setNotice}
           />
         </Suspense>
@@ -5292,8 +5313,25 @@ export default function App() {
                                   onShare={setShareVendor}
                                   onTrackWhatsAppClick={trackWhatsAppClick}
                                   leadModeActive={isVendorLeadModeActive(vendor, siteSettings)}
+                                  showMenuPreview={Boolean(seoDirectoryRoute?.categoryEntry?.isNewYearHub)}
+                                  newYearAvailabilityNote={
+                                    seoDirectoryRoute?.categoryEntry?.isNewYearHub &&
+                                    !hasConfirmedNewYearAvailability(vendor)
+                                      ? 'Ask baker to confirm New Year availability'
+                                      : undefined
+                                  }
+                                  customWhatsAppText={
+                                    seoDirectoryRoute?.categoryEntry?.isNewYearHub
+                                      ? `Hi ${vendor.name}! I found your storefront on FindMyBites (www.findmybites.com/hyderabad/new-year-cakes). Could you confirm New Year cake availability and share available options?`
+                                      : undefined
+                                  }
                                   onGetQuote={(v) =>
-                                    setLeadQuoteTarget({ vendor: v, initialItem: v.category })
+                                    setLeadQuoteTarget({
+                                      vendor: v,
+                                      initialItem: seoDirectoryRoute?.categoryEntry?.isNewYearHub
+                                        ? 'New Year Cake Enquiry — please confirm New Year availability'
+                                        : v.category,
+                                    })
                                   }
                                 />
                               ))}
@@ -5330,8 +5368,25 @@ export default function App() {
                         onShare={setShareVendor}
                         onTrackWhatsAppClick={trackWhatsAppClick}
                         leadModeActive={isVendorLeadModeActive(vendor, siteSettings)}
+                        showMenuPreview={Boolean(seoDirectoryRoute?.categoryEntry?.isNewYearHub)}
+                        newYearAvailabilityNote={
+                          seoDirectoryRoute?.categoryEntry?.isNewYearHub &&
+                          !hasConfirmedNewYearAvailability(vendor)
+                            ? 'Ask baker to confirm New Year availability'
+                            : undefined
+                        }
+                        customWhatsAppText={
+                          seoDirectoryRoute?.categoryEntry?.isNewYearHub
+                            ? `Hi ${vendor.name}! I found your storefront on FindMyBites (www.findmybites.com/hyderabad/new-year-cakes). Could you confirm New Year cake availability and share available options?`
+                            : undefined
+                        }
                         onGetQuote={(v) =>
-                          setLeadQuoteTarget({ vendor: v, initialItem: v.category })
+                          setLeadQuoteTarget({
+                            vendor: v,
+                            initialItem: seoDirectoryRoute?.categoryEntry?.isNewYearHub
+                              ? 'New Year Cake Enquiry — please confirm New Year availability'
+                              : v.category,
+                          })
                         }
                       />
                     ))}
@@ -6260,6 +6315,30 @@ export default function App() {
                       </a>
                     </h4>
                     <ul className="grid grid-cols-1 gap-1.5 text-xs text-muted-foreground sm:grid-cols-2">
+                      <li>
+                        <a
+                          href="/hyderabad/new-year-cakes"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handleNavigateSeoPath('/hyderabad/new-year-cakes');
+                          }}
+                          className="font-semibold text-brand hover:underline"
+                        >
+                          New Year Cakes in Hyderabad
+                        </a>
+                      </li>
+                      <li>
+                        <a
+                          href="/hyderabad/christmas-cakes"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handleNavigateSeoPath('/hyderabad/christmas-cakes');
+                          }}
+                          className="font-medium text-foreground hover:text-brand"
+                        >
+                          Christmas Cakes in Hyderabad
+                        </a>
+                      </li>
                       <li>
                         <a
                           href="/hyderabad/bakers-and-cakes"

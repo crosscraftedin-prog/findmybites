@@ -1325,14 +1325,14 @@ export function isVendorLeadModeActive(
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteTitle: 'FindMyBites Hyderabad | Order New Year Cakes, Custom Cakes, Party Catering & Decor',
+  siteTitle: 'FindMyBites Hyderabad | Custom Cakes, New Year Cakes, Catering & Decor',
   siteDescription:
-    'Order custom New Year cakes, celebration boxes, party catering & decor from trusted home bakers and vendors in Hyderabad. Free storefronts, QR posters & easy ordering.',
+    'Order custom cakes, New Year cakes, party catering and decor from local home bakers and vendors in Hyderabad & Secunderabad. Free storefront. No monthly fee. 0% commission on WhatsApp orders. A small commission applies only to orders paid through FindMyBites checkout.',
   siteKeywords:
-    'new year cakes hyderabad, custom cakes hyderabad, home bakers hyderabad, party catering hyderabad, party decor hyderabad, eggless cakes kukatpally, cakes kphb, madhapur, gachibowli, kondapur, banjara hills, jubilee hills, miyapur, secunderabad, FindMyBites',
+    'new year cakes hyderabad, custom cakes hyderabad, home bakers hyderabad, party catering hyderabad, party decor hyderabad, christmas cakes hyderabad, eggless cakes kukatpally, cakes kphb, madhapur, gachibowli, kondapur, banjara hills, jubilee hills, miyapur, secunderabad, FindMyBites',
   promoEnabled: true,
   promoText:
-    'New Year Cakes Spotlight — Pre-Order Custom New Year Cakes, Celebration Hampers & Party Catering!',
+    'New Year Cakes in Hyderabad — Browse local home bakers, live menus & INR prices. Ask baker to confirm New Year availability.',
   promoCtaLabel: 'Explore New Year Cakes',
   snowfallEnabled: false,
   requireVendorApproval: false,

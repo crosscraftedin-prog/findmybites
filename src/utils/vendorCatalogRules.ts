@@ -221,8 +221,27 @@ const CANONICAL_CAT_ALIAS: Record<string, string> = {
   'cakes-near-me': 'custom-cakes',
   'christmas-plum-cakes': 'christmas-cakes',
   'plum-cakes': 'christmas-cakes',
+  'nye-cakes': 'new-year-cakes',
+  'new-year-cake': 'new-year-cakes',
   'brownies-near-me': 'brownies',
 };
+
+const CONFIRMED_NEW_YEAR_RE = /\b(new\s*year(?:'s|s)?|nye|happy\s*new\s*year|2026|2027)\b/i;
+
+/**
+ * Returns true ONLY if the baker's real database listing (products, offer banner, or promo banner)
+ * explicitly mentions New Year availability. Never assumes or invents 31 Dec availability.
+ */
+export function hasConfirmedNewYearAvailability(
+  v: VendorCatalogLike & { christmasOffer?: string | null; promoBanner?: string | null }
+): boolean {
+  const hay = [
+    v.christmasOffer || '',
+    v.promoBanner || '',
+    ...(v.products || []).map((p) => `${p.name || ''} ${p.description || ''}`),
+  ].join(' ');
+  return CONFIRMED_NEW_YEAR_RE.test(hay);
+}
 
 /**
  * Strict, unified category matcher used across frontend, SSR (/api/seo), and /api/sitemap.
@@ -263,6 +282,10 @@ export function vendorMatchesSeoCategoryStrict(v: VendorCatalogLike, rawCatSlug:
       isActualCakeOrBakeryVendor(v) &&
       /\bwedding\b/.test(`${productHaystack} ${(v.specialties || []).join(' ').toLowerCase()} ${(v.tagline || '').toLowerCase()}`)
     );
+  }
+
+  if (catSlug === 'new-year-cakes') {
+    return isActualCakeOrBakeryVendor(v);
   }
 
   if (catSlug === 'christmas-cakes') {

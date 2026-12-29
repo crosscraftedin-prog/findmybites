@@ -77,6 +77,7 @@ import {
   getEffectiveVendorDescription,
   getEffectiveVendorTagline,
   getSpecificServiceAreas,
+  hasConfirmedNewYearAvailability,
   isActualCakeOrBakeryVendor,
   isJunkOrTestVendor,
   isProductPriceUnconfirmed,
@@ -143,6 +144,8 @@ const CANONICAL_CATEGORY_ALIAS: Record<string, string> = {
   'cakes-near-me': 'custom-cakes',
   'christmas-plum-cakes': 'christmas-cakes',
   'plum-cakes': 'christmas-cakes',
+  'nye-cakes': 'new-year-cakes',
+  'new-year-cake': 'new-year-cakes',
   'brownies-near-me': 'brownies',
 };
 
@@ -1109,6 +1112,7 @@ function buildActiveFooterHtml(
         }
       }
       if (isVendorBaker(v)) {
+        hydCatMap.set('new-year-cakes', 'New Year Cakes');
         hydCatMap.set('custom-cakes', 'Custom Cakes');
         hydCatMap.set('home-bakers', 'Home Bakers');
         if (vendorMatchesCategorySlug(v, 'christmas-cakes')) {
@@ -1299,7 +1303,12 @@ function safeDecodeSegment(raw: string): string {
 
 function renderVendorListItemHtml(
   v: VendorRecord,
-  options?: { distanceKm?: number | null; distanceRefLabel?: string; deliveryFromLabel?: string }
+  options?: {
+    distanceKm?: number | null;
+    distanceRefLabel?: string;
+    deliveryFromLabel?: string;
+    newYearMode?: boolean;
+  }
 ): string {
   const curr = COUNTRY_CURRENCY[v.country] || COUNTRY_CURRENCY.India;
   const priceText =
@@ -1332,26 +1341,37 @@ function renderVendorListItemHtml(
           options?.distanceRefLabel ? ` from ${escapeHtml(options.distanceRefLabel)}` : ' away'
         }`
       : '';
+  const maxItems = options?.newYearMode ? 6 : 3;
   const sampleProducts = v.products
     .filter((p) => p.name && p.name.trim())
-    .slice(0, 3)
+    .slice(0, maxItems)
     .map((p) => {
+      const elig = getProductShopEligibility(v, p);
+      const effectiveUsd = elig.effectivePriceUsd > 0 ? elig.effectivePriceUsd : p.priceUsd;
       const localPrice =
-        !isProductPriceUnconfirmed(p) && p.priceUsd > 0 ? Math.round(p.priceUsd * curr.rate) : 0;
+        !isProductPriceUnconfirmed(p) && effectiveUsd > 0 ? Math.round(effectiveUsd * curr.rate) : 0;
       return localPrice > 0
         ? `${escapeHtml(p.name)} (${escapeHtml(curr.symbol)}${localPrice.toLocaleString('en-IN')})`
         : escapeHtml(p.name);
     });
+  const extraCount = v.products.filter((p) => p.name && p.name.trim()).length - sampleProducts.length;
   const productsLine =
     sampleProducts.length > 0
-      ? `<p style="margin:3px 0 0;color:#555;font-size:13px;">Menu items: ${sampleProducts.join(' · ')}</p>`
+      ? `<p style="margin:3px 0 0;color:#555;font-size:13px;">Menu items: ${sampleProducts.join(' · ')}${extraCount > 0 ? ` · +${extraCount} more on storefront` : ''}</p>`
       : '';
+  const newYearNoteLine =
+    options?.newYearMode && !hasConfirmedNewYearAvailability(v)
+      ? `<p style="margin:4px 0 0;color:#92400e;font-size:13px;font-weight:600;">Ask baker to confirm New Year availability · <a href="${SITE_ORIGIN}/v/${encodeURIComponent(v.slug)}" style="color:#d95b16;font-weight:700;">View Storefront &amp; Get a quote</a></p>`
+      : options?.newYearMode
+        ? `<p style="margin:4px 0 0;color:#047857;font-size:13px;font-weight:600;"><a href="${SITE_ORIGIN}/v/${encodeURIComponent(v.slug)}" style="color:#d95b16;font-weight:700;">View Storefront &amp; Get a quote</a></p>`
+        : '';
   const cleanTagline = getEffectiveVendorTagline(v);
   return `<li style="margin-bottom:14px;">
     <a href="${SITE_ORIGIN}/v/${encodeURIComponent(v.slug)}" style="font-weight:700;color:#d95b16;text-decoration:none;">${escapeHtml(v.name)}</a>
     <span> — ${escapeHtml(v.category)} in ${escapeHtml(areaLabel)}${deliveryNote}${distanceText}${priceText}${leadTimeText}${egglessText}${ratingText}${statusBadge}</span>
     ${cleanTagline ? `<p style="margin:4px 0 0;color:#444;font-size:14px;">${escapeHtml(cleanTagline)}</p>` : ''}
     ${productsLine}
+    ${newYearNoteLine}
   </li>`;
 }
 
@@ -1506,6 +1526,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       }
       const matchesEggless = isVendorBaker(v) && vendorMatchesCategorySlug(v, 'eggless-cakes');
       if (isVendorBaker(v)) {
+        hydCategories.set('new-year-cakes', 'New Year Cakes');
         hydCategories.set('custom-cakes', 'Custom Cakes');
         hydCategories.set('home-bakers', 'Home Bakers');
         if (vendorMatchesCategorySlug(v, 'christmas-cakes')) {
@@ -1638,19 +1659,32 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       orgSchema.sameAs = sameAs;
     }
 
+    const hydNewYearBakers = hydVendors.filter((v) =>
+      vendorMatchesCategorySlug(v, 'new-year-cakes')
+    );
+    const hydNewYearItemCount = hydNewYearBakers.reduce(
+      (sum, v) => sum + v.products.filter((p) => p.name && p.name.trim()).length,
+      0
+    );
+    const newYearFeatureHtml = hydNewYearBakers.length
+      ? `<section style="margin-bottom:20px;padding:16px;border:1px solid #f59e0b;border-radius:12px;background:#fffbeb;">
+          <h2 style="margin-top:0;">New Year Cakes in Hyderabad (${hydNewYearBakers.length} Active Bakers · ${hydNewYearItemCount} Menu Items)</h2>
+          <p style="margin:6px 0 10px;font-size:14px;color:#444;">Browse real active Hyderabad &amp; Secunderabad bakers and their listed menus and INR prices. Ask each baker to confirm New Year availability via Get a quote or WhatsApp.</p>
+          <p style="margin:0;"><a href="${SITE_ORIGIN}/hyderabad/new-year-cakes" style="font-weight:700;color:#d95b16;">Browse New Year Cakes in Hyderabad →</a> · <a href="${SITE_ORIGIN}/hyderabad/christmas-cakes" style="color:#555;">Christmas Cakes in Hyderabad</a></p>
+        </section>`
+      : '';
+
     const html = renderHtml({
-      title: `${brandName} Hyderabad | Custom Cakes, Catering & Decor`,
-      description: buildSafeDescription(
-        `Order custom cakes, Christmas boxes, party catering and decor from local home bakers and vendors in Hyderabad. ${contact.commissionPolicyText}`
-      ),
+      title: `${brandName} Hyderabad | Custom Cakes, New Year Cakes, Catering & Decor`,
+      description: `Order custom cakes, New Year cakes, party catering and decor from local home bakers and vendors in Hyderabad & Secunderabad. ${contact.commissionPolicyText}`,
       keywords:
-        `custom cakes Hyderabad, home bakers Hyderabad, party catering Hyderabad, Christmas cakes Hyderabad, ${brandName}`,
+        `new year cakes Hyderabad, custom cakes Hyderabad, home bakers Hyderabad, party catering Hyderabad, Christmas cakes Hyderabad, ${brandName}`,
       canonical: `${SITE_ORIGIN}/`,
       ogImage: DEFAULT_OG_IMAGE,
       breadcrumbsHtml: '',
-      h1: 'Custom Cakes, Christmas Boxes, Party Catering & Decor in Hyderabad',
-      introParagraph: `Order from local home bakers, caterers, snack box kitchens, and celebration vendors in Hyderabad & Secunderabad. ${contact.commissionPolicyText}`,
-      bodyHtml: `${vendorsHtml}${categoriesHtml}${localitiesHtml}${coreLinksHtml}${faqHtml}`,
+      h1: 'Custom Cakes, New Year Cakes, Party Catering & Decor in Hyderabad',
+      introParagraph: `Order custom cakes, New Year cakes, party catering & decor from local home bakers and vendors in Hyderabad & Secunderabad. ${contact.commissionPolicyText}`,
+      bodyHtml: `${newYearFeatureHtml}${vendorsHtml}${categoriesHtml}${localitiesHtml}${coreLinksHtml}${faqHtml}`,
       footerHtml: buildActiveFooterHtml(indexable, contact),
       siteContact: contact,
       jsonLdList: [
@@ -3113,14 +3147,17 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   const isPartyCategory = isPartyCategorySlug(canonicalCatSlug);
   const isNonBakerFood = !isPartyCategory && NON_BAKER_FOOD_SLUGS.has(canonicalCatSlug);
   const isChristmas = canonicalCatSlug === 'christmas-cakes';
+  const isNewYear = canonicalCatSlug === 'new-year-cakes';
 
   const cityName = citySlug ? humanizeSlug(citySlug) : '';
   const localityName = localitySlug ? humanizeSlug(localitySlug) : '';
-  const catLabel = isChristmas
-    ? 'Christmas Cakes & Plum Cakes'
-    : canonicalCatSlug
-      ? humanizeSlug(canonicalCatSlug)
-      : 'Home Bakers, Caterers & Party Vendors';
+  const catLabel = isNewYear
+    ? 'New Year Cakes'
+    : isChristmas
+      ? 'Christmas Cakes & Plum Cakes'
+      : canonicalCatSlug
+        ? humanizeSlug(canonicalCatSlug)
+        : 'Home Bakers, Caterers & Party Vendors';
 
   const placeHeading =
     localityName && cityName ? `${localityName}, ${cityName}` : cityName || 'Hyderabad & India';
@@ -3210,13 +3247,19 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     brandSuffix
   );
 
+  const totalMatchingMenuItems = strictMatching.reduce(
+    (sum, v) => sum + v.products.filter((p) => p.name && p.name.trim()).length,
+    0
+  );
   const introParagraph = isNoIndexDirectory
     ? `No active ${catLabel.toLowerCase()} are listed in ${placeHeading} yet. Be the first local vendor here and launch a free storefront and free QR poster on FindMyBites. ${contact.commissionPolicyText}`
-    : isPartyCategory
-      ? `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} View packages and enquire on PimpMyParty by FindMyBites.`
-      : isNonBakerFood
-        ? `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} Compare menus and order on FindMyBites.`
-        : `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} View menus and order on FindMyBites.`;
+    : isNewYear
+      ? `Browse ${strictMatching.length} active local home bakers (${totalMatchingMenuItems} real menu items) in ${effectivePlaceHeading}.${pricePhrase} Ask baker to confirm New Year availability via Get a quote or WhatsApp on FindMyBites.`
+      : isPartyCategory
+        ? `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} View packages and enquire on PimpMyParty by FindMyBites.`
+        : isNonBakerFood
+          ? `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} Compare menus and order on FindMyBites.`
+          : `Browse ${strictMatching.length} local ${catLabel.toLowerCase()} for ${effectivePlaceHeading}.${pricePhrase} View menus and order on FindMyBites.`;
 
   const description = buildSafeDescription(introParagraph);
   const keywords = `${catLabel.toLowerCase()} ${effectivePlaceHeading.toLowerCase()}, ${brandSuffix}`;
@@ -3324,9 +3367,12 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       .join('')}`;
   } else {
     const verifiedCityCount = strictMatching.filter(isVendorVerified).length;
-    listHtml = `<section><h2>${escapeHtml(catLabel)} in ${escapeHtml(effectivePlaceHeading)} (${strictMatching.length})</h2><p style="font-size:13px;color:#555;">Showing ${strictMatching.length} active ${strictMatching.length === 1 ? 'listing' : 'listings'}${verifiedCityCount > 0 ? ` (${verifiedCityCount} verified)` : ''}. Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p><ul style="padding-left:18px;">${strictMatching
+    const newYearNoticeHtml = isNewYear
+      ? `<p style="font-size:13px;color:#92400e;background:#fffbeb;border:1px solid #fcd34d;padding:10px 12px;border-radius:8px;margin-bottom:12px;"><strong>Note:</strong> Menus and INR prices below are each baker&apos;s live listings on FindMyBites. Where New Year availability is not marked, ask the baker to confirm New Year availability before ordering. Looking for plum cakes? <a href="${SITE_ORIGIN}/hyderabad/christmas-cakes" style="color:#d95b16;font-weight:700;">View Christmas Cakes in Hyderabad</a>.</p>`
+      : '';
+    listHtml = `<section><h2>${escapeHtml(catLabel)} in ${escapeHtml(effectivePlaceHeading)} (${strictMatching.length})</h2>${newYearNoticeHtml}<p style="font-size:13px;color:#555;">Showing ${strictMatching.length} active ${strictMatching.length === 1 ? 'listing' : 'listings'}${verifiedCityCount > 0 ? ` (${verifiedCityCount} verified)` : ''}. Paid partner storefronts may appear first. Verified means identity &amp; menu confirmed by FindMyBites.</p><ul style="padding-left:18px;">${strictMatching
       .slice(0, 30)
-      .map((v) => renderVendorListItemHtml(v))
+      .map((v) => renderVendorListItemHtml(v, { newYearMode: isNewYear }))
       .join('')}</ul></section>`;
   }
 
