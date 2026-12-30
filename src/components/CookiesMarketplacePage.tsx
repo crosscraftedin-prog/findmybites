@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { FindMyBitesSocialLinks } from './FindMyBitesSocialLinks';
 import {
   ArrowLeft,
   Cookie,
@@ -409,6 +410,8 @@ export function CookiesMarketplacePage({
           </section>
         )}
       </main>
+
+      <FindMyBitesSocialLinks variant="footer-bar" />
 
       <DirectOrderCheckoutModal
         vendor={checkoutTarget?.vendor ?? null}

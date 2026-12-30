@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { FindMyBitesSocialLinks } from './FindMyBitesSocialLinks';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -4019,6 +4020,8 @@ export function VendorWebsiteView({
           </button>
         </div>
       </main>
+
+      <FindMyBitesSocialLinks variant="footer-bar" className="pb-28" />
 
       {/* Sticky Bottom WhatsApp Bar + Expandable Multi-Item Order Basket */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">

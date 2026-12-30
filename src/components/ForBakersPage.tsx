@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { FindMyBitesSocialLinks } from './FindMyBitesSocialLinks';
 import {
   ArrowLeft,
   ArrowRight,
@@ -706,6 +707,8 @@ export function ForBakersPage({
           </div>
         </section>
       </main>
+
+      <FindMyBitesSocialLinks variant="footer-bar" className="pb-24 sm:pb-6" />
 
       {/* Sticky mobile bottom CTA bar (<10% viewport height, >=44px touch targets) */}
       <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur sm:hidden">

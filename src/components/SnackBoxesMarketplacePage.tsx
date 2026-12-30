@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { FindMyBitesSocialLinks } from './FindMyBitesSocialLinks';
 import {
   ArrowLeft,
   ExternalLink,
@@ -412,6 +413,8 @@ export function SnackBoxesMarketplacePage({
           </section>
         )}
       </main>
+
+      <FindMyBitesSocialLinks variant="footer-bar" />
 
       <DirectOrderCheckoutModal
         vendor={checkoutTarget?.vendor ?? null}

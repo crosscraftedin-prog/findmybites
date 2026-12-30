@@ -24,6 +24,7 @@ import {
   validateGoogleBusinessProfileUrl,
   validateGoogleReviewUrl,
 } from '../src/utils/discoverySettings.ts';
+import { FINDMYBITES_SOCIAL_LINKS } from '../src/utils/socialLinks.ts';
 import { isLoyaltyModuleEnabled } from './_lib/loyaltyApi.ts';
 import { DEFAULT_STAMP_RETENTION_MONTHS, isStampCardsEnabled } from './_lib/stampCardsApi.ts';
 import { DEFAULT_LEAD_RETENTION_DAYS } from '../src/data/leads.ts';
@@ -1156,6 +1157,11 @@ function buildActiveFooterHtml(
   }
   const googleFooterSuffix = googleFooterParts.length ? ` · ${googleFooterParts.join(' · ')}` : '';
 
+  const followSocialHtml = FINDMYBITES_SOCIAL_LINKS.map(
+    (s) =>
+      `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(s.ariaLabel)}">${escapeHtml(s.name)}</a>`
+  ).join(' · ');
+
   return `<footer style="margin-top:40px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:13px;color:#555;">
     <nav aria-label="Active Hyderabad Categories and Pages">
       ${cityLinks ? `<p><strong>Active Cities:</strong> ${cityLinks}</p>` : ''}
@@ -1166,6 +1172,7 @@ function buildActiveFooterHtml(
         <a href="${SITE_ORIGIN}/box-and-bite">BOX &amp; BITE Corporate Gifting</a> ·
         <a href="${SITE_ORIGIN}/for-bakers">For Bakers &amp; Decorators (Free Store)</a>
       </p>
+      <p><strong>Follow FindMyBites:</strong> ${followSocialHtml}</p>
       <p><strong>Legal &amp; Support:</strong>
         <a href="${SITE_ORIGIN}/about">About Us</a> ·
         <a href="${SITE_ORIGIN}/contact">Contact Us</a> ·

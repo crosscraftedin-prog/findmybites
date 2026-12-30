@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FindMyBitesSocialLinks } from './FindMyBitesSocialLinks';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -738,6 +739,8 @@ export function VendorBioLinkView({
           </p>
         </div>
       </main>
+
+      <FindMyBitesSocialLinks variant="footer-bar" />
 
       <QrPosterModal
         vendor={qrOpen ? vendor : null}

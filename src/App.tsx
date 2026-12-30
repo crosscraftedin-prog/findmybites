@@ -66,6 +66,7 @@ import {
 import { LetterTileStrip } from './components/TactileStorefrontElements';
 import { ProductDetailPage } from './components/ProductDetailPage';
 import { VendorCard } from './components/VendorCard';
+import { FindMyBitesSocialLinks } from './components/FindMyBitesSocialLinks';
 import type { VendorMetrics } from './components/VendorWebsiteView';
 import { BOXBITE_IMAGES } from './data/boxAndBiteCatalog';
 import { BOX_AND_BITE_CONFIG } from './data/boxAndBiteConfig';
@@ -6026,6 +6027,7 @@ export default function App() {
                 gifting &amp; event decor with one-page vendor websites, quote matching &amp; AI
                 event planning.
               </p>
+              <FindMyBitesSocialLinks variant="footer" className="mt-5" />
             </div>
 
             <div>

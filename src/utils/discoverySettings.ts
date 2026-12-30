@@ -5,6 +5,7 @@ import {
   isJunkOrTestVendor,
   vendorHasConfirmedEggless,
 } from './vendorCatalogRules';
+import { FINDMYBITES_SOCIAL_SAME_AS_URLS } from './socialLinks';
 
 export interface DiscoverySettingsFields {
   businessName?: string;
@@ -257,7 +258,7 @@ export function sanitizeVerificationMetaContent(
 }
 
 export function buildOrganizationSameAs(settings: DiscoverySettingsFields): string[] {
-  const candidates: string[] = [];
+  const candidates: string[] = [...FINDMYBITES_SOCIAL_SAME_AS_URLS];
   const gbpChecked = validateGoogleBusinessProfileUrl(settings.googleBusinessProfileUrl);
   if (gbpChecked.ok && gbpChecked.value) {
     candidates.push(gbpChecked.value);

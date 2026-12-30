@@ -650,7 +650,7 @@ export function useSeoMeta({
                   areaServed: 'IN',
                 },
               ];
-              if (sameAs.length > 0) {
+              if (isHomePage && sameAs.length > 0) {
                 node.sameAs = sameAs;
               } else {
                 delete node.sameAs;

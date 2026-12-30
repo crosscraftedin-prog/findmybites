@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { FindMyBitesSocialLinks } from './FindMyBitesSocialLinks';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -651,6 +652,8 @@ export function ProductDetailPage({
           </section>
         )}
       </article>
+
+      <FindMyBitesSocialLinks variant="footer-bar" />
 
       {isAvailable && (
         <ShopBuyNowModal

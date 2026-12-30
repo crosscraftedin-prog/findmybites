@@ -16,6 +16,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { PWAHeaderInstallButton } from './PWAInstallBanner';
+import { FindMyBitesSocialLinks } from './FindMyBitesSocialLinks';
 
 export type Ecosystem = 'FINDMYBITES' | 'PIMPMYPARTY';
 
@@ -250,6 +251,8 @@ export function Header({
               <span>Events</span>
             </button>
           </div>
+
+          <FindMyBitesSocialLinks variant="header" />
 
           <div className="hidden xl:block">
             <PWAHeaderInstallButton onInstalledToast={onNotice} />

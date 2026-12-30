@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { FindMyBitesSocialLinks } from '../FindMyBitesSocialLinks';
 import {
   ArrowLeft,
   ArrowRight,
@@ -1111,6 +1112,12 @@ export function BoxBitePortal({
               Return to FindMyBites Marketplace
             </button>
           </div>
+        </div>
+        <div
+          className="mx-auto mt-6 max-w-7xl border-t px-4 pt-6 sm:px-6 lg:px-8"
+          style={{ borderColor: colors.hairline }}
+        >
+          <FindMyBitesSocialLinks variant="footer" />
         </div>
       </footer>
 

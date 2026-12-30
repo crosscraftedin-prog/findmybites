@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { FindMyBitesSocialLinks } from './FindMyBitesSocialLinks';
 import {
   ArrowLeft,
   Check,
@@ -1168,6 +1169,8 @@ export function ShopMarketplaceView({
           </>
         )}
       </main>
+
+      <FindMyBitesSocialLinks variant="footer-bar" />
 
       {/* Quick Product Preview Modal */}
       {previewEntry && (
