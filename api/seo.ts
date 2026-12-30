@@ -2215,9 +2215,17 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           : vendor.city;
 
       const supportWhatsappDigits = normalizeSupportPhoneDigits(contact.contactPhone);
+      const rawVendorWaDigits = String(vendor.whatsappNumber || '').replace(/\D/g, '');
+      const normalizedVendorWaDigits =
+        rawVendorWaDigits.length === 10 ? `91${rawVendorWaDigits}` : rawVendorWaDigits;
+      const routeSsrDirectToVendor = Boolean(
+        !vendor.leadModeEnabled && normalizedVendorWaDigits.length >= 10
+      );
       const isGiftingVendor = /(corporate\s*gifting|gifting|hamper)/i.test(vendor.category || '');
       const waOrderLines = [
-        'Hi FindMyBites! I want to buy this item from the Shop:',
+        routeSsrDirectToVendor
+          ? `Hi ${vendor.name}! I want to order this item from your FindMyBites Shop:`
+          : 'Hi FindMyBites! I want to buy this item from the Shop:',
         '',
         `*Product:* ${matchedProduct.name}`,
         defaultVariantLabel ? `*Option / Size:* ${defaultVariantLabel}` : '',
@@ -2228,7 +2236,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         '',
         'Please confirm availability & share payment details!',
       ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
-      const buyNowWhatsAppHref = `https://wa.me/${supportWhatsappDigits}?text=${encodeURIComponent(waOrderLines.join('\n'))}`;
+      const buyNowTargetDigits = routeSsrDirectToVendor
+        ? normalizedVendorWaDigits
+        : supportWhatsappDigits;
+      const buyNowWhatsAppHref = `https://wa.me/${buyNowTargetDigits}?text=${encodeURIComponent(waOrderLines.join('\n'))}`;
 
       const prodAlt = `${matchedProduct.name} by ${vendor.name} in ${placeLabel}`;
       const prodDietBadges: string[] = [];

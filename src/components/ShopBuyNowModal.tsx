@@ -15,7 +15,9 @@ import {
   SiteSettings,
   Vendor,
   VendorProduct,
+  buildWhatsAppUrl,
   formatMoney,
+  isVendorLeadModeActive,
 } from '../data/vendors';
 import { normalizeSupportPhoneDigits } from '../utils/discoverySettings';
 import { normalizeLocationDisplay } from '../utils/locationNormalization';
@@ -77,6 +79,7 @@ export function ShopBuyNowModal({
   const [neededDate, setNeededDate] = useState(() => getLocalDateIso(0));
   const [timeSlot, setTimeSlot] = useState<string>(TIME_SLOTS[2]);
   const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
   const [areaAddress, setAreaAddress] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -125,6 +128,16 @@ export function ShopBuyNowModal({
   );
 
   const adminWhatsappDigits = normalizeSupportPhoneDigits(siteSettings.contactPhone);
+  const routeDirectToVendor = Boolean(
+    vendor && !isVendorLeadModeActive(vendor, siteSettings) && vendor.whatsappNumber?.trim()
+  );
+
+  const productUrl = useMemo(() => {
+    if (!vendor || !product) return 'https://www.findmybites.com/shop';
+    return `https://www.findmybites.com/shop/p/${encodeURIComponent(
+      vendor.slug
+    )}/${encodeURIComponent(buildShopProductSlug(product, vendor.products))}`;
+  }, [vendor, product]);
 
   const whatsappUrl = useMemo(() => {
     if (!vendor || !product) return '#';
@@ -139,13 +152,12 @@ export function ShopBuyNowModal({
       ? formatPerGuestPriceLabel(formatMoney(unitPriceUsd, currency), product)
       : formatMoney(unitPriceUsd, currency);
     const totalFormatted = formatMoney(totalPriceUsd, currency);
-    const productUrl = `https://www.findmybites.com/shop/p/${encodeURIComponent(
-      vendor.slug
-    )}/${encodeURIComponent(buildShopProductSlug(product, vendor.products))}`;
 
     const isGiftingVendor = /(corporate\s*gifting|gifting|hamper)/i.test(vendor.category || '');
     const lines = [
-      'Hi FindMyBites! I want to buy this item from the Shop:',
+      routeDirectToVendor
+        ? `Hi ${vendor.name}! I want to order this item from your FindMyBites Shop:`
+        : 'Hi FindMyBites! I want to buy this item from the Shop:',
       '',
       '*Product:* ' + product.name,
       activeVariantLabel ? `*Option / Size:* ${activeVariantLabel}` : '',
@@ -161,6 +173,7 @@ export function ShopBuyNowModal({
         ? `• Delivery Area / Address: ${areaAddress.trim()}`
         : '',
       customerName.trim() ? `• Name: ${customerName.trim()}` : '',
+      customerPhone.trim() ? `• Phone: ${customerPhone.trim()}` : '',
       notes.trim()
         ? `• ${isGiftingVendor ? 'Logo / Engraving / Customization Notes' : 'Message on Cake / Notes'}: ${notes.trim()}`
         : '',
@@ -168,10 +181,16 @@ export function ShopBuyNowModal({
       'Please confirm availability & share payment details!',
     ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
 
-    return `https://wa.me/${adminWhatsappDigits}?text=${encodeURIComponent(lines.join('\n'))}`;
+    const message = lines.join('\n');
+    if (routeDirectToVendor) {
+      return buildWhatsAppUrl(vendor, message);
+    }
+    return `https://wa.me/${adminWhatsappDigits}?text=${encodeURIComponent(message)}`;
   }, [
     vendor,
     product,
+    productUrl,
+    routeDirectToVendor,
     activeVariantLabel,
     qty,
     isPerGuest,
@@ -183,9 +202,42 @@ export function ShopBuyNowModal({
     timeSlot,
     areaAddress,
     customerName,
+    customerPhone,
     notes,
     adminWhatsappDigits,
   ]);
+
+  const handleSendOrderClick = () => {
+    if (vendor && product) {
+      try {
+        void fetch('/api/db/orders/shop-notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({
+            vendorId: vendor.id,
+            productId: product.id,
+            productName: product.name,
+            variantLabel: activeVariantLabel,
+            qty,
+            fulfillment,
+            neededDate,
+            timeSlot,
+            customerName: customerName.trim(),
+            customerPhone: customerPhone.trim(),
+            areaAddress: areaAddress.trim(),
+            notes: notes.trim(),
+            directToVendorWhatsApp: routeDirectToVendor,
+          }),
+        }).catch(() => {
+          // Never block customer WhatsApp flow on background notification errors
+        });
+      } catch {
+        // ignore
+      }
+    }
+    onClose();
+  };
 
   if (!isOpen || !vendor || !product) return null;
 
@@ -396,26 +448,41 @@ export function ShopBuyNowModal({
             </div>
           </div>
 
-          {/* Name & Area */}
+          {/* Name, Phone & Area */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold text-foreground">Your Name</label>
               <input
                 type="text"
+                maxLength={80}
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 placeholder="e.g. Priya"
                 className="mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
               />
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-foreground">
+                WhatsApp / Phone <span className="font-normal text-muted-foreground">(optional)</span>
+              </label>
+              <input
+                type="tel"
+                maxLength={20}
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="e.g. 98765 43210"
+                className="mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-brand focus:outline-none"
+              />
+            </div>
             {fulfillment === 'Delivery' && (
-              <div>
+              <div className="sm:col-span-2">
                 <label className="flex items-center gap-1 text-xs font-semibold text-foreground">
                   <MapPin className="size-3 text-brand" aria-hidden="true" />
                   Delivery Area (Hyderabad)
                 </label>
                 <input
                   type="text"
+                  maxLength={180}
                   value={areaAddress}
                   onChange={(e) => setAreaAddress(e.target.value)}
                   placeholder="e.g. Madhapur, KPHB, Gachibowli"
@@ -469,14 +536,16 @@ export function ShopBuyNowModal({
             href={whatsappUrl}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={onClose}
+            onClick={handleSendOrderClick}
             className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-5 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-[#1ebe5d]"
           >
             <MessageCircle className="size-4.5" aria-hidden="true" />
-            Send Order on WhatsApp
+            {routeDirectToVendor ? `Order on ${vendor.name} WhatsApp` : 'Send Order on WhatsApp'}
           </a>
           <p className="mt-2 text-center text-[11px] text-muted-foreground">
-            Your order goes straight to FindMyBites WhatsApp to confirm availability &amp; payment.
+            {routeDirectToVendor
+              ? `Opens ${vendor.name}'s WhatsApp directly and logs your order on FindMyBites.`
+              : `Sends to FindMyBites WhatsApp and automatically notifies ${vendor.name} right away.`}
           </p>
         </div>
       </div>

@@ -5488,6 +5488,211 @@ export function createSupabaseApiRouter(): MicroRouter {
   router.post('/orders/direct', handleCreateDirectOrder);
   router.post('/bookings/direct', handleCreateDirectOrder);
 
+  // Shop "Buy Now" WhatsApp Order Logger + Instant Vendor Notification
+  // Ensures the vendor is notified via WhatsApp Cloud API (vendor_new_order_alert) and Dashboard
+  // even when the customer's wa.me message routes through FindMyBites support or the admin is busy.
+  router.post('/orders/shop-notify', async (req: AuthedRequest, res) => {
+    try {
+      const supabase = getSupabase();
+      const clientIp = extractClientIp(req.headers, req.ip);
+      const rl = await checkServerlessRateLimit(
+        supabase,
+        hashRateLimitKey('shop-order-notify', clientIp),
+        15 * 60,
+        20
+      );
+      if (!rl.allowed) {
+        return res.status(429).json({
+          error: 'Too many order notifications from this device. Please try again in a few minutes.',
+        });
+      }
+
+      const b = (req.body || {}) as Record<string, unknown>;
+      const vendorId = sanitizeId(b.vendorId || '', '');
+      if (!vendorId) {
+        return res.status(400).json({ error: 'Valid vendorId is required.' });
+      }
+
+      const { data: vendorRow, error: vendorErr } = await supabase
+        .from('vendors')
+        .select('id, owner_id, slug, name, city, area, category, whatsapp_number, custom_links, products')
+        .eq('id', vendorId)
+        .maybeSingle();
+      if (vendorErr) throw new Error(vendorErr.message);
+      if (!vendorRow) {
+        return res.status(404).json({ error: 'Vendor not found.' });
+      }
+
+      const storedProducts = Array.isArray(vendorRow.products)
+        ? (vendorRow.products as Array<Record<string, unknown>>)
+        : [];
+      const productId = typeof b.productId === 'string' ? b.productId.trim().slice(0, 120) : '';
+      const matchedProduct = productId
+        ? storedProducts.find((p) => String(p.id || '') === productId)
+        : undefined;
+
+      const qty = Math.max(1, Math.min(200, Math.round(Number(b.qty) || 1)));
+      const variantLabel = stripHtmlAndControl(
+        typeof b.variantLabel === 'string' ? b.variantLabel : ''
+      ).slice(0, 80);
+
+      let unitPriceUsd = 0;
+      if (matchedProduct) {
+        if (variantLabel && Array.isArray(matchedProduct.variants)) {
+          const mv = (matchedProduct.variants as Array<Record<string, unknown>>).find(
+            (v) =>
+              String(v.label || v.serves || '')
+                .trim()
+                .toLowerCase() === variantLabel.toLowerCase()
+          );
+          if (mv && Number(mv.priceUsd) > 0) unitPriceUsd = Number(mv.priceUsd);
+        }
+        if (unitPriceUsd <= 0) {
+          unitPriceUsd = Number(matchedProduct.priceUsd) || 0;
+        }
+      }
+      const estimatedUsd = Number((Math.max(0, unitPriceUsd) * qty).toFixed(2));
+      const productName = clampStr(
+        matchedProduct?.name || b.productName,
+        1,
+        140,
+        'Shop Item'
+      );
+      const fulfillment = b.fulfillment === 'Self Pickup' ? 'Self Pickup' : 'Delivery';
+      const rawNeededDate = typeof b.neededDate === 'string' ? b.neededDate.trim() : '';
+      const neededDate = /^\d{4}-\d{2}-\d{2}$/.test(rawNeededDate)
+        ? rawNeededDate
+        : new Date().toISOString().split('T')[0];
+      const timeSlot = stripHtmlAndControl(
+        typeof b.timeSlot === 'string' ? b.timeSlot : ''
+      ).slice(0, 50);
+      const customerName = clampStr(b.customerName, 1, 80, 'Shop Customer');
+      const customerPhoneDigits = sanitizeDigits(
+        typeof b.customerPhone === 'string' ? b.customerPhone : ''
+      ).slice(0, 15);
+      const areaAddress = stripHtmlAndControl(
+        typeof b.areaAddress === 'string' ? b.areaAddress : ''
+      ).slice(0, 220);
+      const rawNotes = stripHtmlAndControl(
+        typeof b.notes === 'string' ? b.notes : ''
+      ).slice(0, 240);
+      const directToVendorWhatsApp = b.directToVendorWhatsApp === true;
+
+      const randomCode = Math.floor(1000 + Math.random() * 9000);
+      const orderRef = sanitizeId(`SHP-${randomCode}`, 'SHP');
+      const orderId = sanitizeId(`shop-ord-${Date.now()}-${randomCode}`, 'shop-ord');
+      const nowIso = new Date().toISOString();
+
+      const itemLabel = `${productName}${variantLabel ? ` (${variantLabel})` : ''} × ${qty}`;
+      const dateSummary = timeSlot ? `${neededDate} (${timeSlot})` : neededDate;
+      const inrApprox = estimatedUsd > 0 ? `₹${Math.round(estimatedUsd * 84).toLocaleString('en-IN')}` : '';
+
+      const noteLines = [
+        `Shop Buy Now WhatsApp Order (${directToVendorWhatsApp ? 'Direct to Vendor WA' : 'Via FindMyBites WA'})`,
+        `Item: ${itemLabel}${inrApprox ? ` · Est. ${inrApprox}` : ''}`,
+        `Fulfillment: ${fulfillment}`,
+        `Needed: ${dateSummary}`,
+        areaAddress ? `Area / Address: ${areaAddress}` : '',
+        customerName !== 'Shop Customer' ? `Customer: ${customerName}` : '',
+        customerPhoneDigits ? `Phone: +${customerPhoneDigits}` : '',
+        rawNotes ? `Notes: ${rawNotes}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ')
+        .slice(0, 1180);
+
+      const row = {
+        id: orderId,
+        reference: orderRef,
+        customer_id: 'shop-guest',
+        vendor_id: String(vendorRow.id),
+        vendor_owner_id: String(vendorRow.owner_id || 'platform'),
+        vendor_name: clampStr(vendorRow.name, 1, 120, 'Vendor'),
+        vendor_city: clampStr(vendorRow.city, 1, 120, 'Hyderabad'),
+        vendor_category: clampStr(vendorRow.category, 1, 80, 'Shop Order'),
+        package_name: itemLabel.slice(0, 240),
+        estimated_usd: estimatedUsd,
+        event_date: neededDate,
+        guests: qty,
+        customer_name: customerName,
+        customer_email: customerPhoneDigits ? `+${customerPhoneDigits}` : 'shop-whatsapp',
+        notes: noteLines,
+        status: 'New Order',
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+
+      const { error: insertErr } = await supabase.from('bookings').insert(row);
+      if (insertErr) {
+        console.warn('[ShopOrderNotify] Could not persist booking row:', insertErr.message);
+      }
+
+      const extracted = extractGbpAndCustomLinks(vendorRow.custom_links);
+      const oc = extracted.orderingConfig;
+      const vendorWaOptIn = oc?.whatsappNotificationsOptIn === true;
+      const vendorWaNumber =
+        typeof vendorRow.whatsapp_number === 'string' ? vendorRow.whatsapp_number.trim() : '';
+
+      // Immediately alert the vendor via Meta-approved Utility template (vendor_new_order_alert)
+      // whenever the order did NOT already open directly in the vendor's WhatsApp.
+      const templateItemSummary = [
+        itemLabel,
+        inrApprox,
+        customerName !== 'Shop Customer' ? customerName : '',
+        areaAddress ? areaAddress.slice(0, 45) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 160);
+
+      let vendorNotified = false;
+      if (vendorWaNumber && !directToVendorWhatsApp) {
+        const waRes = await notifyWhatsAppTrigger(supabase, 'vendor_new_order_or_lead', {
+          to: vendorWaNumber,
+          params: [orderRef, templateItemSummary, dateSummary.slice(0, 80)],
+          optedIn: vendorWaOptIn,
+        });
+        vendorNotified = waRes.ok === true;
+      }
+
+      // Always alert FindMyBites Admin (email + optional WhatsApp copy) so admin stays in the loop
+      void sendAdminAlert({
+        kind: 'new_direct_order',
+        title: `Shop Buy Now (${orderRef}) — ${row.vendor_name}`,
+        lines: [
+          `Ref: ${orderRef}`,
+          `Vendor: ${row.vendor_name} (${row.vendor_city})`,
+          `Item: ${itemLabel}${inrApprox ? ` (${inrApprox})` : ''}`,
+          `Fulfillment: ${fulfillment}`,
+          `Needed: ${dateSummary}`,
+          areaAddress ? `Address: ${areaAddress}` : '',
+          `Customer: ${customerName}${customerPhoneDigits ? ` (+${customerPhoneDigits})` : ''}`,
+          `Vendor Notified: ${directToVendorWhatsApp ? 'Direct customer WhatsApp' : vendorNotified ? 'WhatsApp Cloud alert sent' : 'Logged in Vendor Dashboard'}`,
+        ].filter(Boolean),
+        url: 'https://www.findmybites.com/?admin=leads',
+      });
+
+      void notifyWhatsAppTrigger(supabase, 'admin_new_lead', {
+        params: [
+          orderRef,
+          row.vendor_name,
+          `${itemLabel}${areaAddress ? ` (${areaAddress.slice(0, 40)})` : ''}`.slice(0, 140),
+          dateSummary.slice(0, 80),
+        ],
+        optedIn: true,
+        skipOptInCheck: true,
+      });
+
+      return res.status(201).json({
+        ok: true,
+        reference: orderRef,
+        vendorNotified: directToVendorWhatsApp || vendorNotified,
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not record shop order notification.');
+    }
+  });
+
   router.patch('/bookings/:bookingId', requireAuth, async (req: AuthedRequest, res) => {
     try {
       const supabase = getSupabase();
